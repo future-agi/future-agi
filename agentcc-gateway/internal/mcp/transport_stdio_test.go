@@ -73,10 +73,11 @@ type stdioHelper struct {
 	sequential     bool
 	writeMu        sync.Mutex
 	out            *bufio.Writer
+	respCh         chan string
 }
 
 func runStdioHelper(flags []string) int {
-	h := &stdioHelper{out: bufio.NewWriter(os.Stdout)}
+	h := &stdioHelper{out: bufio.NewWriter(os.Stdout), respCh: make(chan string, 64)}
 	grandchild, sleeper := false, false
 	for i := 0; i < len(flags); i++ {
 		switch flags[i] {
@@ -134,18 +135,25 @@ func runStdioHelper(flags []string) int {
 		line, err := in.ReadBytes('\n')
 		if len(strings.TrimSpace(string(line))) > 0 {
 			var msg Message
-			if json.Unmarshal(line, &msg) == nil && msg.IsRequest() && !h.silent {
-				if isStopReading(&msg) {
-					h.answer(&msg)
-					h.mark("stopped-reading")
-					for {
-						time.Sleep(time.Hour)
+			if json.Unmarshal(line, &msg) == nil {
+				if msg.IsResponse() {
+					select {
+					case h.respCh <- string(msg.ID):
+					default:
 					}
-				}
-				if h.sequential {
-					h.answer(&msg)
-				} else {
-					go h.answer(&msg)
+				} else if msg.IsRequest() && !h.silent {
+					if isStopReading(&msg) {
+						h.answer(&msg)
+						h.mark("stopped-reading")
+						for {
+							time.Sleep(time.Hour)
+						}
+					}
+					if h.sequential {
+						h.answer(&msg)
+					} else {
+						go h.answer(&msg)
+					}
 				}
 			}
 		}
@@ -213,9 +221,12 @@ func (h *stdioHelper) answer(msg *Message) {
 			Meta      map[string]json.RawMessage `json:"_meta"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
-		if p.Name == "progress_work" {
+		switch {
+		case p.Name == "progress_work" || (p.Name == "echo" && p.Arguments["steps"] != nil):
 			result = ToolCallResult{Content: []ContentPart{{Type: "text", Text: h.runProgressWork(p.Meta["progressToken"], p.Arguments)}}}
-		} else {
+		case p.Name == "server_ping_storm":
+			result = ToolCallResult{Content: []ContentPart{{Type: "text", Text: h.runServerPingStorm(p.Arguments)}}}
+		default:
 			result = ToolCallResult{Content: []ContentPart{{Type: "text", Text: h.callTool(p.Name, p.Arguments)}}}
 		}
 	default:
@@ -316,6 +327,36 @@ func (h *stdioHelper) runProgressWork(tok json.RawMessage, args map[string]inter
 		text = "progress-done"
 	}
 	return text
+}
+
+func (h *stdioHelper) runServerPingStorm(args map[string]interface{}) string {
+	number := func(key string) int {
+		v, _ := args[key].(float64)
+		return int(v)
+	}
+	count := number("count")
+	startID := number("start_id")
+	want := make(map[string]bool, count)
+	for i := 0; i < count; i++ {
+		id := strconv.Itoa(startID + i)
+		want[id] = true
+		h.write(&Message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: MethodPing})
+	}
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	answered := 0
+	for answered < count {
+		select {
+		case id := <-h.respCh:
+			if want[id] {
+				delete(want, id)
+				answered++
+			}
+		case <-deadline.C:
+			return fmt.Sprintf("answered=%d", answered)
+		}
+	}
+	return fmt.Sprintf("answered=%d", answered)
 }
 
 func (h *stdioHelper) write(msg *Message) {
@@ -810,5 +851,77 @@ func TestStdioRedactedBeforeStderrCap(t *testing.T) {
 	}
 	if len(line) > 64 {
 		t.Errorf("line of %d bytes over the 64-byte cap", len(line))
+	}
+}
+
+func TestStdioTransportSendResponseDoesNotRegisterPending(t *testing.T) {
+	opts := defaultStdioOptions()
+	tr := startHelperTransport(t, opts)
+
+	respCtx, respCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer respCancel()
+	resp, err := NewResponse(json.RawMessage(`1`), struct{}{})
+	if err != nil {
+		t.Fatalf("NewResponse: %v", err)
+	}
+	start := time.Now()
+	if got, err := tr.Send(respCtx, resp); err != nil || got != nil {
+		t.Fatalf("Send(response) = (%v, %v), want (nil, nil)", got, err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("Send(response) took %s, expected immediate write-only return", took)
+	}
+	pingCtx, pingCancel := context.WithTimeout(context.Background(), raceSlowdown*5*time.Second)
+	defer pingCancel()
+	if _, err := tr.Send(pingCtx, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodPing}); err != nil {
+		t.Fatalf("client request with colliding ID 1 failed: %v", err)
+	}
+}
+
+func TestStdioServerRequestResponseDoesNotCollideOrExhaustSlots(t *testing.T) {
+	c := connectStdioHelper(t, ClientConfig{
+		ServerID:     "stdio-server-pings",
+		PingInterval: time.Hour,
+	})
+	const pingCount = maxServerAnswers + 4 // 12 > 8 maxServerAnswers
+	startID := int(c.ids.Load()) + 2
+
+	stormText, err := callText(t, c, "server_ping_storm", map[string]interface{}{
+		"count":    pingCount,
+		"start_id": startID,
+	})
+	if err != nil {
+		t.Fatalf("server_ping_storm failed: %v", err)
+	}
+	if stormText != fmt.Sprintf("answered=%d", pingCount) {
+		t.Fatalf("server_ping_storm got %q, want answered=%d (maxServerAnswers slots stalled/exhausted)", stormText, pingCount)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, pingCount)
+	for i := 0; i < pingCount; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			want := fmt.Sprintf("ok-%d", i)
+			got, err := callText(t, c, "echo", map[string]interface{}{"text": want})
+			if err != nil {
+				errs <- fmt.Errorf("echo %d: %w", i, err)
+				return
+			}
+			if got != want {
+				errs <- fmt.Errorf("echo %d got %q, want %q", i, got, want)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	for deadline := time.Now().Add(time.Second); c.answers.Load() != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("c.answers = %d after server pings completed, want 0", c.answers.Load())
+		}
 	}
 }

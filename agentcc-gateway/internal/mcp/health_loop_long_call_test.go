@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -337,5 +339,180 @@ func TestHungServerStillDetectedAfterCallTimeout(t *testing.T) {
 	secondPID := waitReconnected(t, c, firstPID, 10*time.Second)
 	if secondPID == firstPID {
 		t.Fatalf("wedged stdio server was not reconnected after call timed out")
+	}
+}
+
+func TestHungStdioServerRecoveredUnderSteadyOverlappingTraffic(t *testing.T) {
+	cmd, args := stdioHelperCommand("--sequential")
+	c := NewClient(ClientConfig{
+		ServerID:      "hung-stdio-overlap",
+		TransportType: "stdio",
+		Command:       cmd,
+		Args:          args,
+		PingInterval:  30 * time.Millisecond,
+		StdioGrace:    200 * time.Millisecond,
+		Call:          CallSettings{Timeout: 120 * time.Millisecond},
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	firstPID := stdioPid(t, c)
+
+	loadCtx, stopLoad := context.WithCancel(ctx)
+	var loadWG sync.WaitGroup
+	loadWG.Add(1)
+	go func() {
+		defer loadWG.Done()
+		ticker := time.NewTicker(35 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			loadWG.Add(1)
+			go func() {
+				defer loadWG.Done()
+				_, _ = c.CallToolRaw(loadCtx, "echo", json.RawMessage(`{"text":"wedged","delay_ms":10000}`), CallOptions{})
+			}()
+			select {
+			case <-loadCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		stopLoad()
+		loadWG.Wait()
+	}()
+
+	var sawUnhealthyOrRestart bool
+	for deadline := time.Now().Add(2500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		if !c.Healthy() {
+			sawUnhealthyOrRestart = true
+			break
+		}
+		if st, ok := c.currentTransport().(*StdioTransport); ok && st.proc != nil && st.proc.Pid() != firstPID {
+			sawUnhealthyOrRestart = true
+			break
+		}
+	}
+	stopLoad()
+	loadWG.Wait()
+	if !sawUnhealthyOrRestart {
+		t.Fatalf("wedged stdio server under steady overlapping traffic was never marked unhealthy or restarted (pid=%d healthy=%t inFlight=%d)", firstPID, c.Healthy(), c.inFlight.Load())
+	}
+	secondPID := waitReconnected(t, c, firstPID, 10*time.Second)
+	if secondPID == firstPID {
+		t.Fatalf("expected fresh stdio child PID after overlap hang recovery, still %d", secondPID)
+	}
+	raw, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"recovered-stdio","delay_ms":5}`), CallOptions{})
+	if err != nil || !resultHas(raw, "recovered-stdio") {
+		t.Fatalf("post-recovery stdio call = (%s, %v), want recovered-stdio", raw, err)
+	}
+}
+
+func TestHungHTTPServerRecoveredUnderSteadyOverlappingTraffic(t *testing.T) {
+	var wedged atomic.Bool
+	var initCount atomic.Int32
+	f := newFakeUpstream(t, "/mcp", func(f *fakeUpstream) {
+		f.onCall = func(fakeRequest, func(any)) (any, *RPCError) {
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": "recovered-http"}}}, nil
+		}
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			var msg Message
+			if json.Unmarshal(body, &msg) == nil {
+				if msg.Method == MethodInitialize {
+					initCount.Add(1)
+				}
+				if wedged.Load() && (msg.Method == MethodToolsCall || msg.Method == MethodPing) {
+					<-r.Context().Done()
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		f.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := NewClient(ClientConfig{
+		ServerID:      "hung-http-overlap",
+		URL:           srv.URL + "/mcp",
+		TransportType: "http",
+		PingInterval:  30 * time.Millisecond,
+		Call:          CallSettings{Timeout: 120 * time.Millisecond},
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if initCount.Load() != 1 {
+		t.Fatalf("initial initCount = %d, want 1", initCount.Load())
+	}
+
+	wedged.Store(true)
+	loadCtx, stopLoad := context.WithCancel(ctx)
+	var loadWG sync.WaitGroup
+	var fastUnhealthy atomic.Int32
+	loadWG.Add(1)
+	go func() {
+		defer loadWG.Done()
+		ticker := time.NewTicker(35 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			loadWG.Add(1)
+			go func() {
+				defer loadWG.Done()
+				_, err := c.CallToolRaw(loadCtx, "echo", nil, CallOptions{})
+				if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+					fastUnhealthy.Add(1)
+				}
+			}()
+			select {
+			case <-loadCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		stopLoad()
+		loadWG.Wait()
+	}()
+
+	var sawUnhealthy bool
+	for deadline := time.Now().Add(2500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		if !c.Healthy() || fastUnhealthy.Load() > 0 {
+			sawUnhealthy = true
+			break
+		}
+	}
+	stopLoad()
+	loadWG.Wait()
+	if !sawUnhealthy {
+		t.Fatalf("wedged HTTP server under steady overlapping traffic was never marked unhealthy (healthy=%t inFlight=%d)", c.Healthy(), c.inFlight.Load())
+	}
+
+	wedged.Store(false)
+	for deadline := time.Now().Add(5 * time.Second); !(c.Healthy() && initCount.Load() >= 2); time.Sleep(15 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("HTTP client did not reconnect after un-wedging (healthy=%t initCount=%d)", c.Healthy(), initCount.Load())
+		}
+	}
+	raw, err := c.CallToolRaw(ctx, "echo", nil, CallOptions{})
+	if err != nil || !resultHas(raw, "recovered-http") {
+		t.Fatalf("post-recovery HTTP call = (%s, %v), want recovered-http", raw, err)
 	}
 }

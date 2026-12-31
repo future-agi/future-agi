@@ -89,14 +89,16 @@ type Client struct {
 	// server that dies right after each handshake is retried ever more
 	// slowly, and the delay resets only after a connection has lasted
 	// reconnectResetAfter.
-	reconnectBase time.Duration // the first delay; tests shorten it
-	pingTimeout   time.Duration // bounds one health ping; tests shorten it
-	now           func() time.Time
-	inFlight      atomic.Int64 // active tools/call, resources/read, prompts/get calls
-	lastActivity  atomic.Int64 // unix nanos of last valid upstream response or notification
-	backoffMu     sync.Mutex
-	backoff       time.Duration // the next delay; 0 = reconnectBase
-	installedAt   time.Time     // when the current transport was installed
+	reconnectBase  time.Duration // the first delay; tests shorten it
+	pingTimeout    time.Duration // bounds one health ping; tests shorten it
+	now            func() time.Time
+	inFlight       atomic.Int64  // active tools/call, resources/read, prompts/get calls
+	lastActivity   atomic.Int64  // unix nanos of last valid upstream response or notification
+	activitySeq    atomic.Uint64 // monotonic count of valid upstream responses/notifications
+	silentTimeouts atomic.Int64  // consecutive call timeouts with no intervening upstream activity
+	backoffMu      sync.Mutex
+	backoff        time.Duration // the next delay; 0 = reconnectBase
+	installedAt    time.Time     // when the current transport was installed
 
 	ids       atomic.Int64 // request ids, unique for the client's lifetime
 	stderrCut atomic.Int64 // stdio stderr lines cut to the cap, across reconnects
@@ -257,6 +259,26 @@ func (c *Client) clockNow() time.Time {
 
 func (c *Client) recordActivity() {
 	c.lastActivity.Store(c.clockNow().UnixNano())
+	c.activitySeq.Add(1)
+	c.silentTimeouts.Store(0)
+}
+
+func (c *Client) recordCallTimeout(t Transport, activityBefore uint64, timeout time.Duration, err error) {
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || answer.HasWaited(err) {
+		return
+	}
+	if c.currentTransport() != t {
+		return
+	}
+	silent := c.activitySeq.Load() == activityBefore
+	if !silent && timeout > 0 {
+		if last := c.lastActivity.Load(); last > 0 && c.clockNow().Sub(time.Unix(0, last)) >= timeout {
+			silent = true
+		}
+	}
+	if silent {
+		c.silentTimeouts.Add(1)
+	}
 }
 
 // Connect establishes the connection, performs the MCP handshake, and
@@ -405,6 +427,7 @@ func (c *Client) install(t Transport) {
 	c.backoffMu.Lock()
 	c.installedAt = time.Now()
 	c.backoffMu.Unlock()
+	c.silentTimeouts.Store(0)
 	c.healthy.Store(true)
 	go c.healthLoop(monitors, t)
 	go c.refreshLoop(monitors, t)
@@ -452,12 +475,14 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]inte
 	}
 	c.inFlight.Add(1)
 	defer c.inFlight.Add(-1)
+	activityBefore := c.activitySeq.Load()
 	params, err := json.Marshal(ToolCallParams{Name: name, Arguments: args})
 	if err != nil {
 		return nil, err
 	}
 	resp, err := c.exchange(ctx, t, MethodToolsCall, params, sendOptions{}, mirrorInput{schema: c.toolSchema(name)})
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, 0, err)
 		return nil, fmt.Errorf("tools/call: %w", err)
 	}
 	if resp.Error != nil {
@@ -489,9 +514,11 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*ReadResourceRes
 	}
 	c.inFlight.Add(1)
 	defer c.inFlight.Add(-1)
+	activityBefore := c.activitySeq.Load()
 	params, _ := json.Marshal(ReadResourceParams{URI: uri})
 	resp, err := c.exchange(ctx, t, MethodResourcesRead, params, sendOptions{}, mirrorInput{})
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, 0, err)
 		return nil, err
 	}
 	if resp.Error != nil {
@@ -522,9 +549,11 @@ func (c *Client) GetPrompt(ctx context.Context, name string, arguments map[strin
 	}
 	c.inFlight.Add(1)
 	defer c.inFlight.Add(-1)
+	activityBefore := c.activitySeq.Load()
 	params, _ := json.Marshal(GetPromptParams{Name: name, Arguments: arguments})
 	resp, err := c.exchange(ctx, t, MethodPromptsGet, params, sendOptions{}, mirrorInput{})
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, 0, err)
 		return nil, err
 	}
 	if resp.Error != nil {
@@ -671,12 +700,12 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			return
 		case <-ticker.C:
 		}
-		if c.inFlight.Load() > 0 {
+		if c.inFlight.Load() > 0 && c.silentTimeouts.Load() == 0 {
 			if serialized {
 				// Serialized transports (stdio, 2024-11-05 HTTP+SSE) may not
-				// answer pings while executing a long call. Process exit or
-				// SSE EOF still reports immediately via transportStopped; a
-				// hung call is bounded by its own timeout.
+				// answer pings while executing a long call. Defer pings only
+				// while no call has silently timed out; process exit or SSE
+				// EOF still reports immediately via transportStopped.
 				failures = 0
 				continue
 			}
@@ -685,7 +714,7 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 				continue
 			}
 		}
-		pingStarted := c.clockNow().UnixNano()
+		pingActivity := c.activitySeq.Load()
 		pingTimeout := c.pingTimeout
 		if pingTimeout <= 0 {
 			pingTimeout = 10 * time.Second
@@ -698,6 +727,7 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			return
 		}
 		if err == nil || errors.Is(err, errPingRefused) {
+			c.recordActivity()
 			failures = 0
 			// The server is there, and may not take the credential any more. Its
 			// tool list tells, and tells when it is right again.
@@ -706,7 +736,11 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			}
 			continue
 		}
-		if c.inFlight.Load() > 0 && (c.lastActivity.Load() >= pingStarted || pingTimedOut || errors.Is(err, context.DeadlineExceeded)) {
+		if c.activitySeq.Load() != pingActivity {
+			failures = 0
+			continue
+		}
+		if c.inFlight.Load() > 0 && c.silentTimeouts.Load() == 0 && (pingTimedOut || errors.Is(err, context.DeadlineExceeded)) {
 			failures = 0
 			continue
 		}
@@ -1556,11 +1590,13 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	}
 	c.inFlight.Add(1)
 	defer c.inFlight.Add(-1)
+	activityBefore := c.activitySeq.Load()
 
 	settings := c.CallSettings()
 	caller, stop, start, full := ctx, func() {}, c.clockNow(), ""
 	var pt *progressTracker
-	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
+	timeout := firstSet(settings.Timeout, opts.Timeout)
+	if timeout > 0 {
 		extender := deadlineExtenderOf(ctx)
 		hasProgress := opts.ProgressToken != ""
 		needsSlot := opts.GoOn != nil && (settings.Timeout <= 0 || settings.TimeoutDefault)
@@ -1651,6 +1687,7 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	releaseToken = func() {}
 	stop() // goOn has set full, or does not run any more
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, timeout, err)
 		// A throttle met while recovering (re-initialize, era probe) wraps
 		// the refusal that started the recovery; the throttle is the answer.
 		var limited *ratelimit.Error

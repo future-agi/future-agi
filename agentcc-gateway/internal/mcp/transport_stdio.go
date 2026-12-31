@@ -241,7 +241,7 @@ func (t *StdioTransport) Send(ctx context.Context, msg *Message) (*Message, erro
 	}
 	data = append(data, '\n')
 
-	if msg.ID == nil { // a notification: write and return
+	if msg.ID == nil || msg.IsResponse() { // a notification or answer to a server request: write and return
 		if err := t.Err(); err != nil {
 			return nil, err
 		}

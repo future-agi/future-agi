@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -580,5 +581,112 @@ func TestTransientSlotContentionBeforeTimeoutDoesNotPoisonProgressCall(t *testin
 	}
 	if resp := <-first; resp.Error != nil || !resultHas(resp.Result, "first-ok") {
 		t.Fatalf("first call failed: %s %+v", resp.Result, resp.Error)
+	}
+}
+
+type blockingFlushWriter struct {
+	*httptest.ResponseRecorder
+	mu           sync.Mutex
+	flushCount   int
+	firstFlushed chan struct{}
+	unblock      chan struct{}
+}
+
+func (w *blockingFlushWriter) Flush() {
+	w.ResponseRecorder.Flush()
+	w.mu.Lock()
+	w.flushCount++
+	n := w.flushCount
+	w.mu.Unlock()
+	if n == 1 {
+		close(w.firstFlushed)
+		<-w.unblock
+	}
+}
+
+func TestStalledCallerSSEProgressDoesNotBlockSharedStdioReader(t *testing.T) {
+	cmd, args := stdioHelperCommand()
+	c := NewClient(ClientConfig{
+		ServerID:      "shared-stdio",
+		TransportType: "stdio",
+		Command:       cmd,
+		Args:          args,
+		PingInterval:  time.Hour,
+		Call:          CallSettings{Timeout: 5 * time.Second},
+	})
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	s := NewServer(ServerConfig{ToolCallTimeout: 5 * time.Second})
+	s.RegisterClient(c)
+	session := initializeSession(t, s)
+
+	// Caller A accepts SSE and blocks inside Flush() on the first progress write
+	// while the upstream emits > maxQueuedUpstreamNotifications (24) updates.
+	recA := &blockingFlushWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		firstFlushed:     make(chan struct{}),
+		unblock:          make(chan struct{}),
+	}
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		body, _ := json.Marshal(&Message{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`101`),
+			Method:  MethodToolsCall,
+			Params:  json.RawMessage(`{"name":"shared-stdio_echo","arguments":{"steps":24,"interval_ms":5,"text":"caller-a-done"},"_meta":{"progressToken":"stall-A"}}`),
+		})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("MCP-Session-Id", session)
+		s.HandlePost(recA, req)
+	}()
+
+	select {
+	case <-recA.firstFlushed:
+	case <-time.After(3 * time.Second):
+		close(recA.unblock)
+		t.Fatal("caller A never reached first SSE flush")
+	}
+
+	// While caller A's SSE Flush is stalled and upstream continues emitting
+	// progress for caller A, caller B on the same shared stdio server MUST
+	// complete promptly (shared stdio readLoop is never blocked).
+	doneB := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		doneB <- postMCP(t, s, &Message{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`202`),
+			Method:  MethodToolsCall,
+			Params:  json.RawMessage(`{"name":"shared-stdio_echo","arguments":{"text":"caller-b-ok"}}`),
+		}, map[string]string{"MCP-Session-Id": session})
+	}()
+
+	select {
+	case wB := <-doneB:
+		if wB.Code != http.StatusOK || !strings.Contains(wB.Body.String(), "caller-b-ok") {
+			close(recA.unblock)
+			t.Fatalf("caller B: status=%d body=%q", wB.Code, wB.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		close(recA.unblock)
+		t.Fatal("caller B blocked on shared stdio reader while caller A SSE stream stalled")
+	}
+
+	close(recA.unblock)
+	select {
+	case <-doneA:
+	case <-time.After(3 * time.Second):
+		t.Fatal("caller A did not finish cleanly after unblocking SSE flush")
+	}
+	if recA.Code != http.StatusOK || !strings.Contains(recA.Body.String(), "caller-a-done") {
+		t.Fatalf("caller A: status=%d body=%q", recA.Code, recA.Body.String())
 	}
 }

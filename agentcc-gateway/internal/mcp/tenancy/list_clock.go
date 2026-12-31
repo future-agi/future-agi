@@ -71,18 +71,39 @@ func (e *entry) syncCallSettings(c mcp.UpstreamClient) {
 	mcp.SetUpstreamCallSettings(c, e.spec().client.Call)
 }
 
+// syncClientSettings ensures a newly installed client receives the latest
+// per-call settings and any tools_cache_ttl_seconds changed since appliedTTL
+// while it was connecting or listing (preserving any factory-configured default
+// TTL when cacheTTLSeconds has not changed). Safe to call under e.mu.
+func (e *entry) syncClientSettings(c mcp.UpstreamClient, appliedTTL int) {
+	now := e.spec()
+	mcp.SetUpstreamCallSettings(c, now.client.Call)
+	if now.cacheTTLSeconds != appliedTTL {
+		if clock := listClockOf(c); clock != nil {
+			clock.SetToolsCacheTTL(now.cacheTTL())
+		}
+	}
+}
+
 // follow calls read after each reading of the lists of c, which was built with the
 // settings sp, and reports whether c has a clock.
 func (e *entry) follow(c mcp.UpstreamClient, sp spec, read func()) bool {
+	follows, _ := e.followWithTTL(c, sp, read)
+	return follows
+}
+
+func (e *entry) followWithTTL(c mcp.UpstreamClient, sp spec, read func()) (bool, int) {
 	clock := listClockOf(c)
 	if clock == nil {
-		return false
+		return false, sp.cacheTTLSeconds
 	}
 	clock.SetOnListsRead(read)
-	if now := e.spec(); now.cacheTTLSeconds != sp.cacheTTLSeconds { // changed while c was built
+	appliedTTL := sp.cacheTTLSeconds
+	if now := e.spec(); now.cacheTTLSeconds != appliedTTL { // changed while c was built
 		clock.SetToolsCacheTTL(now.cacheTTL())
+		appliedTTL = now.cacheTTLSeconds
 	}
-	return true
+	return true, appliedTTL
 }
 
 // signal wakes the reader of ch once, however often it is called before that.

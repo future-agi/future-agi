@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -64,10 +65,12 @@ func callUpstream(s *Server, cc *CallContext) *Denial {
 	// goroutine: it lands in an atomic read once the call returns.
 	var dispatched atomic.Bool
 	ctx := WithDispatchNotice(cc.Context(), func() { dispatched.Store(true) })
-	ctx = prepareUpstreamCallContext(ctx, cc, client, opts)
+	ctx, stopRelay := prepareUpstreamCallContext(ctx, cc, client, opts)
+	defer stopRelay(true)
 	start := time.Now()
 	cc.Timings.UpstreamStarted = start
 	raw, err := client.CallToolRaw(ctx, regTool.OrigName, args, opts)
+	stopRelay(err != nil)
 	duration := time.Since(start) - answer.Waited(ctx, start)
 	cc.Timings.UpstreamEnded = start.Add(duration)
 	cc.Dispatched = dispatched.Load()
@@ -119,8 +122,10 @@ func readResource(s *Server, cc *CallContext) *Denial {
 		return d
 	}
 	opts := s.upstreamCallOptions(cc, client, MethodResourcesRead)
-	ctx := prepareUpstreamCallContext(cc.Context(), cc, client, opts)
+	ctx, stopRelay := prepareUpstreamCallContext(cc.Context(), cc, client, opts)
+	defer stopRelay(true)
 	raw, err := client.ReadResourceRaw(ctx, cc.legacy.resourceURI, opts)
+	stopRelay(err != nil)
 	var result ReadResourceResult
 	if err == nil {
 		answer.InTurn(cc.Context(), len(raw), func() { err = decodeResult(raw, &result) })
@@ -159,8 +164,10 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 		args, _ = json.Marshal(cc.legacy.promptArgs)
 	}
 	opts := s.upstreamCallOptions(cc, client, MethodPromptsGet)
-	ctx := prepareUpstreamCallContext(cc.Context(), cc, client, opts)
+	ctx, stopRelay := prepareUpstreamCallContext(cc.Context(), cc, client, opts)
+	defer stopRelay(true)
 	raw, err := client.GetPromptRaw(ctx, origName, args, opts)
+	stopRelay(err != nil)
 	var result GetPromptResult
 	if err == nil {
 		answer.InTurn(cc.Context(), len(raw), func() { err = decodeResult(raw, &result) })
@@ -173,20 +180,120 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 	return nil
 }
 
+const maxQueuedUpstreamNotifications = 16
+
+// notificationRelay decouples upstream reader goroutines (notably a shared
+// StdioTransport.readLoop) from downstream SSE socket writes. A stalled caller
+// fills its own bounded latest-wins queue without blocking other callers on the
+// same upstream; normal callers flush all queued progress before the final
+// response is written, with zero goroutines spawned when no notifications arrive.
+type notificationRelay struct {
+	ctx      context.Context
+	mu       sync.Mutex
+	cond     *sync.Cond
+	queue    []*Message
+	started  bool
+	closed   bool
+	dropRest bool
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+func newNotificationRelay(ctx context.Context) *notificationRelay {
+	r := &notificationRelay{ctx: ctx}
+	r.cond = sync.NewCond(&r.mu)
+	return r
+}
+
+func (r *notificationRelay) Enqueue(m *Message) {
+	if m == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	if !r.started {
+		r.started = true
+		r.done = make(chan struct{})
+		go r.run()
+	}
+	if len(r.queue) >= maxQueuedUpstreamNotifications {
+		copy(r.queue, r.queue[1:])
+		r.queue[len(r.queue)-1] = m
+	} else {
+		r.queue = append(r.queue, m)
+	}
+	r.cond.Signal()
+	r.mu.Unlock()
+}
+
+func (r *notificationRelay) run() {
+	defer close(r.done)
+	for {
+		r.mu.Lock()
+		for len(r.queue) == 0 && !r.closed {
+			r.cond.Wait()
+		}
+		if len(r.queue) == 0 || (r.closed && r.dropRest) {
+			r.queue = nil
+			r.mu.Unlock()
+			return
+		}
+		msg := r.queue[0]
+		r.queue[0] = nil
+		r.queue = r.queue[1:]
+		if len(r.queue) == 0 {
+			r.queue = r.queue[:0]
+		}
+		r.mu.Unlock()
+
+		if r.ctx.Err() != nil {
+			r.mu.Lock()
+			r.closed = true
+			r.dropRest = true
+			r.queue = nil
+			r.mu.Unlock()
+			return
+		}
+		_ = relayNotification(r.ctx, msg)
+	}
+}
+
+func (r *notificationRelay) Stop(dropPending bool) {
+	r.stopOnce.Do(func() {
+		r.mu.Lock()
+		r.closed = true
+		if dropPending {
+			r.dropRest = true
+			r.queue = nil
+		}
+		done := r.done
+		r.cond.Broadcast()
+		r.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+	})
+}
+
 // prepareUpstreamCallContext extends the plain-JSON HTTP write deadline past
 // the call's effective timeout, attaches a deadline extender for progress and
-// long-call updates, and wires downstream SSE notification relay.
-func prepareUpstreamCallContext(ctx context.Context, cc *CallContext, client dispatchClient, opts CallOptions) context.Context {
+// long-call updates, and wires non-blocking downstream SSE notification relay.
+func prepareUpstreamCallContext(ctx context.Context, cc *CallContext, client dispatchClient, opts CallOptions) (context.Context, func(dropPending bool)) {
 	if effTimeout := firstSet(client.CallSettings().Timeout, opts.Timeout); effTimeout > 0 {
 		extendPostWriteDeadline(cc.Context(), time.Now().Add(effTimeout))
 	}
 	ctx = WithDeadlineExtender(ctx, func(deadline time.Time) {
 		extendPostWriteDeadline(cc.Context(), deadline)
 	})
-	ctx = WithUpstreamNotifications(ctx, func(m *Message) {
-		relayNotification(cc.Context(), m)
-	})
-	return ctx
+	if !canRelayNotification(cc.Context()) {
+		return ctx, func(bool) {}
+	}
+	relay := newNotificationRelay(cc.Context())
+	ctx = WithUpstreamNotifications(ctx, relay.Enqueue)
+	return ctx, relay.Stop
 }
 
 // timeToRefuse is what the caller of a call that reached MaxRequestTimeout needs to get

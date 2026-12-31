@@ -177,7 +177,7 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 		_ = c.Close()
 		return err
 	}
-	follows := e.follow(c, sp, func() { signal(e.listsRead) })
+	follows, appliedTTL := e.followWithTTL(c, sp, func() { signal(e.listsRead) })
 	e.syncCallSettings(c)
 	if err := e.list(c); err != nil {
 		_ = c.Close()
@@ -196,6 +196,7 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 		return e.credentialRequired("superseded")
 	}
 	e.client, e.follows = c, follows
+	e.syncClientSettings(c, appliedTTL)
 	close(e.connectionChanged)
 	e.connectionChanged = make(chan struct{})
 	e.lastErr, e.lastFailure = "", ""
@@ -336,22 +337,23 @@ func (e *entry) closeStopRefreshLocked() {
 func (e *entry) drain() {
 	e.mu.Lock()
 	if e.retired {
+		e.pool.removeDraining(e)
 		e.mu.Unlock()
 		return
 	}
+	e.draining = true
+	e.closeStopRefreshLocked()
+	pending := e.pending
+	e.pending = nil
 	if e.inflight == 0 {
 		e.mu.Unlock()
+		if pending != nil {
+			pending.retire()
+		}
 		e.retire()
 		return
 	}
-	first := !e.draining
-	e.draining = true
-	e.closeStopRefreshLocked()
-	if first {
-		e.pool.addDraining(e)
-	}
-	pending := e.pending
-	e.pending = nil
+	e.pool.addDraining(e)
 	e.mu.Unlock()
 	if pending != nil {
 		pending.retire()
@@ -375,6 +377,7 @@ func (e *entry) endInFlight() {
 func (e *entry) retire() {
 	e.mu.Lock()
 	if e.retired {
+		e.pool.removeDraining(e)
 		e.mu.Unlock()
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -228,4 +229,113 @@ func TestKeepAliveConnectionUnaffectedWhenServerWriteTimeoutZero(t *testing.T) {
 	if resp2.StatusCode != http.StatusOK || !strings.Contains(string(data2), "ka_echo") {
 		t.Fatalf("req2 on kept-alive connection failed: status=%d body=%s", resp2.StatusCode, data2)
 	}
+}
+
+type writeDeadlineSpy struct {
+	http.ResponseWriter
+	mu        sync.Mutex
+	deadlines []time.Time
+}
+
+func (w *writeDeadlineSpy) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *writeDeadlineSpy) SetWriteDeadline(d time.Time) error {
+	w.mu.Lock()
+	w.deadlines = append(w.deadlines, d)
+	w.mu.Unlock()
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(d)
+}
+
+func (w *writeDeadlineSpy) snapshot() []time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]time.Time(nil), w.deadlines...)
+}
+
+func TestPlainJSONWriteHeaderDoesNotShrinkRemainingServerWriteTimeout(t *testing.T) {
+	prevGrace := mcpWriteGrace
+	mcpWriteGrace = 40 * time.Millisecond
+	t.Cleanup(func() { mcpWriteGrace = prevGrace })
+
+	f := newFakeUpstream(t, "/mcp", func(f *fakeUpstream) {
+		f.onCall = func(fakeRequest, func(any)) (any, *RPCError) {
+			time.Sleep(20 * time.Millisecond)
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": "large-json-ok"}}}, nil
+		}
+	})
+
+	// Case 1: server.write_timeout=500ms, call timeout=1000ms (> write_timeout),
+	// tool finishes in 20ms (~480ms still left on write_timeout). writeHeaderLocked
+	// must NOT shrink the write deadline down to mcpWriteGrace (40ms).
+	t.Run("preserves_remaining_write_timeout_when_extended", func(t *testing.T) {
+		s, session := gatewayWith(t, "shrink", f, ClientConfig{Call: CallSettings{Timeout: time.Second}}, time.Second)
+		var spy *writeDeadlineSpy
+		var spyMu sync.Mutex
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws := &writeDeadlineSpy{ResponseWriter: w}
+			spyMu.Lock()
+			spy = ws
+			spyMu.Unlock()
+			s.HandlePost(ws, r)
+		})
+		baseURL := startHTTPServerWithWriteTimeout(t, handler, 500*time.Millisecond)
+		start := time.Now()
+		resp, data := postRawNoAccept(t, &http.Client{}, baseURL+"/mcp", session, &Message{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`1`),
+			Method:  MethodToolsCall,
+			Params:  json.RawMessage(`{"name":"shrink_echo","arguments":{}}`),
+		})
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(data), "large-json-ok") {
+			t.Fatalf("status=%d body=%s", resp.StatusCode, data)
+		}
+		spyMu.Lock()
+		dls := spy.snapshot()
+		spyMu.Unlock()
+		// Expect: [extend (~+1040ms), tighten (>= start+450ms, NOT ~+60ms), clear (zero)].
+		if len(dls) < 3 {
+			t.Fatalf("expected extend, tighten, clear deadlines; got %v", dls)
+		}
+		tightened := dls[len(dls)-2]
+		if tightened.IsZero() {
+			t.Fatalf("expected non-zero tightened deadline before finish clear, got %v", dls)
+		}
+		if rem := tightened.Sub(start); rem < 400*time.Millisecond {
+			t.Fatalf("writeHeaderLocked shrank write deadline to +%s (< 400ms), want remaining server.write_timeout (~500ms); all=%v", rem, dls)
+		}
+		if !dls[len(dls)-1].IsZero() {
+			t.Fatalf("expected final clear SetWriteDeadline(zero), got %v", dls[len(dls)-1])
+		}
+	})
+
+	// Case 2: server.write_timeout=500ms, call timeout=100ms (fits inside write_timeout).
+	// Neither extendWriteDeadline nor writeHeaderLocked may shrink below 500ms.
+	t.Run("does_not_shrink_when_call_fits_in_write_timeout", func(t *testing.T) {
+		s, session := gatewayWith(t, "short", f, ClientConfig{Call: CallSettings{Timeout: 100 * time.Millisecond}}, 100*time.Millisecond)
+		var spy *writeDeadlineSpy
+		var spyMu sync.Mutex
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws := &writeDeadlineSpy{ResponseWriter: w}
+			spyMu.Lock()
+			spy = ws
+			spyMu.Unlock()
+			s.HandlePost(ws, r)
+		})
+		baseURL := startHTTPServerWithWriteTimeout(t, handler, 500*time.Millisecond)
+		resp, data := postRawNoAccept(t, &http.Client{}, baseURL+"/mcp", session, &Message{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`2`),
+			Method:  MethodToolsCall,
+			Params:  json.RawMessage(`{"name":"short_echo","arguments":{}}`),
+		})
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(data), "large-json-ok") {
+			t.Fatalf("status=%d body=%s", resp.StatusCode, data)
+		}
+		spyMu.Lock()
+		dls := spy.snapshot()
+		spyMu.Unlock()
+		if len(dls) != 0 {
+			t.Fatalf("expected zero SetWriteDeadline calls when call fits in server.write_timeout, got %v", dls)
+		}
+	})
 }

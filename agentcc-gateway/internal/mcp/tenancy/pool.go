@@ -112,6 +112,10 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 		}
 		loadMsgs = &msgs
 		if len(fatal) > 0 {
+			// A sibling server's config error keeps last-known-good for healthy
+			// servers, but must never suppress K2 credential/admission
+			// enforcement on draining entries.
+			p.sweepDraining(specs, snapshot)
 			p.loadErrs.Store(loadMsgs)
 			p.touch()
 			if !p.accepted.Load() {
@@ -167,7 +171,9 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 			start[e] = nil
 		default:
 			old.dropPendingUnless(sp.fp)
-			if old.pendingFP() != sp.fp {
+			if pending := old.pendingWithFP(sp.fp); pending != nil {
+				pending.takeSpec(sp)
+			} else {
 				pending := newEntry(p, sp)
 				old.setPending(pending)
 				start[pending] = nil
@@ -180,12 +186,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 			p.retireLocked(old, true)
 		}
 	}
-	for _, d := range p.drainingEntries() {
-		sp, exists := specs[d.id]
-		if !exists || sp.credentialFP != d.spec().credentialFP || p.admitSpec(sp, d).Denial != nil {
-			d.retire()
-		}
-	}
+	p.sweepDraining(specs, snapshot)
 	p.entries.Store(&next)
 	p.loadErrs.Store(loadMsgs)
 	p.snapshot.Store(snapshot)
@@ -212,10 +213,19 @@ func (p *Pool) ready(e *entry) {
 	case old == e && !p.closed && !e.isRetired():
 		p.publish(e)
 	case old != nil && old.isPending(e) && !p.closed && !e.isRetired():
+		// Register old in draining BEFORE swapping p.entries (and publish e in
+		// p.entries BEFORE clearing old.pending) so a concurrent
+		// invalidateCredentials always finds both old and e with zero K2 window.
+		// Lock order stays strictly p.mu -> old.mu -> p.drainMu.
+		old.mu.Lock()
+		if !old.retired {
+			p.addDraining(old)
+		}
+		old.mu.Unlock()
 		next := maps.Clone(cur)
 		next[e.id] = e
-		old.setPending(nil)
 		p.entries.Store(&next)
+		old.setPending(nil)
 		p.publish(e)
 		cfg, known := p.storeConfig()
 		canDrain := old.spec().credentialFP == e.spec().credentialFP &&
@@ -223,6 +233,12 @@ func (p *Pool) ready(e *entry) {
 			(old.spec().source == SourceStatic || !known || old.reasonIn(cfg) == "")
 		if canDrain {
 			old.drain()
+			// Re-check store state after drain transitions old so any revocation
+			// or admission refusal that landed before drain settled is enforced.
+			cfg2, known2 := p.storeConfig()
+			if old.refusalFor(cfg2, known2) != nil || (old.spec().source != SourceStatic && known2 && old.reasonIn(cfg2) != "") {
+				p.retireLocked(old, false)
+			}
 		} else {
 			p.retireLocked(old, false)
 		}
@@ -428,13 +444,31 @@ func (e *entry) isPending(other *entry) bool {
 	return e.pending == other
 }
 
-func (e *entry) pendingFP() string {
+func (p *Pool) sweepDraining(specs map[string]spec, snapshot *tenant.OrgConfig) {
+	for _, d := range p.drainingEntries() {
+		if d.spec().source != SourceStatic && snapshot != nil {
+			if d.reasonIn(snapshot) != "" || d.refusalFor(snapshot, true) != nil {
+				d.retire()
+				continue
+			}
+		}
+		sp, exists := specs[d.id]
+		if !exists ||
+			sp.credentialFP != d.spec().credentialFP ||
+			credentialReason(sp.credentialState, sp.credentialExpiry, p.m.now()) != "" ||
+			p.admitSpec(sp, d).Denial != nil {
+			d.retire()
+		}
+	}
+}
+
+func (e *entry) pendingWithFP(fp string) *entry {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.pending == nil {
-		return ""
+	if e.pending != nil && e.pending.spec().fp == fp {
+		return e.pending
 	}
-	return e.pending.spec().fp
+	return nil
 }
 
 // dropPendingUnless retires a pending replacement built for another
