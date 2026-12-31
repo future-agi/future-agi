@@ -15,17 +15,22 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+import threading
 from functools import wraps
 
 from django.apps import apps
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.core.cache import caches
+from django.http import HttpResponse
 from django.urls import include, path, re_path
+from django.utils.cache import add_never_cache_headers
 from django.views.generic import RedirectView
 from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
+from rest_framework.permissions import AllowAny
 
 from accounts.views.audit_logs import AuditLogListView
 from tfc.admin_site import install_default_site
@@ -68,24 +73,140 @@ SWAGGER_URL = "http://localhost:8000"
 schema_view = get_schema_view(
     info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
 )
+_schema_build_lock = threading.Lock()
+_SCHEMA_CACHE_TIMEOUT_SECONDS = 24 * 60 * 60
 
 
 def _cache_public_schema(view_factory, *args):
     view = view_factory(*args)
-    cached = view_factory(
-        *args, cache_timeout=24 * 60 * 60, cache_kwargs={"cache": "openapi"}
-    )
+    # Internal-only view used after access control (never mounted directly):
+    # skips re-authenticating and re-checking APISchemaAccess once serve_schema
+    # has authorized the caller.
+    internal_kwargs = {
+        **view.initkwargs,
+        "authentication_classes": (),
+        "permission_classes": (AllowAny,),
+    }
+    public_view = view.cls.as_view(**internal_kwargs)
+    cache_namespace = "docs" if args else "schema"
+
+    def _apply_browser_cache_headers(resp, *, is_public):
+        if is_public:
+            add_never_cache_headers(resp)
+        else:
+            resp["Cache-Control"] = "private, no-store"
+            resp["Pragma"] = "no-cache"
+        return resp
+
+    def _response_from_cached(entry, *, is_public, head=False):
+        resp = HttpResponse(
+            b"" if head else entry["content"],
+            content_type=entry["content_type"],
+            status=entry.get("status", 200),
+        )
+        resp["Content-Length"] = str(entry.get("content_length", len(entry["content"])))
+        return _apply_browser_cache_headers(resp, is_public=is_public)
+
+    def _render_schema(request, *args, **kwargs):
+        original_method = request.method
+        if original_method == "HEAD":
+            request.method = "GET"
+        try:
+            return public_view(request, *args, **kwargs)
+        finally:
+            request.method = original_method
 
     @wraps(view)
     def serve_schema(request, *args, **kwargs):
-        # A page-cache hit runs before DRF authentication. Requests supplying
-        # credentials must still have them checked on every call.
-        if "Authorization" in request.headers or "X-Api-Key" in request.headers:
-            return view(request, *args, **kwargs)
-        # Settings without the schema cache (e.g. tests) serve uncached.
-        if "openapi" not in settings.CACHES:
-            return view(request, *args, **kwargs)
-        return cached(request, *args, **kwargs)
+        # Public schemas ignore optional malformed credentials and share one
+        # server-side cache entry per negotiated representation. Closed
+        # deployments authenticate and authorize every caller before consulting
+        # the cache or building the schema.
+        is_public = getattr(settings, "API_SCHEMA_PUBLIC", False)
+        negotiated = None
+        if not is_public:
+            auth_view = view.cls(**view.initkwargs)
+            auth_view.setup(request, *args, **kwargs)
+            drf_request = auth_view.initialize_request(request, *args, **kwargs)
+            auth_view.request = drf_request
+            auth_view.headers = auth_view.default_response_headers
+            try:
+                auth_view.initial(drf_request, *args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - mirror APIView.dispatch
+                response = auth_view.handle_exception(exc)
+                final = auth_view.finalize_response(
+                    drf_request, response, *args, **kwargs
+                )
+                return _apply_browser_cache_headers(final, is_public=False)
+            negotiated = (
+                drf_request.accepted_renderer,
+                drf_request.accepted_media_type,
+            )
+
+        # Only cache HTTP 200 GET and HEAD responses when the openapi cache is
+        # defined. HEAD renders a full GET-equivalent response for the cache,
+        # then returns the same headers with an empty body.
+        is_head = request.method == "HEAD"
+        if request.method not in ("GET", "HEAD") or "openapi" not in settings.CACHES:
+            response = _render_schema(request, *args, **kwargs)
+            if is_head:
+                if hasattr(response, "render"):
+                    response = response.render()
+                content_length = len(response.content)
+                response.content = b""
+                response["Content-Length"] = str(content_length)
+            return _apply_browser_cache_headers(response, is_public=is_public)
+
+        if negotiated is None:
+            neg_view = view.cls(**internal_kwargs)
+            neg_view.setup(request, *args, **kwargs)
+            neg_request = neg_view.initialize_request(request, *args, **kwargs)
+            neg_view.request = neg_request
+            neg_view.headers = neg_view.default_response_headers
+            neg_view.format_kwarg = neg_view.get_format_suffix(**kwargs)
+            try:
+                negotiated = neg_view.perform_content_negotiation(neg_request)
+            except Exception as exc:  # noqa: BLE001 - mirror APIView.dispatch
+                response = neg_view.handle_exception(exc)
+                final = neg_view.finalize_response(
+                    neg_request, response, *args, **kwargs
+                )
+                return _apply_browser_cache_headers(final, is_public=is_public)
+
+        renderer, raw_media_type = negotiated
+        media_type = raw_media_type.split(";", 1)[0].strip().lower()
+        renderer_format = str(getattr(renderer, "format", "") or "").strip().lower()
+        cache_key = f"openapi-schema:{cache_namespace}:{renderer_format}:{media_type}"
+
+        cache = caches["openapi"]
+        cached_entry = cache.get(cache_key)
+        if cached_entry is not None:
+            return _response_from_cached(
+                cached_entry, is_public=is_public, head=is_head
+            )
+
+        with _schema_build_lock:
+            cached_entry = cache.get(cache_key)
+            if cached_entry is not None:
+                return _response_from_cached(
+                    cached_entry, is_public=is_public, head=is_head
+                )
+            response = _render_schema(request, *args, **kwargs)
+            if hasattr(response, "render"):
+                response = response.render()
+            if response.status_code != 200:
+                return _apply_browser_cache_headers(response, is_public=is_public)
+            actual_content_type = response.get("Content-Type", "")
+            actual_media_type = actual_content_type.split(";", 1)[0].strip().lower()
+            entry = {
+                "content": bytes(response.content),
+                "content_type": actual_content_type,
+                "content_length": len(response.content),
+                "status": response.status_code,
+            }
+            if actual_media_type == media_type:
+                cache.set(cache_key, entry, _SCHEMA_CACHE_TIMEOUT_SECONDS)
+            return _response_from_cached(entry, is_public=is_public, head=is_head)
 
     return serve_schema
 
