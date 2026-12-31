@@ -1,10 +1,14 @@
 """Dataset folder reads and workspace-authorized mutations."""
 
+from typing import cast
+
 from django.db import transaction
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models.user import User
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.dataset_folders import (
     FolderListResponseSerializer,
@@ -21,9 +25,26 @@ from model_hub.services import dataset_folders as folders
 from tfc.utils.api_contracts import validated_request
 
 
-class DatasetFoldersView(APIView):
+class WorkspaceWritePermission(BasePermission):
+    message = "Workspace write access required."
+
+    def has_permission(self, request, view):
+        workspace = request.__dict__.get("workspace")
+        user = cast(User, request.user)
+        return workspace is not None and user.can_write_to_workspace(workspace)
+
+
+class DatasetFolderViewBase(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([WorkspaceWritePermission(), RefusesSupportSession()])
+        return permissions
+
+
+class DatasetFoldersView(DatasetFolderViewBase):
     @validated_request(
         responses={200: FolderListResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
@@ -41,9 +62,7 @@ class DatasetFoldersView(APIView):
         return Response({"status": True, "result": folders.item(folder)}, status=201)
 
 
-class DatasetFolderView(APIView):
-    permission_classes = [IsAuthenticated]
-
+class DatasetFolderView(DatasetFolderViewBase):
     @validated_request(
         responses={200: FolderResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
@@ -79,9 +98,7 @@ class DatasetFolderView(APIView):
         return Response({"status": True, "result": "Folder removed. Datasets kept."})
 
 
-class MoveDatasetsToFolderView(APIView):
-    permission_classes = [IsAuthenticated]
-
+class MoveDatasetsToFolderView(DatasetFolderViewBase):
     @validated_request(
         request_serializer=FolderMoveDatasetsSerializer,
         responses={200: FolderMoveResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
