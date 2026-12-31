@@ -6,6 +6,7 @@ import random
 import re
 from contextlib import aclosing
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import structlog
@@ -13,8 +14,9 @@ import structlog
 from agentic_eval.core.utils.reasoning_capabilities import (
     bedrock_claude_effort_for_model,
     claude_effort_for_model,
-    is_gpt_5_6_model,
+    is_openai_gpt5_chat_model,
     is_openai_reasoning_model,
+    openai_chat_tool_route,
     parse_reasoning_effort,
     resolve_reasoning_effort_for_model,
 )
@@ -142,6 +144,20 @@ _VERTEX_PROJECT_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 def _clean_optional(value: str | None) -> str | None:
     cleaned = (value or "").strip()
     return cleaned or None
+
+
+def _has_openai_caller_tool(tools: Any) -> bool:
+    """Return True when ``tools`` includes at least one function or custom tool.
+
+    Mirrors ``agentcc-gateway/internal/providers/openai/responses_chat.go:HasOwnTool``.
+    """
+    if not tools:
+        return False
+    return any(
+        not isinstance(tool, dict)
+        or tool.get("type") in (None, "", "function", "custom")
+        for tool in tools
+    )
 
 
 def operator_provider() -> str | None:
@@ -406,6 +422,29 @@ class FalconLLMClient:
             return f"{base}/chat/completions"
         return f"{base}/v1/chat/completions"
 
+    def _is_agentcc_gateway_target(self) -> bool:
+        """Return True when ``_stream_openai`` targets the internal agentcc-gateway."""
+        if self._require_explicit_credentials:
+            return False
+        url = (self.api_url or "").strip().rstrip("/")
+        if not url:
+            return False
+        gateway_urls = {
+            candidate.strip().rstrip("/")
+            for candidate in (
+                os.environ.get("AGENTCC_GATEWAY_URL", ""),
+                os.environ.get("AGENTCC_INTERNAL_URL", ""),
+            )
+            if candidate.strip()
+        }
+        if any(
+            url == candidate or url.startswith(f"{candidate}/")
+            for candidate in gateway_urls
+        ):
+            return True
+        host = (urlparse(url).hostname or "").lower()
+        return host == "agentcc-gateway" or host.startswith("agentcc-gateway.")
+
     def _anthropic_messages_url(self) -> str:
         base = (self.api_url or "").strip().rstrip("/")
         if base.endswith("/messages"):
@@ -442,7 +481,7 @@ class FalconLLMClient:
         managed_effort = resolve_reasoning_effort_for_model(
             self.model,
             self.reasoning_effort,
-            provider=self.provider,
+            provider=None if self.use_managed_gateway else self.provider,
             for_gateway=True,
         )
         if managed_effort:
@@ -958,20 +997,47 @@ class FalconLLMClient:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
+        is_gateway_target = self._is_agentcc_gateway_target()
         effective_effort = resolve_reasoning_effort_for_model(
-            self.model, self.reasoning_effort, provider=self.provider
+            self.model,
+            self.reasoning_effort,
+            provider=self.provider,
+            for_gateway=is_gateway_target,
         )
-        # Azure/OpenAI Chat Completions rejects reasoning_effort != "none" when
-        # function tools are sent to gpt-5.6*; omit non-"none" effort in that case.
-        if tools and is_gpt_5_6_model(self.model) and effective_effort != "none":
-            effective_effort = None
+        is_direct_openai_chat = (
+            not is_gateway_target
+            and (self.provider or "").strip().lower() != "openrouter"
+        )
+        if is_direct_openai_chat and _has_openai_caller_tool(tools):
+            tool_route = openai_chat_tool_route(self.model)
+            if tool_route in ("tools_on_responses", "not_on_chat"):
+                raise ValueError(
+                    f"Model {self.model!r} requires OpenAI's Responses API for "
+                    "tool calling and cannot be used with function tools over "
+                    "direct OpenAI Chat Completions. Route this model through "
+                    "the FutureAGI Gateway (which translates tool calls to "
+                    "/v1/responses automatically) or choose a Chat Completions "
+                    "tool-compatible model."
+                )
+            if tool_route == "tools_only_with_none":
+                # OpenAI Chat Completions rejects tool calls on gpt-5.6*,
+                # gpt-6-sol*, and gpt-6-luna* unless reasoning_effort is
+                # explicitly "none" (Azure accepts "none" as well).
+                effective_effort = "none"
+            elif tool_route == "tools_without_effort" and effective_effort != "none":
+                # OpenAI Chat Completions refuses tools beside a non-"none"
+                # reasoning_effort on gpt-5.4* and gpt-5.5*; omit it here.
+                effective_effort = None
         if effective_effort:
             payload["reasoning_effort"] = effective_effort
-            if is_openai_reasoning_model(self.model):
-                if "max_tokens" in payload:
-                    payload["max_completion_tokens"] = payload.pop("max_tokens")
-                if effective_effort != "none" and payload.get("temperature") != 1.0:
-                    payload.pop("temperature", None)
+        if is_openai_reasoning_model(self.model):
+            if "max_tokens" in payload:
+                payload["max_completion_tokens"] = payload.pop("max_tokens")
+            if effective_effort != "none" and payload.get("temperature") != 1.0:
+                payload.pop("temperature", None)
+        elif is_openai_gpt5_chat_model(self.model):
+            if "max_tokens" in payload:
+                payload["max_completion_tokens"] = payload.pop("max_tokens")
         if tools:
             try:
                 payload["tools"] = _inline_refs(tools)

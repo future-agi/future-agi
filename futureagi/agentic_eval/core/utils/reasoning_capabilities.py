@@ -6,6 +6,7 @@ Mirrors the cross-provider reasoning rules in ``agentcc-gateway``:
 - Groq / Qwen3 / GPT-OSS / DeepSeek: ``agentcc-gateway/internal/providers/openai/groq_thinking.go``
 - Mistral: ``agentcc-gateway/internal/providers/openai/mistral_reasoning.go``
 - OpenAI o-series / GPT-5 / GPT-6: ``agentcc-gateway/internal/modeldb/litellm.json``
+  and ``agentcc-gateway/internal/providers/openai/tool_routes.go``
 """
 
 from __future__ import annotations
@@ -24,6 +25,13 @@ ReasoningEffortLevel = Literal[
     "high",
     "xhigh",
     "max",
+]
+OpenAIToolRoute = Literal[
+    "tools_on_chat",
+    "tools_without_effort",
+    "tools_only_with_none",
+    "tools_on_responses",
+    "not_on_chat",
 ]
 
 REASONING_EFFORT_LEVELS: tuple[str, ...] = (
@@ -347,18 +355,63 @@ def _gemini_reasoning_levels(base_model: str) -> list[str] | None:
     return []
 
 
+# Exact port of agentcc-gateway/internal/providers/openai/tool_routes.go.
+# Order matters: more specific prefixes (-pro, -codex) appear before their family.
+_OPENAI_TOOL_ROUTES: tuple[tuple[str, OpenAIToolRoute], ...] = (
+    ("gpt-5-pro", "not_on_chat"),
+    ("gpt-5.2-pro", "not_on_chat"),
+    ("gpt-5.4-pro", "not_on_chat"),
+    ("gpt-5.5-pro", "not_on_chat"),
+    ("gpt-5.3-codex", "not_on_chat"),
+    ("gpt-5-codex", "tools_on_chat"),
+    ("gpt-5.1-codex", "tools_on_chat"),
+    ("gpt-5.2-codex", "tools_on_chat"),
+    ("codex-mini", "tools_on_chat"),
+    ("o3-pro", "tools_on_chat"),
+    ("gpt-5.4", "tools_without_effort"),
+    ("gpt-5.5", "tools_without_effort"),
+    ("gpt-5.6", "tools_only_with_none"),
+    ("gpt-6-sol", "tools_only_with_none"),
+    ("gpt-6-luna", "tools_only_with_none"),
+    ("gpt-6-astra", "tools_on_responses"),
+    ("gpt-6.1-sol", "tools_on_responses"),
+    ("gpt-6.1-terra", "tools_on_responses"),
+    ("gpt-6.2-sol", "tools_on_responses"),
+    ("gpt-6.2-astra", "tools_on_responses"),
+    ("gpt-6.3-astra", "tools_on_responses"),
+    ("gpt-35-turbo", "tools_on_chat"),
+)
+
+
+def _is_gpt5_chat_base(base_model: str) -> bool:
+    """Return True for non-reasoning ``gpt-5-chat*`` snapshots (excludes ``gpt-5.1-chat*``+)."""
+    return base_model == "gpt-5-chat" or base_model.startswith("gpt-5-chat-")
+
+
+def is_openai_gpt5_chat_model(model_name: str | None) -> bool:
+    """Return True for non-reasoning ``gpt-5-chat*`` models.
+
+    These snapshots reject ``reasoning_effort`` and accept custom ``temperature``,
+    but still require ``max_completion_tokens`` instead of ``max_tokens``.
+    """
+    if not isinstance(model_name, str) or not model_name.strip():
+        return False
+    return _is_gpt5_chat_base(_strip_model_prefixes(model_name))
+
+
 def is_openai_reasoning_model(model_name: str | None) -> bool:
     """Return True for OpenAI o-series and GPT-5/GPT-6 reasoning models.
 
     Note: ``o1-mini`` and ``o1-preview`` are o-series reasoning models for
     ``max_completion_tokens`` / ``temperature`` handling, even though they do
     not accept the ``reasoning_effort`` parameter (handled by
-    ``_openai_reasoning_levels`` returning ``[]``).
+    ``_openai_reasoning_levels`` returning ``[]``). ``gpt-5-chat*`` snapshots
+    are excluded as non-reasoning chat models.
     """
     if not isinstance(model_name, str) or not model_name.strip():
         return False
     base = _strip_model_prefixes(model_name)
-    if _NON_CHAT_MODALITY_RE.search(base):
+    if _NON_CHAT_MODALITY_RE.search(base) or _is_gpt5_chat_base(base):
         return False
     if _OPENAI_O_SERIES_RE.match(base):
         return True
@@ -371,12 +424,23 @@ def _is_pro_suffix(suffix: str) -> bool:
     return bool(_PRO_SUFFIX_RE.search(suffix))
 
 
-def is_gpt_5_6_model(model_name: str | None) -> bool:
-    """Return True for OpenAI GPT-5.6 family models (gpt-5.6, gpt-5.6-sol, etc.)."""
+def openai_chat_tool_route(model_name: str | None) -> OpenAIToolRoute:
+    """Return OpenAI Chat Completions tool-calling compatibility for ``model_name``.
+
+    Mirrors ``agentcc-gateway/internal/providers/openai/tool_routes.go:toolRouteOf``.
+    """
     if not isinstance(model_name, str) or not model_name.strip():
-        return False
+        return "tools_on_chat"
     base = _strip_model_prefixes(model_name)
-    return base == "gpt-5.6" or base.startswith("gpt-5.6-")
+    for family, route in _OPENAI_TOOL_ROUTES:
+        if base == family or base.startswith(f"{family}-"):
+            return route
+    if base.startswith("gpt-"):
+        version = base[4:]
+        digits = re.split(r"[.-]", version, maxsplit=1)[0]
+        if digits.isdigit() and int(digits) >= 6:
+            return "tools_on_responses"
+    return "tools_on_chat"
 
 
 def _is_non_reasoning_qwen3(base_model: str) -> bool:
@@ -413,20 +477,31 @@ def _openai_reasoning_levels(base_model: str) -> list[str] | None:
     if _OPENAI_O_SERIES_RE.match(base_model):
         return ["low", "medium", "high"]
 
+    if _is_gpt5_chat_base(base_model):
+        return []
+
     m6 = _OPENAI_GPT6_RE.match(base_model)
     if m6:
         minor_str = m6.group(1)
         suffix = m6.group(2) or ""
-        is_no_none_variant = (
-            _is_pro_suffix(suffix)
-            or (
-                minor_str is None and (suffix == "astra" or suffix.startswith("astra-"))
+        # Per litellm.json / catalog flags, only non-pro gpt-6-sol, gpt-6-luna,
+        # and gpt-6.1-terra accept reasoning_effort="none". gpt-6-astra,
+        # gpt-6-rosalind, gpt-6.1-sol, and all gpt-6.2+/gpt-6.3+ reject "none".
+        supports_none = not _is_pro_suffix(suffix) and (
+            (
+                minor_str is None
+                and (
+                    suffix == "sol"
+                    or suffix.startswith("sol-")
+                    or suffix == "luna"
+                    or suffix.startswith("luna-")
+                )
             )
-            or (minor_str == "1" and (suffix == "sol" or suffix.startswith("sol-")))
+            or (minor_str == "1" and (suffix == "terra" or suffix.startswith("terra-")))
         )
-        if is_no_none_variant:
-            return ["low", "medium", "high", "xhigh", "max"]
-        return ["none", "low", "medium", "high", "xhigh", "max"]
+        if supports_none:
+            return ["none", "low", "medium", "high", "xhigh", "max"]
+        return ["low", "medium", "high", "xhigh", "max"]
 
     m5 = _OPENAI_GPT5_RE.match(base_model)
     if m5:
@@ -530,6 +605,7 @@ def is_explicitly_non_reasoning_model(
         or base.startswith("o1-preview-")
         or base == "o1-mini"
         or base.startswith("o1-mini-")
+        or _is_gpt5_chat_base(base)
         or base.startswith(("gpt-4", "gpt-3.5", "gpt-3", "chatgpt-"))
     ):
         return True
@@ -676,6 +752,13 @@ def resolve_reasoning_effort_for_model(
     lower = raw.lower()
     provider_lower = (provider or "").strip().lower()
     base = _strip_model_prefixes(raw)
+
+    # Managed gateway alias ("falcon_ai") is mapped server-side by agentcc-gateway
+    # to its configured frontier backing model; forward the validated canonical
+    # effort so the gateway translates/clamps it per upstream provider while
+    # turing_* / protect* / gpt-4o remain blocked by the guard above.
+    if for_gateway and lower == "falcon_ai":
+        return level
 
     if _is_groq_qwen3_binary(lower, base, provider_lower):
         if level == "none":

@@ -11,6 +11,9 @@ from agentic_eval.core.utils.reasoning_capabilities import (
     bedrock_claude_effort_for_model,
     claude_effort_for_model,
     get_model_reasoning_capabilities,
+    is_openai_gpt5_chat_model,
+    is_openai_reasoning_model,
+    openai_chat_tool_route,
     resolve_reasoning_effort_for_model,
     validate_judge_model_params,
     validate_reasoning_effort,
@@ -183,6 +186,51 @@ class TestModelReasoningCapabilities:
                 True,
                 ["none", "low", "medium", "high", "xhigh", "max"],
             ),
+            (
+                "gpt-6-luna",
+                "openai",
+                True,
+                ["none", "low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6.1-terra",
+                "openai",
+                True,
+                ["none", "low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6.2-sol",
+                "openai",
+                True,
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6.2-astra",
+                "openai",
+                True,
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6.3-astra",
+                "openai",
+                True,
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6-rosalind",
+                "openai",
+                True,
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
+            ("gpt-5-chat", "openai", False, []),
+            ("gpt-5-chat-latest", "openai", False, []),
+            ("azure/gpt-5-chat-latest", "azure", False, []),
+            (
+                "gpt-5.1-chat-latest",
+                "openai",
+                True,
+                ["minimal", "low", "medium", "high"],
+            ),
             ("gpt-4o", "openai", False, []),
             ("gpt-4o-mini", "openai", False, []),
             ("gpt-4.1", "openai", False, []),
@@ -326,6 +374,56 @@ class TestModelReasoningCapabilities:
         assert resolve_reasoning_effort_for_model("gpt-5.2-pro", "low") is None
         assert resolve_reasoning_effort_for_model("gpt-5.2-pro", "medium") == "medium"
         assert resolve_reasoning_effort_for_model("xai/grok-4.7", "xhigh") == "xhigh"
+        # gpt-5-chat* excluded as non-reasoning (keeps max_completion_tokens flag separate)
+        assert resolve_reasoning_effort_for_model("gpt-5-chat", "high") is None
+        assert resolve_reasoning_effort_for_model("gpt-5-chat-latest", "low") is None
+        assert is_openai_reasoning_model("gpt-5-chat") is False
+        assert is_openai_reasoning_model("gpt-5-chat-latest") is False
+        assert is_openai_gpt5_chat_model("gpt-5-chat") is True
+        assert is_openai_gpt5_chat_model("gpt-5-chat-latest") is True
+        assert is_openai_gpt5_chat_model("gpt-5.1-chat-latest") is False
+        # gpt-6.2* / gpt-6.3* reject "none" while supporting low..max
+        assert resolve_reasoning_effort_for_model("gpt-6.2-sol", "none") is None
+        assert resolve_reasoning_effort_for_model("gpt-6.2-astra", "none") is None
+        assert resolve_reasoning_effort_for_model("gpt-6.3-astra", "none") is None
+        assert resolve_reasoning_effort_for_model("gpt-6.2-sol", "max") == "max"
+        assert resolve_reasoning_effort_for_model("gpt-6.3-astra", "high") == "high"
+        assert resolve_reasoning_effort_for_model("gpt-6.1-terra", "none") == "none"
+        # Managed gateway alias "falcon_ai" forwards canonical effort on gateway only
+        assert (
+            resolve_reasoning_effort_for_model("falcon_ai", "high", for_gateway=True)
+            == "high"
+        )
+        assert (
+            resolve_reasoning_effort_for_model("falcon_ai", "max", for_gateway=True)
+            == "max"
+        )
+        assert resolve_reasoning_effort_for_model("falcon_ai", "high") is None
+
+    def test_openai_chat_tool_route_matches_gateway_table(self):
+        assert openai_chat_tool_route("gpt-5") == "tools_on_chat"
+        assert openai_chat_tool_route("gpt-5.2") == "tools_on_chat"
+        assert openai_chat_tool_route("gpt-5.60") == "tools_on_chat"
+        assert openai_chat_tool_route("o3") == "tools_on_chat"
+        assert openai_chat_tool_route("gpt-5.4") == "tools_without_effort"
+        assert openai_chat_tool_route("gpt-5.4-mini") == "tools_without_effort"
+        assert openai_chat_tool_route("gpt-5.5") == "tools_without_effort"
+        assert openai_chat_tool_route("gpt-5.6") == "tools_only_with_none"
+        assert openai_chat_tool_route("gpt-5.6-sol") == "tools_only_with_none"
+        assert openai_chat_tool_route("gpt-6-sol") == "tools_only_with_none"
+        assert openai_chat_tool_route("gpt-6-luna") == "tools_only_with_none"
+        assert openai_chat_tool_route("openai/gpt-6-sol") == "tools_only_with_none"
+        assert openai_chat_tool_route("gpt-6-astra") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.1-sol") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.1-terra") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.2-sol") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.2-astra") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.3-astra") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.4-sol") == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-5-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.4-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.5-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.3-codex") == "not_on_chat"
 
 
 class TestGetLLMParameters:
@@ -376,6 +474,8 @@ class TestGetLLMParameters:
             ("o1-mini", "openai"),
             ("o1-preview", "openai"),
             ("gpt-4o", "openai"),
+            ("gpt-5-chat", "openai"),
+            ("gpt-5-chat-latest", "openai"),
             ("whisper-1", "openai"),
             ("openrouter/qwen/qwen3-coder", "openrouter"),
         ],
