@@ -252,6 +252,12 @@ def pilot(
     scopes_list = raw_scopes if isinstance(raw_scopes, list) else []
     if params is None or not all(isinstance(s, str) and s for s in scopes_list):
         return None
+    # Zoho's authorization endpoint requires multiple scopes as one
+    # comma-delimited value; the generic OAuth flow joins scope lists with
+    # spaces. Keep the manifest scopes separate for tool gating, but override
+    # the outgoing authorize query for both Zoho REST pilots.
+    if app_id in {"zoho-crm", "zoho-desk"} and len(scopes_list) > 1:
+        params = (*params, ("scope", ",".join(scopes_list)))
     assert authorize is not None and token is not None
     parts = urlsplit(authorize)
     group = oauth2.get("clientGroup")
@@ -345,7 +351,15 @@ PROVIDER_ID = "futureagi-rest"
 # each person in with the OAuth their record declares: app id to provider id.
 # The gateway pins the same pairs (declaredOAuthPilots in
 # internal/mcp/vendors/served_set.go) and refuses any other.
-DECLARED_PILOTS = {"discord": "oauth"}
+DECLARED_PILOTS = {
+    "discord": "oauth",
+    "outreach": "futureagi-rest",
+    "quickbooks": "futureagi-rest",
+    "reddit": "futureagi-rest",
+    "salesloft": "futureagi-rest",
+    "zoho-crm": "futureagi-rest",
+    "zoho-desk": "futureagi-rest",
+}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"

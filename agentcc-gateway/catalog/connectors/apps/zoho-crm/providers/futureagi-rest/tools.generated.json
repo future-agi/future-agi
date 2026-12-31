@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://www.zoho.com/crm/developer/docs/api/v6/",
+    "url": "https://www.zoho.com/crm/developer/docs/api/v6/openapi.yaml",
     "sha256": "4a890dbd2024101629abbe0d512ade240d051d4dd4c30efb937334d0b958781a"
   },
   "tools": [

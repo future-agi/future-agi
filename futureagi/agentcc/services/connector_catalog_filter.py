@@ -571,6 +571,14 @@ def is_rest_oauth_unsupported(
             or provider.get("oauth_flow_built") is True
         ):
             return False
+        # A declared OAuth pilot is served by the K2 runtime even when no
+        # FutureAGI platform client is installed. In that case readiness is
+        # own_app_required, so the catalog remains usable for BYO org OAuth.
+        from agentcc.services import connector_k2
+
+        app_id = str(provider.get("app") or "").strip().lower()
+        if connector_k2.DECLARED_PILOTS.get(app_id) == provider.get("id"):
+            return False
         if _is_ready_k2_rest_oauth(provider, clients=clients):
             return False
         return True

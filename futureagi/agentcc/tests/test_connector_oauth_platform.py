@@ -282,14 +282,12 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
             for provider in dcr_disabled["providers"]
         )
 
-    # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
+    # Declared REST OAuth pilots remain usable for BYO org OAuth without a platform client.
     quickbooks = by_id["quickbooks"]
-    assert quickbooks["status"] == "coming_soon"
+    assert quickbooks.get("status") != "coming_soon"
     assert quickbooks["auth_mode"] == "oauth"
-    assert quickbooks["oauth_readiness"] == "oauth_not_built"
-    assert quickbooks["unavailable_reason"] == OAUTH_NOT_BUILT_REASON
+    assert quickbooks["oauth_readiness"] == "own_app_required"
     assert quickbooks.get("api_key_only") is False
-    assert quickbooks.get("auth_label") == "Not available yet"
 
     oauth_filtered = search_and_paginate_catalog(apps, auth_mode="oauth", limit=200)
     assert oauth_filtered["count"] > 0
@@ -451,3 +449,49 @@ def test_the_gateways_own_switches_are_read_from_its_config():
     # An older gateway reports none of them: nothing is taken as off.
     config["mcp"] = {"enabled": True}
     assert "mcp_features_off" not in probe_gateway_runtime_capabilities(client)
+
+
+def test_lane_k_declared_rest_oauth_pilots_are_byo_ready_and_platform_one_click(
+    monkeypatch,
+):
+    _clear_platform_oauth_env(monkeypatch)
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    apps = ("outreach", "quickbooks", "reddit", "salesloft", "zoho-crm", "zoho-desk")
+    for app_id in apps:
+        app = by_id[app_id]
+        assert app.get("status") != "coming_soon", app_id
+        provider = next(p for p in app["providers"] if p["id"] == "futureagi-rest")
+        assert classify_oauth_readiness(provider) == "own_app_required", app_id
+        assert provider["auth"]["oauth2"]["clientSources"] == ["org", "platform"]
+        if app_id == "zoho-desk":
+            from agentcc.services import connector_k2
+
+            pilot = connector_k2.pilot({}, provider=provider)
+            assert pilot is not None
+            assert (
+                dict(pilot.authorize_params)["scope"]
+                == "Desk.tickets.ALL,Desk.contacts.READ"
+            )
+
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090"
+    )
+    for app_id in apps:
+        monkeypatch.setenv(
+            "AGENTCC_CONNECTOR_CLIENT_" + app_id.upper().replace("-", "_") + "_ID",
+            app_id + "-platform-id",
+        )
+        monkeypatch.setenv(
+            "AGENTCC_CONNECTOR_CLIENT_" + app_id.upper().replace("-", "_") + "_SECRET",
+            app_id + "-platform-secret",
+        )
+    refreshed = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in refreshed["enriched_apps"]}
+    for app_id in apps:
+        app = by_id[app_id]
+        assert app["one_click"] is True, app_id
+        assert app["one_click_mode"] == "oauth_platform", app_id
+        provider = next(p for p in app["providers"] if p["id"] == "futureagi-rest")
+        assert provider["connect"]["one_click_ready"] is True, app_id
+        assert classify_oauth_readiness(provider) == "ready", app_id

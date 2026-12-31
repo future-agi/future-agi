@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.outreach.io/api/",
+    "url": "https://developers.outreach.io/api/openapi.json",
     "sha256": "cdd00145828aa0a72c99428d34237ad86e156d94665966a9d44714bf0acce40c"
   },
   "tools": [

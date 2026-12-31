@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://www.reddit.com/dev/api/",
+    "url": "https://www.reddit.com/dev/api/openapi.json",
     "sha256": "3887648624b149b95d99bca212ef7620f16f874e7592d499e546babfa4ef62d8"
   },
   "tools": [

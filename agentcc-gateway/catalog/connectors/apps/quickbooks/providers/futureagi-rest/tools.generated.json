@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice",
+    "url": "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/openapi.json",
     "sha256": "88bb9a64a7bd5de4951a78c831717621fdc71f906cafed56ba404e86ca144375"
   },
   "tools": [

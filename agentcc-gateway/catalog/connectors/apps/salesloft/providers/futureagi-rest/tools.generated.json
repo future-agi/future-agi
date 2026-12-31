@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.salesloft.com/docs/api/",
+    "url": "https://developers.salesloft.com/openapi.json",
     "sha256": "07c51df812c9b937e4f9b1e4d18ed14340b1f347d4b73e149843ec2457734021"
   },
   "tools": [

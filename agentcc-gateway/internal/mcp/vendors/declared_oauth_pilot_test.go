@@ -2,6 +2,7 @@ package vendors
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
@@ -114,5 +115,72 @@ func TestDeclaredOAuthPilotIsThePair(t *testing.T) {
 	}
 	if gate.RuntimeEndpoint("discord/oauth@1.0.0", "http://"+addr+"/gmail/mcp", addr) {
 		t.Error("discord/oauth may dial another app's path")
+	}
+}
+
+func shippedDeclaredOAuthProvider(t *testing.T, appID string) (*manifest.App, *manifest.Provider) {
+	t.Helper()
+	var bundle struct {
+		Providers []json.RawMessage `json:"providers"`
+	}
+	if err := json.Unmarshal(connectors.BundleJSON(), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	app := &manifest.App{ID: appID}
+	for _, raw := range bundle.Providers {
+		var head struct{ App, ID string }
+		if json.Unmarshal(raw, &head) != nil || head.App != appID {
+			continue
+		}
+		p := &manifest.Provider{}
+		if err := json.Unmarshal(raw, p); err != nil {
+			t.Fatal(err)
+		}
+		app.Providers = append(app.Providers, p)
+	}
+	providerID := declaredOAuthPilots[appID]
+	if providerID == "" {
+		t.Fatalf("no declared pilot for %s", appID)
+	}
+	provider := app.Provider(providerID)
+	if provider == nil {
+		t.Fatalf("bundle has no %s/%s", appID, providerID)
+	}
+	return app, provider
+}
+
+func TestLaneKDeclaredOAuthPilotAdmission(t *testing.T) {
+	const runtime = "https://runtime.example.test"
+	for _, appID := range []string{"outreach", "quickbooks", "reddit", "salesloft", "zoho-crm", "zoho-desk"} {
+		t.Run(appID, func(t *testing.T) {
+			app, provider := shippedDeclaredOAuthProvider(t, appID)
+			if provider.Kind != manifest.KindREST || provider.Publisher != "futureagi" {
+				t.Fatalf("provider shape = kind %q publisher %q", provider.Kind, provider.Publisher)
+			}
+			if provider.Auth.OAuth2 == nil || !provider.Auth.OAuth2.PKCE {
+				t.Fatal("declared provider must use PKCE")
+			}
+			if provider.Auth.OAuth2.ClientGroup != appID {
+				t.Fatalf("client group = %q, want %q", provider.Auth.OAuth2.ClientGroup, appID)
+			}
+			if !slices.Equal(provider.Auth.OAuth2.ClientSources, []string{"org", "platform"}) {
+				t.Fatalf("client sources = %v", provider.Auth.OAuth2.ClientSources)
+			}
+			request := mcp.ClientAdmissionRequest{
+				OrgID: "org-a", CatalogRef: appID + "/futureagi-rest@1.1.0",
+				URL: runtime + "/" + appID + "/mcp", CredentialMode: "per_user",
+			}
+			gate, err := NewClientAdmission(&manifest.Catalog{Apps: []*manifest.App{app}}, runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gate.AdmitClient(request); got.Denial != nil {
+				t.Fatalf("admission denied: %+v", got.Denial)
+			}
+			provider.Auth.OAuth2.ClientSources = nil
+			if got := gate.AdmitClient(request); got.Denial == nil || got.Denial.Metadata.(map[string]any)["reason"] != "client_source_unavailable" {
+				t.Fatalf("missing-source admission = %+v", got.Denial)
+			}
+		})
 	}
 }
