@@ -3737,16 +3737,28 @@ class DeleteRowsRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if attrs.get("selection") is None:
-            return attrs
-        if attrs.get("row_ids") or attrs.get("selected_all_rows"):
+        selection = attrs.get("selection")
+        selected_all_rows = bool(attrs.get("selected_all_rows"))
+        confirmed_count = attrs.get("confirmed_count")
+
+        if selection is not None and (attrs.get("row_ids") or selected_all_rows):
             raise serializers.ValidationError(
                 {"selection": "Send selection, or row_ids, not both."}
             )
-        if attrs.get("confirmed_count") is None:
-            raise serializers.ValidationError(
-                {"confirmed_count": "Send the number of rows that was confirmed."}
-            )
+
+        if selection is not None or selected_all_rows:
+            if confirmed_count is None:
+                raise serializers.ValidationError(
+                    {"confirmed_count": "Send the number of rows that was confirmed."}
+                )
+            raw = self.initial_data
+            if isinstance(raw, dict) and not hasattr(raw, "getlist"):
+                raw_count = raw.get("confirmed_count")
+                if isinstance(raw_count, bool) or not isinstance(raw_count, int):
+                    raise serializers.ValidationError(
+                        {"confirmed_count": "A valid integer is required."}
+                    )
+
         return attrs
 
 
