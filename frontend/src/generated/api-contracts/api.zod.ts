@@ -2013,6 +2013,12 @@ export const AccountsStepUpStatusListResponse = zod.object({
     passkey: zod.boolean(),
     sso: zod.boolean(),
   }),
+  sign_in_provider: zod
+    .enum(["google", "github", "microsoft"])
+    .optional()
+    .describe(
+      "The social provider this session was signed in with; null for any other sign-in.",
+    ),
 });
 
 export const AccountsTeamUsersListResponse = zod.object({
