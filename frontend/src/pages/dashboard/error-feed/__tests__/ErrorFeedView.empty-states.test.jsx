@@ -210,9 +210,12 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(screen.queryByText(NO_PROJECTS_TITLE)).not.toBeInTheDocument();
   });
 
-  it.each(["1", "7"])(
-    "says nothing matches instead of all clear when only the time range is set to %s days",
-    async (timeRange) => {
+  it.each([
+    ["1", "last 24 hours"],
+    ["7", "last 7 days"],
+  ])(
+    "keeps the time-range empty state unfiltered for %s days",
+    async (timeRange, windowLabel) => {
       useErrorFeedStore.setState({ timeRange });
       fetchAllObserveProjects.mockResolvedValue([
         { id: "p-1", name: "Checkout bot" },
@@ -221,8 +224,10 @@ describe("ErrorFeedView empty and failure states", () => {
 
       renderPage();
 
-      expect(await screen.findByText(NO_MATCH_TITLE)).toBeInTheDocument();
-      expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+      expect(
+        await screen.findByText(`No errors found in the ${windowLabel}`),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(NO_MATCH_TITLE)).not.toBeInTheDocument();
       expect(axiosGet).toHaveBeenCalledWith(
         "/tracer/feed/issues/",
         expect.objectContaining({
