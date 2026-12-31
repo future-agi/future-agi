@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.31.3, sha256 `c18a1c89f6015c3d7da273734806ca17bd7b3808bb064a337b4c6cb1f3e2061a`, built from commit `6d79878ffec336d6367d2875f19f534fe7b98c52`.
+This generation is bundle version 2026.12.31.4, sha256 `868a740167d981186393b2e6271c04a5f56c10fafc504e80874e8ee1e832c6fb`, built from commit `04616c2543517c531901ffda396c6cbb341e1427`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -799,7 +799,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/lightspeed-retail` | `lightspeed-retail/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/lindy-ai` | `lindy-ai/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/line` | `line/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/linkedin` | `linkedin/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/linkedin` | `linkedin/futureagi-rest@3.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/linkedin-ads` | `linkedin-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/linksquares` | `linksquares/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/linnworks` | `linnworks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1233,7 +1233,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/splunk-observability` | `splunk-observability/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/splunk-oncall` | `splunk-oncall/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/spotdraft` | `spotdraft/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/spotify` | `spotify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/spotify` | `spotify/futureagi-rest@3.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/spotnana` | `spotnana/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/spreedly` | `spreedly/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sprinklr-service` | `sprinklr-service/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1404,7 +1404,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/yapily` | `yapily/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/yotpo` | `yotpo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/yousign` | `yousign/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/youtube` | `youtube/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/youtube` | `youtube/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/yugabytedb-aeon` | `yugabytedb-aeon/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zalando` | `zalando/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zeabur` | `zeabur/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
