@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   addonNames,
+  commitmentName,
+  commitmentText,
   feeParts,
   periodDue,
   statementLines,
+  yearlyFeeText,
 } from "../statement-figures";
 
 const month = (figures) => ({
@@ -66,6 +69,28 @@ describe("the lines of the statement", () => {
     };
     expect(addonNames(partMonth)).toBe("Security Pack, for part of the month");
     expect(sum(partMonth)).toBe(200);
+  });
+
+  // An add-on bought in a plan's first, short month.
+  it("keeps the plan and the add-on apart in a part of a month", () => {
+    const overview = {
+      ...BUSINESS_AND_PACK,
+      eligible_usage_usd: 0,
+      plan_minimum_usd: 12.04,
+      plan_minimum_prorated: true,
+      unconsumed_minimum_usd: 12.04,
+      addon_fees_usd: 20.07,
+      addon_fees_prorated: true,
+      platform_fee: 32.11,
+      total_with_platform: 32.11,
+    };
+    expect(feeParts(overview)).toEqual({
+      plan: 12.04,
+      addons: 20.07,
+      contract: 0,
+      total: 32.11,
+    });
+    expect(sum(overview)).toBe(32.11);
   });
 
   it("keeps a platform fee that a reply sends without the add-ons", () => {
@@ -204,5 +229,96 @@ describe("a yearly plan, which is paid in advance", () => {
       covered: -46,
     });
     expect(sum(overview, { oneMonth: false })).toBe(14);
+  });
+});
+
+describe("a plan that began within the month", () => {
+  const STARTED_LATE = {
+    period: "2026-12",
+    plan_minimum_usd: 12.04,
+    plan_minimum_list_usd: 150,
+    plan_minimum_prorated: true,
+    eligible_usage_usd: 1.22,
+  };
+
+  it("says that the amount is for a part of the month, and names the whole", () => {
+    expect(commitmentText(STARTED_LATE)).toBe(
+      "Your plan includes $12.04 of platform usage for this part of December (a full month includes $150.00). $1.22 used so far.",
+    );
+    expect(commitmentName(STARTED_LATE)).toBe(
+      "$12.04 commitment for this part of December",
+    );
+  });
+
+  it("names no whole amount that it was not sent, and no month it cannot read", () => {
+    expect(
+      commitmentText({
+        ...STARTED_LATE,
+        period: undefined,
+        plan_minimum_list_usd: undefined,
+      }),
+    ).toBe(
+      "Your plan includes $12.04 of platform usage for this part of the month. $1.22 used so far.",
+    );
+  });
+
+  it("says nothing of a part in a full month", () => {
+    const fullMonth = {
+      ...STARTED_LATE,
+      plan_minimum_usd: 150,
+      plan_minimum_prorated: false,
+    };
+    expect(commitmentText(fullMonth)).toBe(
+      "Your plan includes $150.00 of platform usage a month. $1.22 used so far.",
+    );
+    expect(commitmentName(fullMonth)).toBe("$150.00 monthly commitment");
+  });
+});
+
+describe("whether the yearly fee was charged", () => {
+  const YEARLY = month({
+    billing_interval: "annual",
+    period: "2026-12",
+    eligible_usage_usd: 1,
+    plan_minimum_usd: 1.68,
+    plan_minimum_prorated: true,
+    prepaid_minimum_usd: 1.68,
+    platform_fee: 0,
+    total_with_platform: 0,
+  });
+  const PAID = "Your yearly plan is already paid";
+  const payment = { date: "2027-01-01", amount_usd: 312 };
+  const coveredNote = (overview, options) =>
+    statementLines(overview, options).find((line) => line.key === "covered")
+      .note;
+
+  it.each([
+    [undefined, undefined, PAID],
+    [null, null, ""],
+    [null, payment, ""],
+    [true, null, PAID],
+    [false, payment, "Your first yearly payment of $312.00 is due Jan 1, 2027"],
+    [false, null, ""],
+    [false, undefined, ""],
+    [false, { ...payment, date: null }, ""],
+  ])("%s with %o reads %s", (paid, first, text) => {
+    expect(
+      yearlyFeeText({
+        ...YEARLY,
+        yearly_fee_paid: paid,
+        first_yearly_payment: first,
+      }),
+    ).toBe(text);
+  });
+
+  it.each([false, null])("calls no usage paid for %s", (paid) => {
+    const due = { ...YEARLY, yearly_fee_paid: paid };
+    expect(coveredNote(due)).toBe(
+      "Your plan includes $1.68 of platform usage for this part of December",
+    );
+    expect(coveredNote(due, { oneMonth: false })).toBeUndefined();
+    expect(coveredNote(YEARLY)).toBe(
+      "Already paid: $1.68 of platform usage for this part of December",
+    );
   });
 });

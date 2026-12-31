@@ -1,3 +1,4 @@
+import { formatUtcDate, formatUtcMonth } from "../BillingV2/contractDates";
 import { fMoney } from "./usage-pricing";
 
 export const number = (value) => {
@@ -6,6 +7,33 @@ export const number = (value) => {
 };
 
 const cents = (value) => Math.round(number(value) * 100);
+
+/**
+ * Whose commitment `plan_minimum_usd` is. A plan that began after the 1st buys
+ * only a share of its full month: `during` says for when ("for this part of
+ * December"), and `fullMonth` is the whole amount, or 0 where it is not known.
+ */
+export function commitmentPeriod(overview) {
+  if (overview?.plan_minimum_prorated !== true) return null;
+  const month = formatUtcMonth(overview.period) ?? "the month";
+  const share = number(overview.plan_minimum_usd);
+  const full = number(
+    overview.plan_minimum_list_usd ?? overview.plan_fee_monthly_equivalent_usd,
+  );
+  return {
+    during: `for this part of ${month}`,
+    fullMonth: cents(full) > cents(share) ? full : 0,
+  };
+}
+
+/** "$12.04 commitment for this part of December" or "$150.00 monthly commitment". */
+export function commitmentName(overview) {
+  const amount = fMoney(overview?.plan_minimum_usd);
+  const part = commitmentPeriod(overview);
+  return part
+    ? `${amount} commitment ${part.during}`
+    : `${amount} monthly commitment`;
+}
 
 /**
  * How far the usage has come against the monthly commitment of the plan, or ""
@@ -17,7 +45,11 @@ export function commitmentText(overview) {
   const eligible = number(
     overview.net_eligible_usage_usd ?? overview.eligible_usage_usd,
   );
-  const plan = `Your plan includes ${fMoney(commitment)} of platform usage a month`;
+  const part = commitmentPeriod(overview);
+  const fullMonth = part?.fullMonth
+    ? ` (a full month includes ${fMoney(part.fullMonth)})`
+    : "";
+  const plan = `Your plan includes ${fMoney(commitment)} of platform usage ${part?.during ?? "a month"}${fullMonth}`;
   return eligible >= commitment
     ? `${plan}, all of it used. ${fMoney(eligible - commitment)} is on top.`
     : `${plan}. ${fMoney(eligible)} used so far.`;
@@ -96,6 +128,28 @@ const isYearly = (overview) =>
   number(overview?.plan_minimum_usd) > 0;
 
 /**
+ * Whether the yearly fee counts as charged. An older server leaves the field
+ * out, and then it does. `null` is an answer: nobody can say, as for a
+ * subscription whose payment is late.
+ */
+export const isYearlyFeePaid = (overview) =>
+  overview?.yearly_fee_paid === undefined || overview.yearly_fee_paid === true;
+
+/**
+ * Whether the yearly fee was charged, in words, or "" where that is not known.
+ * A yearly plan bought within a month pays its first full year on the 1st.
+ */
+export function yearlyFeeText(overview) {
+  if (isYearlyFeePaid(overview)) return "Your yearly plan is already paid";
+  if (overview.yearly_fee_paid !== false) return "";
+  const payment = overview.first_yearly_payment;
+  const day = formatUtcDate(payment?.date);
+  return day && number(payment.amount_usd) > 0
+    ? `Your first yearly payment of ${fMoney(payment.amount_usd)} is due ${day}`
+    : "";
+}
+
+/**
  * What of the total is already paid with the year. A yearly plan is paid in
  * advance, so its monthly commitment is not due again. A server that names the
  * prepaid part has left it out of the total. For one that does not, the figures
@@ -163,9 +217,13 @@ export function statementLines(overview, { oneMonth = true } = {}) {
   const fees = feeParts(overview);
   const due = periodDue(overview);
   const commitment = number(overview.plan_minimum_usd);
-  const share = overview.plan_minimum_prorated
-    ? " for this part of the month"
-    : " a month";
+  const part = commitmentPeriod(overview);
+  const isFeePaid = isYearlyFeePaid(overview);
+  const covered = `${fMoney(commitment)} of platform usage ${part?.during ?? "each month"}`;
+  const coveredByMonth = isFeePaid
+    ? `Already paid: ${covered}`
+    : `Your plan includes ${covered}`;
+  const coveredByRange = isFeePaid ? "Already paid with the year" : undefined;
   const lines = [
     {
       key: "eligible",
@@ -210,16 +268,14 @@ export function statementLines(overview, { oneMonth = true } = {}) {
       key: "commitment",
       label: "Rest of your monthly commitment",
       note: oneMonth
-        ? `Your plan costs at least ${fMoney(commitment)}${share}, and platform usage counts towards it`
+        ? `Your plan costs at least ${fMoney(commitment)} ${part?.during ?? "a month"}, and platform usage counts towards it`
         : "What the platform usage of each month left of your plan's price",
       value: due.isYearly ? 0 : fees.plan,
     },
     {
       key: "covered",
       label: "Covered by your yearly plan",
-      note: oneMonth
-        ? `Already paid: ${fMoney(commitment)} of platform usage each month`
-        : "Already paid with the year",
+      note: oneMonth ? coveredByMonth : coveredByRange,
       value: -due.coveredByYear,
     },
     {

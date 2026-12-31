@@ -717,3 +717,52 @@ describe("AutoReloadSettingsCard", () => {
     }
   });
 });
+
+describe("AutoReloadSettingsCard limits", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    org.level = 15;
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          max_threshold_usd: 1000,
+          max_amount_usd: 2000,
+          next_payment_method: { id: "pm_card_4242", last4: "4242" },
+          next_daily_count_cap: 3,
+        },
+      },
+    });
+  });
+
+  it("names both limits, and no charge for an amount that cannot be saved", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+    fireEvent.click(
+      await screen.findByLabelText("Enable automatic credit reload"),
+    );
+    const amount = screen.getByLabelText("Auto-reload amount (USD)");
+    const charge = /a reload charges your card ending in 4242/;
+
+    expect(
+      screen.getByText("At least $5.00, at most $1,000.00."),
+    ).toBeInTheDocument();
+    expect(amount).toHaveAccessibleDescription(
+      "At least $25.00, at most $2,000.00.",
+    );
+    expect(screen.getByText(charge)).toBeInTheDocument();
+
+    fireEvent.change(amount, { target: { value: "2001" } });
+    expect(screen.queryByText(charge)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save auto-reload settings" }),
+    );
+    expect(
+      screen.getByText("Reload amount must be at most $2,000.00."),
+    ).toBeInTheDocument();
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+});

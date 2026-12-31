@@ -9,6 +9,7 @@
 
 import EmptyState from "src/components/empty-state";
 import React, { useState, useCallback, useEffect, useRef, useId } from "react";
+import PropTypes from "prop-types";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -60,12 +61,34 @@ function formatExpiry(month, year) {
   return `${mm}/${year ?? ""}`;
 }
 
+const cardName = (pm) => `${brandName(pm?.brand)} •••• ${pm?.last4 ?? ""}`;
+
+// A card is good to the end of the month printed on it.
+function isExpired({ exp_month: month, exp_year: year }) {
+  if (!month || !year) return false;
+  return Date.UTC(Number(year), Number(month), 1) <= Date.now();
+}
+
+/** What removing `pm` means; `isOnly` was noted when its dialog opened. */
+function removeText(pm) {
+  const parts = [`Remove ${cardName(pm)}?`];
+  if (pm?.isOnly) {
+    parts.push("This is your only card, so future payments may fail.");
+  } else if (pm?.is_default) {
+    parts.push(
+      "This is your default card. Choose another default, or future payments may fail.",
+    );
+  }
+  return [...parts, "This cannot be undone."].join(" ");
+}
+
 // Every member sees the card controls; changing a payment method needs an
 // organization Owner or Admin, so below that they show disabled with this.
 const CARD_EDIT_REASON =
   "Only an organization Owner or Admin can change payment methods.";
 
-export default function PaymentMethods() {
+/** `isPaidPlan`: undefined while the plan is not known. */
+export default function PaymentMethods({ isPaidPlan }) {
   const { canEdit } = useGatewayAdmin();
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
@@ -234,6 +257,10 @@ export default function PaymentMethods() {
     );
   }
 
+  const expiredDefault = methods?.find((pm) => pm.is_default && isExpired(pm));
+  // The server refuses to remove the only card of a paid plan.
+  const needsAnotherCard = Boolean(isPaidPlan && deleteTarget?.isOnly);
+
   const methodsBlock = (
     <Box minWidth={0}>
       <Stack
@@ -310,6 +337,15 @@ export default function PaymentMethods() {
               No default card. Choose one to use for payments.
             </Alert>
           )}
+          {expiredDefault && (
+            <Alert severity="warning" data-testid="expired-default-card-notice">
+              Your default card, {cardName(expiredDefault)}, has expired, so
+              payments may fail.{" "}
+              {methods.length > 1
+                ? "Choose another default card, or add a new one."
+                : "Add a new card."}
+            </Alert>
+          )}
           {methods.map((pm) => {
             const brandIcon =
               BRAND_ICONS[pm.brand?.toLowerCase()] || "solar:card-linear";
@@ -361,7 +397,7 @@ export default function PaymentMethods() {
                         }}
                         noWrap
                       >
-                        {brandName(pm.brand)} •••• {pm.last4}
+                        {cardName(pm)}
                       </Typography>
                       <Typography
                         variant="caption"
@@ -376,6 +412,14 @@ export default function PaymentMethods() {
                         label="Default"
                         size="small"
                         color="primary"
+                        variant="outlined"
+                      />
+                    )}
+                    {isExpired(pm) && (
+                      <Chip
+                        label="Expired"
+                        size="small"
+                        color="warning"
                         variant="outlined"
                       />
                     )}
@@ -395,7 +439,10 @@ export default function PaymentMethods() {
                     <IconButton
                       size="small"
                       onClick={() => {
-                        setDeleteTarget(pm);
+                        setDeleteTarget({
+                          ...pm,
+                          isOnly: methods.length === 1,
+                        });
                         setDeleteOpen(true);
                       }}
                       title="Remove card"
@@ -468,25 +515,41 @@ export default function PaymentMethods() {
           },
         }}
         closeDisabled={deleteMutation.isPending}
-        title="Remove Payment Method?"
+        title={
+          needsAnotherCard ? "Add another card first" : "Remove Payment Method?"
+        }
         content={
-          deleteTarget?.is_default
-            ? `Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This is your default card. Choose another default, or future payments may fail. This cannot be undone.`
-            : `Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This cannot be undone.`
+          needsAnotherCard
+            ? `${cardName(deleteTarget)} is your only card, and a paid plan needs one. Add another card, then remove this one.`
+            : removeText(deleteTarget)
         }
         action={
-          <LoadingButton
-            size="small"
-            variant="contained"
-            color="error"
-            loading={deleteMutation.isPending}
-            onClick={() => {
-              if (canEdit && deleteOpen && deleteTarget)
-                deleteMutation.mutate(deleteTarget.id);
-            }}
-          >
-            Remove
-          </LoadingButton>
+          needsAnotherCard ? (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={() => {
+                setDeleteOpen(false);
+                setAddDialogOpen(true);
+              }}
+            >
+              Add card
+            </Button>
+          ) : (
+            <LoadingButton
+              size="small"
+              variant="contained"
+              color="error"
+              loading={deleteMutation.isPending}
+              onClick={() => {
+                if (canEdit && deleteOpen && deleteTarget)
+                  deleteMutation.mutate(deleteTarget.id);
+              }}
+            >
+              Remove
+            </LoadingButton>
+          )
         }
       />
     </>
@@ -499,3 +562,7 @@ export default function PaymentMethods() {
     </Box>
   );
 }
+
+PaymentMethods.propTypes = {
+  isPaidPlan: PropTypes.bool,
+};

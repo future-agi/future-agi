@@ -14,6 +14,7 @@ import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -43,6 +44,7 @@ import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
 import BillingDetails from "./BillingDetails";
 import BudgetManager from "./BudgetManager";
 import ContractPriceNote from "./ContractPriceNote";
+import { formatUtcDate, formatUtcRange } from "./contractDates";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
@@ -51,7 +53,12 @@ import WorkspaceCostSection from "./WorkspaceCostSection";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import { hasReloadForm } from "./gateway-credits/reloadForm";
 import InvoiceDetails from "./InvoiceDetails";
-import { formatInvoiceLineDescription, hasProviderInvoice } from "./invoiceLines";
+import {
+  formatInvoiceLineDescription,
+  hasProviderInvoice,
+  invoicePayment,
+  invoicePaymentText,
+} from "./invoiceLines";
 import BankPaymentNotice from "../PricingV3/BankPaymentNotice";
 import { forgetBankPayment, useBankPayment } from "../PricingV3/bankPayment";
 import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
@@ -64,6 +71,7 @@ import { StatementTotalLines } from "../UsageSummaryV2/StatementTotals";
 import {
   hasStatementTotals,
   periodDue,
+  yearlyFeeText,
 } from "../UsageSummaryV2/statement-figures";
 import { fMoney } from "../UsageSummaryV2/usage-pricing";
 
@@ -100,6 +108,7 @@ const STATUS_CONFIG = {
     icon: "solar:check-circle-linear",
     label: "Closed",
   },
+  credit: { color: "default", icon: "solar:undo-left-linear", label: "Credit" },
   // Stripe's own statuses, on invoices read from Stripe: issued and not paid
   // yet, and given up on after the retries.
   open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
@@ -128,6 +137,10 @@ function invoiceStatus(inv) {
   }
   if (refund) {
     return { color: "default", icon: "solar:undo-left-linear", label: refund };
+  }
+  // An invoice below zero is "paid" at once, and nobody paid it.
+  if (inv.status === "paid" && invoicePayment(inv).kept > 0) {
+    return STATUS_CONFIG.credit;
   }
   // Nobody has to do anything about these, so they are not "Pending".
   if (inv.settled === true) {
@@ -193,7 +206,9 @@ export function billingPlanPriceLabel(data) {
   );
   const price = `${fMoney(fee)}/${isYearly ? "yr" : "mo"}${
     included > 0
-      ? `, includes ${fMoney(included)} of platform usage each month`
+      ? `, includes ${fMoney(included)} of platform usage each ${
+          data.plan_minimum_prorated === true ? "full month" : "month"
+        }`
       : ""
   }`;
   return data?.plan_display_name
@@ -273,7 +288,7 @@ function CurrentPeriodSummary({ data }) {
               color="text.secondary"
               data-testid="billing-plan-renews"
             >
-              Renews {data.plan_renews_on}
+              Renews {formatUtcDate(data.plan_renews_on) ?? data.plan_renews_on}
             </Typography>
           )}
         </Box>
@@ -284,14 +299,14 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="h4" fontWeight={600}>
             {fMoney(due.total)}
           </Typography>
-          {due.isYearly && (
+          {due.isYearly && yearlyFeeText(data) && (
             <Typography
               variant="caption"
               color="text.secondary"
               display="block"
               data-testid="billing-yearly-plan"
             >
-              Your yearly plan is already paid
+              {yearlyFeeText(data)}
             </Typography>
           )}
           <ContractPriceNote contract={data.custom_contract} />
@@ -429,12 +444,13 @@ function formatInvoicePlans(inv, detail = null) {
 
 // A single payment has one date and no period.
 function formatInvoicePeriod({ period_start: start, period_end: end }) {
-  return !end || start === end ? start : `${start} — ${end}`;
+  return formatUtcRange(start, end) ?? start;
 }
 
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = invoiceStatus(inv);
+  const paymentText = invoicePaymentText(invoicePayment(inv));
   // Paid invoices keep their Stripe page too (the receipt is on it), so the
   // status decides, not the address.
   const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
@@ -506,6 +522,11 @@ function InvoiceRow({ inv }) {
           <Typography variant="body2" fontWeight={500}>
             {fMoney(inv.total)}
           </Typography>
+          {paymentText && (
+            <Typography variant="caption" color="text.secondary">
+              {paymentText}
+            </Typography>
+          )}
         </TableCell>
         <TableCell align="center">
           <Chip
@@ -618,6 +639,9 @@ InvoiceRow.propTypes = {
     receipt_url: PropTypes.string,
     payment_id: PropTypes.string,
     amount_refunded: PropTypes.number,
+    amount_paid_usd: PropTypes.number,
+    balance_applied_usd: PropTypes.number,
+    kept_for_next_invoice_usd: PropTypes.number,
     disputed: PropTypes.bool,
   }).isRequired,
 };
@@ -634,6 +658,26 @@ function InvoiceHistory() {
     return <Skeleton variant="rounded" height={200} />;
   }
 
+  // Known also where some invoices, or all of them, could not be read.
+  const heldCredit = history?.held_credit_usd;
+  return (
+    <>
+      {heldCredit > 0 && (
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          {fMoney(heldCredit)} is kept from earlier invoices and comes off your
+          next one.
+        </Typography>
+      )}
+      <InvoiceList
+        history={history}
+        refetch={refetch}
+        isRefetching={isRefetching}
+      />
+    </>
+  );
+}
+
+function InvoiceList({ history, refetch, isRefetching }) {
   const invoices = history?.invoices || [];
   const olderText = olderRowsText(history);
   // The payment provider's own invoices, or only card payments, are missing.
@@ -778,9 +822,17 @@ export function shouldShowOutOfCreditBanner(
   return Number.isFinite(available) && available <= 0;
 }
 
+InvoiceList.propTypes = {
+  history: PropTypes.object,
+  refetch: PropTypes.func.isRequired,
+  isRefetching: PropTypes.bool,
+};
+
 // ── Main Page ──────────────────────────────────────────────────────────────
 
-export default function BillingPageV2() {
+const PLANS_WITHOUT_A_CARD = new Set(["free", "developer"]);
+
+function BillingPageContent() {
   const {
     platformWalletAvailable,
     wallet,
@@ -998,7 +1050,13 @@ export default function BillingPageV2() {
 
       {/* Payment methods */}
       <Box id="billing-payment-methods" mt={4}>
-        <PaymentMethods />
+        <PaymentMethods
+          isPaidPlan={
+            billingData?.plan
+              ? !PLANS_WITHOUT_A_CARD.has(billingData.plan)
+              : undefined
+          }
+        />
       </Box>
 
       {/* Billing details */}
@@ -1030,5 +1088,16 @@ export default function BillingPageV2() {
         <DataRetentionSection plan={billingData?.plan} defaultCollapsed />
       </Box>
     </Box>
+  );
+}
+
+export default function BillingPageV2() {
+  return (
+    <>
+      <Helmet>
+        <title>Billing</title>
+      </Helmet>
+      <BillingPageContent />
+    </>
   );
 }
