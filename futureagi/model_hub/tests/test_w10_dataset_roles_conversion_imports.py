@@ -46,23 +46,23 @@ def test_parse_datetime_value_unix_timestamps_and_compact_digit_formats():
         assert parsed.strftime("%Y-%m-%d %H:%M:%S") == expected
 
 
-def test_converter_single_cell_rejects_corrupt_boolean_json_and_blank_array():
+def test_converter_single_cell_rejects_corrupt_boolean_json_and_array_values():
     from types import SimpleNamespace
 
     bool_converter = DatatypeConverter(DataTypeChoices.BOOLEAN.value)
-    for bad in ("maybe", "", None):
+    for bad in ("maybe",):
         res = bool_converter._convert_single_cell(SimpleNamespace(id="c1", value=bad))
         assert res.success is False
         assert res.status == CellStatus.ERROR.value
 
     json_converter = DatatypeConverter(DataTypeChoices.JSON.value)
-    for bad in ("{bad-json", "", None):
+    for bad in ("{bad-json",):
         res = json_converter._convert_single_cell(SimpleNamespace(id="c2", value=bad))
         assert res.success is False
         assert res.status == CellStatus.ERROR.value
 
     array_converter = DatatypeConverter(DataTypeChoices.ARRAY.value)
-    for bad in ("", None):
+    for bad in ("[bad-json",):
         res = array_converter._convert_single_cell(SimpleNamespace(id="c3", value=bad))
         assert res.success is False
         assert res.status == CellStatus.ERROR.value
@@ -252,11 +252,11 @@ def test_lenient_conversion_preserves_bad_boolean_json_array_and_converts_iso_da
 
     assert (b_ok.value, b_ok.status) == ("true", CellStatus.PASS.value)
     assert (b_bad.value, b_bad.status) == ("maybe", CellStatus.ERROR.value)
-    assert (b_empty.value, b_empty.status) == ("", CellStatus.ERROR.value)
+    assert (b_empty.value, b_empty.status) == ("", CellStatus.PASS.value)
 
     assert (j_ok.value, j_ok.status) == ('{"a": 1}', CellStatus.PASS.value)
     assert (j_bad.value, j_bad.status) == ("{bad-json", CellStatus.ERROR.value)
-    assert (j_empty.value, j_empty.status) == ("", CellStatus.ERROR.value)
+    assert (j_empty.value, j_empty.status) == ("", CellStatus.PASS.value)
 
     assert (d_z.value, d_z.status) == ("2024-03-01 10:30:00", CellStatus.PASS.value)
     assert (d_off.value, d_off.status) == ("2024-03-01 10:30:00", CellStatus.PASS.value)

@@ -16,6 +16,7 @@ from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.views.develop_dataset import (
     CreateKnowledgeBaseView,
     _request_organization,
+    _request_workspace_filter,
 )
 from tfc.utils.error_codes import get_error_message
 
@@ -51,6 +52,7 @@ class KnowledgeBaseView(CreateKnowledgeBaseView):
             return False
         try:
             return not KnowledgeBaseFile.objects.filter(
+                _request_workspace_filter(request),
                 id__in=kb_ids, organization=organization, deleted=False
             ).exists()
         except (TypeError, ValueError, ValidationError):
@@ -71,6 +73,11 @@ class KnowledgeBaseView(CreateKnowledgeBaseView):
         elif message == get_error_message("FILE_ALREADY_EXISTS"):
             stored = set(
                 Files.objects.filter(
+                    _request_workspace_filter(
+                        request,
+                        field_name="knowledge_base_files__workspace",
+                        organization_lookup="knowledge_base_files__organization",
+                    ),
                     knowledge_base_files__id=request.data.get("kb_id"),
                     knowledge_base_files__organization=_request_organization(request),
                     name__in=names,

@@ -3773,7 +3773,9 @@ class AddAsNewDatasetRequestSerializer(serializers.Serializer):
 
 
 class AddRowsFromFileRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
+    # Let the view turn a zero-byte upload into a clean domain error instead
+    # of exposing DRF's internal ``file:`` field prefix.
+    file = serializers.FileField(allow_empty_file=True)
     dataset_id = serializers.UUIDField()
     model_type = serializers.CharField(required=False, allow_blank=True)
 
