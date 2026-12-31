@@ -103,12 +103,23 @@ describe("getLlmData / extractMessages (characterization)", () => {
     ).toMatchInlineSnapshot(`[]`);
   });
 
-  it("drops a message that has content but no role", () => {
+  // This snapshot used to pin `[]`: role-less `message.content` parts (such as
+  // traceAI-google-genai `Part.from_text`) now default to the input/output role.
+  it("defaults a role-less message with flat content to the default role", () => {
     expect(
       input({
         "llm.input_messages.0.message.content": "orphan content",
       }).inputMessage,
-    ).toMatchInlineSnapshot(`[]`);
+    ).toMatchInlineSnapshot(`
+      [
+        {
+          "content": [
+            "orphan content",
+          ],
+          "role": "user",
+        },
+      ]
+    `);
   });
 
   it("stringifies object-valued content", () => {
@@ -615,6 +626,7 @@ describe("unit: stored native message columns", () => {
 describe("unit: traceAI-google-genai direct message_content attributes (TH-16792)", () => {
   const rawBluePng =
     "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR42u3NsQkAAAjAsP7/tF7hIASyp5pjAoFAIBAIBAKB4EmwOkv8Lom8x/sAAAAASUVORK5CYII=";
+  const bluePngDataUri = `data:image/png;base64,${rawBluePng}`;
 
   it("merges role-less message_content.image into the preceding user message", () => {
     expect(
@@ -674,5 +686,95 @@ describe("unit: traceAI-google-genai direct message_content attributes (TH-16792
         content: [{ type: "image", image: rawBluePng }],
       },
     ]);
+  });
+
+  it("merges role-less Part.from_text and Part.from_bytes into one user turn in order", () => {
+    expect(
+      input({
+        "llm.input_messages.0.message.content":
+          "What single color is this image?",
+        "llm.input_messages.1.message_content.type": "image",
+        "llm.input_messages.1.message_content.image.url": bluePngDataUri,
+      }).inputMessage,
+    ).toEqual([
+      {
+        role: "user",
+        content: [
+          "What single color is this image?",
+          { type: "image", "image.url": bluePngDataUri },
+        ],
+      },
+    ]);
+
+    expect(
+      input({
+        "llm.input_messages.0.message_content.type": "image",
+        "llm.input_messages.0.message_content.image.url": bluePngDataUri,
+        "llm.input_messages.1.message.content":
+          "What single color is this image?",
+      }).inputMessage,
+    ).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "image", "image.url": bluePngDataUri },
+          "What single color is this image?",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps a preceding system turn separate from role-less text and image parts", () => {
+    expect(
+      input({
+        "llm.input_messages.0.message.role": "system",
+        "llm.input_messages.0.message.content": "Be brief.",
+        "llm.input_messages.1.message.content":
+          "What single color is this image?",
+        "llm.input_messages.2.message_content.type": "image",
+        "llm.input_messages.2.message_content.image.url": bluePngDataUri,
+      }).inputMessage,
+    ).toEqual([
+      { role: "system", content: ["Be brief."] },
+      {
+        role: "user",
+        content: [
+          "What single color is this image?",
+          { type: "image", "image.url": bluePngDataUri },
+        ],
+      },
+    ]);
+  });
+
+  it("defaults role-less output message.content to assistant and merges into model", () => {
+    expect(
+      output({
+        "llm.output_messages.0.message.content": "Blue",
+      }).outputMessage,
+    ).toEqual([{ role: "assistant", content: ["Blue"] }]);
+
+    expect(
+      output({
+        "llm.output_messages.0.message.role": "model",
+        "llm.output_messages.0.message.content": "The image is",
+        "llm.output_messages.1.message.content": "blue.",
+      }).outputMessage,
+    ).toEqual([{ role: "model", content: ["The image is", "blue."] }]);
+  });
+
+  it("drops empty or null role-less message.content", () => {
+    expect(
+      input({
+        "llm.input_messages.0.message.content": "",
+        "llm.input_messages.1.message.content": null,
+      }).inputMessage,
+    ).toEqual([]);
+
+    expect(
+      output({
+        "llm.output_messages.0.message.content": "",
+        "llm.output_messages.1.message.content": null,
+      }).outputMessage,
+    ).toEqual([]);
   });
 });

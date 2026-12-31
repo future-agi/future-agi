@@ -215,6 +215,8 @@ function extractMessages(evalAttributes = {}, type = "input") {
         }
 
         const directContent = parseDirectMessageContentProperty(property);
+        const isFlatMessageContent =
+          property === "message.content" || property === "content";
         if (
           property.startsWith("message.content") ||
           property.startsWith("content") ||
@@ -228,7 +230,10 @@ function extractMessages(evalAttributes = {}, type = "input") {
 
           // property already excludes the message index (no `.splice(1)` needed).
           const target = directContent ?? parseContentProperty(property);
-          if (directContent) {
+          if (
+            directContent ||
+            (isFlatMessageContent && content != null && content !== "")
+          ) {
             tempMessages[index].hasDirectMessageContent = true;
           }
 
@@ -309,8 +314,9 @@ function extractMessages(evalAttributes = {}, type = "input") {
           ...(name != null ? { name } : {}),
         });
       } else if (!role && hasDirectMessageContent && parts.length) {
-        // SDKs such as traceAI-google-genai emit bare multimodal parts under
-        // `gen_ai.input.messages.N.message_content.*` without a role.
+        // SDKs such as traceAI-google-genai emit bare parts under
+        // `messages.N.message.content` or `messages.N.message_content.*`
+        // without a role.
         const previous = messageObj[messageObj.length - 1];
         if (previous && isDefaultRole(previous.role)) {
           previous.content.push(...parts);

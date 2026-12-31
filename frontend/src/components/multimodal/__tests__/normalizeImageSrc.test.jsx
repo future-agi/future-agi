@@ -195,6 +195,76 @@ describe("unit: ImageCard (TH-16792)", () => {
     expect(setImageUrl).toHaveBeenCalledWith(DATA_BLUE_PNG);
   });
 
+  it("auto-loads same-origin image URLs without requiring a click", () => {
+    const setImageUrl = vi.fn();
+    const sameOriginUrl = `${window.location.origin}/uploads/chart.png`;
+    render(
+      <SingleImageViewContext.Provider value={{ imageUrl: null, setImageUrl }}>
+        <ImageCard image={sameOriginUrl} />
+      </SingleImageViewContext.Provider>,
+    );
+
+    const img = screen.getByRole("img");
+    expect(img).toHaveAttribute("src", sameOriginUrl);
+    expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open full-size preview" }),
+    );
+    expect(setImageUrl).toHaveBeenCalledWith(sameOriginUrl);
+  });
+
+  it("does not auto-load remote http(s) URLs until clicked, strips userinfo, and resets consent on URL change", () => {
+    const setImageUrl = vi.fn();
+    const firstRemoteUrl = "https://alice:secret@tracker.example/x.png";
+    const secondRemoteUrl = "https://other.example/y.png";
+    const { container, rerender } = render(
+      <SingleImageViewContext.Provider value={{ imageUrl: null, setImageUrl }}>
+        <ImageCard image={firstRemoteUrl} />
+      </SingleImageViewContext.Provider>,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("External image (tracker.example)")).toBeVisible();
+    expect(container.textContent).not.toContain("alice");
+    expect(container.textContent).not.toContain("secret");
+
+    const loadButton = screen.getByRole("button", {
+      name: "Load image from tracker.example",
+    });
+    expect(loadButton.parentElement).toHaveAttribute("data-sentry-block", "");
+    expect(loadButton.parentElement).toHaveClass("ph-no-capture");
+
+    fireEvent.click(loadButton);
+
+    const img = screen.getByRole("img");
+    expect(img).toHaveAttribute("src", "https://tracker.example/x.png");
+    expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open full-size preview" }),
+    );
+    expect(setImageUrl).toHaveBeenCalledWith("https://tracker.example/x.png");
+
+    rerender(
+      <SingleImageViewContext.Provider value={{ imageUrl: null, setImageUrl }}>
+        <ImageCard image={secondRemoteUrl} />
+      </SingleImageViewContext.Provider>,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("External image (other.example)")).toBeVisible();
+  });
+
+  it("falls back to Unavailable when a loaded image fails", () => {
+    const { container } = render(<ImageCard image={RAW_BLUE_PNG} />);
+
+    fireEvent.error(screen.getByRole("img"));
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Unavailable");
+  });
+
   it("renders nothing instead of a broken <img> for relative, unsafe, or attachment values", () => {
     for (const bad of [
       "relative/broken.png",
@@ -205,6 +275,9 @@ describe("unit: ImageCard (TH-16792)", () => {
     ]) {
       const { container, unmount } = render(<ImageCard image={bad} />);
       expect(container.querySelector("img")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /load image/i }),
+      ).toBeNull();
       unmount();
     }
   });

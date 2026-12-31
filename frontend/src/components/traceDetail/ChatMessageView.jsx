@@ -11,7 +11,11 @@ import {
 import { alpha } from "@mui/material/styles";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
-import Markdown from "src/utils/safe-markdown";
+import Markdown, { isAllowedImageSrc } from "src/utils/safe-markdown";
+import {
+  replayBlockPropsForUrl,
+  withoutUrlUserinfo,
+} from "src/utils/replay-block";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { MessageAttachments } from "src/components/attachments/SpanAttachments";
 import { extractPartImageSrc } from "src/components/multimodal/extractMediaSrc";
@@ -257,9 +261,73 @@ const toolCallArguments = (call) => {
   return isString(args) ? args : serializeMessageValue(args, 2);
 };
 
+function remoteImageHost(src) {
+  try {
+    const parsed = new URL(src);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.host;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 const InlineMessageImage = ({ src, label }) => {
+  const [approvedSrc, setApprovedSrc] = useState(null);
   const [failedSrc, setFailedSrc] = useState(null);
-  const [zoomOpen, setZoomOpen] = useState(false);
+  const [zoomSrc, setZoomSrc] = useState(null);
+
+  const safeSrc = withoutUrlUserinfo(src);
+  const replayProps = replayBlockPropsForUrl(src);
+  const canRenderImage = isAllowedImageSrc(src) || approvedSrc === src;
+
+  if (!canRenderImage) {
+    const host = remoteImageHost(src);
+    return (
+      <Box
+        {...replayProps}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 0.75,
+          height: 120,
+          width: "100%",
+          border: "1px dashed",
+          borderColor: "divider",
+          borderRadius: "4px",
+          bgcolor: "background.default",
+          px: 1.5,
+          textAlign: "center",
+        }}
+      >
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          noWrap
+          sx={{ maxWidth: "100%" }}
+        >
+          {host ? `External image (${host})` : "External image"}
+        </Typography>
+        <Button
+          type="button"
+          size="small"
+          variant="outlined"
+          aria-label={
+            host ? `Load image (${label}) from ${host}` : `Load image (${label})`
+          }
+          onClick={(event) => {
+            event.stopPropagation();
+            setApprovedSrc(src);
+          }}
+        >
+          Load image
+        </Button>
+      </Box>
+    );
+  }
 
   if (failedSrc === src) {
     return (
@@ -288,7 +356,8 @@ const InlineMessageImage = ({ src, label }) => {
     <>
       <ButtonBase
         type="button"
-        onClick={() => setZoomOpen(true)}
+        {...replayProps}
+        onClick={() => setZoomSrc(src)}
         aria-label={`Open ${label} at full size`}
         sx={{
           display: "block",
@@ -306,7 +375,7 @@ const InlineMessageImage = ({ src, label }) => {
       >
         <Box
           component="img"
-          src={src}
+          src={safeSrc}
           alt={label}
           loading="lazy"
           referrerPolicy="no-referrer"
@@ -320,8 +389,8 @@ const InlineMessageImage = ({ src, label }) => {
         />
       </ButtonBase>
       <ClosableDialog
-        open={zoomOpen}
-        onClose={() => setZoomOpen(false)}
+        open={zoomSrc === src}
+        onClose={() => setZoomSrc(null)}
         closeLabel="Close preview"
         maxWidth="lg"
         PaperProps={{ "aria-label": `${label} (full size)` }}
@@ -329,7 +398,8 @@ const InlineMessageImage = ({ src, label }) => {
         <DialogContent sx={{ p: 2, display: "flex", justifyContent: "center" }}>
           <Box
             component="img"
-            src={src}
+            {...replayProps}
+            src={safeSrc}
             alt={label}
             referrerPolicy="no-referrer"
             sx={{
