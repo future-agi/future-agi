@@ -36,6 +36,10 @@ def _rows_word(count):
     return f"{count:,} row{'' if count == 1 else 's'}"
 
 
+def _has_valid_confirmed_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def check_confirmed_count(confirmed, actual):
     """Refuse a delete of clearly more or fewer rows than were confirmed.
 
@@ -166,6 +170,13 @@ def delete_dataset_rows(
     ``row_ids`` names the rows, or under ``all_rows`` the rows to keep.
     ``selection`` is the rows a filtered table shows to ``user_id``.
     """
+    needs_count = all_rows or selection is not None
+    if needs_count and not _has_valid_confirmed_count(confirmed_count):
+        raise RowDeleteRefused(
+            "Send the number of rows that was confirmed.",
+            status=400,
+            code="confirmed_count_required",
+        )
     named = None
     if selection is not None:
         # Before the transaction: the search helper must not hold its locks.

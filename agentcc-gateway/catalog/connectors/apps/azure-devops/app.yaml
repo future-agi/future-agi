@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "azure-devops"
-version: "1.0.0"
+version: "1.0.1"
 name: "Azure DevOps"
-description: "Manage Azure DevOps projects, Git repositories, pull requests, work items, and CI/CD pipeline."
+description: "List Azure DevOps projects, repositories, pull requests and builds, and open pull requests."
 vendor:
   name: "Azure DevOps"
   domains:

@@ -868,6 +868,27 @@ def oauth2_by_discovery(record: Mapping) -> bool:
     )
 
 
+# Google's own MCP servers that sign each person in with a registered client:
+# (app id, provider id). Google's client group is otherwise the REST pilots', whose
+# sign-in the gateway's K2 runtime serves; these two are ordinary vendor MCP servers.
+# The pair is pinned, so Google's preview Gmail and Calendar servers stay held.
+GOOGLE_VENDOR_MCP_PILOTS = frozenset(
+    {("google-analytics", "mcp"), ("google-bigquery", "mcp")}
+)
+
+
+def _google_vendor_mcp_pilot(app_id: str, record: Mapping, spec: Mapping) -> bool:
+    """Whether ``record`` is one of ``GOOGLE_VENDOR_MCP_PILOTS`` and declares
+    Google's client group and FutureAGI's platform client."""
+    sources = spec.get("clientSources")
+    return (
+        (app_id, record.get("id")) in GOOGLE_VENDOR_MCP_PILOTS
+        and spec.get("clientGroup") == "google"
+        and isinstance(sources, list)
+        and "platform" in sources
+    )
+
+
 def oauth2_by_org_app(record: Mapping) -> bool:
     """Whether a provider record that declares ``oauth2`` signs each person in
     with the organization's own OAuth app (``connector_org_app_oauth``): a
@@ -877,7 +898,8 @@ def oauth2_by_org_app(record: Mapping) -> bool:
     token request by HTTP Basic or in the form, and, where it declares one, a
     form POST revocation of ``token`` with the same client authentication.
     The pilot connectors and groups and the Microsoft group keep their declared
-    sign-in. Never raises: callers read records outside ``plan_for``."""
+    sign-in, except Google's own MCP servers in ``GOOGLE_VENDOR_MCP_PILOTS``.
+    Never raises: callers read records outside ``plan_for``."""
     if not isinstance(record, Mapping) or record.get("kind") != "vendor_mcp":
         return False
     transport, auth = record.get("transport"), record.get("auth")
@@ -912,8 +934,13 @@ def oauth2_by_org_app(record: Mapping) -> bool:
         and spec.get("tokenBody") == "form"
         and spec.get("clientAuth") in ("basic", "body")
         and revokes
-        and app_id not in mcp_features.K2_IDS
-        and group not in mcp_features.K2_GROUPS
+        and (
+            _google_vendor_mcp_pilot(app_id, record, spec)
+            or (
+                app_id not in mcp_features.K2_IDS
+                and group not in mcp_features.K2_GROUPS
+            )
+        )
         and not _microsoft_catalog_provider(app_id, record)
     )
 

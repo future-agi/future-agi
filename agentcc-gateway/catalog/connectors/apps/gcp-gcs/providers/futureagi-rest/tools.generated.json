@@ -1,19 +1,19 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://cloud.google.com/storage/docs/json_api/v1",
-    "sha256": "8d6240ce1ceea0269a6f7572b18a1c4912e5f6bb739a790f5f7df70ddd0112c1"
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/storage/v1/storage-api.json",
+    "sha256": "f006fcfde7c604fe516a57429e14f56fe20ee3095c8d61f3fe4df26122f0e3cb"
   },
   "tools": [
     {
       "name": "list_buckets",
-      "title": "List GCS buckets",
-      "description": "List Cloud Storage buckets in a GCP project.",
+      "title": "List buckets",
+      "description": "List the Cloud Storage buckets of a Google Cloud project. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -26,40 +26,42 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "project": {
+          "maxResults": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 1000,
+            "minimum": 0,
+            "description": "Maximum number of buckets to return in a single response. The service will use this parameter or 1,000 items, whichever is smaller."
+          },
+          "pageToken": {
             "type": "string",
-            "description": "GCP project ID"
+            "description": "A previously-returned page token representing part of the larger set of results to view."
           },
           "prefix": {
             "type": "string",
-            "description": "Bucket prefix"
+            "description": "Filter results to buckets whose names begin with this prefix."
           },
-          "maxResults": {
-            "type": "integer",
-            "description": "Max results",
-            "minimum": 1,
-            "maximum": 1000
+          "project": {
+            "type": "string",
+            "description": "The Google Cloud project id, for example my-project."
           }
         },
-        "additionalProperties": false,
         "required": [
           "project"
         ],
+        "additionalProperties": false,
         "x-origin": "https://storage.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_objects",
-      "title": "List GCS bucket objects",
-      "description": "List objects stored in a Google Cloud Storage bucket.",
+      "title": "List objects",
+      "description": "List the objects of a bucket. prefix keeps names that start with it, for example reports/2026/; delimiter=/ groups the rest like folders. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -74,38 +76,48 @@
         "properties": {
           "bucket": {
             "type": "string",
-            "description": "Bucket name"
+            "description": "The bucket name, for example my-bucket."
           },
-          "prefix": {
+          "delimiter": {
             "type": "string",
-            "description": "Object name prefix"
+            "description": "Returns results in a directory-like mode. items will contain only objects whose names, aside from the prefix, do not contain delimiter. Objects whose names, aside from the prefix, contain delimiter will have their name, truncated after the delimiter, returned in prefixes. Duplicate prefixes are omitted."
+          },
+          "matchGlob": {
+            "type": "string",
+            "description": "Filter results to objects and prefixes that match this glob pattern."
           },
           "maxResults": {
             "type": "integer",
-            "description": "Max objects",
-            "minimum": 1,
-            "maximum": 1000
+            "format": "uint32",
+            "default": 1000,
+            "minimum": 0,
+            "description": "Maximum number of items plus prefixes to return in a single page of responses. As duplicate prefixes are omitted, fewer total results may be returned than requested. The service will use this parameter or 1,000 items, whichever is smaller."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "A previously-returned page token representing part of the larger set of results to view."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Filter results to objects whose names begin with this prefix."
           }
         },
-        "additionalProperties": false,
         "required": [
           "bucket"
         ],
+        "additionalProperties": false,
         "x-origin": "https://storage.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "get_object_metadata",
-      "title": "Get GCS object metadata",
-      "description": "Fetch size, contentType, md5Hash, and generation metadata for a GCS object.",
+      "title": "Read object details",
+      "description": "Read the size, content type, checksum and generation of one object. This does not download the object.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -120,83 +132,30 @@
         "properties": {
           "bucket": {
             "type": "string",
-            "description": "Bucket name"
+            "description": "The bucket name, for example my-bucket."
           },
           "object": {
             "type": "string",
-            "description": "URL-encoded object name"
+            "description": "The object name as listed, for example reports/2026/q3.csv. Do not URL-encode it."
           }
         },
-        "additionalProperties": false,
         "required": [
           "bucket",
           "object"
         ],
-        "x-origin": "https://storage.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "upload_object",
-      "title": "Upload GCS object",
-      "description": "Upload an object to a Google Cloud Storage bucket via media upload.",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": true
-      },
-      "posture": "ask",
-      "scopes": [
-        "https://www.googleapis.com/auth/devstorage.read_write"
-      ],
-      "operation": {
-        "method": "POST",
-        "path": "/upload/storage/v1/b/{bucket}/o"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "bucket": {
-            "type": "string",
-            "description": "Bucket name"
-          },
-          "name": {
-            "type": "string",
-            "description": "Destination object name"
-          },
-          "uploadType": {
-            "type": "string",
-            "description": "media"
-          },
-          "body": {
-            "type": "string",
-            "description": "Object payload"
-          }
-        },
         "additionalProperties": false,
-        "required": [
-          "bucket",
-          "name",
-          "body"
-        ],
         "x-origin": "https://storage.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "delete_object",
-      "title": "Delete GCS object",
-      "description": "Permanently delete an object from a GCS bucket.",
+      "title": "Delete an object",
+      "description": "Permanently delete one object from a bucket.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "posture": "deny",
       "scopes": [
@@ -211,22 +170,19 @@
         "properties": {
           "bucket": {
             "type": "string",
-            "description": "Bucket name"
+            "description": "The bucket name, for example my-bucket."
           },
           "object": {
             "type": "string",
-            "description": "URL-encoded object name"
+            "description": "The object name as listed, for example reports/2026/q3.csv. Do not URL-encode it."
           }
         },
-        "additionalProperties": false,
         "required": [
           "bucket",
           "object"
         ],
+        "additionalProperties": false,
         "x-origin": "https://storage.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

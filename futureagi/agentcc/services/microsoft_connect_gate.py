@@ -33,9 +33,14 @@ GRANT_MESSAGE = (
 ORG_CLIENT_MESSAGE = "This connection requires the organization's own OAuth client."
 
 
+# Catalogue apps that sign in with Microsoft's client group under another name.
+# A server entry carries only its catalogue reference, so the hold reads them here.
+MICROSOFT_APP_IDS = frozenset({"microsoft", "azure-devops"})
+
+
 def _name(value):
     return isinstance(value, str) and (
-        value == "microsoft" or value.startswith("microsoft-")
+        value in MICROSOFT_APP_IDS or value.startswith("microsoft-")
     )
 
 

@@ -35,7 +35,11 @@ import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { errorTypeLabel } from "../errorTypeLabel";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
-import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
+import {
+  DEFAULT_TIME_RANGE,
+  selectHasAttributeFilters,
+  useErrorFeedStore,
+} from "../store";
 import {
   ERROR_FEED_DETAIL_TIMER,
   ERROR_FEED_TAB_TIMER,
@@ -606,10 +610,18 @@ export default function ErrorFeedTable({
   } = useErrorFeedStore();
 
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
+  // Keep the scan-off explanation for every window, but active scanning status
+  // describes the broader project catalog rather than a narrowed time window.
+  const displayScanEmptyState =
+    timeRange === DEFAULT_TIME_RANGE ||
+    scanEmptyState?.kind !== SCAN_EMPTY_KIND.SCANNING
+      ? scanEmptyState
+      : null;
   const isFiltered =
     hasAttributeFilters ||
     (Boolean(selectedProject) &&
-      (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
+      (!displayScanEmptyState ||
+        displayScanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
   const selectedOnPage = rows.filter((r) =>
@@ -754,7 +766,7 @@ export default function ErrorFeedTable({
               <EmptyState
                 filtered={isFiltered}
                 timeRange={timeRange}
-                scanEmptyState={scanEmptyState}
+                scanEmptyState={displayScanEmptyState}
                 onConfigureProject={onConfigureProject}
                 onRetry={onRetry}
                 colSpan={columnCount}

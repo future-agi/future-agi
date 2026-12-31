@@ -1,0 +1,93 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/storage-v1.discovery.json.gz
+tools:
+  - name: list_buckets
+    title: List buckets
+    description: List the Cloud Storage buckets of a Google Cloud project. Pass nextPageToken back as
+      pageToken for the next page.
+    operation:
+      id: storage.buckets.list
+    params:
+      exclude:
+        - projection
+        - returnPartialSuccess
+        - softDeleted
+        - userProject
+      describe:
+        project: The Google Cloud project id, for example my-project.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/devstorage.read_write
+  - name: list_objects
+    title: List objects
+    description: List the objects of a bucket. prefix keeps names that start with it, for example reports/2026/;
+      delimiter=/ groups the rest like folders. Pass nextPageToken back as pageToken for the next page.
+    operation:
+      id: storage.objects.list
+    params:
+      exclude:
+        - endOffset
+        - filter
+        - includeFoldersAsPrefixes
+        - includeTrailingDelimiter
+        - projection
+        - softDeleted
+        - startOffset
+        - userProject
+        - versions
+      describe:
+        bucket: The bucket name, for example my-bucket.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/devstorage.read_write
+  - name: get_object_metadata
+    title: Read object details
+    description: Read the size, content type, checksum and generation of one object. This does not download
+      the object.
+    operation:
+      id: storage.objects.get
+    params:
+      exclude:
+        - generation
+        - ifGenerationMatch
+        - ifGenerationNotMatch
+        - ifMetagenerationMatch
+        - ifMetagenerationNotMatch
+        - projection
+        - restoreToken
+        - softDeleted
+        - userProject
+      describe:
+        bucket: The bucket name, for example my-bucket.
+        object: The object name as listed, for example reports/2026/q3.csv. Do not URL-encode it.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/devstorage.read_write
+  - name: delete_object
+    title: Delete an object
+    description: Permanently delete one object from a bucket.
+    operation:
+      id: storage.objects.delete
+    params:
+      exclude:
+        - generation
+        - ifGenerationMatch
+        - ifGenerationNotMatch
+        - ifMetagenerationMatch
+        - ifMetagenerationNotMatch
+        - userProject
+      describe:
+        bucket: The bucket name, for example my-bucket.
+        object: The object name as listed, for example reports/2026/q3.csv. Do not URL-encode it.
+    annotations:
+      destructiveHint: true
+      openWorldHint: false
+    posture: deny
+    scopes:
+      - https://www.googleapis.com/auth/devstorage.read_write

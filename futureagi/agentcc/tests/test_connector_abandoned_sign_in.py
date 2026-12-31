@@ -6,6 +6,7 @@ The shipped catalogue is read as it is. Every client id and secret is synthetic
 and no test reaches a network.
 """
 
+import copy
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,7 +15,12 @@ from django.test import Client
 
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
-from agentcc.services import connector_k2, gateway_client, mcp_revocation
+from agentcc.services import (
+    connector_catalog,
+    connector_k2,
+    gateway_client,
+    mcp_revocation,
+)
 from agentcc.services import connector_org_app_oauth as org_app
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services import mcp_upstream_tokens as tokens
@@ -311,8 +317,12 @@ def test_the_platforms_secret_never_goes_to_a_host_the_organization_names(
     "credential", [{"mode": "per_user"}, {"mode": "shared", "kind": "oauth"}]
 )
 def test_an_app_the_gateway_does_not_serve_stays_held_back(
-    auth_client, organization, credential
+    auth_client, organization, monkeypatch, credential
 ):
+    records = connector_catalog.load_bundle().providers
+    unserved = copy.deepcopy(records[("google-meet", "futureagi-rest")])
+    del unserved["x-gateway"]
+    monkeypatch.setitem(records, ("google-meet", "futureagi-rest"), unserved)
     entry = {
         "url": "https://apps.example.test/google-meet/mcp",
         "transport": "http",

@@ -3416,6 +3416,10 @@ export const endpoints = {
       apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
         credential_id: credentialId,
       }),
+    connectorWebhooks: (serverId) =>
+      apiPath("/agentcc/connectors/servers/{server_id}/webhooks/", {
+        server_id: serverId,
+      }),
     connectorAdd: (appId) =>
       apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
