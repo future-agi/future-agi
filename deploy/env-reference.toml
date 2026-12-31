@@ -2686,6 +2686,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     setups = ["D", "H"]
     text = "Only for installs that run the billing service. The backend's `REDIS_URL`, a `redis://` or `rediss://` URL with its database; of its options only `db`, the login and `ssl_cert_reqs=none` are followed (not `ssl_check_hostname`), and a private authority comes from `SSL_CERT_FILE`. Its password must be URL-safe or percent-encoded. The LLM gateway reads there whether an organization's usage is paused and how much of its free requests is left. Set it when the backend's `REDIS_URL` names another server or database than `AGENTCC_REDIS_ADDRESS` and `AGENTCC_REDIS_DB`; otherwise a paused organization is still served. While that Redis does not answer, the gateway refuses requests with 503. A gateway that has not reached it since its start is not ready; a later outage is only reported on `/readyz`. A gateway that reads another Redis than the backend writes to stays ready, says so in its log once a day and answers `\"usage_state\": \"not_found\"` on `/readyz`. Helm sets it with `config.usageEvents`."
 
+    [[part.section.row]]
+    keys = ["AGENTCC_BILLING_REDIS_URL"]
+    default = "unset (falls back to `REDIS_URL`, matching `AGENTCC_REDIS_DB` when set)"
+    setups = ["D", "H"]
+    text = "Dedicated billing and gateway Redis URL (`redis://` or `rediss://` with database index) read by the backend's managed-credit settlement drain (`drain_managed_settlements`) and key revocation authority. Point it at the same Redis server and database as `AGENTCC_REDIS_ADDRESS` and `AGENTCC_REDIS_DB` (for example `redis://redis:6379/6` when the gateway uses database 6), separate from Django's shared `REDIS_URL`. Must use `noeviction` when dedicated."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_BILLING_REDIS_REQUIRED"]
+    default = "unset (`false`)"
+    setups = ["D", "H"]
+    text = "`true` refuses to fall back to Django's shared `REDIS_URL` when `AGENTCC_BILLING_REDIS_URL` is unset, failing managed-credit settlement closed until a dedicated non-evicting billing Redis URL is configured."
+
   [[part.section]]
   heading = "Application behaviour"
 

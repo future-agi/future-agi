@@ -93,6 +93,8 @@ export default function OmegaReauth({ children }) {
   // The hook makes these anew at each render; the readers need them once.
   const ways = useRef(null);
   ways.current = { action, secondaryAction, signIn };
+  const actionLabel = action.label;
+  const isLeaving = action.disabled;
   const secondLabel = secondaryAction?.label ?? null;
   const value = useMemo(
     () => ({
@@ -100,21 +102,34 @@ export default function OmegaReauth({ children }) {
       confirmed,
       copy,
       action: {
-        label: copy.action,
+        label: actionLabel,
+        disabled: isLeaving,
         onClick: () => ways.current.action.onClick(),
       },
       secondaryAction: secondLabel
         ? {
             label: secondLabel,
+            disabled: isLeaving,
             onClick: () => ways.current.secondaryAction?.onClick(),
           }
         : null,
       signIn: () => ways.current.signIn(),
     }),
-    [needed, confirmed, copy, secondLabel],
+    [needed, confirmed, copy, actionLabel, secondLabel, isLeaving],
   );
 
   const closeInfo = () => setInfoOpen(false);
+  // The second button of a social session opens the prompt in place of this.
+  const infoSecondary =
+    way === REAUTH_WAY.SOCIAL && value.secondaryAction
+      ? {
+          ...value.secondaryAction,
+          onClick: () => {
+            closeInfo();
+            value.secondaryAction.onClick();
+          },
+        }
+      : value.secondaryAction;
   return (
     <ReauthContext.Provider value={value}>
       {children}
@@ -146,7 +161,7 @@ export default function OmegaReauth({ children }) {
             </Button>
             <ReauthButtons
               action={value.action}
-              secondaryAction={value.secondaryAction}
+              secondaryAction={infoSecondary}
               testId="omega-reauth-info"
             />
           </DialogActions>

@@ -24,7 +24,8 @@ const INSTALL_TABS = [
   { id: "cursor", label: "Cursor", sourceId: "cursor" },
   { id: "vscode", label: "VS Code", sourceId: "vscode" },
   { id: "windsurf", label: "Windsurf", sourceId: "windsurf" },
-  { id: "json-cli", label: "JSON/CLI", sourceId: "omega" },
+  { id: "omega", label: "Omega CLI", sourceId: "omega" },
+  { id: "json", label: "JSON", sourceId: "json" },
 ];
 
 const FOCUS_SX = {
@@ -124,7 +125,7 @@ export default function ManagedMcpInstallTabs({
         </Box>
       </Box>
 
-      {/* 8 Client Selector Pills */}
+      {/* Client Selector Pills */}
       <Box
         role="tablist"
         aria-label="MCP client setup tabs"
@@ -233,7 +234,9 @@ export default function ManagedMcpInstallTabs({
                 size="small"
                 variant="outlined"
                 color="inherit"
-                disabled={activeInstall?.isPlaceholder || !activeInstall?.snippet}
+                disabled={
+                  activeInstall?.isPlaceholder || !activeInstall?.snippet
+                }
                 data-testid="managed-install-copy-btn"
                 startIcon={
                   <Iconify

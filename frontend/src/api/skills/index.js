@@ -164,22 +164,43 @@ const listBody = ({
     : {}),
 });
 
-// The library list. Every read is a POST to /model-hub/skills/search/ with all
-// of its fields in the JSON body, so text typed into a search box never enters
-// a URL. There is one path: no GET, with or without text. While a new search,
-// filter or page loads, the rows on screen stay (the table dims them) instead
-// of giving way to a skeleton.
+/**
+ * One page of the library, read once. Every read of it is a POST to
+ * /model-hub/skills/search/ with all of its fields in the JSON body, so text
+ * typed into a search box never enters a URL. There is one path: no GET, with
+ * or without text.
+ * @param {object} params  as useSkillsList takes them
+ * @param {{ signal?: AbortSignal, headers?: object }} config
+ */
+export async function searchSkills(params, { signal, headers }) {
+  const response = await axios.post(endpoints.search(), listBody(params), {
+    signal,
+    headers,
+  });
+  return mapSkillLibraryPage(result(response));
+}
+
+/** One skill, read once, outside the query cache. */
+export async function readSkillSummary(id, { signal, headers }) {
+  const response = await axios.get(endpoints.detail(id), { signal, headers });
+  return mapSkill(result(response));
+}
+
+/** One version of a skill, read once, outside the query cache. */
+export async function readSkillVersion(id, number, { signal, headers }) {
+  const response = await axios.get(endpoints.version(id, number), {
+    signal,
+    headers,
+  });
+  return mapVersion(result(response));
+}
+
+// The library list. While a new search, filter or page loads, the rows on
+// screen stay (the table dims them) instead of giving way to a skeleton.
 export function useSkillsList(params = {}) {
-  const body = listBody(params);
   return useSkillV11Query({
     parts: ["legacy", ...skillsKeys.list(params).slice(1)],
-    load: async ({ signal, headers }) => {
-      const response = await axios.post(endpoints.search(), body, {
-        signal,
-        headers,
-      });
-      return mapSkillLibraryPage(result(response));
-    },
+    load: (config) => searchSkills(params, config),
     keepPrevious: true,
   });
 }

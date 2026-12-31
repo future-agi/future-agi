@@ -41,7 +41,7 @@ describe("the rate of a charged line", () => {
       2,
       "$0.40 per 1M requests",
     ],
-    ["gateway_cache_hits", "hit", 100_000, 1, "$10.00 per 1M hits"],
+    ["gateway_cache_hits", "hit", 100_000, 1, "$1.00 per 100K hits"],
   ])("is known for %s", (dimension, unit, quantity, amount, rate) => {
     const line = usage(dimension, unit, quantity, amount);
     expect(invoiceRateTexts(line)).toEqual([`${rate} on average`]);
@@ -77,7 +77,7 @@ describe("the rate of a charged line", () => {
     const line = usage("mcp_byo_calls", "call", 100_000, 24, {
       unit_price: "0.0002",
     });
-    expect(invoiceRateTexts(line)).toEqual(["$0.00024 per call on average"]);
+    expect(invoiceRateTexts(line)).toEqual(["$0.24 per 1K calls on average"]);
   });
 
   it("has no price per dollar", () => {

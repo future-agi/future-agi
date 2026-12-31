@@ -57,6 +57,7 @@ import CompareScoreChart from "./CompareScoreChart";
 import CompareGrid, { CompareGridSkeleton } from "./CompareGrid";
 import CompareTableBar from "./CompareTableBar";
 import MustPassBanner from "./MustPassBanner";
+import VersionChangesNotice from "./version_changes_notice";
 import CompareRowDrawer from "./CompareRowDrawer";
 import { compareRunName } from "./compareCells";
 import {
@@ -646,6 +647,7 @@ export function RunCompare({ env, envState }) {
               {COMPARE_COPY.notComparable(notComparable)}
             </Alert>
           )}
+          {data && <VersionChangesNotice envId={env.id} runs={runs} />}
           {data && <MustPassBanner runs={runs} />}
           <SectionCard
             sx={{

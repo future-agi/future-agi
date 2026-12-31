@@ -86,18 +86,29 @@ export function useDatasetMissing(datasetId, options) {
 // split, an unreadable expression), or one that reads too much in time.
 const FILTER_REFUSALS = new Set([400, 413, 503]);
 const refusalText = (error) =>
-  [error?.result, error?.detail, error?.message].find(
-    (t) => typeof t === "string" && t.trim(),
-  );
+  [
+    error?.result,
+    error?.detail,
+    error?.response?.data?.result,
+    error?.response?.data?.detail,
+    error?.message,
+  ].find((t) => typeof t === "string" && t.trim());
 
 /**
  * `onClearFilters` is given while filters or a search narrow the grid. The
  * page then says why the read was refused and offers the way back to the rows.
+ * A filter the server can't read (400) is refused each time: no Retry.
  */
 export function DatasetReadError({ error, onRetry, onClearFilters }) {
   const status = statusOfError(error);
   if (isDatasetGoneError(error) || status === 403) return <DatasetNotFound />;
   const filtered = Boolean(onClearFilters) && FILTER_REFUSALS.has(status);
+  const clear = { label: "Clear filters", onClick: onClearFilters };
+  const retry = { label: "Retry", onClick: onRetry };
+  const back = { label: "Back to Datasets", href: paths.dashboard.develop };
+  let actions = [retry, back];
+  if (filtered) actions = status === 400 ? [clear, back] : [clear, retry, back];
+  else if (onClearFilters) actions = [retry, clear, back];
   return (
     <Box role="alert" sx={{ p: 3 }}>
       <EmptyState
@@ -105,16 +116,12 @@ export function DatasetReadError({ error, onRetry, onClearFilters }) {
           filtered ? "Could not filter these rows" : "Could not load dataset"
         }
         body={
-          (filtered && refusalText(error)) ||
-          "The dataset could not be read. Retry, or return to Datasets."
+          filtered
+            ? refusalText(error) ||
+              "The current filter could not be applied. Clear the filters to see the rows."
+            : "The dataset could not be read. Retry, or return to Datasets."
         }
-        actions={[
-          ...(onClearFilters
-            ? [{ label: "Clear filters", onClick: onClearFilters }]
-            : []),
-          { label: "Retry", onClick: onRetry },
-          { label: "Back to Datasets", href: paths.dashboard.develop },
-        ]}
+        actions={actions}
       />
     </Box>
   );

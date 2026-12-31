@@ -24,6 +24,7 @@ const {
   fetchDatasetRows,
   formatBlocker,
   generatedColumnsOf,
+  sanitizeExportFilter,
   userColumnsOf,
 } = await import("../datasetExport");
 
@@ -464,6 +465,93 @@ describe("W3-6 B2 · dataset export model", () => {
       "expected",
       "expected",
       "metadata",
+    ]);
+  });
+
+  it("strips non-API UI metadata keys like label from export filter_config", async () => {
+    expect(
+      sanitizeExportFilter({
+        column_id: "system:row_ids",
+        id: "ui-only-id",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r1", "r2"],
+          label: "2 selected rows",
+          ui_hint: "strip-me",
+        },
+      }),
+    ).toEqual({
+      column_id: "system:row_ids",
+      filter_config: {
+        filter_type: "categorical",
+        filter_op: "in",
+        filter_value: ["r1", "r2"],
+      },
+    });
+
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          metadata: { total_rows: 1, dataset_name: "GS", has_more: false },
+          column_config: COLUMNS,
+          table: [ROWS[0]],
+        },
+      },
+    });
+
+    const dirtyFilters = [
+      {
+        column_id: "system:row_ids",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r1"],
+          label: "1 selected row",
+        },
+      },
+      {
+        column_id: "system:source_project",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "equals",
+          filter_value: "p1",
+          label: "support-prod",
+        },
+      },
+    ];
+    const cleanProject = {
+      column_id: "system:source_project",
+      filter_config: {
+        filter_type: "categorical",
+        filter_op: "equals",
+        filter_value: "p1",
+      },
+    };
+
+    await fetchDatasetRows({ datasetId: "DS", filters: dirtyFilters });
+    // A row selection is counted without a read, so count the other filter.
+    await countDatasetRows({
+      datasetId: "DS",
+      isLatest: true,
+      filters: dirtyFilters.slice(1),
+    });
+
+    expect(
+      mocks.get.mock.calls.map(([, { params }]) => JSON.parse(params.filters)),
+    ).toEqual([
+      [
+        cleanProject,
+        {
+          column_id: "system:row_ids",
+          filter_config: {
+            filter_type: "categorical",
+            filter_op: "in",
+            filter_value: ["r1"],
+          },
+        },
+      ],
+      [cleanProject],
     ]);
   });
 });

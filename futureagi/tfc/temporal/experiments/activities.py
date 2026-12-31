@@ -1919,7 +1919,9 @@ def _run_base_evaluation_sync(
             }
 
         dataset = experiment.snapshot_dataset
-        user_eval_metric = UserEvalMetric.objects.get(id=uuid.UUID(eval_template_id))
+        user_eval_metric = UserEvalMetric.objects.select_related("template").get(
+            id=uuid.UUID(eval_template_id)
+        )
 
         # The tags column of an evaluation can share its source_id, so the score
         # column is looked up by source too.

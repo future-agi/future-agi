@@ -21,6 +21,7 @@ import {
   nextUtcPeriodResetIso,
   windowTone,
 } from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
 import { useApiKeyLimits } from "./hooks/useApiKeys";
 import { sentenceCase } from "./key-format";
 
@@ -32,7 +33,10 @@ const RATE_LABELS = {
 };
 
 function LimitRow({ label, text, usedPct, resetsAt, children, testId }) {
-  const countdown = formatResetCountdown(resetsAt);
+  const countdown = useLiveText(
+    () => formatResetCountdown(resetsAt),
+    Boolean(resetsAt),
+  );
   return (
     <Box data-testid={testId}>
       <Stack
@@ -155,6 +159,13 @@ export default function KeyLiveLimitsSection({ gatewayId, keyId }) {
       <Alert severity="warning">
         Live limits for this key could not be loaded.
       </Alert>
+    );
+  } else if (data?.registered === false) {
+    body = (
+      <Typography typography="s2" color="text.secondary">
+        This key is not registered with the gateway yet, so it has no live
+        counters. Sync the keys from the gateway, then refresh.
+      </Typography>
     );
   } else if (!data || data.supported === false) {
     body = (

@@ -1604,9 +1604,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <RowUploadFileModal
           open={fileOpen}
           onClose={() => setFileOpen(false)}
-          refreshGrid={() =>
-            queryClient.invalidateQueries({ queryKey: ["develop"] })
-          }
+          refreshGrid={() => {
+            queryClient.invalidateQueries({ queryKey: ["develop"] });
+            // This sheet is outside the dataset page: tell its open grid.
+            notifyProductionImport(datasetId);
+          }}
           datasetId={datasetId}
           closeDrawer={() => onClose()}
         />

@@ -486,3 +486,41 @@ func TestCheckUsageZeroUsageKey(t *testing.T) {
 		t.Fatal("zero usage should be allowed")
 	}
 }
+
+func TestMetering_PaymentPauseAndStaleMonthRollover(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	m := NewMetering(rdb, nil, slog.Default())
+	m.now = func() time.Time { return time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC) }
+	ctx := context.Background()
+	orgID := "org-fc-pause"
+	_ = mr.Set("plan:"+orgID, "team")
+
+	// Stale prior-month total_spend and dimension pause keys must NOT block January ingest.
+	_ = mr.Set("pause:"+orgID+":total_spend", "2026-12")
+	_ = mr.Set("pause:"+orgID+":observe_ingest_gb", "2026-12")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); !res.Allowed {
+		t.Fatalf("stale December pause must not block January ingest, got %+v", res)
+	}
+
+	// Current-month total_spend pause MUST block.
+	_ = mr.Set("pause:"+orgID+":total_spend", "2027-01")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); res.Allowed || res.ErrorCode != "BUDGET_PAUSED" {
+		t.Fatalf("current-month total_spend pause must block with BUDGET_PAUSED, got %+v", res)
+	}
+	mr.Del("pause:" + orgID + ":total_spend")
+
+	// Payment pause NEVER auto-clears on month roll (even with prior-month timestamp).
+	_ = mr.Set("pause:"+orgID+":payment", "2026-11")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); res.Allowed || res.ErrorCode != "PAYMENT_PAUSED" {
+		t.Fatalf("payment pause must block with PAYMENT_PAUSED across month roll, got %+v", res)
+	}
+
+	// Clearing payment pause restores ingest.
+	mr.Del("pause:" + orgID + ":payment")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); !res.Allowed {
+		t.Fatalf("clearing payment pause must restore ingest, got %+v", res)
+	}
+}

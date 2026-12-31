@@ -1,12 +1,13 @@
 import { fmtTimeRelative } from "src/sections/common/format/fmt";
 
 /**
- * Where a run opens in full: its experiment, else a dataset comparison.
- * `from` (an in-app path) is the page Back returns to.
+ * Where a run opens in full: its experiment (focused via `baseline=` so the
+ * row drawer's `run=` param never alters the page baseline), else a dataset
+ * comparison. `from` (an in-app path) is the page Back returns to.
  */
 export const experimentHref = (row, { from } = {}) => {
   const href = row.experiment_id
-    ? `/dashboard/develop/experiment/${row.experiment_id}/data?run=${row.run_id}`
+    ? `/dashboard/develop/experiment/${row.experiment_id}/data?baseline=${row.run_id}`
     : `/dashboard/develop/${row.dataset_id}/compare/data?runs=${row.run_id}`;
   return from?.startsWith("/dashboard/")
     ? `${href}&from=${encodeURIComponent(from)}`
