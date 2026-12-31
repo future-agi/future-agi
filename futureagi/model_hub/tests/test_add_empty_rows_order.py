@@ -5,11 +5,12 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
 
 import pytest
-from django.db import close_old_connections, connections, transaction
+from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_append_lock import live_rows_in_batches
 from model_hub.services.dataset_row_delete import delete_dataset_rows
 
 pytestmark = pytest.mark.django_db
@@ -353,12 +354,13 @@ def test_waiting_append_fills_a_column_added_while_it_waited(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("kind", ["merge", "copy"])
-def test_waiting_import_leaves_out_a_source_row_deleted_meanwhile(
-    auth_client, user, workspace, monkeypatch, kind
+@pytest.mark.parametrize("removal", ["deleted", "archived"])
+def test_waiting_import_leaves_out_a_source_row_removed_meanwhile(
+    auth_client, user, workspace, monkeypatch, kind, removal
 ):
     source = _create_dataset(user, workspace, monkeypatch, name="Shrinking source")
     target = _create_dataset(user, workspace, monkeypatch, name="Busy target")
-    rows = _add_rows_with_prompts(source, ["first", "deleted", "last"])
+    rows = _add_rows_with_prompts(source, ["first", "removed", "last"])
     if kind == "merge":
         url = f"/model-hub/datasets/{source.pk}/merge/"
         payload = {"target_dataset_id": str(target.pk), "selected_all_rows": True}
@@ -371,12 +373,14 @@ def test_waiting_import_leaves_out_a_source_row_deleted_meanwhile(
             "column_mapping": {str(source_column.pk): str(target_column.pk)},
         }
 
+    def remove_a_row():
+        if removal == "deleted":
+            delete_dataset_rows(source, row_ids=[rows[1].pk])
+        else:
+            Row.objects.filter(pk=rows[1].pk).update(metadata={"status": "archived"})
+
     result = _post_while_an_append_is_open(
-        auth_client,
-        target,
-        url,
-        payload,
-        lambda: delete_dataset_rows(source, row_ids=[rows[1].pk]),
+        auth_client, target, url, payload, remove_a_row
     )
 
     assert _prompts_by_order(target) == [(0, "first"), (1, "last")]
@@ -400,6 +404,32 @@ def test_waiting_duplicate_leaves_out_a_row_deleted_meanwhile(
 
     assert _prompts_by_order(dataset) == [(0, "first"), (2, "first")]
     assert (result["source_rows"], result["total_new_rows"]) == (1, 1)
+
+
+def test_a_row_deleted_after_its_cells_are_read_is_left_out(
+    user, workspace, monkeypatch
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Deleted between")
+    rows = _add_rows_with_prompts(dataset, ["first", "deleted", "last"])
+    row_ids = [row.pk for row in rows]
+    to_delete = [row_ids[1]]
+
+    def delete_once_cells_are_read(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if to_delete and sql.startswith("SELECT") and 'FROM "model_hub_cell"' in sql:
+            delete_dataset_rows(dataset, row_ids=[to_delete.pop()])
+        return result
+
+    with connection.execute_wrapper(delete_once_cells_are_read):
+        batches = [
+            live_row_ids
+            for live_row_ids, _cells in live_rows_in_batches(
+                Row.objects.filter(dataset=dataset, deleted=False), row_ids, 2
+            )
+        ]
+
+    assert not to_delete
+    assert batches == [[row_ids[0]], [row_ids[2]]]
 
 
 @pytest.mark.django_db(transaction=True)

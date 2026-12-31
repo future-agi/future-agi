@@ -19,11 +19,11 @@ def lock_dataset_for_append(
 
 
 def live_rows_in_batches(
-    row_ids: Sequence[UUID], batch_size: int = 1000
+    rows: QuerySet[Row], row_ids: Sequence[UUID], batch_size: int = 1000
 ) -> Iterator[tuple[list[UUID], list[Cell]]]:
-    """The rows still live, in the given order, each batch with its cells.
+    """The ids still in ``rows``, in the given order, each batch with its cells.
 
-    Cells are read first: a row that is live after that had its cells then, so a
+    Cells are read first: a row still there after that had its cells then, so a
     row deleted meanwhile is left out instead of coming back without values.
     """
     for start in range(0, len(row_ids), batch_size):
@@ -33,7 +33,5 @@ def live_rows_in_batches(
                 "column"
             )
         )
-        live = set(
-            Row.objects.filter(id__in=batch, deleted=False).values_list("id", flat=True)
-        )
+        live = set(rows.filter(id__in=batch).order_by().values_list("id", flat=True))
         yield [row_id for row_id in batch if row_id in live], cells

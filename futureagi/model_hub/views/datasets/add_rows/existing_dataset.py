@@ -254,7 +254,9 @@ class AddRowsFromExistingView(APIView):
                 # Copy rows and cells in batches
                 current_order = max_order + 1
 
-                for batch_row_ids, batch_cells in live_rows_in_batches(source_row_ids):
+                for batch_row_ids, batch_cells in live_rows_in_batches(
+                    source_rows, source_row_ids
+                ):
                     new_rows = []
                     new_cells = []
                     row_id_mapping = {}

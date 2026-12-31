@@ -15188,7 +15188,9 @@ class DuplicateRowsView(APIView):
                 copied_row_ids = []
                 # Group cells by row for efficient processing
                 cells_by_row: dict[Any, Any] = {}
-                for live_row_ids, live_cells in live_rows_in_batches(selected_row_ids):
+                for live_row_ids, live_cells in live_rows_in_batches(
+                    source_rows, selected_row_ids
+                ):
                     copied_row_ids.extend(live_row_ids)
                     for cell in live_cells:
                         cells_by_row.setdefault(cell.row_id, []).append(cell)
@@ -15674,7 +15676,9 @@ class MergeDatasetView(APIView):
                 # Copy rows and cells in batches
                 current_order = max_order + 1
 
-                for batch_row_ids, batch_cells in live_rows_in_batches(source_row_ids):
+                for batch_row_ids, batch_cells in live_rows_in_batches(
+                    source_rows, source_row_ids
+                ):
                     new_rows = []
                     new_cells = []
                     row_id_mapping = {}
