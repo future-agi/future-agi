@@ -23,7 +23,7 @@ vi.mock("src/components/svg-color", () => ({
   default: ({ src }) => <i data-testid="status-icon" data-src={src} />,
 }));
 
-import { StatusChip } from "../classicExperimentColumns";
+import { StatusChip } from "../ClassicStatusChip";
 
 const iconOf = () =>
   screen.queryByTestId("status-icon")?.getAttribute("data-src") ?? null;
