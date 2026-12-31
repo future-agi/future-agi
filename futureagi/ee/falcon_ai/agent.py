@@ -27,10 +27,10 @@ from ee.falcon_ai.access_change_gate import (
 )
 from ee.falcon_ai.change_confirmation import (
     EDIT_PREFIXES,
-    LABEL_CHANGES,
-    ONE_TARGET_PREFIXES,
     FOLLOW_THROUGH_NOTE,
+    LABEL_CHANGES,
     ONE_ANSWER_CATEGORIES,
+    ONE_TARGET_PREFIXES,
     args_digest,
     confirmation_question,
     held_call_keys,
