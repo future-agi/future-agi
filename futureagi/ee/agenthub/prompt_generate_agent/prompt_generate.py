@@ -35,7 +35,11 @@ from ee.agenthub.prompt_generate_agent.prompts import (
     VALIDATE_PLANNING_PROMPT,
 )
 from model_hub.utils import call_websocket
-from model_hub.utils.direct_prompt_settlement import direct_job, require_stage
+from model_hub.utils.direct_prompt_settlement import (
+    direct_job,
+    failure_reason,
+    require_stage,
+)
 from model_hub.utils.prompt_generate_llm import PromptGenerateCredentialsError
 
 try:
@@ -343,7 +347,7 @@ class PromptGenerator:
             logger.error(f"Error occurred while generating prompt: {str(e)}")
             if generation_id:
                 message["status"] = "error"
-                message["error"] = str(e)
+                message["error"] = failure_reason(e)
                 call_websocket(
                     self.organization_id,
                     message=message,
@@ -803,7 +807,7 @@ class PromptGenerator:
             if improve_id and ws_manager:
                 await ws_manager.send_improve_prompt_error_message(
                     improve_id=improve_id,
-                    error=str(e),
+                    error=failure_reason(e),
                 )
 
             logger.error(f"Error occurred while generating refined prompt: {str(e)}")
@@ -924,7 +928,7 @@ class PromptGenerator:
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_error_message(
                     generation_id=generation_id,
-                    error=str(e),
+                    error=failure_reason(e),
                 )
             logger.error(f"Error occurred while generating prompt: {str(e)}")
             raise
@@ -1133,7 +1137,7 @@ class PromptGenerator:
                     "improve_id": improve_id,
                     "status": "error",
                     "type": "improve_prompt",
-                    "error": str(e),
+                    "error": failure_reason(e),
                 }
                 call_websocket(
                     organization_id, message=message, send_to_uuid=True, uuid=improve_id

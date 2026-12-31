@@ -395,3 +395,42 @@ def test_a_direct_prompt_that_exhausts_every_fallback_has_no_provider_detail(
     assert str(result) == "Direct prompt fallback failed"
     assert result.__cause__ is None
     assert len(calls) == 3
+
+
+@_BOTH
+@pytest.mark.parametrize(
+    ("provider", "kept_by_vertex", "kept_by_openai"),
+    [
+        (
+            "vertex_ai",
+            {"vertex_location", "vertex_project", "vertex_credentials"},
+            set(),
+        ),
+        ("openai", {"vertex_location"}, {"api_key"}),
+    ],
+)
+def test_the_same_provider_keeps_only_its_own_fields_of_a_mixed_request(
+    asynchronous, provider, kept_by_vertex, kept_by_openai
+):
+    instance = _stub_llm()
+    instance.provider = provider
+    mixed = {key: val for key, val in _ROUTING.items() if key != "api_base"}
+
+    _, (vertex, openai) = _run_fallback(
+        instance, {**_SAMPLE_PAYLOAD, **mixed}, {}, asynchronous
+    )
+
+    assert set(vertex) & set(_ROUTING) == kept_by_vertex
+    assert set(openai) & set(_ROUTING) == kept_by_openai
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "openrouter"])
+def test_a_key_provider_keeps_only_the_key(provider):
+    instance = _stub_llm()
+    instance.provider = provider
+    mixed = {key: val for key, val in _ROUTING.items() if key != "api_base"}
+
+    assert instance._same_provider_routing(mixed, provider) == {
+        "api_key": "customer-key"
+    }
+    assert instance._same_provider_routing(_ROUTING, provider) == {}

@@ -299,6 +299,15 @@ _PROVIDER_ROUTING_KEYS = frozenset(
     }
 )
 
+# What a fallback on the refused request's own provider may take from it. A
+# request can carry fields of several providers, so each provider names its own.
+_SAME_PROVIDER_ROUTING_KEYS = {
+    "vertex_ai": ("vertex_location", "vertex_project", "vertex_credentials"),
+    "openai": ("api_key",),
+    "anthropic": ("api_key",),
+    "openrouter": ("api_key",),
+}
+
 # Tried in this order after the Vertex and OpenAI fallbacks, each only when the
 # deployment has its key: (provider, model, environment variable).
 _ENV_KEY_FALLBACK_SPECS = (
@@ -2548,7 +2557,7 @@ class LLM:
         return cleaned
 
     def _same_provider_routing(self, payload: Payload, provider: str) -> Payload:
-        """Credentials the fallback may keep: those given for this provider.
+        """Credentials the fallback may keep: this provider's own fields only.
 
         A key with its own ``api_base`` belongs to that endpoint, which need
         not serve the fallback model, so it is not kept.
@@ -2557,7 +2566,7 @@ class LLM:
             return {}
         return {
             key: payload[key]
-            for key in _PROVIDER_ROUTING_KEYS
+            for key in _SAME_PROVIDER_ROUTING_KEYS.get(provider, ())
             if payload.get(key) is not None
         }
 

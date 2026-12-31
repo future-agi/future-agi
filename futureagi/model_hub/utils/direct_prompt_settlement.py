@@ -37,6 +37,13 @@ _CALL_FIELDS = (
 )
 
 
+def failure_reason(error):
+    """The text a user may read about a failed run."""
+    if isinstance(error, ProviderRequestRefusalError):
+        return PROVIDER_REFUSED_MESSAGE
+    return str(error)
+
+
 def direct_job(manager):
     job = getattr(manager, "direct_job", None)
     return job if getattr(job, "kind", None) in ("generate", "improve") else None
@@ -219,7 +226,10 @@ def _track_completion(kind, user_id, uid, cost):
 
 
 async def _report_error(manager, job, error):
-    """Give the manager the reason it shows in the single failed frame."""
+    """Give the manager the reason it shows in the single failed frame.
+
+    Never raises: the caller still has to settle the run and refund it.
+    """
     sender = getattr(manager, f"send_{job.kind}_prompt_error_message")
     key = "generation_id" if job.kind == "generate" else "improve_id"
     try:
@@ -227,6 +237,12 @@ async def _report_error(manager, job, error):
     except asyncio.CancelledError:
         # A concurrent denial/stop still goes through the same decision.
         pass
+    except Exception as send_error:  # noqa: BLE001
+        logger.warning(
+            "direct_prompt_error_report_failed",
+            job_id=job.job_id,
+            error_type=type(send_error).__name__,
+        )
 
 
 async def run_direct(manager, generator_factory, workspace, input_text, **kwargs):
@@ -277,7 +293,7 @@ async def run_direct(manager, generator_factory, workspace, input_text, **kwargs
             job_id=job.job_id,
             status_code=exc.status_code,
         )
-        await _report_error(manager, job, PROVIDER_REFUSED_MESSAGE)
+        await _report_error(manager, job, failure_reason(exc))
     except asyncio.CancelledError:
         # The provider unwinds (and snapshots the interrupted call) first.
         pass

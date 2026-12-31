@@ -323,3 +323,69 @@ def test_runner_reports_a_safe_reason_for_a_failed_run(
         send.assert_awaited_once_with(**{key: job.job_id, "error": shown})
     assert job.outcome == "failed"
     manager.publish_terminal.assert_awaited_once_with("failed", prompt=None)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["generate", "improve"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProviderRequestRefusalError("refused", status_code=400),
+        PromptGenerateCredentialsError("Connect a key."),
+    ],
+    ids=["refused", "no-credentials"],
+)
+@pytest.mark.parametrize(
+    "send_error",
+    [RuntimeError("socket closed"), asyncio.CancelledError()],
+    ids=["send-failed", "cancelled"],
+)
+def test_a_failed_error_report_still_settles_and_refunds(
+    kind, error, send_error, organization, monkeypatch
+):
+    job = job_for(kind)
+    manager = AsyncMock()
+    manager.direct_job = job
+    send = getattr(manager, f"send_{kind}_prompt_error_message")
+    send.side_effect = send_error
+    row = log_for(job, organization)
+    row.deducted_cost = Decimal("0.25")
+    row.save(update_fields=["deducted_cost"])
+    monkeypatch.setattr(terminal, "_admit", lambda *args: row)
+    generator = SimpleNamespace(
+        **{f"_{kind}_prompt_async": AsyncMock(side_effect=error)}
+    )
+
+    async_to_sync(terminal.run_direct)(
+        manager, lambda: generator, None, "test", organization_id=organization.pk
+    )
+
+    send.assert_awaited_once()
+    row.refresh_from_db()
+    assert row.status == "error" and json.loads(row.config)["outcome"] == "failed"
+    refund = APICallLog.objects.get(refund_parent_id=str(row.pk))
+    assert refund.cost == Decimal("0.25")
+    assert job.outcome == "failed"
+    manager.publish_terminal.assert_awaited_once_with("failed", prompt=None)
+
+
+def test_a_refused_admission_still_ends_when_the_report_fails(monkeypatch):
+    job = job_for("generate")
+    manager = AsyncMock()
+    manager.direct_job = job
+    manager.send_generate_prompt_error_message.side_effect = RuntimeError("closed")
+    monkeypatch.setattr(
+        terminal, "_admit", Mock(side_effect=terminal._AdmissionRefused("No credits"))
+    )
+    monkeypatch.setattr(
+        terminal, "database_sync_to_async", lambda call: AsyncMock(side_effect=call)
+    )
+    factory = Mock()
+
+    asyncio.run(
+        terminal.run_direct(manager, factory, None, "test", organization_id="org-1")
+    )
+
+    factory.assert_not_called()
+    assert job.outcome == "failed"
+    manager.publish_terminal.assert_awaited_once_with("failed", prompt=None)
