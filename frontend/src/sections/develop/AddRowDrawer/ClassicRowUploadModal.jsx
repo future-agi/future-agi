@@ -53,11 +53,10 @@ export default function ClassicRowUploadModal({
         [PropertyName.method]: "add using Upload a file",
       });
       enqueueSnackbar(COPY.success, { variant: "success" });
+      // The file can add rows and columns: every read of this dataset (grid
+      // pages, column lists, row views, versions) is stale, as after Paste.
       queryClient.invalidateQueries({
-        queryKey: ["dataset-detail", datasetId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["json-column-schema", datasetId],
+        predicate: (q) => JSON.stringify(q.queryKey).includes(datasetId),
       });
       refreshGrid?.(null, true);
       onClose();

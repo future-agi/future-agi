@@ -23,6 +23,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -74,7 +75,7 @@ def _closed(topic) -> bool:
     return topic is None or getattr(topic, "deleted", False) or topic.status in CLOSED
 
 
-class TopicAlertsView(TopicsLicenseRequired, APIView):
+class TopicAlertsView(RefusesSupportWritesMixin, TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -211,7 +212,7 @@ class TopicAlertLevelView(TopicsLicenseRequired, APIView):
         )
 
 
-class TopicAlertDetailView(TopicsLicenseRequired, APIView):
+class TopicAlertDetailView(RefusesSupportWritesMixin, TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 

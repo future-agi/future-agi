@@ -142,11 +142,18 @@ describe("Plans & Pricing", () => {
       },
     };
     show();
-    expect(await screen.findByTestId("usage-rate-table")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("platform-rate-card-table"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("usage-rate-table")).toBeNull();
     expect(
       screen.getByText(/Prices agreed in your contract come before/),
     ).toBeInTheDocument();
     expect(screen.queryByText("Feature comparison")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All usage rates" }));
+    expect(
+      await screen.findByTestId("usage-rates-drawer-body"),
+    ).toHaveTextContent("Storage");
   });
 
   it("warns that a change of plan takes a cancellation back", async () => {
