@@ -903,17 +903,24 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
       datasetId: dataset,
       rowId,
       columnId,
+      displayValue,
       write: () =>
         axios.post(endpoints.develop.updateCellValue(dataset), payload),
       onSaved: () => {
         stored();
+        // Mark cached dataset pages stale before callbacks so any refresh or
+        // subsequent search/filter reads the saved value without eager GETs.
+        queryClient?.invalidateQueries?.({
+          queryKey: ["dataset-detail", dataset],
+          refetchType: "none",
+        });
         onSuccess?.();
         if (typeof handlerOnSuccess === "function") {
           handlerOnSuccess();
         }
         // Invalidate JSON schema query when images are updated (to refresh maxImagesCount)
         if (dataType === "images") {
-          queryClient.invalidateQueries({
+          queryClient?.invalidateQueries?.({
             queryKey: ["json-column-schema", dataset],
           });
         }

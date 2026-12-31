@@ -32,6 +32,8 @@ const EMPTY_STATUS = Object.freeze({
   retryAt: null,
 });
 
+const MAX_RECENTLY_SAVED = 500;
+
 export function cellWriteKey(datasetId, rowId, columnId) {
   return JSON.stringify([String(datasetId), String(rowId), String(columnId)]);
 }
@@ -116,6 +118,8 @@ export function createCellWriteQueue(options = {}) {
   const failedByKey = new Map();
   const hadRecoveryNotice = new Map();
   const episodeByDataset = new Map();
+  const writeVersionByDataset = new Map();
+  const recentlySavedByKey = new Map();
   const snapshotCache = new Map();
   const listeners = new Set();
 
@@ -141,6 +145,34 @@ export function createCellWriteQueue(options = {}) {
     const episode = nextEpisode;
     nextEpisode += 1;
     episodeByDataset.set(datasetId, episode);
+  };
+
+  const getWriteVersion = (datasetId) => {
+    if (datasetId == null) return 0;
+    return writeVersionByDataset.get(String(datasetId)) ?? 0;
+  };
+
+  const bumpWriteVersion = (datasetId) => {
+    const ds = String(datasetId);
+    const next = (writeVersionByDataset.get(ds) ?? 0) + 1;
+    writeVersionByDataset.set(ds, next);
+    return next;
+  };
+
+  const recordRecentlySaved = (entry, savedVersion) => {
+    recentlySavedByKey.delete(entry.key);
+    if (!entry.hasDisplayValue) return;
+    recentlySavedByKey.set(entry.key, {
+      datasetId: entry.datasetId,
+      rowId: entry.rowId,
+      columnId: entry.columnId,
+      displayValue: entry.displayValue,
+      savedVersion,
+    });
+    if (recentlySavedByKey.size > MAX_RECENTLY_SAVED) {
+      const oldestKey = recentlySavedByKey.keys().next().value;
+      if (oldestKey !== undefined) recentlySavedByKey.delete(oldestKey);
+    }
   };
 
   const clearPumpTimer = () => {
@@ -223,6 +255,8 @@ export function createCellWriteQueue(options = {}) {
         if (inFlightByKey.get(entry.key) === entry) {
           inFlightByKey.delete(entry.key);
         }
+        const savedVersion = bumpWriteVersion(entry.datasetId);
+        recordRecentlySaved(entry, savedVersion);
         entry.onSaved?.(response);
         entry.resolve?.(response);
         entry.resolve = null;
@@ -245,6 +279,8 @@ export function createCellWriteQueue(options = {}) {
         }
 
         if (!isRetryableCellWriteError(error)) {
+          bumpWriteVersion(entry.datasetId);
+          recentlySavedByKey.delete(entry.key);
           entry.onPermanentError?.(error);
           entry.reject?.(error);
           entry.resolve = null;
@@ -317,6 +353,9 @@ export function createCellWriteQueue(options = {}) {
         if (entry.retainOnExhaust) {
           failedByKey.set(entry.key, entry);
           hadRecoveryNotice.set(entry.datasetId, true);
+        } else {
+          bumpWriteVersion(entry.datasetId);
+          recentlySavedByKey.delete(entry.key);
         }
         entry.onExhausted?.(error, {
           rateLimited,
@@ -386,6 +425,7 @@ export function createCellWriteQueue(options = {}) {
     datasetId,
     rowId,
     columnId,
+    displayValue,
     write,
     onSaved,
     onSuperseded,
@@ -397,6 +437,10 @@ export function createCellWriteQueue(options = {}) {
   }) => {
     const ds = String(datasetId);
     const key = cellWriteKey(datasetId, rowId, columnId);
+    const hasDisplayValue = displayValue !== undefined;
+    if (!hasDisplayValue) {
+      recentlySavedByKey.delete(key);
+    }
 
     const prevFailed = failedByKey.get(key);
     if (prevFailed) {
@@ -425,6 +469,8 @@ export function createCellWriteQueue(options = {}) {
       datasetId: ds,
       rowId: String(rowId),
       columnId: String(columnId),
+      hasDisplayValue,
+      displayValue,
       write,
       onSaved,
       onSuperseded,
@@ -558,6 +604,73 @@ export function createCellWriteQueue(options = {}) {
     };
   };
 
+  const applyPendingValues = (
+    datasetId,
+    rows,
+    { sinceVersion = Infinity } = {},
+  ) => {
+    if (datasetId == null || !Array.isArray(rows) || rows.length === 0) {
+      return rows;
+    }
+    const ds = String(datasetId);
+    const byRow = new Map();
+    const put = (rowId, columnId, displayValue) => {
+      let cols = byRow.get(rowId);
+      if (!cols) {
+        cols = new Map();
+        byRow.set(rowId, cols);
+      }
+      cols.set(columnId, displayValue);
+    };
+
+    if (Number.isFinite(sinceVersion)) {
+      for (const entry of recentlySavedByKey.values()) {
+        if (entry.datasetId === ds && entry.savedVersion > sinceVersion) {
+          put(entry.rowId, entry.columnId, entry.displayValue);
+        }
+      }
+    }
+    for (const entry of inFlightByKey.values()) {
+      if (entry.datasetId === ds && entry.hasDisplayValue) {
+        put(entry.rowId, entry.columnId, entry.displayValue);
+      }
+    }
+    for (const entry of failedByKey.values()) {
+      if (entry.datasetId === ds && entry.hasDisplayValue) {
+        put(entry.rowId, entry.columnId, entry.displayValue);
+      }
+    }
+    for (const entry of queuedByKey.values()) {
+      if (entry.datasetId === ds && entry.hasDisplayValue) {
+        put(entry.rowId, entry.columnId, entry.displayValue);
+      }
+    }
+
+    if (byRow.size === 0) return rows;
+
+    let changed = false;
+    const overlaid = rows.map((row) => {
+      const rowId = row?.row_id ?? row?.rowId;
+      if (rowId == null) return row;
+      const pendingCols = byRow.get(String(rowId));
+      if (!pendingCols) return row;
+      let nextRow = null;
+      for (const [colId, value] of pendingCols) {
+        const cell = row[colId];
+        if (!cell || typeof cell !== "object") continue;
+        const valueKey = "cell_value" in cell ? "cell_value" : "cellValue";
+        if (cell[valueKey] === value) continue;
+        if (!nextRow) nextRow = { ...row };
+        nextRow[colId] = { ...cell, [valueKey]: value };
+      }
+      if (!nextRow) return row;
+      changed = true;
+      return nextRow;
+    });
+
+    return changed ? overlaid : rows;
+  };
+
   const reset = () => {
     clearPumpTimer();
     inFlightByKey.clear();
@@ -565,6 +678,8 @@ export function createCellWriteQueue(options = {}) {
     failedByKey.clear();
     hadRecoveryNotice.clear();
     episodeByDataset.clear();
+    writeVersionByDataset.clear();
+    recentlySavedByKey.clear();
     tokens = burstCapacity;
     lastRefillAt = now();
     cooldownUntil = 0;
@@ -575,6 +690,8 @@ export function createCellWriteQueue(options = {}) {
     enqueue,
     retryFailed,
     getStatus,
+    getWriteVersion,
+    applyPendingValues,
     subscribe,
     reset,
   };
@@ -587,6 +704,10 @@ export const retryFailedCellWrites = (datasetId) =>
   defaultQueue.retryFailed(datasetId);
 export const getCellWriteQueueStatus = (datasetId) =>
   defaultQueue.getStatus(datasetId);
+export const getCellWriteDatasetVersion = (datasetId) =>
+  defaultQueue.getWriteVersion(datasetId);
+export const applyPendingCellWrites = (datasetId, rows, options) =>
+  defaultQueue.applyPendingValues(datasetId, rows, options);
 export const subscribeCellWriteQueue = (listener) =>
   defaultQueue.subscribe(listener);
 export const resetCellWriteQueueForTests = () => defaultQueue.reset();

@@ -47,15 +47,17 @@ export function replacesPendingCell(datasetId, rowId, columnId) {
 /** Write one cell via the shared paced/retry queue. Resolves on save; rejects on refusal. */
 export function writeCellClassic({ datasetId, rowId, columnId, value }) {
   const stored = replacesPendingCell(datasetId, rowId, columnId);
+  const newValue = cellValueText(value);
   return enqueueCellWrite({
     datasetId,
     rowId,
     columnId,
+    displayValue: newValue,
     write: () =>
       axios.post(endpoints.develop.updateCellValue(datasetId), {
         row_id: rowId,
         column_id: columnId,
-        new_value: cellValueText(value),
+        new_value: newValue,
       }),
     onSaved: stored,
     retainOnExhaust: false,

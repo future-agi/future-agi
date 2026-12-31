@@ -85,6 +85,7 @@ import {
   resetCellWriteQueueForTests,
   retryFailedCellWrites,
 } from "../cellWriteQueue";
+import { cellWriteDisplay } from "../cellWriteDisplay";
 import { onCellValueChangedWrapper } from "../common";
 import { writeCellClassic } from "../Versions/classicWrites";
 import DataTabStatusBar from "../DataTabStatusBar";
@@ -713,5 +714,209 @@ describe("onCellValueChangedWrapper + DataTabStatusBar 429 resilience", () => {
     );
     await flushMicrotasks();
     expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1);
+  });
+
+  it("overlays queued, failed, in-flight, and mid-flight-saved values without mutating input rows", async () => {
+    vi.useFakeTimers();
+    const queue = createCellWriteQueue({
+      maxConcurrent: 2,
+      burstCapacity: 10,
+      refillIntervalMs: 900,
+      maxRetries: 0,
+    });
+
+    let resolveFirst;
+    let rejectSecond;
+    let resolveThird;
+
+    const p1 = queue.enqueue({
+      datasetId: DS,
+      rowId: "r1",
+      columnId: "c1",
+      displayValue: "saved-during-read",
+      write: () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    });
+    const p2 = queue.enqueue({
+      datasetId: DS,
+      rowId: "r2",
+      columnId: "c1",
+      displayValue: "failed-preserved",
+      write: () =>
+        new Promise((_resolve, reject) => {
+          rejectSecond = reject;
+        }),
+    });
+
+    const versionBefore = queue.getWriteVersion(DS);
+    expect(versionBefore).toBe(0);
+
+    // r1 saves (bumps version 0 -> 1); r2 exhausts into failedByKey (version
+    // stays 1 because retained 429 exhaustion does not change server state).
+    resolveFirst({ data: { ok: true } });
+    await p1;
+    await flushMicrotasks();
+    expect(queue.getWriteVersion(DS)).toBe(1);
+
+    const p2Settled = p2.catch((e) => e);
+    rejectSecond({ statusCode: 429, retryAfterSeconds: 1 });
+    await p2Settled;
+    await flushMicrotasks();
+    expect(queue.getWriteVersion(DS)).toBe(1);
+
+    // Advance past the 429 cooldown so p3 dispatches immediately into in-flight
+    // while p4 stays queued for the same cell (p4 must win over p3).
+    await vi.advanceTimersByTimeAsync(1600);
+    const p3 = queue.enqueue({
+      datasetId: DS,
+      rowId: "r3",
+      columnId: "c1",
+      displayValue: "in-flight-val",
+      write: () =>
+        new Promise((resolve) => {
+          resolveThird = resolve;
+        }),
+    });
+    const p4 = queue.enqueue({
+      datasetId: DS,
+      rowId: "r3",
+      columnId: "c1",
+      displayValue: "newer-queued-val",
+      write: () => Promise.resolve({ data: { ok: true } }),
+    });
+    // File upload without displayValue must not overwrite cell values.
+    const p5 = queue.enqueue({
+      datasetId: DS,
+      rowId: "r4",
+      columnId: "c1",
+      write: () => Promise.resolve({ data: { ok: true } }),
+    });
+
+    const serverRows = [
+      { row_id: "r1", c1: { cell_value: "old-1", meta: "keep" } },
+      { row_id: "r2", c1: { cellValue: "old-2" } },
+      { row_id: "r3", c1: { cell_value: "old-3" } },
+      { row_id: "r4", c1: { cell_value: "old-4" } },
+    ];
+
+    const overlaid = queue.applyPendingValues(DS, serverRows, {
+      sinceVersion: versionBefore,
+    });
+
+    expect(overlaid[0].c1).toEqual({
+      cell_value: "saved-during-read",
+      meta: "keep",
+    });
+    expect(overlaid[1].c1).toEqual({ cellValue: "failed-preserved" });
+    expect(overlaid[2].c1).toEqual({ cell_value: "newer-queued-val" });
+    expect(overlaid[3]).toBe(serverRows[3]);
+    // Original cached server rows must remain unmutated.
+    expect(serverRows[0].c1.cell_value).toBe("old-1");
+    expect(serverRows[1].c1.cellValue).toBe("old-2");
+    expect(serverRows[2].c1.cell_value).toBe("old-3");
+
+    resolveThird({ data: { ok: true } });
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all([p3, p4, p5]);
+  });
+
+  it("updates or reverts the live replacement rowNode when search replaces the node", () => {
+    const oldNode = { data: { row_id: "r1", c1: { cell_value: "v1" } } };
+    const replacementNode = {
+      data: { row_id: "r1", c1: { cell_value: "old-from-search" } },
+    };
+    const api = {
+      getRowNode: (id) => (id === "r1" ? replacementNode : null),
+      refreshCells: vi.fn(),
+      isDestroyed: () => false,
+    };
+
+    const display = cellWriteDisplay(api, oldNode, "c1", "before");
+    display.saved("v1");
+    expect(replacementNode.data.c1.cell_value).toBe("v1");
+    expect(api.refreshCells).toHaveBeenCalledWith({
+      rowNodes: [replacementNode],
+      columns: ["c1"],
+      force: true,
+    });
+
+    // A permanent failure also reverts the live replacement node if no newer
+    // write chain owns it.
+    const oldNode2 = { data: { row_id: "r1", c1: { cell_value: "bad" } } };
+    const liveNode2 = { data: { row_id: "r1", c1: { cell_value: "bad" } } };
+    api.getRowNode = (id) => (id === "r1" ? liveNode2 : null);
+    const display2 = cellWriteDisplay(api, oldNode2, "c1", "good");
+    display2.failed();
+    expect(liveNode2.data.c1.cell_value).toBe("good");
+
+    // Must not overwrite a newer edit started on the live replacement node.
+    const oldNode3 = { data: { row_id: "r1", c1: { cell_value: "stale" } } };
+    const liveNode3 = { data: { row_id: "r1", c1: { cell_value: "newer" } } };
+    api.getRowNode = (id) => (id === "r1" ? liveNode3 : null);
+    const olderDisplay = cellWriteDisplay(api, oldNode3, "c1", "before");
+    const newerDisplay = cellWriteDisplay(api, liveNode3, "c1", "stale");
+    olderDisplay.failed();
+    expect(liveNode3.data.c1.cell_value).toBe("newer");
+    newerDisplay.saved("newer");
+    expect(liveNode3.data.c1.cell_value).toBe("newer");
+  });
+
+  it("marks dataset-detail queries stale with refetchType none on cell save", async () => {
+    mockPost.mockResolvedValueOnce({ data: { status: true } });
+    const invalidateQueries = vi.fn();
+    const { params } = makeCellEditParams({
+      oldValue: "old",
+      newValue: "saved",
+    });
+
+    onCellValueChangedWrapper({ invalidateQueries }, DS)(params);
+    await flushMicrotasks();
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["dataset-detail", DS],
+      refetchType: "none",
+    });
+  });
+
+  it("clears recentlySavedByKey when a replacement write without displayValue is enqueued", async () => {
+    const queue = createCellWriteQueue({
+      maxConcurrent: 2,
+      burstCapacity: 10,
+      refillIntervalMs: 900,
+    });
+    const versionBefore = queue.getWriteVersion(DS);
+
+    await queue.enqueue({
+      datasetId: DS,
+      rowId: "r1",
+      columnId: "c1",
+      displayValue: "stale-text",
+      write: () => Promise.resolve({ data: { ok: true } }),
+    });
+    expect(queue.getWriteVersion(DS)).toBe(1);
+
+    let resolveMedia;
+    const mediaWrite = queue.enqueue({
+      datasetId: DS,
+      rowId: "r1",
+      columnId: "c1",
+      write: () =>
+        new Promise((resolve) => {
+          resolveMedia = resolve;
+        }),
+    });
+
+    const serverRows = [{ row_id: "r1", c1: { cell_value: "server-url" } }];
+    const overlaid = queue.applyPendingValues(DS, serverRows, {
+      sinceVersion: versionBefore,
+    });
+
+    expect(overlaid).toBe(serverRows);
+    expect(overlaid[0].c1.cell_value).toBe("server-url");
+
+    resolveMedia({ data: { ok: true } });
+    await mediaWrite;
   });
 });
