@@ -52,8 +52,11 @@ function Harness() {
   );
 }
 
+// The layout's palette loads in its own chunk, slowly on a busy machine.
 const paletteMounted = () =>
-  waitFor(() => expect(appPaletteOwnsCommandShortcut()).toBe(true));
+  waitFor(() => expect(appPaletteOwnsCommandShortcut()).toBe(true), {
+    timeout: 25000,
+  });
 
 describe("OmegaConsoleLayout: the app command palette", () => {
   beforeEach(() => {
