@@ -155,7 +155,7 @@ func TestK2ServedSetNestedBundleRoundTrip(t *testing.T) {
 		checked++
 		// Only the pinned pilot records understand the platform source; on any
 		// other record a declaration naming it is invalid as a whole.
-		want := platformClientPilots[app.ID] != ""
+		want := platformClientPilots[app.ID] != "" || declaredOAuthPilots[app.ID] != ""
 		if providerClientSource(p, "org") != want || providerClientSource(p, "platform") != want {
 			t.Fatalf("nested declaration for %s admitted=%v, want %v", app.ID, providerClientSource(p, "org"), want)
 		}

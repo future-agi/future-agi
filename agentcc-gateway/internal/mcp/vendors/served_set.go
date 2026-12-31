@@ -18,7 +18,8 @@ var declaredOAuthPilots = map[string]string{"discord": "oauth", "linkedin": "fut
 func declaredOAuthProvider(p *manifest.Provider) bool {
 	return p != nil && p.ID != "" && declaredOAuthPilots[p.App] == p.ID &&
 		p.Kind == manifest.KindREST && p.Publisher == "futureagi" &&
-		p.Auth.Kind == manifest.AuthOAuth2 && p.Auth.OAuth2 != nil && p.Auth.OAuth2.PKCE &&
+		p.Auth.Kind == manifest.AuthOAuth2 && p.Auth.OAuth2 != nil &&
+		(p.Auth.OAuth2.PKCE || (p.App == "linkedin" && p.Auth.OAuth2.ClientAuth == "body")) &&
 		(p.Auth.OAuth2.ClientGroup == "" || p.Auth.OAuth2.ClientGroup == p.App) &&
 		k2ClientSource(p) != "" && slices.Contains(p.AccountModes, "user") &&
 		p.Tools.Source == manifest.ToolsOperations && len(p.AllTools()) > 0
@@ -52,7 +53,7 @@ var platformClientPilots = map[string]string{
 	"google-drive": "google", "google-sheets": "google", "google-slides": "google",
 	"google-admin": "google", "google-chat": "google", "google-contacts": "google",
 	"google-forms": "google", "google-meet": "google", "google-tasks": "google",
-	"gcp-gcs": "google", "gcp-pubsub": "google",
+	"gcp-gcs": "google", "gcp-pubsub": "google", "youtube": "google",
 
 	"microsoft-excel": "microsoft", "microsoft-onedrive": "microsoft",
 	"microsoft-onenote": "microsoft", "microsoft-outlook": "microsoft",
