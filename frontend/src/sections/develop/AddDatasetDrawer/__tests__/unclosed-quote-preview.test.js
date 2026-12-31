@@ -33,6 +33,14 @@ describe("a CSV upload with a quote that is never closed", () => {
   });
 });
 
+it.each([
+  ["a caret", 'name^note\nbob^colors: red,"green\nann^ok\n'],
+  ["a colon", 'key:value\n1:a,"b\n2:c\n'],
+  ["a space", 'name note\n1 hello,"world\n2 x\n'],
+])("lets the server read a file separated by %s", (_case, text) => {
+  expect(upload(text).problem).toBeNull();
+});
+
 it("still pastes a cell that opens with a curly quote", () => {
   expect(parsePasted("a,b\n\u201chi,1\nz,2\n")).toEqual({
     columns: ["a", "b"],

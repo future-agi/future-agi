@@ -183,6 +183,26 @@ function preferredCsvDelimiter(text) {
 }
 
 /**
+ * True when a separator we do not offer, such as `^`, splits the file into even
+ * columns with every quote closed. The hosted reader also tries one it guesses.
+ */
+function readsWithOtherDelimiter(text) {
+  const header = text.split("\n", 1)[0];
+  const others = new Set(header.match(/[^\p{L}\p{N}\r"]/gu));
+  CSV_DELIMITERS.forEach((delimiter) => others.delete(delimiter));
+  return [...others].some((delimiter) => {
+    const { records, openQuoteLine } = scanCsv(text, delimiter);
+    const width = records[0]?.cells.length ?? 0;
+    return (
+      openQuoteLine === null &&
+      records.length > 1 &&
+      width > 1 &&
+      records.every(({ cells }) => cells.length === width)
+    );
+  });
+}
+
+/**
  * Match the hosted reader's widest consistent parse for supported separators.
  * Keep width diagnostics when a ragged multi-column file would otherwise look
  * like a valid single-column file under an unrelated separator.
@@ -220,7 +240,11 @@ function csvImportRecords(text, rejectUnclosedQuote) {
       readableWidth = Math.max(readableWidth, width);
       if (width > (best[0]?.cells.length ?? 0)) best = recs;
     }
-    if (unclosedLine !== null && readableWidth <= 1)
+    if (
+      unclosedLine !== null &&
+      readableWidth <= 1 &&
+      !readsWithOtherDelimiter(candidate)
+    )
       return { records: [], openQuoteLine: unclosedLine };
   }
   const records =
