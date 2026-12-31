@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.31.0, sha256 `bd037b845226d6088232eaa8ec598a97adf1165bdbb9f1d607429a8b1ee04299`, built from commit `f394e9d3991da5acdc3c98343acda29e15b452e1`.
+This generation is bundle version 2026.12.31.1, sha256 `2190e653f37dc11c7d74c6b178a6570ec2078a42ffad67f5452e308c4713b688`, built from commit `2435f59a410227396c51e6b0c51f24c86f8311f8`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -43,9 +43,9 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `algolia` | `algolia/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `amplitude` | `amplitude/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `asana` | `asana/mcp@1.0.1` | preregistered | no | `oauth_public_client_not_proven` |
-| `ashby` | `ashby/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `ashby` | `ashby/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `atlassian-rovo-mcp` | `atlassian/rovo-mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
-| `attio` | `attio/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `attio` | `attio/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `bigcommerce` | `bigcommerce/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `box` | `box/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `canva` | `canva/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
@@ -66,7 +66,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `google-bigquery` | `google-bigquery/mcp@1.0.2` | preregistered | no | `oauth_public_client_not_proven` |
 | `gorgias` | `gorgias/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gusto` | `gusto/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `heygen` | `heygen/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `heygen` | `heygen/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hibob` | `hibob/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `highlevel` | `highlevel/mcp@1.0.1` | none declared | not stated | `oauth_public_client_not_proven` |
 | `honeybadger` | `honeybadger/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
@@ -78,7 +78,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `llamaindex` | `llamaindex/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `lucid` | `lucid/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `mailerlite` | `mailerlite/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
-| `mercury` | `mercury/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
+| `mercury` | `mercury/mcp@1.1.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `monte-carlo` | `monte-carlo/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `neon-mcp` | `neon/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `netlify` | `netlify/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
@@ -87,7 +87,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `postman` | `postman/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `prisma` | `prisma/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `qdrant` | `qdrant/mcp@1.0.1` | cimd | not stated | `oauth_client_self_registration_only` |
-| `ramp` | `ramp/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
+| `ramp` | `ramp/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `rudderstack` | `rudderstack/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `sentry-remote` | `sentry/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `shortcut` | `shortcut/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
@@ -1047,7 +1047,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/prestashop` | `prestashop/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/primer-io` | `primer-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/printful` | `printful/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/printify` | `printify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/printify` | `printify/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/prisma-cloud` | `prisma-cloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/prismatic` | `prismatic/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/prismic` | `prismic/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1174,7 +1174,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/shipengine` | `shipengine/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shiphero` | `shiphero/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shipstation` | `shipstation/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/shopify` | `shopify/futureagi-rest@1.1.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/shopify` | `shopify/futureagi-rest@1.2.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shopware` | `shopware/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/short-io` | `short-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shotstack` | `shotstack/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1334,7 +1334,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/tuya-iot` | `tuya-iot/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twelve-data` | `twelve-data/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twenty-crm` | `twenty-crm/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/twilio` | `twilio/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/twilio` | `twilio/futureagi-rest@1.2.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twist-bioscience` | `twist-bioscience/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twitch` | `twitch/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/uber-direct` | `uber-direct/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1388,7 +1388,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/wistia` | `wistia/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/withings` | `withings/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/wiz` | `wiz/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/woocommerce` | `woocommerce/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/woocommerce` | `woocommerce/futureagi-rest@2.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/woodpecker` | `woodpecker/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/woodpecker-ci` | `woodpecker-ci/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/workato` | `workato/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

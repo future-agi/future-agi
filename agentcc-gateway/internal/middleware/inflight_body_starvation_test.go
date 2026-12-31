@@ -3,8 +3,20 @@ package middleware
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func assertBodyQueueLen(t *testing.T, b *bodyBudgetTracker, want int) {
+	t.Helper()
+	synctest.Wait()
+	b.mu.Lock()
+	n := len(b.waiting)
+	b.mu.Unlock()
+	if n != want {
+		t.Fatalf("body wait queue len = %d, want %d", n, want)
+	}
+}
 
 func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 	origWait, origPriority := bodyBudgetWait, bodyBudgetPriorityAfter
@@ -14,6 +26,13 @@ func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 		bodyBudgetWait = origWait
 		bodyBudgetPriorityAfter = origPriority
 	})
+	synctest.Test(t, testBodyBudgetPreventsLargeBodyStarvation)
+}
+
+func testBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer synctest.Wait()
+	defer cancel()
 
 	// 100 MiB total limit (places = 100), no per-org reserve burst, 80 MiB org max.
 	const unit = 1 << 20
@@ -32,29 +51,17 @@ func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 	// Queue a 60 MiB body from orgB; only 20 MiB are free so it waits.
 	largeDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(context.Background(), orgB, 60*unit, 0)
+		_, ok := b.add(ctx, orgB, 60*unit, 0)
 		largeDone <- ok
 	}()
 
 	// Wait until the large body is queued and past the priority threshold.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for {
-		b.mu.Lock()
-		n := len(b.waiting)
-		b.mu.Unlock()
-		if n == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("large body did not enter wait queue")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	assertBodyQueueLen(t, b, 1)
 	time.Sleep(bodyBudgetPriorityAfter + 5*time.Millisecond)
 
 	// A new 20 MiB body from orgC must wait behind the aging large body even
 	// though 20 MiB are currently free.
-	smallCtx, cancelSmall := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	smallCtx, cancelSmall := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancelSmall()
 	smallDone := make(chan bool, 1)
 	go func() {
@@ -63,19 +70,7 @@ func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 	}()
 
 	// Wait until orgC's small body is queued behind the aging large body.
-	smallDeadline := time.Now().Add(200 * time.Millisecond)
-	for {
-		b.mu.Lock()
-		n := len(b.waiting)
-		b.mu.Unlock()
-		if n == 2 {
-			break
-		}
-		if time.Now().After(smallDeadline) {
-			t.Fatal("small body did not queue behind aging large body")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	assertBodyQueueLen(t, b, 2)
 
 	// Free two 20 MiB bodies (bringing free room to 60 MiB): the large body
 	// should now be admitted instead of being starved by orgC's small body.
@@ -108,6 +103,13 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 		bodyBudgetWait = origWait
 		bodyBudgetPriorityAfter = origPriority
 	})
+	synctest.Test(t, testBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter)
+}
+
+func testBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer synctest.Wait()
+	defer cancel()
 
 	// 100 MiB total limit (mostOfOneRequest = 125 MiB, places = 100).
 	const unit = 1 << 20
@@ -128,26 +130,10 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 	// Queue orgB (60 MiB, own=0) at waiting[0] and age it past priority threshold.
 	largeDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(context.Background(), orgB, 60*unit, 0)
+		_, ok := b.add(ctx, orgB, 60*unit, 0)
 		largeDone <- ok
 	}()
-	waitForQueueLen := func(want int) {
-		t.Helper()
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for {
-			b.mu.Lock()
-			n := len(b.waiting)
-			b.mu.Unlock()
-			if n == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for queue len %d (got %d)", want, n)
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}
-	waitForQueueLen(1)
+	assertBodyQueueLen(t, b, 1)
 	time.Sleep(bodyBudgetPriorityAfter + 5*time.Millisecond)
 
 	// Queue orgC's second chunk (n=40 MiB, own=80 MiB -> own+n=120 MiB <= 125 MiB)
@@ -155,10 +141,10 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 	// waits behind orgB.
 	chunkDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(context.Background(), orgC, 40*unit, 80*unit)
+		_, ok := b.add(ctx, orgC, 40*unit, 80*unit)
 		chunkDone <- ok
 	}()
-	waitForQueueLen(2)
+	assertBodyQueueLen(t, b, 2)
 
 	// Releasing orgA leaves only orgC's own=80 MiB in memory (running == 0).
 	// wakeWaiters must still admit orgC via onlyWaitingBodies so orgC can finish
@@ -195,7 +181,10 @@ func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *test
 		bodyBudgetWait = origWait
 		bodyBudgetPriorityAfter = origPriority
 	})
+	synctest.Test(t, testBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold)
+}
 
+func testBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *testing.T) {
 	const unit = 1 << 20
 	b := NewBodyBudget(100*unit, 0, 80*unit, 0).tracker
 	orgA := bodyTenant{key: "org-a", hasKey: true}
@@ -206,7 +195,8 @@ func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *test
 		t.Fatal("seed body failed")
 	}
 
-	largeCtx, cancelLarge := context.WithCancel(context.Background())
+	largeCtx, cancelLarge := context.WithCancel(t.Context())
+	defer synctest.Wait()
 	defer cancelLarge()
 	largeDone := make(chan bool, 1)
 	go func() {
@@ -214,19 +204,7 @@ func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *test
 		largeDone <- ok
 	}()
 
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for {
-		b.mu.Lock()
-		n := len(b.waiting)
-		b.mu.Unlock()
-		if n == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("large body did not enter wait queue")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	assertBodyQueueLen(t, b, 1)
 
 	// Before bodyBudgetPriorityAfter elapses, a 20 MiB body still fits immediately.
 	if waited, ok := b.add(context.Background(), orgC, 20*unit, 0); waited || !ok {

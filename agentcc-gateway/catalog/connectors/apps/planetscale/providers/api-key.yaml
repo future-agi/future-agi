@@ -5,7 +5,7 @@
 schema: "connector-manifest/v1#provider"
 app: planetscale
 id: api-key
-version: 1.1.0
+version: 1.2.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -46,3 +46,54 @@ sources:
   - fact: auth.credentialParts
     url: https://planetscale.com/docs/connect/mcp-service-token
     fetchedAt: 2026-11-09
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-PlanetScale-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "deploy_request.opened"
+      description: "The deploy request has been opened."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-PlanetScale-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/resource/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+    - event: "deploy_request.closed"
+      description: "The deploy request has been closed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-PlanetScale-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/resource/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://planetscale.com/docs/api/webhook-events", fetchedAt: 2026-12-31 }
