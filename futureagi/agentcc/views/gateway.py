@@ -238,6 +238,10 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
 )
+from agentcc.services.managed_models_default import (
+    ensure_first_org_config,
+    initial_managed_models,
+)
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
 from agentcc.services.mcp_console_save import prepared_mcp
 from agentcc.services.mcp_credentials import (
@@ -2918,6 +2922,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return None, self._gm.bad_request(
                 "An active organization is required for playground testing"
             )
+        # The playground may be a new org's first use of the gateway, before it
+        # has a key of its own.
+        org = self._current_org(request)
+        if org is not None:
+            ensure_first_org_config(org, user=request.user)
         if not self._ensure_org_config_pushed(client, org_id):
             return None, self._gm.bad_request(
                 "Could not sync the active organization config to the gateway"
@@ -4393,6 +4402,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     version=next_version,
                     is_active=True,
                     cost_tracking=default_cost_tracking_config(),
+                    managed_models=initial_managed_models(org),
                     created_by=user,
                     change_description=desc or f"Config update v{next_version}",
                 )

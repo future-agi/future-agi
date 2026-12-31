@@ -16,6 +16,7 @@ from agentcc.org_config_defaults import (
 from agentcc.services.config_push import validate_org_config
 from agentcc.services.gateway_runtime import hosted_profile_from_env
 from agentcc.services.guardrail_sync import lock_org_config_writer
+from agentcc.services.managed_models_default import initial_managed_models
 from tfc.capabilities import service as capability_service
 from tfc.ee_loader import is_cloud_env
 from tfc.licensing.types import DeploymentLocation
@@ -56,6 +57,7 @@ def get_or_create_org_config(org):
                         version=(latest or 0) + 1,
                         is_active=True,
                         cost_tracking=default_cost_tracking_config(),
+                        managed_models=initial_managed_models(org),
                     )
             except IntegrityError:
                 # A concurrent request created the active config first.
