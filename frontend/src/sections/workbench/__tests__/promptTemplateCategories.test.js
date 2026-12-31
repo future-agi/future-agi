@@ -7,6 +7,7 @@ import {
 describe("categoryDisplayName", () => {
   it.each([
     ["support", "Support"],
+    ["analytics", "Analytics"],
     ["sales & outreach", "Sales & outreach"],
     ["RAG & QA", "RAG & QA"],
     ["SQL & Data", "SQL & Data"],

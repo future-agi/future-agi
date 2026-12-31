@@ -32,6 +32,7 @@ from agentic_eval.core.utils.llm_payloads import (
     build_text_content,
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
+from ee.usage.services import gateway_llm_client
 
 # Reuse the same static URLs as agentic_eval/tests/test_deterministic_evaluator.py
 TEST_IMAGE_URL = "https://fi-content-dev.s3.ap-south-1.amazonaws.com/images/dcc00d97-fde8-4721-bd3b-de75e2898f63/2ec84fac-886d-4fd8-be4f-e061ab070104"
@@ -73,11 +74,14 @@ def stub_provider_clients(monkeypatch):
     when no ``OPENAI_API_KEY`` is set. The fallback tests send every request
     through ``litellm.completion`` / ``litellm.acompletion`` (patched in each
     test), so the SDK client is never used and a stub is enough. The live
-    tests do not request this fixture and keep the real client.
+    tests do not request this fixture and keep the real client. There is no
+    gateway client either: a fallback tries the gateway first.
     """
 
     monkeypatch.setattr(llm_module, "OpenAI", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(llm_module, "AsyncOpenAI", lambda *args, **kwargs: MagicMock())
+    for factory in ("get_gateway_client", "get_async_gateway_client"):
+        monkeypatch.setattr(gateway_llm_client, factory, lambda: None)
 
 
 def _fallback_payload(messages: list[dict]) -> dict:

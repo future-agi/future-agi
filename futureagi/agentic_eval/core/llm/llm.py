@@ -1860,6 +1860,10 @@ class LLM:
             return self._handle_final_fallback(messages, payload)
         except EmptyCompletionError:
             raise
+        except APIStatusError as org_rule:
+            # The organization's rule: the only gateway error a fallback raises.
+            self._raise_if_non_retryable_client_error(org_rule)
+            raise
         except ValueError:
             # No fallback model answered: say why the chosen model refused.
             if refused is not None:
@@ -2386,6 +2390,10 @@ class LLM:
             return await self._handle_final_fallback_async(messages, payload)
         except EmptyCompletionError:
             raise
+        except APIStatusError as org_rule:
+            # The organization's rule: the only gateway error a fallback raises.
+            self._raise_if_non_retryable_client_error(org_rule)
+            raise
         except ValueError:
             # No fallback model answered: say why the chosen model refused.
             if refused is not None:
@@ -2396,6 +2404,8 @@ class LLM:
         self, messages: Messages, payload: Payload, direct_job=None
     ) -> str:
         """Async version of final fallback handling."""
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         self._refuse_fallback_on_managed_route()
         selected_payload = payload
         payload = self._fallback_base_payload(selected_payload)
@@ -2423,6 +2433,11 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            gateway_content = await self._gateway_fallback_content_async(
+                vertex_payload, direct_job=direct_job
+            )
+            if gateway_content is not None:
+                return gateway_content
             response = await direct_metering.dispatch(
                 direct_job,
                 vertex_payload,
@@ -2442,6 +2457,8 @@ class LLM:
             raise
         except Exception as vertex_error:
             direct_metering.check_live(direct_job)
+            if is_org_rule_refusal(vertex_error):
+                raise
             if direct_job is None:
                 logger.exception(
                     f"Vertex fallback error: {str(vertex_error)}",
@@ -2472,6 +2489,11 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
+            gateway_content = await self._gateway_fallback_content_async(
+                openai_payload, direct_job=direct_job
+            )
+            if gateway_content is not None:
+                return gateway_content
             response = await direct_metering.dispatch(
                 direct_job,
                 openai_payload,
@@ -2491,6 +2513,8 @@ class LLM:
             raise
         except Exception as openai_error:
             direct_metering.check_live(direct_job)
+            if is_org_rule_refusal(openai_error):
+                raise
             last_error: Exception = openai_error
             if direct_job is None:
                 logger.exception(f"OpenAI fallback error: {str(openai_error)}")
@@ -2538,6 +2562,44 @@ class LLM:
             raise ValueError("Direct prompt fallback failed") from None
         logger.error("Max retries reached for all APIs")
         raise ValueError("FAILED_TO_PROCESS_EVALUATION") from last_error
+
+    def _gateway_fallback_content(self, payload: Payload) -> str | None:
+        """A fallback model's answer through the gateway, None without one.
+
+        The gateway can hold provider credentials this deployment does not.
+        With a caller's key it is skipped: it would send that key, which is for
+        the refused provider, to the fallback's provider.
+        """
+        if getattr(self, "api_key", None):
+            return None
+        response = self._try_gateway_completion(payload)
+        if response is None:
+            return None
+        return self._fallback_response_content(response, payload["model"])
+
+    async def _gateway_fallback_content_async(
+        self, payload: Payload, direct_job: Any = None
+    ) -> str | None:
+        """Async twin of ``_gateway_fallback_content``."""
+        if getattr(self, "api_key", None):
+            return None
+        if direct_job is None:
+            response = await self._try_gateway_completion_async(payload)
+        else:
+            response = await self._try_gateway_completion_async(
+                payload, direct_job=direct_job
+            )
+        if response is None:
+            return None
+        return self._fallback_response_content(response, payload["model"])
+
+    def _fallback_response_content(self, response: Any, model_name: str) -> str:
+        self._validate_judge_choice(response)
+        self._record_call(response, model_name=model_name)
+        if not response.choices:
+            raise ValueError("Empty response from model")
+        content = response.choices[0].message.content
+        return content if content is not None else ""
 
     @staticmethod
     def _fallback_base_payload(payload: Payload) -> Payload:
@@ -3020,6 +3082,8 @@ class LLM:
 
     def _handle_final_fallback(self, messages: Messages, payload: Payload) -> str:
         """Handle final fallback attempts when primary provider fails."""
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         self._refuse_fallback_on_managed_route()
         selected_payload = payload
         payload = self._fallback_base_payload(selected_payload)
@@ -3047,6 +3111,9 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            gateway_content = self._gateway_fallback_content(vertex_payload)
+            if gateway_content is not None:
+                return gateway_content
             response = litellm.completion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -3062,6 +3129,8 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as vertex_error:
+            if is_org_rule_refusal(vertex_error):
+                raise
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
                 payload={**payload, "messages": "[REDACTED]"},
@@ -3085,6 +3154,9 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
+            gateway_content = self._gateway_fallback_content(openai_payload)
+            if gateway_content is not None:
+                return gateway_content
             response = litellm.completion(
                 **openai_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -3100,6 +3172,8 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as openai_error:
+            if is_org_rule_refusal(openai_error):
+                raise
             last_error: Exception = openai_error
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
 
