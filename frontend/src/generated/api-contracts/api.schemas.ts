@@ -3955,6 +3955,30 @@ export interface AgentccRequestLogApi {
   readonly auto_routed?: boolean;
 }
 
+export interface GuardrailRuleApi {
+  /** @minLength 1 */
+  rule: string;
+  trigger_count: number;
+  block_count: number;
+  warn_count: number;
+  /** Null when no check of the rule reported its latency. */
+  avg_latency_ms: number;
+}
+
+export interface GuardrailRulesResultApi {
+  rules: GuardrailRuleApi[];
+  /**
+   * Only in answers to agents: why this workspace cannot show the gateway's traffic.
+   * @minLength 1
+   */
+  note?: string;
+}
+
+export interface GuardrailRulesResponseApi {
+  status: boolean;
+  result: GuardrailRulesResultApi;
+}
+
 export type AgentccAPIKeyListItemApiStatus =
   (typeof AgentccAPIKeyListItemApiStatus)[keyof typeof AgentccAPIKeyListItemApiStatus];
 
@@ -32104,6 +32128,89 @@ export interface VersionDefaultApi {
   /** @minLength 1 */
   version_name?: string;
   version_id?: string;
+}
+
+export interface PromptVersionLabelApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiOutput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiPromptConfigSnapshot = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiMetadata = { [key: string]: unknown };
+
+export type PromptSetDefaultResultApiVariableNames = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiEvaluationResults = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiEvaluationConfigs = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiPlaceholders = { [key: string]: unknown };
+
+export interface PromptSetDefaultResultApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  template_version: string;
+  /** Any valid JSON value. */
+  output: PromptSetDefaultResultApiOutput;
+  /** Any valid JSON value. */
+  prompt_config_snapshot: PromptSetDefaultResultApiPromptConfigSnapshot;
+  /** @minLength 1 */
+  readonly template_name?: string;
+  original_template?: string;
+  /** Any valid JSON value. */
+  metadata: PromptSetDefaultResultApiMetadata;
+  readonly variable_names?: PromptSetDefaultResultApiVariableNames;
+  /** Any valid JSON value. */
+  evaluation_results: PromptSetDefaultResultApiEvaluationResults;
+  /** Any valid JSON value. */
+  evaluation_configs: PromptSetDefaultResultApiEvaluationConfigs;
+  readonly created_at?: string;
+  is_default?: boolean;
+  commit_message?: string;
+  readonly updated_at?: string;
+  is_draft?: boolean;
+  labels: PromptVersionLabelApi[];
+  /** Any valid JSON value. */
+  placeholders: PromptSetDefaultResultApiPlaceholders;
+  prompt_base_template?: string;
+}
+
+export interface PromptSetDefaultResponseApi {
+  status: boolean;
+  result: PromptSetDefaultResultApi;
 }
 
 export type PromptDerivedVariablesResultApiDerivedVariables = {
@@ -74960,9 +75067,11 @@ export interface DatasetImportResultApi {
   added?: number;
   /** @minimum 0 */
   skipped?: number;
+  schema_enforced?: boolean;
 }
 
 export interface DatasetImportResponseApi {
+  status: boolean;
   result: DatasetImportResultApi;
 }
 
@@ -108890,7 +108999,6 @@ export type SimulateRunTestsExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
-   * @maximum 100
    */
   limit?: number;
   status?: SimulateRunTestsExecutionsListStatus;

@@ -117,6 +117,37 @@ class PromptRunStatusResponseSerializer(serializers.Serializer):
     result = PromptRunStatusResultSerializer()
 
 
+class PromptVersionLabelSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    type = serializers.CharField()
+
+
+class PromptSetDefaultResultSerializer(PromptHistoryExecutionSerializer):
+    """The new default version. Describes the answer only.
+
+    The stored JSON of a version is a list, an object or null, which the base
+    serializer documents as an object.
+    """
+
+    output = JsonValueField(allow_null=True)
+    prompt_config_snapshot = JsonValueField(allow_null=True)  # type: ignore[assignment]
+    metadata = JsonValueField(allow_null=True)
+    evaluation_results = JsonValueField(allow_null=True)
+    evaluation_configs = JsonValueField(allow_null=True)
+    placeholders = JsonValueField(allow_null=True)
+    labels = PromptVersionLabelSerializer(many=True)  # type: ignore[assignment]
+
+    class Meta(PromptHistoryExecutionSerializer.Meta):
+        # As in PromptCreateDraftResultSerializer: the row already exists.
+        validators: list[Any] = []
+
+
+class PromptSetDefaultResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptSetDefaultResultSerializer()
+
+
 class _FilteredDateTimeField(serializers.DateTimeField):
     """Described here; ``PromptTemplateFilter`` reads it and refuses a wrong one."""
 

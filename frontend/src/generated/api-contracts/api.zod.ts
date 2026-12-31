@@ -6885,94 +6885,29 @@ export const AgentccAnalyticsGuardrailRulesQueryParams = zod.object({
     .describe("Gateway key id (not the API key's UUID primary key)."),
 });
 
-export const AgentccAnalyticsGuardrailRulesResponseItem = zod.object({
-  id: zod.guid().optional(),
-  request_id: zod.string().min(1).optional(),
-  model: zod.string().min(1).optional(),
-  provider: zod.string().min(1).optional(),
-  resolved_model: zod.string().min(1).optional(),
-  latency_ms: zod.number().optional(),
-  started_at: zod.iso.datetime({ offset: true }).optional(),
-  input_tokens: zod.number().optional(),
-  output_tokens: zod.number().optional(),
-  total_tokens: zod.number().optional(),
-  cost: zod.string().optional(),
-  status_code: zod.number().optional(),
-  is_stream: zod.boolean().optional(),
-  is_error: zod.boolean().optional(),
-  error_message: zod.string().min(1).optional(),
-  error_code: zod.string().min(1).optional(),
-  error_source: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Whose words the error message is: gateway, provider or client."),
-  error_category: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Who stopped a failed request: denied, budget, rate_limit or provider.",
+export const AgentccAnalyticsGuardrailRulesResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    rules: zod.array(
+      zod.object({
+        rule: zod.string().min(1),
+        trigger_count: zod.number(),
+        block_count: zod.number(),
+        warn_count: zod.number(),
+        avg_latency_ms: zod
+          .number()
+          .describe("Null when no check of the rule reported its latency."),
+      }),
     ),
-  cache_hit: zod.boolean().optional(),
-  cache_status: zod.string().optional(),
-  cache_similarity: zod.number().optional(),
-  fallback_used: zod.boolean().optional(),
-  guardrail_triggered: zod.boolean().optional(),
-  api_key_id: zod.string().min(1).optional(),
-  user_id: zod.string().min(1).optional(),
-  session_id: zod.string().min(1).optional(),
-  routing_strategy: zod.string().min(1).optional(),
-  metadata: zod.looseObject({}).optional(),
-  guardrail_results: zod.looseObject({}).optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  agent_recorded: zod
-    .boolean()
-    .optional()
-    .describe(
-      "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
-    ),
-  error_classes: zod
-    .array(zod.string().min(1))
-    .optional()
-    .describe("The classes its failed upstream attempts had, each once."),
-  generation_id: zod.string().min(1).optional(),
-  attempt_count: zod.number().optional(),
-  billing_mode: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("managed or byok, as the gateway stamped it."),
-  credential_type: zod.string().min(1).optional(),
-  cost_source: zod.string().min(1).optional(),
-  usage_estimated: zod.boolean().optional(),
-  agent_framework: zod.string().min(1).optional(),
-  agent_id: zod.string().min(1).optional(),
-  agent_run_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("The x-agentcc-run-id it came with."),
-  agent_parent_run_id: zod.string().min(1).optional(),
-  agent_root_run_id: zod.string().min(1).optional(),
-  agent_workflow: zod.string().min(1).optional(),
-  agent_step: zod.string().min(1).optional(),
-  agent_env: zod.string().min(1).optional(),
-  policy_version: zod.string().min(1).optional(),
-  policy_variant: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "The routing policy variant that served it: stable or candidate.",
-    ),
-  auto_routed: zod.boolean().optional(),
+    note: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Only in answers to agents: why this workspace cannot show the gateway's traffic.",
+      ),
+  }),
 });
-export const AgentccAnalyticsGuardrailRulesResponse = zod.array(
-  AgentccAnalyticsGuardrailRulesResponseItem,
-);
 
 /**
  * Time-bucketed guardrail trigger trends.
@@ -60356,35 +60291,41 @@ export const ModelHubPromptTemplatesSetDefaultBody = zod.object({
   version_id: zod.guid().optional(),
 });
 
-export const modelHubPromptTemplatesSetDefaultResponseTemplateVersionMax = 50;
+export const modelHubPromptTemplatesSetDefaultResponseResultTemplateVersionMax = 50;
 
 export const ModelHubPromptTemplatesSetDefaultResponse = zod.object({
-  id: zod.guid().optional(),
-  template_version: zod
-    .string()
-    .min(1)
-    .max(modelHubPromptTemplatesSetDefaultResponseTemplateVersionMax),
-  output: zod.looseObject({}).optional(),
-  prompt_config_snapshot: zod
-    .looseObject({})
-    .optional()
-    .describe(
-      "\nGet prompt_config_snapshot with backward compatibility for modelDetail.\nIf modelDetail is missing from configuration, generate it from the model name.\n",
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid().optional(),
+    template_version: zod
+      .string()
+      .min(1)
+      .max(modelHubPromptTemplatesSetDefaultResponseResultTemplateVersionMax),
+    output: zod.looseObject({}).describe("Any valid JSON value."),
+    prompt_config_snapshot: zod
+      .looseObject({})
+      .describe("Any valid JSON value."),
+    template_name: zod.string().min(1).optional(),
+    original_template: zod.guid().optional(),
+    metadata: zod.looseObject({}).describe("Any valid JSON value."),
+    variable_names: zod.looseObject({}).optional(),
+    evaluation_results: zod.looseObject({}).describe("Any valid JSON value."),
+    evaluation_configs: zod.looseObject({}).describe("Any valid JSON value."),
+    created_at: zod.iso.datetime({ offset: true }).optional(),
+    is_default: zod.boolean().optional(),
+    commit_message: zod.string().optional(),
+    updated_at: zod.iso.datetime({ offset: true }).optional(),
+    is_draft: zod.boolean().optional(),
+    labels: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
     ),
-  template_name: zod.string().min(1).optional(),
-  original_template: zod.guid().optional(),
-  metadata: zod.looseObject({}).optional(),
-  variable_names: zod.looseObject({}).optional(),
-  evaluation_results: zod.looseObject({}).optional(),
-  evaluation_configs: zod.looseObject({}).optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  is_default: zod.boolean().optional(),
-  commit_message: zod.string().optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
-  is_draft: zod.boolean().optional(),
-  labels: zod.looseObject({}).optional(),
-  placeholders: zod.looseObject({}).optional(),
-  prompt_base_template: zod.guid().optional(),
+    placeholders: zod.looseObject({}).describe("Any valid JSON value."),
+    prompt_base_template: zod.guid().optional(),
+  }),
 });
 
 export const ModelHubPromptTemplatesStopStreamingParams = zod.object({
@@ -152058,15 +151999,9 @@ export const SimulateRunTestsExecutionsListParams = zod.object({
   run_test_id: zod.string(),
 });
 
-export const simulateRunTestsExecutionsListQueryLimitMax = 100;
-
 export const SimulateRunTestsExecutionsListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
-  limit: zod
-    .number()
-    .min(1)
-    .max(simulateRunTestsExecutionsListQueryLimitMax)
-    .optional(),
+  limit: zod.number().min(1).optional(),
   status: zod
     .enum([
       "pending",
@@ -168254,6 +168189,7 @@ export const tracerDatasetAddToExistingDatasetResponseResultAddedMin = 0;
 export const tracerDatasetAddToExistingDatasetResponseResultSkippedMin = 0;
 
 export const TracerDatasetAddToExistingDatasetResponse = zod.object({
+  status: zod.boolean(),
   result: zod.object({
     dataset_id: zod.guid(),
     dataset_name: zod.string().min(1).optional(),
@@ -168271,6 +168207,7 @@ export const TracerDatasetAddToExistingDatasetResponse = zod.object({
       .number()
       .min(tracerDatasetAddToExistingDatasetResponseResultSkippedMin)
       .optional(),
+    schema_enforced: zod.boolean().optional(),
   }),
 });
 

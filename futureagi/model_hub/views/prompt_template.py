@@ -125,6 +125,7 @@ from model_hub.serializers.prompt_requests import (
     PromptRunRequestSerializer,
     PromptRunStatusQuerySerializer,
     PromptRunStatusResponseSerializer,
+    PromptSetDefaultResponseSerializer,
     PromptTemplateListQuerySerializer,
     PromptTemplatePatchSerializer,
     PromptVersionsQuerySerializer,
@@ -4687,7 +4688,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     @validated_request(
         request_serializer=VersionDefaultSerializer,
-        responses={200: PromptHistoryExecutionSerializer},
+        responses={200: PromptSetDefaultResponseSerializer},
         validation_error_response=lambda errors: GeneralMethods().bad_request(
             str(errors)
         ),

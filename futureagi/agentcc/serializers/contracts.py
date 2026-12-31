@@ -1199,3 +1199,30 @@ class AgentccDecisionModelListSerializer(serializers.Serializer):
 class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccDecisionModelListSerializer()
+
+
+class GuardrailRuleSerializer(serializers.Serializer):
+    rule = serializers.CharField()
+    trigger_count = serializers.IntegerField()
+    block_count = serializers.IntegerField()
+    warn_count = serializers.IntegerField()
+    avg_latency_ms = serializers.FloatField(
+        allow_null=True,
+        help_text="Null when no check of the rule reported its latency.",
+    )
+
+
+class GuardrailRulesResultSerializer(serializers.Serializer):
+    rules = GuardrailRuleSerializer(many=True)
+    note = serializers.CharField(
+        required=False,
+        help_text=(
+            "Only in answers to agents: why this workspace cannot show the "
+            "gateway's traffic."
+        ),
+    )
+
+
+class GuardrailRulesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GuardrailRulesResultSerializer()

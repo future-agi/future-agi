@@ -1097,6 +1097,7 @@ import type {
   GroupingOutboxAckApi,
   GroupingOutboxRequestApi,
   GroupingOutboxResponseApi,
+  GuardrailRulesResponseApi,
   HandoffRedeemRequestApi,
   HandoffRedeemResponseApi,
   HandoffRefusedResponseApi,
@@ -1958,6 +1959,7 @@ import type {
   PromptMetricsResponseApi,
   PromptRunRequestApi,
   PromptRunStatusResponseApi,
+  PromptSetDefaultResponseApi,
   PromptSimulationListResponseApi,
   PromptSimulationRunResponseApi,
   PromptSimulationScenariosResponseApi,
@@ -16465,7 +16467,7 @@ export const agentccAnalyticsGuardrailOverview = async (
 };
 
 export type agentccAnalyticsGuardrailRulesResponse200 = {
-  data: AgentccRequestLogApi[];
+  data: GuardrailRulesResponseApi;
   status: 200;
 };
 
@@ -81382,7 +81384,7 @@ export const modelHubPromptTemplatesSavePromptFolder = async (
 };
 
 export type modelHubPromptTemplatesSetDefaultResponse200 = {
-  data: PromptHistoryExecutionApi;
+  data: PromptSetDefaultResponseApi;
   status: 200;
 };
 

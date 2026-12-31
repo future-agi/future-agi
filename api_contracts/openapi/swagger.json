@@ -11542,10 +11542,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/AgentccRequestLog"
-                            }
+                            "$ref": "#/definitions/GuardrailRulesResponse"
                         }
                     },
                     "default": {
@@ -11558,7 +11555,8 @@
                 "tags": [
                     "agentcc"
                 ],
-                "x-runtime-request-validation": true
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -71348,7 +71346,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/PromptHistoryExecution"
+                            "$ref": "#/definitions/PromptSetDefaultResponse"
                         }
                     },
                     "default": {
@@ -126497,7 +126495,6 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
-                        "maximum": 100,
                         "minimum": 1
                     },
                     {
@@ -189382,6 +189379,77 @@
                     "type": "boolean",
                     "readOnly": true,
                     "x-nullable": true
+                }
+            }
+        },
+        "GuardrailRule": {
+            "required": [
+                "rule",
+                "trigger_count",
+                "block_count",
+                "warn_count",
+                "avg_latency_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "rule": {
+                    "title": "Rule",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trigger_count": {
+                    "title": "Trigger count",
+                    "type": "integer"
+                },
+                "block_count": {
+                    "title": "Block count",
+                    "type": "integer"
+                },
+                "warn_count": {
+                    "title": "Warn count",
+                    "type": "integer"
+                },
+                "avg_latency_ms": {
+                    "title": "Avg latency ms",
+                    "description": "Null when no check of the rule reported its latency.",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "GuardrailRulesResult": {
+            "required": [
+                "rules"
+            ],
+            "type": "object",
+            "properties": {
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GuardrailRule"
+                    }
+                },
+                "note": {
+                    "title": "Note",
+                    "description": "Only in answers to agents: why this workspace cannot show the gateway's traffic.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "GuardrailRulesResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GuardrailRulesResult"
                 }
             }
         },
@@ -267658,6 +267726,170 @@
                     "title": "Version id",
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "PromptVersionLabel": {
+            "required": [
+                "id",
+                "name",
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "PromptSetDefaultResult": {
+            "required": [
+                "template_version",
+                "output",
+                "prompt_config_snapshot",
+                "metadata",
+                "evaluation_results",
+                "evaluation_configs",
+                "labels",
+                "placeholders"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "template_version": {
+                    "title": "Template version",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "prompt_config_snapshot": {
+                    "title": "Prompt config snapshot",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "template_name": {
+                    "title": "Template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "original_template": {
+                    "title": "Original template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "variable_names": {
+                    "title": "Variable names",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "evaluation_results": {
+                    "title": "Evaluation results",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "evaluation_configs": {
+                    "title": "Evaluation configs",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "is_default": {
+                    "title": "Is default",
+                    "type": "boolean"
+                },
+                "commit_message": {
+                    "title": "Commit message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean"
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PromptVersionLabel"
+                    }
+                },
+                "placeholders": {
+                    "title": "Placeholders",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "prompt_base_template": {
+                    "title": "Prompt base template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptSetDefaultResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/PromptSetDefaultResult"
                 }
             }
         },
@@ -372268,15 +372500,24 @@
                     "title": "Skipped",
                     "type": "integer",
                     "minimum": 0
+                },
+                "schema_enforced": {
+                    "title": "Schema enforced",
+                    "type": "boolean"
                 }
             }
         },
         "DatasetImportResponse": {
             "required": [
+                "status",
                 "result"
             ],
             "type": "object",
             "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
                 "result": {
                     "$ref": "#/definitions/DatasetImportResult"
                 }

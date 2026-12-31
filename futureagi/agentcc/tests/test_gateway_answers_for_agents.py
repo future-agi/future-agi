@@ -19,6 +19,7 @@ from mcp_server.api_executor import (
     MCPRequestContext,
 )
 from mcp_server.generated_registry import registry
+from tfc.tests.published_contract import assert_documented
 
 pytestmark = pytest.mark.django_db
 TOOLS = [
@@ -89,6 +90,24 @@ def test_guardrail_rules_still_answer_when_paging_inputs_are_sent(auth_client):
         response = auth_client.get("/agentcc/analytics/guardrail-rules/", sent)
         assert response.status_code == 200, (sent, response.content)
         assert response.json()["result"] == plain.json()["result"]
+
+
+def test_guardrail_rules_answer_what_the_contract_says(auth_client, user):
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=user.organization,
+        request_id="two-rules",
+        started_at=timezone.now() - timedelta(hours=1),
+        guardrail_triggered=True,
+        guardrail_results=[
+            {"name": "pii", "action": "block", "latency_ms": 12.5},
+            {"name": "injection", "action": "warn"},
+        ],
+    )
+    response = auth_client.get("/agentcc/analytics/guardrail-rules/")
+    rows = {row["rule"]: row for row in response.json()["result"]["rules"]}
+    assert rows["pii"]["avg_latency_ms"] == 12.5
+    assert rows["injection"]["avg_latency_ms"] is None
+    assert_documented("get", "/agentcc/analytics/guardrail-rules/", response)
 
 
 def test_guardrail_rules_cover_the_asked_range_and_refuse_an_agent_a_wrong_one(

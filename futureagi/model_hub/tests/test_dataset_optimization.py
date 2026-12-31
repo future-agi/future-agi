@@ -23,6 +23,7 @@ from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationCreateSerializer,
     DatasetOptimizationListSerializer,
 )
+from tfc.tests.published_contract import assert_documented
 
 
 @pytest.fixture
@@ -772,6 +773,7 @@ def test_stop_endpoint_transitions_running_run_via_scoped_lock(
         )
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["result"]["success"] is True
+    assert_documented("post", "/model-hub/dataset-optimization/{id}/stop/", response)
     run.refresh_from_db()
     assert run.status == OptimizeDataset.StatusType.CANCELLED
 

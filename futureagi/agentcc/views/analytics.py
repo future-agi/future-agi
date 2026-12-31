@@ -16,6 +16,7 @@ from agentcc.request_log_scope import (
     OrganizationRequestLogScopeMixin,
     reads_organization_request_logs,
 )
+from agentcc.serializers.contracts import GuardrailRulesResponseSerializer
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
@@ -317,6 +318,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
 
     @validated_request(
         query_serializer=GuardrailRulesQuerySerializer,
+        responses={200: GuardrailRulesResponseSerializer},
         serializer_context=lambda request: {"request": request},
     )
     @action(

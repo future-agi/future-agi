@@ -1016,6 +1016,8 @@ tools:
     group: simulation
     operation: {method: GET, path: "/simulate/run-tests/{run_test_id}/executions/"}
     access: read
+    pagination:
+      limit: {maximum: 100}
   - name: list_run_calls
     group: simulation
     operation: {method: GET, path: "/simulate/v3/test-executions/{test_execution_id}/calls/"}

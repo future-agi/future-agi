@@ -6816,7 +6816,6 @@ class RunTestExecutionsView(APIView):
                 required=False,
                 type=openapi.TYPE_INTEGER,
                 minimum=1,
-                maximum=100,
             ),
             openapi.Parameter(
                 "status",
