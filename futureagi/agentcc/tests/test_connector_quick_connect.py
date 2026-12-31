@@ -1753,51 +1753,47 @@ def test_dcr_403_automatically_falls_back_to_preregistered_platform_oauth(
         assert q["scope"] == "mcp:connect"
 
 
-def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
+def test_microsoft_apps_gated_when_disabled_and_1click_when_enabled(
     auth_client, organization, tmp_path, monkeypatch
 ):
-    """Wave 2: Lifting MICROSOFT_PLATFORM_CLIENT_LIFTED unlocks all 6 active
-    Microsoft 365/Entra apps when MICROSOFT_CONNECT_ENABLED=true and a Microsoft
-    platform OAuth client is configured, while remaining cleanly fail-closed when
-    MICROSOFT_CONNECT_ENABLED is disabled.
+    """The shipped Microsoft 365, Azure DevOps and Entra apps all sign in with a
+    configured Microsoft platform client when MICROSOFT_CONNECT_ENABLED=true, and
+    all stay fail-closed when it is disabled.
     """
     import gzip
 
     from agentcc.services.connector_catalog_parts import bundle_path
 
     raw_shipped = json.load(gzip.open(bundle_path()))
-    m365_ids = (
-        "microsoft-outlook",
-        "microsoft-teams",
-        "microsoft-sharepoint",
-        "microsoft-onedrive",
-        "microsoft-excel",
-    )
+    # The Entra tenant each app signs in at unless the organization names its own.
+    tenants = {
+        "microsoft-outlook": "organizations",
+        "microsoft-teams": "organizations",
+        "microsoft-sharepoint": "organizations",
+        "microsoft-onedrive": "organizations",
+        "microsoft-excel": "organizations",
+        "microsoft-planner": "organizations",
+        "microsoft-onenote": "common",
+        "microsoft-todo": "common",
+        "azure-devops": "common",
+    }
+    m365_ids = tuple(tenants)
     all_ms_ids = (*m365_ids, "microsoft-entra-id")
     ms_apps = [a for a in raw_shipped["apps"] if a["id"] in all_ms_ids]
     raw_ms_provs = [p for p in raw_shipped["providers"] if p.get("app") in all_ms_ids]
     assert {a["id"] for a in ms_apps} == set(all_ms_ids)
 
-    # First verify raw shipped Microsoft REST manifests without gateway
-    # connectionEnablement/clientSources stay gated even with MICROSOFT_CONNECT_ENABLED=true
-    # (prevents dead-end OAuth consent redirects before gateway serving is enabled).
-    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=raw_ms_provs)
-
-    # Then enable gateway connectionEnablement + platform clientSources on a copy
-    # to test the lifted Microsoft gate end-to-end.
+    # First a copy whose REST records lack gateway connectionEnablement and
+    # clientSources: those stay gated even with MICROSOFT_CONNECT_ENABLED=true
+    # (no dead-end OAuth consent redirect for a sign-in the gateway refuses).
     import copy
 
-    ms_provs = copy.deepcopy(raw_ms_provs)
-    for prov in ms_provs:
-        if prov.get("app") in m365_ids:
-            prov.setdefault("x-gateway", {})["connectionEnablement"] = {
-                "schemaVersion": 1,
-                "enabled": True,
-                "operations": ["connect", "list_tools", "invoke"],
-            }
-            oauth2 = (prov.get("auth") or {}).get("oauth2")
-            if isinstance(oauth2, dict):
-                oauth2["clientSources"] = ["org", "platform"]
+    unserved_provs = copy.deepcopy(raw_ms_provs)
+    for prov in unserved_provs:
+        if prov["id"] == "futureagi-rest":
+            del prov["x-gateway"]
+            del prov["auth"]["oauth2"]["clientSources"]
+    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=unserved_provs)
 
     clients_file = tmp_path / "ms-platform-clients.json"
     clients_file.write_text(
@@ -1830,7 +1826,7 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
         assert blocked.status_code == 409, (app_id, blocked.content)
         assert blocked.json()["code"] == "microsoft_coming_soon"
 
-    # 2a. With MICROSOFT_CONNECT_ENABLED=true on raw manifests lacking
+    # 2a. With MICROSOFT_CONNECT_ENABLED=true on manifests lacking
     # x-gateway.connectionEnablement + platform clientSources, REST-only apps
     # (sharepoint, onedrive, excel) stay off (no dead-end consent redirect!),
     # while apps with direct vendor_mcp (outlook/teams workiq) only offer vendor_mcp.
@@ -1840,9 +1836,15 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
         assert detail.status_code == 200
         assert detail.json()["result"]["one_click"] is False, (app_id, detail.json())
 
-    # 2b. Once manifests declare gateway connectionEnablement + platform clientSources,
-    # MICROSOFT_CONNECT_ENABLED=true unlocks all 6 apps!
-    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=ms_provs)
+    # 2b. The shipped manifests declare both: closed while the gate is off, and
+    # one click for every app once it is on.
+    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=raw_ms_provs)
+    monkeypatch.setenv("MICROSOFT_CONNECT_ENABLED", "false")
+    for app_id in all_ms_ids:
+        blocked = auth_client.post(_qc_url(app_id), {}, format="json")
+        assert blocked.status_code == 409, (app_id, blocked.content)
+        assert blocked.json()["code"] == "microsoft_coming_soon"
+    monkeypatch.setenv("MICROSOFT_CONNECT_ENABLED", "true")
     with patch("agentcc.services.config_push.push_org_config", return_value=True):
         for app_id in m365_ids:
             detail = auth_client.get(f"/agentcc/connectors/catalog/{app_id}/")
@@ -1858,11 +1860,12 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
             assert res["mode"] == "oauth_platform"
             assert res["server_id"] == app_id
             assert res["authorize_url"].startswith(
-                "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?"
+                f"https://login.microsoftonline.com/{tenants[app_id]}/oauth2/v2.0/authorize?"
             )
             q = _query_params(res["authorize_url"])
             assert q["client_id"] == "ms-entra-platform-client-id"
             assert q["code_challenge_method"] == "S256"
+            assert "offline_access" in q["scope"].split()
             assert "__Host-fagi_mcp_qc_ctx" in resp.cookies
 
         # microsoft-entra-id requires an Entra tenant UUID, then 1-click redirects!
@@ -1973,6 +1976,54 @@ def test_x_oauth_signs_in_with_the_platform_client_and_keeps_the_app_key(
     from agentcc.services import mcp_connect_clients
 
     assert mcp_connect_clients.declared_auth(server) == mcp_connect_clients.BASIC
+
+
+@pytest.mark.parametrize(
+    "app_id,scope",
+    [
+        ("google-tasks", "tasks.readonly"),
+        ("google-meet", "meetings.space.created"),
+        ("google-contacts", "contacts"),
+        ("google-forms", "forms.body"),
+        ("google-chat", "chat.messages"),
+        ("google-admin", "admin.directory.user"),
+        ("gcp-gcs", "devstorage.read_write"),
+        ("gcp-pubsub", "pubsub"),
+        ("google-bigquery", "bigquery"),
+        ("google-analytics", "analytics.readonly"),
+    ],
+)
+def test_google_apps_sign_in_with_the_platform_client(
+    auth_client, organization, tmp_path, monkeypatch, app_id, scope
+):
+    from agentcc.services import mcp_connect_clients
+
+    _shipped_bundle(tmp_path, monkeypatch, app_id)
+    monkeypatch.setenv("AGENTCC_CONNECTORS_RUNTIME_URL", "https://apps.example.test")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GOOGLE_ID", "goog-plat-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GOOGLE_SECRET", "goog-plat-sec")
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    with patch("agentcc.services.config_push.push_org_config", return_value=True):
+        resp = auth_client.post(_qc_url(app_id), {}, format="json")
+    assert resp.status_code == 200, resp.content
+    res = resp.json()["result"]
+    assert (res["status"], res["mode"]) == ("redirect", "oauth_platform")
+    assert res["authorize_url"].startswith(
+        "https://accounts.google.com/o/oauth2/v2/auth?"
+    )
+    query = _query_params(res["authorize_url"])
+    assert query["client_id"] == "goog-plat-id"
+    assert query["code_challenge_method"] == "S256"
+    # Google gives a refresh token only for these two.
+    assert (query["access_type"], query["prompt"]) == ("offline", "consent")
+    assert f"https://www.googleapis.com/auth/{scope}" in query["scope"].split()
+    cfg = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True, deleted=False
+    )
+    chosen = mcp_connect_clients.resolve(
+        organization, app_id, cfg.mcp["servers"][app_id]
+    )
+    assert (chosen.source, chosen.client_id) == ("platform", "goog-plat-id")
 
 
 def test_discord_oauth_signs_in_with_the_platform_client_else_keeps_the_bot_token(

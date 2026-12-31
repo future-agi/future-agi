@@ -290,11 +290,11 @@ const (
 )
 
 // microsoftConnector reports whether a catalogue reference names a Microsoft
-// connector as the control plane's hold reads one: its app is "microsoft" or
-// "microsoft-<name>", or its provider record (nil when the catalog holds no
+// connector as the control plane's hold reads one: its app is "microsoft",
+// "microsoft-<name>" or "azure-devops", or its provider record (nil when the catalog holds no
 // such record) is in Microsoft's client group.
 func microsoftConnector(app string, p *manifest.Provider) bool {
-	if app == "microsoft" || strings.HasPrefix(app, "microsoft-") {
+	if app == "microsoft" || app == "azure-devops" || strings.HasPrefix(app, "microsoft-") {
 		return true
 	}
 	return p != nil && p.Auth.OAuth2 != nil && p.Auth.OAuth2.ClientGroup == "microsoft"

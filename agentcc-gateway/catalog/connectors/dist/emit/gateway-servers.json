@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.31.2",
-    "sha256": "d9dd1bc31db23cbfdc746f9a31275f67b197433375da400c6fae347841434937"
+    "version": "2026.12.31.3",
+    "sha256": "c18a1c89f6015c3d7da273734806ca17bd7b3808bb064a337b4c6cb1f3e2061a"
   },
   "servers": [
     {
@@ -7800,7 +7800,7 @@
       }
     },
     {
-      "catalogRef": "azure-devops/futureagi-rest@1.1.0",
+      "catalogRef": "azure-devops/futureagi-rest@2.0.0",
       "app": "azure-devops",
       "provider": "futureagi-rest",
       "default": true,
@@ -7810,7 +7810,7 @@
       "server": {
         "url": "https://{connectorsHost}/azure-devops/mcp",
         "transport": "http",
-        "catalog_ref": "azure-devops/futureagi-rest@1.1.0"
+        "catalog_ref": "azure-devops/futureagi-rest@2.0.0"
       }
     },
     {
@@ -31680,7 +31680,7 @@
       }
     },
     {
-      "catalogRef": "gcp-gcs/futureagi-rest@1.0.1",
+      "catalogRef": "gcp-gcs/futureagi-rest@2.0.0",
       "app": "gcp-gcs",
       "provider": "futureagi-rest",
       "default": true,
@@ -31690,7 +31690,7 @@
       "server": {
         "url": "https://{connectorsHost}/gcp-gcs/mcp",
         "transport": "http",
-        "catalog_ref": "gcp-gcs/futureagi-rest@1.0.1"
+        "catalog_ref": "gcp-gcs/futureagi-rest@2.0.0"
       }
     },
     {
@@ -31716,7 +31716,7 @@
       }
     },
     {
-      "catalogRef": "gcp-pubsub/futureagi-rest@1.0.1",
+      "catalogRef": "gcp-pubsub/futureagi-rest@2.0.0",
       "app": "gcp-pubsub",
       "provider": "futureagi-rest",
       "default": true,
@@ -31726,7 +31726,7 @@
       "server": {
         "url": "https://{connectorsHost}/gcp-pubsub/mcp",
         "transport": "http",
-        "catalog_ref": "gcp-pubsub/futureagi-rest@1.0.1"
+        "catalog_ref": "gcp-pubsub/futureagi-rest@2.0.0"
       }
     },
     {
@@ -33453,7 +33453,7 @@
       }
     },
     {
-      "catalogRef": "google-admin/futureagi-rest@1.0.1",
+      "catalogRef": "google-admin/futureagi-rest@2.0.0",
       "app": "google-admin",
       "provider": "futureagi-rest",
       "default": true,
@@ -33463,7 +33463,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-admin/mcp",
         "transport": "http",
-        "catalog_ref": "google-admin/futureagi-rest@1.0.1"
+        "catalog_ref": "google-admin/futureagi-rest@2.0.0"
       }
     },
     {
@@ -33503,7 +33503,7 @@
       }
     },
     {
-      "catalogRef": "google-bigquery/mcp@1.0.2",
+      "catalogRef": "google-bigquery/mcp@1.1.0",
       "app": "google-bigquery",
       "provider": "mcp",
       "default": true,
@@ -33513,7 +33513,7 @@
       "server": {
         "url": "https://bigquery.googleapis.com/mcp",
         "transport": "http",
-        "catalog_ref": "google-bigquery/mcp@1.0.2"
+        "catalog_ref": "google-bigquery/mcp@1.1.0"
       }
     },
     {
@@ -33554,7 +33554,7 @@
       }
     },
     {
-      "catalogRef": "google-chat/futureagi-rest@1.0.1",
+      "catalogRef": "google-chat/futureagi-rest@2.0.0",
       "app": "google-chat",
       "provider": "futureagi-rest",
       "default": true,
@@ -33564,7 +33564,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-chat/mcp",
         "transport": "http",
-        "catalog_ref": "google-chat/futureagi-rest@1.0.1"
+        "catalog_ref": "google-chat/futureagi-rest@2.0.0"
       }
     },
     {
@@ -33634,7 +33634,7 @@
       }
     },
     {
-      "catalogRef": "google-contacts/futureagi-rest@1.0.1",
+      "catalogRef": "google-contacts/futureagi-rest@2.0.0",
       "app": "google-contacts",
       "provider": "futureagi-rest",
       "default": true,
@@ -33644,7 +33644,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-contacts/mcp",
         "transport": "http",
-        "catalog_ref": "google-contacts/futureagi-rest@1.0.1"
+        "catalog_ref": "google-contacts/futureagi-rest@2.0.0"
       }
     },
     {
@@ -33676,7 +33676,7 @@
       }
     },
     {
-      "catalogRef": "google-forms/futureagi-rest@1.0.1",
+      "catalogRef": "google-forms/futureagi-rest@2.0.0",
       "app": "google-forms",
       "provider": "futureagi-rest",
       "default": true,
@@ -33686,7 +33686,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-forms/mcp",
         "transport": "http",
-        "catalog_ref": "google-forms/futureagi-rest@1.0.1"
+        "catalog_ref": "google-forms/futureagi-rest@2.0.0"
       }
     },
     {
@@ -33806,7 +33806,7 @@
       }
     },
     {
-      "catalogRef": "google-meet/futureagi-rest@1.0.1",
+      "catalogRef": "google-meet/futureagi-rest@1.1.0",
       "app": "google-meet",
       "provider": "futureagi-rest",
       "default": true,
@@ -33816,7 +33816,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-meet/mcp",
         "transport": "http",
-        "catalog_ref": "google-meet/futureagi-rest@1.0.1"
+        "catalog_ref": "google-meet/futureagi-rest@1.1.0"
       }
     },
     {
@@ -33870,7 +33870,7 @@
       }
     },
     {
-      "catalogRef": "google-tasks/futureagi-rest@1.1.0",
+      "catalogRef": "google-tasks/futureagi-rest@1.2.0",
       "app": "google-tasks",
       "provider": "futureagi-rest",
       "default": true,
@@ -33880,7 +33880,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-tasks/mcp",
         "transport": "http",
-        "catalog_ref": "google-tasks/futureagi-rest@1.1.0"
+        "catalog_ref": "google-tasks/futureagi-rest@1.2.0"
       }
     },
     {
@@ -46524,7 +46524,7 @@
       }
     },
     {
-      "catalogRef": "microsoft-excel/futureagi-rest@1.0.2",
+      "catalogRef": "microsoft-excel/futureagi-rest@1.1.0",
       "app": "microsoft-excel",
       "provider": "futureagi-rest",
       "default": true,
@@ -46543,7 +46543,7 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-excel/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-excel/futureagi-rest@1.0.2"
+        "catalog_ref": "microsoft-excel/futureagi-rest@1.1.0"
       }
     },
     {
@@ -46561,7 +46561,7 @@
       }
     },
     {
-      "catalogRef": "microsoft-onedrive/futureagi-rest@1.0.2",
+      "catalogRef": "microsoft-onedrive/futureagi-rest@1.1.0",
       "app": "microsoft-onedrive",
       "provider": "futureagi-rest",
       "default": true,
@@ -46580,11 +46580,11 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-onedrive/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-onedrive/futureagi-rest@1.0.2"
+        "catalog_ref": "microsoft-onedrive/futureagi-rest@1.1.0"
       }
     },
     {
-      "catalogRef": "microsoft-onenote/futureagi-rest@1.0.1",
+      "catalogRef": "microsoft-onenote/futureagi-rest@2.0.0",
       "app": "microsoft-onenote",
       "provider": "futureagi-rest",
       "default": true,
@@ -46594,11 +46594,11 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-onenote/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-onenote/futureagi-rest@1.0.1"
+        "catalog_ref": "microsoft-onenote/futureagi-rest@2.0.0"
       }
     },
     {
-      "catalogRef": "microsoft-outlook/futureagi-rest@1.0.2",
+      "catalogRef": "microsoft-outlook/futureagi-rest@1.1.0",
       "app": "microsoft-outlook",
       "provider": "futureagi-rest",
       "default": true,
@@ -46617,7 +46617,7 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-outlook/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-outlook/futureagi-rest@1.0.2"
+        "catalog_ref": "microsoft-outlook/futureagi-rest@1.1.0"
       }
     },
     {
@@ -46635,7 +46635,7 @@
       }
     },
     {
-      "catalogRef": "microsoft-planner/futureagi-rest@1.0.1",
+      "catalogRef": "microsoft-planner/futureagi-rest@2.0.0",
       "app": "microsoft-planner",
       "provider": "futureagi-rest",
       "default": true,
@@ -46645,7 +46645,7 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-planner/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-planner/futureagi-rest@1.0.1"
+        "catalog_ref": "microsoft-planner/futureagi-rest@2.0.0"
       }
     },
     {
@@ -46671,7 +46671,7 @@
       }
     },
     {
-      "catalogRef": "microsoft-sharepoint/futureagi-rest@1.0.2",
+      "catalogRef": "microsoft-sharepoint/futureagi-rest@1.1.0",
       "app": "microsoft-sharepoint",
       "provider": "futureagi-rest",
       "default": true,
@@ -46690,11 +46690,11 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-sharepoint/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-sharepoint/futureagi-rest@1.0.2"
+        "catalog_ref": "microsoft-sharepoint/futureagi-rest@1.1.0"
       }
     },
     {
-      "catalogRef": "microsoft-teams/futureagi-rest@1.0.1",
+      "catalogRef": "microsoft-teams/futureagi-rest@1.1.0",
       "app": "microsoft-teams",
       "provider": "futureagi-rest",
       "default": true,
@@ -46713,7 +46713,7 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-teams/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-teams/futureagi-rest@1.0.1"
+        "catalog_ref": "microsoft-teams/futureagi-rest@1.1.0"
       }
     },
     {
@@ -46731,7 +46731,7 @@
       }
     },
     {
-      "catalogRef": "microsoft-todo/futureagi-rest@1.0.1",
+      "catalogRef": "microsoft-todo/futureagi-rest@2.0.0",
       "app": "microsoft-todo",
       "provider": "futureagi-rest",
       "default": true,
@@ -46741,7 +46741,7 @@
       "server": {
         "url": "https://{connectorsHost}/microsoft-todo/mcp",
         "transport": "http",
-        "catalog_ref": "microsoft-todo/futureagi-rest@1.0.1"
+        "catalog_ref": "microsoft-todo/futureagi-rest@2.0.0"
       }
     },
     {
