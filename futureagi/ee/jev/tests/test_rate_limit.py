@@ -34,8 +34,15 @@ def test_jev_has_its_own_call_type_row():
     assert not RateLimit.objects.filter(api_call_type__name="jev_evaluator").exists()
 
 
+@pytest.fixture
+def cloud_deployment(monkeypatch):
+    from ee.usage.deployment import DeploymentMode
+
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
+
+
 @pytest.mark.django_db
-def test_jev_runs_past_the_per_minute_cap(organization):
+def test_jev_runs_past_the_per_minute_cap(organization, cloud_deployment):
     """60 Jev calls in the last minute: Turing Large's free and Business cap is
     50, but a Jev call is still logged as processing."""
     from ee.usage.models.usage import APICallStatusChoices
@@ -51,7 +58,7 @@ def test_jev_runs_past_the_per_minute_cap(organization):
 
 
 @pytest.mark.django_db
-def test_turing_large_is_still_capped_per_minute(organization):
+def test_turing_large_is_still_capped_per_minute(organization, cloud_deployment):
     """The control: the same load on Turing Large is still rate limited."""
     from ee.usage.models.usage import APICallStatusChoices
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -66,7 +73,9 @@ def test_turing_large_is_still_capped_per_minute(organization):
 
 
 @pytest.mark.django_db
-def test_the_jev_check_runs_no_queries(organization, django_assert_num_queries):
+def test_the_jev_check_runs_no_queries(
+    organization, django_assert_num_queries, cloud_deployment
+):
     from ee.usage.utils.usage_entries import check_if_api_call_is_rate_limited
 
     with django_assert_num_queries(0):
