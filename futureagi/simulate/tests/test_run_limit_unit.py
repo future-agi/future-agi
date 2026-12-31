@@ -68,7 +68,15 @@ class TestAnswer:
             "max_credits": Decimal("5.00"),
             "final_credits": None,
             "not_started": 3,
-            "by_action": [{"quantity": 7.0, "rate_credits": 0.048, "credits": 1.1}],
+            "by_action": [
+                {
+                    "quantity": 7.0,
+                    "rate_credits": 0.048,
+                    "memory_gib_hours": 48.0,
+                    "memory_rate_credits": 0.008,
+                    "credits": 1.1,
+                }
+            ],
         }
         assert in_cent_credits({"execution": {"cost": cost}, "total": 5}) == {
             "execution": {
@@ -79,7 +87,13 @@ class TestAnswer:
                     "final_credits": None,
                     "not_started": 3,
                     "by_action": [
-                        {"quantity": 7.0, "rate_credits": 4.8, "credits": 110}
+                        {
+                            "quantity": 7.0,
+                            "rate_credits": 4.8,
+                            "memory_gib_hours": 48.0,
+                            "memory_rate_credits": 0.8,
+                            "credits": 110,
+                        }
                     ],
                 }
             },

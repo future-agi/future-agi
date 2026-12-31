@@ -85,6 +85,7 @@ _COST_AMOUNTS = _AMOUNTS | {
     "high",
     "late_usage_credits",
     "low",
+    "memory_rate_credits",
     "per_call_high",
     "per_call_low",
     "rate_credits",
