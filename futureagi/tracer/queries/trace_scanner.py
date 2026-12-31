@@ -43,10 +43,18 @@ def get_scan_config(project_id: str) -> ScanConfig | None:
     )
     if not config.enabled or config.scan_version != "v7.2":
         return None
+    from tracer.models.project import Project
+
+    org_id_val = (
+        Project.no_workspace_objects.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
     return ScanConfig(
         sampling_rate=config.sampling_rate,
         scan_version=config.scan_version,
         enabled=config.enabled,
+        org_id=str(org_id_val) if org_id_val else None,
     )
 
 

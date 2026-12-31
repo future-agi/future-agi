@@ -15,10 +15,8 @@ import {
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import {
-  creditCount,
-  creditWords,
-} from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import { creditsAsUnitUsd } from "src/sections/topics/explore/live/creditUnit";
 import {
   ANSWER_TYPES,
   validateInstantEval,
@@ -580,7 +578,7 @@ export default function EvalStep({
 
   const priced = (words) =>
     plan?.perAnswer != null
-      ? `${words} · ${creditCount(plan.perAnswer)} each`
+      ? `${words} · ${creditsAsUnitUsd(plan.perAnswer)} each`
       : words;
 
   const rows = [

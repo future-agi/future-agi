@@ -10,7 +10,13 @@ import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
-import { EMPTY, costTotal, roundAverageCost } from "../utils/formatters";
+import {
+  EMPTY,
+  costTotal,
+  formatCount,
+  formatPercent,
+  roundAverageCost,
+} from "../utils/formatters";
 import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
@@ -22,8 +28,6 @@ import Link from "@mui/material/Link";
 // shapes its columns; the shape is kept in this browser). The filter narrows
 // the rows in place.
 
-const num = (value) => (value == null ? EMPTY : Number(value).toLocaleString());
-const pct = (value) => (value == null ? EMPTY : `${Number(value).toFixed(1)}%`);
 const numeric = ({ value }) =>
   value == null || !Number.isFinite(Number(value)) ? null : Number(value);
 
@@ -39,9 +43,8 @@ export function compareModelMetric(a, b, _nodeA, _nodeB, descending) {
   return left - right;
 }
 
-// A repeating-decimal quotient (e.g. a 28-digit Decimal division) as a short
-// number, tiny non-zero averages still readable. The grid's own text is
-// roundAverageCost's three significant digits.
+// Bound repeating-decimal quotients (e.g. 28-digit Decimal divisions) for
+// per-request cost display while keeping tiny non-zero averages readable.
 export function boundPerRequestCost(value) {
   if (value === null || value === undefined || value === "") return value;
   const n = Number(value);
@@ -126,14 +129,14 @@ const columnsFor = (isPhone, cacheOff) =>
       minWidth: 144,
       flex: 0.7,
       sort: "desc",
-      valueFormatter: ({ value }) => num(value),
+      valueFormatter: ({ value }) => formatCount(value),
     },
     {
       field: "total_tokens",
       headerName: "Tokens",
       minWidth: 130,
       flex: 0.7,
-      valueFormatter: ({ value }) => num(value),
+      valueFormatter: ({ value }) => formatCount(value),
     },
     {
       field: "total_cost",
@@ -182,7 +185,7 @@ const columnsFor = (isPhone, cacheOff) =>
           component="span"
           sx={{ color: Number(value) > 0 ? "error.main" : "text.secondary" }}
         >
-          {pct(value)}
+          {formatPercent(value)}
         </Box>
       ),
     },
@@ -196,7 +199,7 @@ const columnsFor = (isPhone, cacheOff) =>
         : undefined,
       minWidth: 152,
       flex: 0.7,
-      valueFormatter: ({ value }) => pct(value),
+      valueFormatter: ({ value }) => formatPercent(value),
     },
     {
       field: "tokens_per_second",
@@ -331,8 +334,8 @@ export default function ModelComparison({
           renderTitle={(row) => row.model || "Unknown"}
           renderMeta={(row) => [
             shownProvider(row),
-            `Requests ${num(row.request_count)} · Cost ${rowCost(row.total_cost, row).text}`,
-            `Avg latency ${formatMs(row.avg_latency_ms)} · Error rate ${pct(row.error_rate)}`,
+            `Requests ${formatCount(row.request_count)} · Cost ${rowCost(row.total_cost, row).text}`,
+            `Avg latency ${formatMs(row.avg_latency_ms)} · Error rate ${formatPercent(row.error_rate)}`,
             requestsLink(row),
           ]}
         />

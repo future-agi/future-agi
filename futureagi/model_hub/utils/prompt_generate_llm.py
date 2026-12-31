@@ -48,7 +48,7 @@ FALLBACK_PROVIDER_SPECS: tuple[tuple[str, str, str, int], ...] = (
     # (provider, default_model_name, env_var, max_tokens_cap)
     ("openrouter", "openrouter/openai/gpt-4o-mini", "OPENROUTER_API_KEY", 8100),
     ("openai", "gpt-4o-mini", "OPENAI_API_KEY", 8100),
-    ("anthropic", "anthropic/claude-sonnet-4-20250514", "ANTHROPIC_API_KEY", 8100),
+    ("anthropic", "anthropic/claude-sonnet-4-6", "ANTHROPIC_API_KEY", 8100),
 )
 
 MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE = (
@@ -102,7 +102,11 @@ def _lookup_org_byok_key(
     organization_id: Any = None,
     workspace_id: Any = None,
 ) -> str | None:
-    """Fetch a decrypted org/workspace BYOK key for ``provider``."""
+    """Fetch a decrypted org/workspace BYOK key for ``provider``.
+
+    A Model Hub key its provider rejected on the latest call is skipped, so it
+    does not go before a key that works. Saving a new key clears that mark.
+    """
     if not organization_id:
         return None
 
@@ -114,6 +118,7 @@ def _lookup_org_byok_key(
             organization_id=organization_id,
             provider=provider,
             deleted=False,
+            auth_failed_at__isnull=True,
         )
         candidates = []
         if workspace_id:
@@ -153,6 +158,7 @@ def _lookup_org_byok_key(
     try:
         from agentcc.models.provider_credential import AgentccProviderCredential
         from integrations.services.credentials import CredentialManager
+        from model_hub.services.gateway_provider_keys import is_custom_base_url
 
         gw_qs = AgentccProviderCredential.no_workspace_objects.filter(
             organization_id=organization_id,
@@ -174,6 +180,10 @@ def _lookup_org_byok_key(
             gw_candidates.extend(list(gw_qs.order_by("-updated_at")[:2]))
 
         for gw_row in gw_candidates:
+            if is_custom_base_url(provider, gw_row):
+                # Prompt generation calls the provider's own address, so a key
+                # saved for another base URL is not one it can use.
+                continue
             try:
                 raw_blob = gw_row.encrypted_credentials
                 if isinstance(raw_blob, memoryview):

@@ -37,6 +37,9 @@ import type {
   AccessRemoveApi,
   AccessRequestedResponseApi,
   AccountPoolCreateRequestApi,
+  AccountPoolLimitResetConsumeRequestApi,
+  AccountPoolLimitResetResultApi,
+  AccountPoolLimitResetStatusApi,
   AccountPoolMutationResponseApi,
   AccountPoolOAuthCallbackResponseApi,
   AccountPoolOAuthClientConfigListResponseApi,
@@ -47,6 +50,7 @@ import type {
   AccountPoolOAuthStartResponseApi,
   AccountPoolPolicyRequestApi,
   AccountPoolPolicyResponseApi,
+  AccountPoolRefreshResponseApi,
   AccountPoolTestRequestApi,
   AccountPoolTestResponseApi,
   AccountPoolUpdateRequestApi,
@@ -15588,6 +15592,109 @@ export const agentccAccountPoolsDelete = async (
   );
 };
 
+export type agentccAccountPoolsLimitResetListResponse200 = {
+  data: AccountPoolLimitResetStatusApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsLimitResetListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsLimitResetListResponseSuccess =
+  agentccAccountPoolsLimitResetListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsLimitResetListResponseError =
+  agentccAccountPoolsLimitResetListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsLimitResetListResponse =
+  | agentccAccountPoolsLimitResetListResponseSuccess
+  | agentccAccountPoolsLimitResetListResponseError;
+
+export const getAgentccAccountPoolsLimitResetListUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/limit-reset/`;
+};
+
+/**
+ * GET /agentcc/account-pools/<account_id>/limit-reset[/]
+ */
+export const agentccAccountPoolsLimitResetList = async (
+  accountId: string,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsLimitResetListResponse> => {
+  return apiMutator<agentccAccountPoolsLimitResetListResponse>(
+    getAgentccAccountPoolsLimitResetListUrl(accountId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponse200 = {
+  data: AccountPoolLimitResetResultApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponse409 = {
+  data: AccountPoolLimitResetResultApi;
+  status: 409;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponseSuccess =
+  agentccAccountPoolsLimitResetConsumeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsLimitResetConsumeCreateResponseError = (
+  | agentccAccountPoolsLimitResetConsumeCreateResponse409
+  | agentccAccountPoolsLimitResetConsumeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponse =
+  | agentccAccountPoolsLimitResetConsumeCreateResponseSuccess
+  | agentccAccountPoolsLimitResetConsumeCreateResponseError;
+
+export const getAgentccAccountPoolsLimitResetConsumeCreateUrl = (
+  accountId: string,
+) => {
+  return `/agentcc/account-pools/${accountId}/limit-reset/consume/`;
+};
+
+/**
+ * Spends one of the account's limit resets, which cannot be undone. The gateway
+decides who may (the owner of a personal account, an organization Owner or
+Admin for a shared one). Repeating a ``redeem_request_id`` never spends a
+second reset, so every answer that leaves it open whether one was spent is
+``unconfirmed`` with the ID to repeat.
+ * @summary POST /agentcc/account-pools/<account_id>/limit-reset/consume[/]
+ */
+export const agentccAccountPoolsLimitResetConsumeCreate = async (
+  accountId: string,
+  accountPoolLimitResetConsumeRequestApi: AccountPoolLimitResetConsumeRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsLimitResetConsumeCreateResponse> => {
+  return apiMutator<agentccAccountPoolsLimitResetConsumeCreateResponse>(
+    getAgentccAccountPoolsLimitResetConsumeCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolLimitResetConsumeRequestApi),
+    },
+  );
+};
+
 export type agentccAccountPoolsOauthRefreshCreateResponse200 = {
   data: AccountPoolMutationResponseApi;
   status: 200;
@@ -15624,6 +15731,54 @@ export const agentccAccountPoolsOauthRefreshCreate = async (
 ): Promise<agentccAccountPoolsOauthRefreshCreateResponse> => {
   return apiMutator<agentccAccountPoolsOauthRefreshCreateResponse>(
     getAgentccAccountPoolsOauthRefreshCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsRefreshCreateResponse200 = {
+  data: AccountPoolRefreshResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsRefreshCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsRefreshCreateResponseSuccess =
+  agentccAccountPoolsRefreshCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsRefreshCreateResponseError =
+  agentccAccountPoolsRefreshCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsRefreshCreateResponse =
+  | agentccAccountPoolsRefreshCreateResponseSuccess
+  | agentccAccountPoolsRefreshCreateResponseError;
+
+export const getAgentccAccountPoolsRefreshCreateUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/refresh/`;
+};
+
+/**
+ * Renew one account's sign-in when it is about to expire, then read its models
+and limits. The answer has a result for each part.
+ * @summary POST /agentcc/account-pools/<account_id>/refresh[/]
+ */
+export const agentccAccountPoolsRefreshCreate = async (
+  accountId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsRefreshCreateResponse> => {
+  return apiMutator<agentccAccountPoolsRefreshCreateResponse>(
+    getAgentccAccountPoolsRefreshCreateUrl(accountId),
     {
       ...options,
       method: "POST",
@@ -66169,7 +66324,7 @@ export const getExperimentRunItemsListUrl = (
 };
 
 /**
- * List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
+ * List recorded items of one visible run in the dataset's row order, then by trial_number, with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
  */
 export const experimentRunItemsList = async (
   runId: string,
@@ -66340,7 +66495,7 @@ export const getExperimentRunTracesListUrl = (
 };
 
 /**
- * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (dataset row order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
  */
 export const experimentRunTracesList = async (
   runId: string,

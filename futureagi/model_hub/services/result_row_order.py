@@ -18,12 +18,13 @@ def in_dataset_order(version_id, examples):
     ``position`` is 0-based and keeps its gaps: a run on rows 3 and 7 shows rows 3
     and 7. In turn it is the order the experiment's snapshot recorded, that of the
     dataset's row (a deleted one too), and that saved with the version. Uploaded
-    examples that never were dataset rows follow, by their ids. When two rows share
+    examples that never were dataset rows follow, in the order they were saved
+    (``example_order.EXAMPLE_ORDER``; an example id is random). When two rows share
     an order, which only old data has, all are counted from 1 instead, so that a
     number names one row.
 
-    Needs ``example_id``, ``legacy_row_id`` and ``metadata``. Reads at most three
-    times, whatever the number of examples.
+    Needs ``example_id``, ``legacy_row_id``, ``metadata`` and ``created_at``. Reads
+    at most three times, whatever the number of examples.
     """
     recorded = {}
     snapshot_id = (
@@ -57,14 +58,17 @@ def in_dataset_order(version_id, examples):
             order = saved.get("order")
         return order if type(order) is int and order >= 0 else None
 
+    def saved_place(example):
+        return example.created_at, str(example.pk)
+
     orders = {example.pk: order_of(example) for example in examples}
     numbered = sorted(
         (example for example in examples if orders[example.pk] is not None),
-        key=lambda example: (orders[example.pk], str(example.example_id)),
+        key=lambda example: (orders[example.pk], *saved_place(example)),
     )
     uploaded = sorted(
         (example for example in examples if orders[example.pk] is None),
-        key=lambda example: str(example.example_id),
+        key=saved_place,
     )
     places = [orders[example.pk] for example in numbered]
     if len(set(places)) != len(places):

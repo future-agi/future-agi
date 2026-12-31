@@ -1,39 +1,29 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, afterEach, it, vi, expect } from "vitest";
 import {
-  clearOrganizationFlagsPending,
-  markOrganizationFlagsPending,
-} from "src/utils/PostHog/organizationFlags";
-import { isTopicsLiveEnabled, useTopicsLiveEnabled } from "../topicsLiveFlag";
-import { useTopicsTabFlag, TOPICS_TAB_FLAG_WAIT_MS } from "../topicsTabFlag";
+  isTopicsLiveEnabled,
+  setTopicsLiveOverride,
+  useTopicsLiveEnabled,
+} from "../topicsLiveFlag";
+import { setTopicsExploreOverride } from "../topicsExploreFlag";
+import { setTopicsTabOverride, useTopicsTabFlag } from "../topicsTabFlag";
 
 const sdk = vi.hoisted(() => ({
-  handlers: new Set(),
-  flags: {},
-  organization: null,
+  isFeatureEnabled: vi.fn(() => false),
+  onFeatureFlags: vi.fn(),
 }));
 vi.mock("posthog-js", () => ({
   default: {
     __loaded: true,
-    getGroups: () => ({ organization: sdk.organization }),
-    isFeatureEnabled: (key) => sdk.flags[key],
-    onFeatureFlags: (listener) => {
-      sdk.handlers.add(listener);
-      listener();
-      return () => sdk.handlers.delete(listener);
-    },
+    getGroups: () => ({}),
+    isFeatureEnabled: sdk.isFeatureEnabled,
+    onFeatureFlags: sdk.onFeatureFlags,
   },
 }));
 
 beforeEach(() => {
-  sdk.handlers.clear();
-  sdk.organization = "org-1";
-  sdk.flags = {
-    topicsTab: true,
-    topicsExplore: true,
-    topicsLive: true,
-    insightsHub: false,
-  };
+  sdk.isFeatureEnabled.mockReset().mockReturnValue(false);
+  sdk.onFeatureFlags.mockReset();
   for (const key of [
     "VITE_TOPICS_TAB",
     "VITE_TOPICS_EXPLORE",
@@ -41,68 +31,56 @@ beforeEach(() => {
   ])
     vi.stubEnv(key, "");
 });
+
 afterEach(() => {
-  clearOrganizationFlagsPending();
   delete window.__FUTURE_AGI_CONFIG__;
+  setTopicsTabOverride(null);
+  setTopicsExploreOverride(null);
+  setTopicsLiveOverride(null);
   vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
-it("admits a Topics-only organization and respects the live kill switch", () => {
+it("is on by default regardless of PostHog and respects explicit kill switches", () => {
   expect(isTopicsLiveEnabled()).toBe(true);
+  expect(sdk.isFeatureEnabled).not.toHaveBeenCalled();
+
   window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "off" };
+  expect(isTopicsLiveEnabled()).toBe(false);
+
+  window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "on" };
+  setTopicsExploreOverride(false);
+  expect(isTopicsLiveEnabled()).toBe(false);
+
+  setTopicsExploreOverride(true);
+  setTopicsTabOverride(false);
+  expect(isTopicsLiveEnabled()).toBe(false);
+});
+
+it("respects build-time off unless runtime config turns it on", () => {
+  vi.stubEnv("VITE_TOPICS_LIVE", "off");
+  expect(isTopicsLiveEnabled()).toBe(false);
+  window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "" };
   expect(isTopicsLiveEnabled()).toBe(false);
   window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "on" };
-  sdk.flags.topicsExplore = false;
-  expect(isTopicsLiveEnabled()).toBe(false);
-  sdk.flags.topicsExplore = true;
-  sdk.flags.topicsTab = false;
-  expect(isTopicsLiveEnabled()).toBe(false);
-});
-
-// frontend/Dockerfile builds every image with VITE_TOPICS_LIVE=off.
-it("lets the rollout turn live Topics on in an image built with its default", () => {
-  vi.stubEnv("VITE_TOPICS_LIVE", "off");
   expect(isTopicsLiveEnabled()).toBe(true);
-  window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "" };
-  expect(isTopicsLiveEnabled()).toBe(true);
-  sdk.flags.topicsLive = false;
-  expect(isTopicsLiveEnabled()).toBe(false);
-  sdk.flags.topicsLive = true;
   window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "off" };
   expect(isTopicsLiveEnabled()).toBe(false);
 });
 
-it("pauses live reads and rechecks Topics while the organization changes", () => {
-  const { result, unmount } = renderHook(() => ({
+it("settles synchronously and follows overrides without PostHog subscriptions", () => {
+  const { result } = renderHook(() => ({
     topics: useTopicsTabFlag(),
     live: useTopicsLiveEnabled(),
   }));
-  expect(result.current.live).toBe(true);
-  sdk.organization = "org-2";
-  act(() => markOrganizationFlagsPending());
   expect(result.current).toEqual({
-    topics: { enabled: false, ready: false },
-    live: false,
+    topics: { enabled: true, ready: true },
+    live: true,
   });
-  expect(isTopicsLiveEnabled()).toBe(false);
-  sdk.flags = { topicsTab: false, topicsLive: true, topicsExplore: true };
-  act(() => [...sdk.handlers].forEach((listener) => listener()));
-  expect(result.current).toEqual({
-    topics: { enabled: false, ready: true },
-    live: false,
-  });
-  unmount();
-  expect(sdk.handlers.size).toBe(0);
-});
+  expect(sdk.onFeatureFlags).not.toHaveBeenCalled();
 
-it("never opens a signed-out route from a cached Topics flag", () => {
-  vi.useFakeTimers();
-  sdk.organization = null;
-  const { result } = renderHook(() => useTopicsTabFlag());
-  expect(result.current).toEqual({ enabled: false, ready: false });
-  act(() => {
-    vi.advanceTimersByTime(TOPICS_TAB_FLAG_WAIT_MS);
-  });
-  expect(result.current).toEqual({ enabled: false, ready: true });
+  act(() => setTopicsLiveOverride(false));
+  expect(result.current.live).toBe(false);
+
+  act(() => setTopicsLiveOverride(null));
+  expect(result.current.live).toBe(true);
 });

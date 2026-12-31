@@ -28,7 +28,13 @@ from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import (
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
+    AuthToken,
+    AuthTokenType,
+)
 from accounts.models.sso_step_up_state import SsoStepUpState
 from accounts.models.webauthn_credential import WebAuthnCredential
 
@@ -46,6 +52,14 @@ DEFAULT_WINDOW_SECONDS = 600
 # The closed set of reasons a step-up may name (written to its audit entry).
 # Anything else is refused by the request contract.
 REASONS = ("commands.run",)
+
+# The social sign-in a session came from, by its origin.
+_PROVIDER_OF_ORIGIN = {
+    OAUTH_GOOGLE_ORIGIN: "google",
+    OAUTH_GITHUB_ORIGIN: "github",
+    OAUTH_MICROSOFT_ORIGIN: "microsoft",
+}
+SIGN_IN_PROVIDERS = tuple(_PROVIDER_OF_ORIGIN.values())
 
 # Only Google's OIDC flow returns a signed ``auth_time`` the callback can check
 # against the start of the step-up, so it is the one SSO method offered.
@@ -214,6 +228,24 @@ def available_methods(user):
         "passkey": has_passkey(user),
         "sso": sso_configured(),
     }
+
+
+def sign_in_provider(token_id, user_id):
+    """The social provider this session was signed in with, or None.
+
+    Read from the session's own row, not from the account: an account can have
+    a password its owner never chose, so ``methods`` does not tell how the
+    person signs in. Signing in with the same provider again starts a session
+    the Omega exchange accepts; it never opens the step-up window.
+    """
+    origin = (
+        AuthToken.no_workspace_objects.filter(
+            pk=token_id, user_id=user_id, scoped_organization__isnull=True
+        )
+        .values_list("auth_origin", flat=True)
+        .first()
+    )
+    return _PROVIDER_OF_ORIGIN.get(origin) if origin else None
 
 
 def check_password(user, password):

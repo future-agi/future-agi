@@ -736,6 +736,7 @@ def test_candidates_ask_for_a_warm_only_when_one_is_due(
         "tracer.services.topics.sweep.scan", lambda c, now: (["a"], True)
     )
     topics_on.TOPICS_EXPLORE = True
+    topics_on.TOPICS_MAP = False
     scope = {"project_id": str(observe_project.id)}
 
     # The landing was not read lately.
@@ -782,6 +783,7 @@ def test_hosted_the_flag_is_asked_only_for_a_landing_read_lately(
     from tracer.services.topics_bridge import gate
 
     live_config(observe_project)
+    topics_on.TOPICS_MAP = False
     monkeypatch.setattr(
         "tracer.services.topics.sweep.scan", lambda c, now: (["a"], True)
     )

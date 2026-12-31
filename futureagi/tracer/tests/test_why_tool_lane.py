@@ -15,7 +15,6 @@ import pytest
 from clickhouse_driver.errors import ErrorCodes, ServerException
 from rest_framework import status
 
-from accounts.models.organization_membership import OrganizationMembership
 from analytics.posthog_util import posthog_tracker
 from conftest import (
     WorkspaceAwareAPIClient,
@@ -34,7 +33,6 @@ from tracer.tests.test_why_markers import (
     EDITOR,
     _Client,
     _member,
-    _other_organization,
     _other_workspace,
     _project_in,
 )
@@ -467,19 +465,15 @@ def _tool_state(response):
 
 
 @pytest.mark.django_db
-def test_hosted_the_tool_read_runs_only_for_the_flagged_organization_and_project(
+def test_hosted_the_tool_read_follows_the_setting_and_ignores_posthog(
     auth_client, observe_project, licensed, settings, monkeypatch
 ):
-    # Hosted, the setting does not matter: only the flag does.
     settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.WHY_EXPLAINER = True
-    other, theirs = _other_organization()
-    owner = OrganizationMembership.no_workspace_objects.get(organization=other).user
-    enabled = {gate.ORGANIZATION_GROUP: str(other.id)}
+    asked: list = []
 
     def flag(name, distinct_id, groups=None, **_):
-        # Only the other organization's group has the explainer.
-        return name == gate.FLAG and groups == enabled
+        asked.append((name, groups))
+        return False
 
     monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
     reads: list[dict] = []
@@ -492,15 +486,16 @@ def test_hosted_the_tool_read_runs_only_for_the_flagged_organization_and_project
 
     monkeypatch.setattr(events, "clickhouse_rows", run)
 
-    mine = auth_client.get(EVENTS, _window_query(observe_project))
-    assert _tool_state(mine) == lanes.NOT_CONNECTED
+    settings.WHY_EXPLAINER = False
+    disabled = auth_client.get(EVENTS, _window_query(observe_project))
+    assert _tool_state(disabled) == lanes.NOT_CONNECTED
     assert reads == []
 
-    client = _Client()
-    client.force_authenticate(user=owner)
-    answered = client.get(EVENTS, _window_query(theirs))
-    assert _tool_state(answered) == lanes.CONNECTED
-    assert [read["project_id"] for read in reads] == [str(theirs.id)]
+    settings.WHY_EXPLAINER = True
+    enabled = auth_client.get(EVENTS, _window_query(observe_project))
+    assert _tool_state(enabled) == lanes.CONNECTED
+    assert [read["project_id"] for read in reads] == [str(observe_project.id)]
+    assert asked == []
 
 
 @pytest.mark.django_db

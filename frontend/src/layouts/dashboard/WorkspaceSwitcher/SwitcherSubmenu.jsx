@@ -51,10 +51,12 @@ export default function SwitcherSubmenu({
   };
 
   return (
+    // Portaled to the page at every width. Below 640px the sidebar is a drawer
+    // that sits under the menu, so a list rendered inside it is hidden too,
+    // whatever its z-index.
     <Popper
       open={open}
       anchorEl={anchorEl}
-      disablePortal={narrow}
       placement={narrow ? "bottom-start" : "right-start"}
       modifiers={[
         {

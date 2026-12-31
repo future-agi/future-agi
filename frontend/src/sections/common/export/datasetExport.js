@@ -22,6 +22,61 @@ import {
 // The table reads cap a page at 500 rows (get-dataset-table, N3).
 export const EXPORT_PAGE_SIZE = 500;
 
+const API_FILTER_ITEM_KEYS = new Set([
+  "column_id",
+  "property_id",
+  "display_name",
+  "source",
+  "output_type",
+  "group",
+  "filter_config",
+]);
+const API_FILTER_CONFIG_KEYS = new Set([
+  "filter_type",
+  "filter_op",
+  "filter_value",
+  "col_type",
+  "attribute_value_types",
+]);
+
+/**
+ * Strip UI-only metadata keys (e.g. `filter_config.label`) before sending
+ * dataset export filters to `get-dataset-table` or version table reads.
+ */
+export function sanitizeExportFilter(filter) {
+  if (!filter || typeof filter !== "object") return filter;
+  const rawConfig =
+    filter.filter_config && typeof filter.filter_config === "object"
+      ? filter.filter_config
+      : null;
+  const out = {};
+  Object.entries(filter).forEach(([key, value]) => {
+    if (API_FILTER_ITEM_KEYS.has(key) && key !== "filter_config") {
+      out[key] = value;
+    }
+  });
+  if (rawConfig) {
+    if (
+      rawConfig.path !== undefined &&
+      typeof out.column_id === "string" &&
+      !out.column_id.includes("::")
+    ) {
+      out.column_id = `${out.column_id}::${rawConfig.path}`;
+    }
+    const cleanConfig = {};
+    Object.entries(rawConfig).forEach(([key, value]) => {
+      if (API_FILTER_CONFIG_KEYS.has(key)) {
+        cleanConfig[key] = value;
+      }
+    });
+    out.filter_config = cleanConfig;
+  }
+  return out;
+}
+
+export const sanitizeExportFilters = (filters = []) =>
+  (filters ?? []).filter(Boolean).map(sanitizeExportFilter);
+
 const USER_ROLES = new Set(["input", "expected", "metadata"]);
 const GENERATED_ROLES = new Set(["output", "eval", "human"]);
 const JSON_TYPES = new Set(["json", "array", "object", "conversation"]);
@@ -411,6 +466,8 @@ function splitRowIds(filters) {
  * @param {{datasetId: string, version?: {id: string, number: number}|null,
  *   isLatest?: boolean, splitIds?: string[], filters?: object[], search?: string,
  *   onProgress?: Function}} p
+ * An older version is read without the filters its saved rows can't answer
+ * (tableRequestFor).
  */
 export async function fetchDatasetRows({
   datasetId,
@@ -422,7 +479,10 @@ export async function fetchDatasetRows({
   onProgress,
 }) {
   const { sent, ids } = splitRowIds(filters);
-  const allFilters = [...sent, ...splitsFilter(splitIds)];
+  const allFilters = sanitizeExportFilters([
+    ...sent,
+    ...splitsFilter(splitIds),
+  ]);
   const rows = [];
   let read = 0;
   let columns = [];
@@ -511,7 +571,9 @@ export async function countDatasetRows({
     versionId: isLatest ? null : version?.id ?? null,
     compare: "none",
     params: {
-      filters: JSON.stringify([...sent, ...splitsFilter(splitIds)]),
+      filters: JSON.stringify(
+        sanitizeExportFilters([...sent, ...splitsFilter(splitIds)]),
+      ),
       current_page_index: 0,
       page_size: 1,
       ...(search

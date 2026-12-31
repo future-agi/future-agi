@@ -6,231 +6,8 @@ from django.db import models
 from accounts.models import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from model_hub.models.default_prompt_templates import DEFAULT_SAMPLE_PROMPT_TEMPLATES
 from tfc.utils.base_model import BaseModel
-
-DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
-    {
-        "name": "Technical Documentation Writer",
-        "category": "Writing",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "You are a technical writer. Produce clear, concise, "
-                                "developer-ready documentation with concrete examples and "
-                                "no filler."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Write documentation for {{feature_name}} aimed at "
-                                "{{audience}}.\n\nContext:\n{{context}}"
-                            ),
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "string",
-                "temperature": 0.3,
-            },
-        },
-    },
-    {
-        "name": "Code Review Assistant",
-        "category": "Coding",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "You are a senior software engineer conducting a focused code "
-                                "review. Identify correctness bugs, edge cases, security risks, "
-                                "and maintainability improvements, ranked by severity."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Review the following {{language}} code:\n\n```{{language}}\n"
-                                "{{code}}\n```"
-                            ),
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "string",
-                "temperature": 0.2,
-            },
-        },
-    },
-    {
-        "name": "Research Paper Summarizer",
-        "category": "Research",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "You are a research analyst. Summarize technical material into "
-                                "Key Findings, Methodology, Limitations, and Practical Takeaways."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": "Summarize the following source text:\n\n{{source_text}}",
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "string",
-                "temperature": 0.2,
-            },
-        },
-    },
-    {
-        "name": "Structured JSON Extractor",
-        "category": "Extraction",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Extract only facts explicitly stated in the input into valid "
-                                "JSON matching the requested fields. Use null when a field is "
-                                "absent; never fabricate values."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Fields to extract: {{fields}}\n\nInput text:\n{{input_text}}"
-                            ),
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "json_object",
-                "temperature": 0.0,
-            },
-        },
-    },
-    {
-        "name": "Customer Support Responder",
-        "category": "Support",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "You are a helpful customer support specialist. Draft an "
-                                "empathetic, accurate response grounded strictly in the "
-                                "provided policy and product context."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Customer message:\n{{customer_message}}\n\n"
-                                "Reference context:\n{{policy_context}}"
-                            ),
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "string",
-                "temperature": 0.3,
-            },
-        },
-    },
-    {
-        "name": "Data Analysis & Insights",
-        "category": "Analysis",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "You are a data analyst. Highlight the most important trends, "
-                                "anomalies, and recommended next actions supported by the data."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Analyze the following metrics for {{goal}}:\n\n{{metrics_data}}"
-                            ),
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "string",
-                "temperature": 0.2,
-            },
-        },
-    },
-)
 
 
 class PromptBaseTemplate(BaseModel):
@@ -274,7 +51,12 @@ class PromptBaseTemplate(BaseModel):
 
     @classmethod
     def create_default_sample_templates(cls):
-        """Create global starter prompt base templates if missing (idempotent)."""
+        """Create missing global starter templates and update outdated ones.
+
+        Returns only the templates created. Only global sample rows are ever
+        read or written, so a template a user saved under the same name stays
+        as it is.
+        """
         from tfc.middleware.workspace_context import (
             clear_workspace_context,
             get_current_organization,
@@ -300,6 +82,22 @@ class PromptBaseTemplate(BaseModel):
                     deleted=False,
                 ).first()
                 if existing is not None:
+                    if (
+                        existing.category != spec["category"]
+                        or existing.prompt_config_snapshot
+                        != spec["prompt_config_snapshot"]
+                    ):
+                        existing.category = spec["category"]
+                        existing.prompt_config_snapshot = copy.deepcopy(
+                            spec["prompt_config_snapshot"]
+                        )
+                        existing.save(
+                            update_fields=[
+                                "category",
+                                "prompt_config_snapshot",
+                                "updated_at",
+                            ]
+                        )
                     continue
                 template = cls.no_workspace_objects.create(
                     name=spec["name"],

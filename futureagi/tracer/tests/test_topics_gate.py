@@ -90,19 +90,12 @@ class _PlansFor(_Plans):
         return org_id in self.granted
 
 
-class _Log:
-    def __init__(self):
-        self.exceptions = []
-
-    def exception(self, event, **fields):
-        self.exceptions.append(event)
-
-
 # ─── The switch ──────────────────────────────────────────────────────────────
 @pytest.mark.parametrize(
     "environ, on",
     [
-        ({}, False),
+        ({}, True),
+        ({"TOPICS_LIVE": ""}, True),
         ({"TOPICS_LIVE": "off"}, False),
         ({"TOPICS_LIVE": "yes"}, False),
         ({"TOPICS_LIVE": " On "}, True),
@@ -110,16 +103,21 @@ class _Log:
         ({"TOPICS_LIVE": "1"}, True),
     ],
 )
-def test_the_setting_is_off_unless_switched_on(environ, on):
+def test_the_setting_is_on_by_default_unless_switched_off(environ, on):
     assert _topics_tab(environ) is on
 
 
-def test_self_hosted_without_the_setting_is_off(settings):
+def test_self_hosted_without_the_setting_defaults_to_on(settings):
     del settings.TOPICS_TAB
-    assert gate.enabled_for(_organization()) is False
+    assert gate.enabled_for(_organization()) is True
 
 
-def test_self_hosted_follows_the_setting(settings, monkeypatch):
+@pytest.mark.parametrize("mode", ["self_hosted", "hosted"])
+def test_every_deployment_follows_the_setting_and_never_asks_posthog(
+    settings, monkeypatch, mode
+):
+    if mode == "hosted":
+        _hosted(settings)
     asked = []
     monkeypatch.setattr(
         posthog_tracker,
@@ -133,63 +131,16 @@ def test_self_hosted_follows_the_setting(settings, monkeypatch):
     assert asked == []
 
 
-def test_a_self_hosted_install_named_for_a_region_follows_its_setting(
-    settings, monkeypatch
-):
-    settings.CLOUD_DEPLOYMENT = "US"
-    _enterprise("topics")
-    asked = []
-    monkeypatch.setattr(
-        posthog_tracker,
-        "is_feature_enabled",
-        lambda *args, **kwargs: asked.append(args) or True,
-    )
-    _self_hosted(settings, True)
+def test_hosted_stays_on_without_posthog_or_when_posthog_raises(settings, monkeypatch):
+    _hosted(settings)
+    monkeypatch.setattr(posthog_tracker, "client", None)
     assert gate.enabled_for(_organization()) is True
-    _self_hosted(settings, False)
-    assert gate.enabled_for(_organization()) is False
-    assert asked == []
-
-
-def test_hosted_follows_the_flag_for_the_organization_group(settings, monkeypatch):
-    _hosted(settings)
-    organization = _organization()
-    asked = []
-
-    def flag(name, distinct_id, groups=None):
-        asked.append((name, groups))
-        return groups == {"organization": str(organization.pk)}
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    assert gate.enabled_for(organization) is True
-    assert gate.enabled_for(_organization()) is False
-    assert [name for name, _ in asked] == ["topicsLive", "topicsLive"]
-
-
-@pytest.mark.parametrize("answer", [False, None])
-def test_hosted_is_off_when_the_flag_is(settings, monkeypatch, answer):
-    _hosted(settings)
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", lambda *_, **__: answer)
-    assert gate.enabled_for(_organization()) is False
-
-
-def test_hosted_is_off_and_logged_when_the_flag_call_fails(settings, monkeypatch):
-    _hosted(settings)
 
     def unreachable(*args, **kwargs):
         raise RuntimeError("flag service unreachable")
 
     monkeypatch.setattr(posthog_tracker, "is_feature_enabled", unreachable)
-    log = _Log()
-    monkeypatch.setattr(gate, "logger", log)
-    assert gate.enabled_for(_organization()) is False
-    assert log.exceptions == ["topics_flag_unavailable"]
-
-
-def test_hosted_is_off_without_posthog(settings, monkeypatch):
-    _hosted(settings)
-    monkeypatch.setattr(posthog_tracker, "client", None)
-    assert gate.enabled_for(_organization()) is False
+    assert gate.enabled_for(_organization()) is True
 
 
 @pytest.mark.parametrize("mode", ["self_hosted", "hosted"])
@@ -208,15 +159,14 @@ def test_a_request_reads_its_own_organization(settings, monkeypatch):
     _hosted(settings)
     organization = _organization()
     asked = []
-
-    def flag(name, distinct_id, groups=None):
-        asked.append((distinct_id, groups))
-        return True
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
+    monkeypatch.setattr(
+        posthog_tracker,
+        "is_feature_enabled",
+        lambda *args, **kwargs: asked.append(args) or False,
+    )
     request = SimpleNamespace(organization=organization, user=SimpleNamespace(pk=7))
     assert gate.topics_enabled(request) is True
-    assert asked == [(7, {"organization": str(organization.pk)})]
+    assert asked == []
 
 
 # ─── A Topics view ───────────────────────────────────────────────────────────
@@ -320,28 +270,28 @@ def test_a_licensed_topics_view_answers_404_until_topics_is_on(settings, method)
 
 
 @pytest.mark.parametrize(
-    "granted, flag_on, expected",
+    "granted, setting_on, expected",
     [
         (False, True, status.HTTP_402_PAYMENT_REQUIRED),
         (True, False, status.HTTP_404_NOT_FOUND),
         (True, True, status.HTTP_200_OK),
     ],
-    ids=["plan-without-topics", "flag-off", "plan-and-flag"],
+    ids=["plan-without-topics", "setting-off", "plan-and-setting-on"],
 )
 @pytest.mark.parametrize("method", ["get", "post"])
-def test_a_hosted_topics_view_needs_the_plan_and_the_flag(
-    settings, monkeypatch, granted, flag_on, expected, method
+def test_a_hosted_topics_view_needs_the_plan_and_setting(
+    settings, monkeypatch, granted, setting_on, expected, method
 ):
     plans = _Plans(granted)
     _hosted(settings, plans)
+    settings.TOPICS_TAB = setting_on
     organization = _organization()
     flags = []
-
-    def flag(name, distinct_id, groups=None):
-        flags.append((name, groups))
-        return flag_on
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
+    monkeypatch.setattr(
+        posthog_tracker,
+        "is_feature_enabled",
+        lambda *args, **kwargs: flags.append(args) or False,
+    )
     response = _call(method, organization)
 
     assert response.status_code == expected
@@ -351,10 +301,7 @@ def test_a_hosted_topics_view_needs_the_plan_and_the_flag(
     if expected == status.HTTP_402_PAYMENT_REQUIRED:
         assert response.data["code"] == "PLAN_FEATURE_MISSING"
         assert response.data["error"]["detail"]["feature"] == "insights"
-        # The plan check comes first, so the flag is never asked.
-        assert flags == []
-    else:
-        assert flags == [("topicsLive", {"organization": str(organization.pk)})]
+    assert flags == []
     served = expected == status.HTTP_200_OK
     assert _TopicsView.entered == ([method] if served else [])
 
@@ -377,13 +324,11 @@ def test_a_hosted_topics_view_checks_the_organization_the_request_acts_in(
     plans = _PlansFor({str(granted.id)})
     _hosted(settings, plans)
     flags = []
-
-    def flag(name, distinct_id, groups=None):
-        flags.append((name, groups))
-        # The rollout is on only for the organization the request acts in.
-        return groups == {"organization": str(selected.pk)}
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
+    monkeypatch.setattr(
+        posthog_tracker,
+        "is_feature_enabled",
+        lambda *args, **kwargs: flags.append(args) or False,
+    )
     response = _call(method, default, request_organization=selected)
 
     assert response.status_code == expected
@@ -391,11 +336,10 @@ def test_a_hosted_topics_view_checks_the_organization_the_request_acts_in(
     assert plans.asked == [(str(selected.id), "insights")] + (
         [] if granted == selected else [(str(selected.id), "topics")]
     )
+    assert flags == []
     if expected == status.HTTP_402_PAYMENT_REQUIRED:
         assert response.data["code"] == "PLAN_FEATURE_MISSING"
         assert response.data["error"]["detail"]["feature"] == "insights"
-        assert flags == []
         assert _TopicsView.entered == []
     else:
-        assert flags == [("topicsLive", {"organization": str(selected.pk)})]
         assert _TopicsView.entered == [method]

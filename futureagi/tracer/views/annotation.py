@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import APIKeyAuthentication
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.annotation_queues import QueueItem
 from model_hub.models.choices import AnnotationTypeChoices, QueueItemSourceType
 from model_hub.models.develop_annotations import AnnotationsLabels
@@ -724,7 +725,7 @@ class TraceAnnotationView(ModelViewSet):
 class BulkAnnotationView(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @validated_request(
         request_serializer=BulkAnnotationRequestSerializer,

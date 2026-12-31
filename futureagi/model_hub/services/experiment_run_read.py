@@ -20,6 +20,7 @@ from uuid import UUID
 from django.db.models import Count, QuerySet
 
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.example_order import run_items_in_dataset_order
 from model_hub.services.experiment_run_writes import (
     _RUN_KEY,
     RunWriteError,
@@ -299,7 +300,7 @@ def list_items(
     offset: int = 0,
     max_value_bytes: int = DEFAULT_VALUE_BYTES,
 ) -> RunItemPage:
-    """One page of recorded items in plan order (example_id, trial_number)."""
+    """One page of recorded items in the dataset's row order, then by trial."""
     queryset = ExperimentRunItem.no_workspace_objects.filter(
         run_id=run.id, deleted=False
     )
@@ -307,7 +308,7 @@ def list_items(
         queryset = queryset.filter(status__in=sorted(set(statuses)))
     total = queryset.count()
     page = list(
-        queryset.order_by("example_id", "trial_number", "id")[
+        run_items_in_dataset_order(queryset, run.dataset_version_id)[
             offset : offset + limit + 1
         ]
     )

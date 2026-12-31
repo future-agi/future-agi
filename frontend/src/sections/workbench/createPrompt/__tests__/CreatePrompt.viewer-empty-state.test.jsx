@@ -90,6 +90,7 @@ function renderCreatePrompt(promptId = "tmpl-versionless") {
 describe("CreatePrompt viewer access empty states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    axios.get.mockReset();
   });
 
   afterEach(() => {
@@ -121,11 +122,39 @@ describe("CreatePrompt viewer access empty states", () => {
   });
 
   it("still toasts a failure the page does not explain", async () => {
+    axios.get.mockRejectedValue({ statusCode: 500, result: "Try again." });
+
+    renderCreatePrompt("tmpl-broken");
+
+    // The read is tried three times, about 3 s in all, before it has failed.
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1), {
+      timeout: 10000,
+    });
+    expect(screen.queryByText("Prompt not found")).toBeNull();
+  });
+
+  it("says a deleted or unknown prompt is not found, in place of an empty editor", async () => {
     axios.get.mockRejectedValueOnce({ statusCode: 404, result: "Not found." });
 
     renderCreatePrompt("tmpl-gone");
 
-    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Prompt not found")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Back to Prompts" })
+        .getAttribute("href"),
+    ).toBe("/dashboard/workbench");
+    expect(screen.queryByTestId("prompt-editor-container")).toBeNull();
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("opens the editor for a new prompt, which has nothing to find", async () => {
+    renderCreatePrompt("new");
+
+    expect(await screen.findByTestId("prompt-editor-container")).toBeTruthy();
+    expect(screen.queryByText("Prompt not found")).toBeNull();
+    expect(axios.get).not.toHaveBeenCalled();
   });
 
   it("renders a generic access-denied empty state for other 403 responses", async () => {

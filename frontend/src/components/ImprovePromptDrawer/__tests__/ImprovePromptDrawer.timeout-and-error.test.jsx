@@ -331,4 +331,111 @@ describe("ImprovePromptDrawer timeout and error recovery", () => {
     expect(closeSpy).toHaveBeenCalled();
     expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
   });
+
+  describe("the instruction of a failed run", () => {
+    const INSTRUCTION = "Make it concise and structured";
+    let run;
+
+    const startRun = async (times = 1) => {
+      await waitFor(() =>
+        expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(times),
+      );
+      run = mocks.runPromptOverSocket.mock.lastCall[0];
+    };
+    const refuse = () =>
+      act(() =>
+        run.onMessage({
+          type: "error",
+          status: "error",
+          message: "Provider rejected request",
+        }),
+      );
+    // The messages above the field; the field's own text does not count.
+    const sentMessage = (text) =>
+      screen.queryByText(text, { ignore: "textarea" });
+    const improveButton = () =>
+      screen.getByRole("button", { name: /^Improve$/i });
+
+    beforeEach(() => {
+      mocks.runPromptOverSocket.mockReturnValue({ close: vi.fn() });
+    });
+
+    it.each([
+      ["a refusal", () => refuse()],
+      ["a lost connection", () => act(() => run.onClose({ code: 1006 }))],
+      [
+        "a refused sign-in",
+        () => act(() => run.onClose({ code: 4003, reason: "No access" })),
+      ],
+    ])("comes back after %s and can be sent again", async (_, fail) => {
+      renderDrawer();
+      submitImprovement(INSTRUCTION);
+      await startRun();
+      expect(getPromptTextarea()).toHaveValue("");
+      expect(sentMessage(INSTRUCTION)).toBeInTheDocument();
+      fail();
+
+      await waitFor(() => expect(getPromptTextarea()).toHaveValue(INSTRUCTION));
+      expect(sentMessage(INSTRUCTION)).toBeNull();
+      await waitFor(() => expect(improveButton()).toBeEnabled());
+
+      fireEvent.click(improveButton());
+      await startRun(2);
+      expect(run.payload.improvement_requirements).toBe(INSTRUCTION);
+      expect(getPromptTextarea()).toHaveValue("");
+    });
+
+    it("keeps the answered messages in the list", async () => {
+      renderDrawer();
+      submitImprovement("Add a greeting");
+      await startRun();
+      act(() =>
+        run.onMessage({
+          type: "improve_prompt",
+          status: "completed",
+          prompt: "Hello! Answer politely.",
+        }),
+      );
+      await waitFor(() => expect(getPromptTextarea()).toBeEnabled());
+
+      submitImprovement(INSTRUCTION);
+      await startRun(2);
+      refuse();
+
+      await waitFor(() => expect(getPromptTextarea()).toHaveValue(INSTRUCTION));
+      expect(sentMessage("Add a greeting")).toBeInTheDocument();
+      expect(sentMessage(INSTRUCTION)).toBeNull();
+    });
+
+    it("does not come back into a drawer closed meanwhile", async () => {
+      renderDrawer();
+      submitImprovement(INSTRUCTION);
+      await startRun();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+      await act(async () => {});
+
+      expect(screen.getByPlaceholderText("Describe your task...")).toHaveValue(
+        "",
+      );
+    });
+
+    it("asks before closing only once the person changed it", async () => {
+      const onClose = vi.fn();
+      renderDrawer({ onClose });
+      submitImprovement(INSTRUCTION);
+      await startRun();
+      refuse();
+      await waitFor(() => expect(improveButton()).toBeEnabled());
+
+      fireEvent.change(getPromptTextarea(), {
+        target: { value: `${INSTRUCTION}, please` },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(
+        await screen.findByRole("button", { name: "Confirm" }),
+      ).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+  });
 });

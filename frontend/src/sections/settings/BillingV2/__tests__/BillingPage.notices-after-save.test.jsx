@@ -45,6 +45,7 @@ vi.mock("src/utils/axios", () => {
         },
       ],
     }),
+    "/usage-overview/": () => ({ total_estimated_cost: 450 }),
     "/spend-limit/": () => ({ hard_cap_usd: 450, alert_thresholds: [100] }),
   };
   return {
@@ -64,6 +65,7 @@ vi.mock("src/utils/axios", () => {
           budgets: "/budgets/",
           budgetDetail: (id) => `/budgets/${id}/`,
           spendLimit: "/spend-limit/",
+          usageOverview: "/usage-overview/",
         },
       },
     },

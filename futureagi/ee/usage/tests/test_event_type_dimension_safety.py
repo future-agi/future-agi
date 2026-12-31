@@ -7,14 +7,17 @@ the money path. Managed spend is paid from prepaid credits, so the dimension
 it maps to must be a `settlement: prepaid` one, or usage would bill it twice.
 """
 
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
+import structlog
 from django.test import override_settings
 from structlog.testing import capture_logs
 
 from ee.usage.schemas.billing_config import BillingConfigSchema
 from ee.usage.schemas.event_types import BillingEventType
+from ee.usage.services import config as config_module
 from ee.usage.services.config import BillingConfig
 
 MANAGED_SPEND = BillingEventType.GATEWAY_MANAGED_SPEND.value
@@ -62,6 +65,34 @@ def _decode_error():
     return UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
 
+@contextmanager
+def _structlog_config(**overrides):
+    saved = structlog.get_config() if structlog.is_configured() else None
+    if saved is not None:
+        saved = {**saved, "processors": list(saved["processors"])}
+    try:
+        structlog.configure(**overrides)
+        yield
+    finally:
+        if saved is None:
+            structlog.reset_defaults()
+        else:
+            structlog.configure(**saved)
+        structlog.contextvars.clear_contextvars()
+
+
+@contextmanager
+def _capture_config_logs():
+    with _structlog_config(
+        wrapper_class=structlog.stdlib.BoundLogger,
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        cache_logger_on_first_use=False,
+    ):
+        fresh = structlog.get_logger(config_module.__name__)
+        with capture_logs() as logs, patch.object(config_module, "logger", fresh):
+            yield logs
+
+
 class TestEventTypeDimensionNeverRaises:
     @pytest.mark.parametrize(
         "error",
@@ -77,7 +108,7 @@ class TestEventTypeDimensionNeverRaises:
     ):
         with (
             patch.object(BillingConfig, "_load", side_effect=error),
-            capture_logs() as logs,
+            _capture_config_logs() as logs,
         ):
             assert BillingConfig.event_type_dimension(MANAGED_SPEND) is None
 
@@ -86,6 +117,19 @@ class TestEventTypeDimensionNeverRaises:
         ]
         assert logs[0]["event_type"] == MANAGED_SPEND
         assert BillingConfig._instance is None
+
+    def test_cached_config_logger_still_captured(self, billing_singleton, monkeypatch):
+        with _structlog_config(cache_logger_on_first_use=True):
+            cached = structlog.get_logger(config_module.__name__)
+            cached.warning("primed_cached_logger")
+            structlog.configure(processors=[*structlog.get_config()["processors"]])
+            monkeypatch.setattr(config_module, "logger", cached)
+            with capture_logs() as bypassed:
+                cached.warning("bypassed_event")
+            assert bypassed == []
+            self.test_event_type_dimension_returns_none_on_any_exception(
+                billing_singleton, ValueError("boom")
+            )
 
     def test_a_billing_yaml_that_is_not_utf8_returns_none(
         self, billing_singleton, tmp_path

@@ -1,0 +1,44 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/discord-v10.openapi.json.gz
+tools:
+  - name: get_current_user
+    title: Get my profile
+    description: >-
+      Return the signed-in Discord user (id, username, display name). It never includes an email address. Use it to check the connection.
+    operation: { operationId: get_my_user }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+    scopes: [identify]
+    response: { fields: [id, username, global_name, avatar, locale] }
+
+  - name: list_my_guilds
+    title: List my servers
+    description: >-
+      List the servers (guilds) the signed-in user is a member of, with ids, names and the user's permissions. Page with after set to the last id returned.
+    operation: { operationId: list_my_guilds }
+    params:
+      exclude: [shard]
+      describe: { before: "Return guilds before this guild id.", after: "Return guilds after this guild id.", limit: "Maximum guilds to return, 1 to 200.", with_counts: "Include approximate member counts." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+    scopes: [guilds]
+
+  - name: get_my_guild_member
+    title: Get my server membership
+    description: >-
+      Get the signed-in user's own membership in one server, with nickname, role ids and join date, for example guild_id `123456789012345678`. Get ids from list_my_guilds.
+    operation: { operationId: get_my_guild_member }
+    params:
+      describe: { guild_id: "Server (guild) id." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+    scopes: [guilds.members.read]
+
+  - name: list_my_connections
+    title: List my linked accounts
+    description: >-
+      List the third-party accounts the signed-in user linked to Discord, such as GitHub or Steam, with type, name and whether each is verified.
+    operation: { operationId: list_my_connections }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    scopes: [connections]
+    response: { fields: [id, name, type, verified, visibility] }

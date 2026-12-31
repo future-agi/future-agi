@@ -17,7 +17,12 @@ from django.utils import timezone
 
 from accounts.authentication import decrypt_message
 from accounts.models.audit_log import AuditAction, AuditLog
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import (
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
+    AuthToken,
+)
 from accounts.models.sso_step_up_state import SsoStepUpState
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.omega_session import AUDIENCE, HostAssertionSigner
@@ -359,6 +364,33 @@ def test_status_before_inside_and_after_the_window(client, user):
     body = client.get("/accounts/step-up/status/").json()
     assert body["stepped_up"] is False
     assert body["stepped_up_until"] is not None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("origin", "provider"),
+    [
+        (OAUTH_GOOGLE_ORIGIN, "google"),
+        (OAUTH_GITHUB_ORIGIN, "github"),
+        (OAUTH_MICROSOFT_ORIGIN, "microsoft"),
+        (None, None),
+    ],
+)
+def test_status_names_the_social_provider_of_the_session(client, origin, provider):
+    AuthToken.no_workspace_objects.filter(pk=_sid(client)).update(auth_origin=origin)
+    body = client.get("/accounts/step-up/status/").json()
+    assert body["sign_in_provider"] == provider
+    # A social sign-in is no step-up.
+    assert body["stepped_up"] is False
+
+
+@pytest.mark.django_db
+def test_status_names_no_provider_for_an_organization_bound_session(client, user):
+    AuthToken.no_workspace_objects.filter(pk=_sid(client)).update(
+        auth_origin=OAUTH_GOOGLE_ORIGIN, scoped_organization=user.organization
+    )
+    body = client.get("/accounts/step-up/status/").json()
+    assert body["sign_in_provider"] is None
 
 
 @pytest.mark.django_db

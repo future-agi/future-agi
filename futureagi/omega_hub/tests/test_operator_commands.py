@@ -315,8 +315,8 @@ def test_unrouted_ops_alert_warns_once_per_cooldown_and_delivers_later(
         ("omega_hub_ops_alert_unrouted", "omega_hub_checker_stalled"),
         ("omega_hub_ops_alert_unrouted", "omega_hub_storage_unprovisioned"),
     ]
-    assert EmailOutbox.objects.count() == 0
+    assert EmailOutbox.objects.filter(template="ops_alert").count() == 2
 
     settings.OMEGA_HUB_OPS_ALERT_EMAILS = "ops@example.com"
     assert ops.page([alert]) == 1
-    assert EmailOutbox.objects.filter(template="ops_alert").count() == 1
+    assert EmailOutbox.objects.filter(template="ops_alert").count() == 2

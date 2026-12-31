@@ -1,11 +1,14 @@
 """Preview and send a rollback of one skill label move.
 
 Mounted beside the label routes; the permission classes are the ordinary
-Skills ones. The service decides between a label move and a release request.
+Skills ones, except that a support session may only preview. The service
+decides between a label move and a release request.
 """
 
 from drf_yasg import openapi
+from rest_framework.permissions import SAFE_METHODS
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers import skills_label_rollback as rs
 from model_hub.services.skills_hub import rollback
 from model_hub.views.skills_context_foundation import header_uuid
@@ -41,6 +44,13 @@ class _NoStore(SkillsView):
 
 
 class SkillLabelRollbackView(_NoStore, SkillsView):
+    def get_permissions(self):
+        # A session support started for the user may preview a rollback, not send it.
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     @contract(rs.LabelRollbackPreview, query=rs.LabelRollbackQuery)
     def get(self, request, skill_id, label):
         return self.output(

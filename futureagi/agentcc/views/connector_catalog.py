@@ -62,6 +62,7 @@ from agentcc.services.connector_catalog_filter import (
 from agentcc.services.connector_catalog_parts import bundle_path
 from agentcc.services.connector_oauth_readiness import (
     installed_client_groups_fingerprint,
+    load_platform_clients,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.mcp_server_health import reported_health
@@ -176,6 +177,14 @@ def _managed_vendor_env_fingerprint() -> tuple[str, ...]:
     return tuple(parts)
 
 
+def clear_catalog_cache() -> None:
+    """Clear the in-process catalog bundle cache safely."""
+    global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
+    with _CACHE_LOCK:
+        _CACHED_KEY = None
+        _CACHED_BUNDLE = None
+
+
 _SIGN_IN_OFFER_KEYS = (
     "connect",
     "one_click_ready",
@@ -254,98 +263,113 @@ def _overlay_managed_pricing(
 
 
 def _load_catalog_bundle() -> dict[str, Any]:
-    """Load and cache the connector catalog JSON bundle if present on disk."""
+    """Load and cache the connector catalog JSON bundle if present on disk.
+
+    The lock intentionally covers the complete cold rebuild.  Catalog loading is
+    a single-flight operation: callers arriving during a rebuild wait, then
+    re-check the cache key and reuse the one bundle produced by the winner.
+    """
     global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
 
-    path = bundle_path()
-    try:
-        stat = path.stat()
-    except OSError:
-        return {
-            "version": "",
-            "sha256": "",
-            "source_commit": "",
-            "apps": [],
-        }
-
-    runtime_configured = _rest_runtime_configured()
-    clients_fp = installed_client_groups_fingerprint()
-    managed_fp = _managed_vendor_env_fingerprint()
-    key = (
-        str(path),
-        stat.st_mtime_ns,
-        stat.st_size,
-        runtime_configured,
-        clients_fp,
-        mcp_features.upstream_oauth_enabled(),
-        mcp_features.app_registration_enabled(),
-        mcp_features.dcr_one_click_enabled(),
-        mcp_features.k2_apps_enabled(),
-        microsoft_connect_gate.connect_enabled(),
-        managed_fp,
-    )
     with _CACHE_LOCK:
+        path = bundle_path()
+        try:
+            stat = path.stat()
+        except OSError:
+            return {
+                "version": "",
+                "sha256": "",
+                "source_commit": "",
+                "apps": [],
+            }
+
+        runtime_configured = _rest_runtime_configured()
+        # Resolve the platform client registry once and thread this immutable
+        # snapshot through every per-provider readiness check below.
+        clients = load_platform_clients()
+        clients_fp = installed_client_groups_fingerprint(clients=clients)
+        managed_fp = _managed_vendor_env_fingerprint()
+        key = (
+            str(path),
+            stat.st_mtime_ns,
+            stat.st_size,
+            runtime_configured,
+            clients_fp,
+            mcp_features.upstream_oauth_enabled(),
+            mcp_features.app_registration_enabled(),
+            mcp_features.dcr_one_click_enabled(),
+            mcp_features.k2_apps_enabled(),
+            microsoft_connect_gate.connect_enabled(),
+            managed_fp,
+        )
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
 
-    try:
-        raw = _catalog_service.read_bundle_json(path)
-    except (OSError, ValueError, TypeError):
-        return {
-            "version": "",
-            "sha256": "",
-            "source_commit": "",
-            "apps": [],
+        try:
+            raw = _catalog_service.read_bundle_json(path)
+        except (OSError, ValueError, TypeError):
+            return {
+                "version": "",
+                "sha256": "",
+                "source_commit": "",
+                "apps": [],
+            }
+
+        providers_by_app: dict[str, list[dict[str, Any]]] = {}
+        for provider in raw.get("providers") or []:
+            if not isinstance(provider, dict):
+                continue
+            app_id = provider.get("app")
+            if isinstance(app_id, str) and app_id:
+                providers_by_app.setdefault(app_id, []).append(provider)
+
+        apps: list[dict[str, Any]] = []
+        for app in raw.get("apps") or []:
+            if not isinstance(app, dict):
+                continue
+            app_id = app.get("id")
+            if not isinstance(app_id, str) or not app_id:
+                continue
+            providers = list(app.get("providers") or providers_by_app.get(app_id, []))
+            entry = filter_app_providers(
+                {
+                    **app,
+                    "id": app_id,
+                    "providers": providers,
+                },
+                rest_runtime_configured=runtime_configured,
+                clients=clients,
+            )
+            apps.append(entry)
+
+        enriched_apps = [
+            enrich_app_one_click(
+                _apply_effective_managed_readiness(
+                    entry,
+                    rest_runtime_configured=runtime_configured,
+                    clients=clients,
+                ),
+                rest_runtime_configured=runtime_configured,
+                clients=clients,
+            )
+            for entry in apps
+        ]
+        enriched_by_id = {
+            entry["id"]: entry for entry in enriched_apps if entry.get("id")
         }
-
-    providers_by_app: dict[str, list[dict[str, Any]]] = {}
-    for provider in raw.get("providers") or []:
-        if not isinstance(provider, dict):
-            continue
-        app_id = provider.get("app")
-        if isinstance(app_id, str) and app_id:
-            providers_by_app.setdefault(app_id, []).append(provider)
-
-    apps: list[dict[str, Any]] = []
-    for app in raw.get("apps") or []:
-        if not isinstance(app, dict):
-            continue
-        app_id = app.get("id")
-        if not isinstance(app_id, str) or not app_id:
-            continue
-        providers = list(app.get("providers") or providers_by_app.get(app_id, []))
-        entry = filter_app_providers(
-            {
-                **app,
-                "id": app_id,
-                "providers": providers,
-            },
-            rest_runtime_configured=runtime_configured,
-        )
-        apps.append(entry)
-
-    enriched_apps = [
-        enrich_app_one_click(
-            _apply_effective_managed_readiness(
-                entry, rest_runtime_configured=runtime_configured
+        bundle = {
+            "version": str(raw.get("version") or ""),
+            "sha256": str(raw.get("sha256") or ""),
+            "source_commit": str(
+                raw.get("sourceCommit") or raw.get("source_commit") or ""
             ),
-            rest_runtime_configured=runtime_configured,
-        )
-        for entry in apps
-    ]
-    enriched_by_id = {entry["id"]: entry for entry in enriched_apps if entry.get("id")}
-    bundle = {
-        "version": str(raw.get("version") or ""),
-        "sha256": str(raw.get("sha256") or ""),
-        "source_commit": str(raw.get("sourceCommit") or raw.get("source_commit") or ""),
-        "apps": apps,
-        "enriched_apps": enriched_apps,
-        "enriched_by_id": enriched_by_id,
-    }
-    with _CACHE_LOCK:
+            "apps": apps,
+            "enriched_apps": enriched_apps,
+            "enriched_by_id": enriched_by_id,
+        }
         _CACHED_KEY = key
         _CACHED_BUNDLE = bundle
-    return bundle
+        return bundle
 
 
 def _parse_catalog_ref(catalog_ref: Any) -> tuple[str, str]:
@@ -1255,6 +1279,7 @@ def _apply_effective_managed_readiness(
     app: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
+    clients: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-rank an app card against live managed-provider readiness and emit
     per-provider ``credential.kind="managed_vendor"`` + ``managed_ready`` so
@@ -1299,6 +1324,7 @@ def _apply_effective_managed_readiness(
         app,
         rest_runtime_configured=runtime_flag,
         managed_ready_fn=_ready_fn,
+        clients=clients,
     )
     eff_providers = [
         _annotate_managed_provider_readiness(

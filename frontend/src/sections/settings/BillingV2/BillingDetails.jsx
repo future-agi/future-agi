@@ -375,7 +375,7 @@ export default function BillingDetails() {
             Billing details
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            They stand on your next invoices. Invoices you already have keep
+            Used on your next invoices. Invoices you already have keep
             their company name and tax ID.
           </Typography>
           {!canEdit && (

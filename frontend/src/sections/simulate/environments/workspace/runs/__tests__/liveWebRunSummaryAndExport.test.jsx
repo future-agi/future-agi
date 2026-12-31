@@ -92,7 +92,10 @@ function makeIdentity(overrides = {}) {
   };
 }
 
-function renderRunDetail({ executionId = "exec-live-1", queryClient = null } = {}) {
+function renderRunDetail({
+  executionId = "exec-live-1",
+  queryClient = null,
+} = {}) {
   const qc =
     queryClient ??
     new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -270,7 +273,9 @@ describe("RunDetail live-web summary strip and export menu", () => {
   });
 
   it("does not mount a duplicate useQuery on runSummaryKey or overwrite its queryFn", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const summaryPayload = {
       execution: { id: "exec-live-1", summary: { total: 10 } },
       summary: {
@@ -314,11 +319,11 @@ describe("RunDetail live-web summary strip and export menu", () => {
     );
   });
 
-  it("exports RLDS JSONL and SFT JSONL from the Export menu", async () => {
+  it("exports RLDS JSONL and SFT JSONL from the More actions menu", async () => {
     const user = userEvent.setup();
     renderRunDetail();
 
-    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getByText("Export CSV")).toBeInTheDocument();
     expect(screen.getByText("Export RLDS (JSONL)")).toBeInTheDocument();
     expect(screen.getByText("Export SFT (JSONL)")).toBeInTheDocument();
@@ -338,7 +343,7 @@ describe("RunDetail live-web summary strip and export menu", () => {
       );
     });
 
-    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByText("Export SFT (JSONL)"));
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith(
@@ -365,7 +370,7 @@ describe("RunDetail live-web summary strip and export menu", () => {
       const user = userEvent.setup();
       renderRunDetail();
 
-      await user.click(screen.getByRole("button", { name: "Export" }));
+      await user.click(screen.getByRole("button", { name: "More actions" }));
       expect(screen.getByText("Export CSV")).toBeInTheDocument();
       expect(screen.queryByText("Export RLDS (JSONL)")).toBeNull();
       expect(screen.queryByText("Export SFT (JSONL)")).toBeNull();
@@ -389,13 +394,14 @@ describe("RunDetail live-web summary strip and export menu", () => {
     const user = userEvent.setup();
     renderRunDetail();
 
-    await user.click(screen.getByRole("button", { name: "Export" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent))
-      .toEqual([
-        expect.stringContaining("Export CSV"),
-        expect.stringContaining("Export RLDS (JSONL)"),
-        expect.stringContaining("Export SFT (JSONL)"),
-      ]);
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringContaining("Export CSV"),
+      expect.stringContaining("Export RLDS (JSONL)"),
+      expect.stringContaining("Export SFT (JSONL)"),
+    ]);
 
     await user.click(screen.getByText("Export CSV"));
     await waitFor(() => {
@@ -426,7 +432,7 @@ describe("RunDetail live-web summary strip and export menu", () => {
     const user = userEvent.setup();
     renderRunDetail();
 
-    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByText("Export RLDS (JSONL)"));
 
     await waitFor(() => {
@@ -435,13 +441,13 @@ describe("RunDetail live-web summary strip and export menu", () => {
         { variant: "error" },
       );
     });
-    expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "More actions" })).toBeEnabled();
 
     postSpy.mockRejectedValueOnce({
       detail: "Export denied for workspace.",
       statusCode: 403,
     });
-    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByText("Export CSV"));
 
     await waitFor(() => {
@@ -452,7 +458,7 @@ describe("RunDetail live-web summary strip and export menu", () => {
     });
 
     postSpy.mockRejectedValueOnce(new Error("Network Error"));
-    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByText("Export CSV"));
 
     await waitFor(() => {

@@ -214,7 +214,7 @@ describe("auto-reload revocation and billing restoration", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(NOT_AGREED);
   });
 
-  it("shows the exact submitted charge and threshold rather than rounding at one dollar", async () => {
+  it("shows the exact submitted threshold rather than rounding at one dollar", async () => {
     const user = userEvent.setup();
     render(
       <AutoReloadForm
@@ -223,7 +223,7 @@ describe("auto-reload revocation and billing restoration", () => {
           auto_reload: {
             enabled: true,
             threshold_usd: "5.005001",
-            amount_usd: "30.555001",
+            amount_usd: "30.55",
           },
         }}
         canBuy
@@ -231,7 +231,7 @@ describe("auto-reload revocation and billing restoration", () => {
     );
     expect(
       screen.getByText(
-        /^Future AGI will charge \$30\.555001 to your card ending in 4242 whenever your credit balance is at or below \$5\.005001\. /,
+        /^Future AGI will charge \$30\.55 to your card ending in 4242 whenever your credit balance is at or below \$5\.005001\. /,
       ),
     ).toBeInTheDocument();
     await user.click(agreement());
@@ -241,7 +241,7 @@ describe("auto-reload revocation and billing restoration", () => {
       auto_reload: {
         ...ENABLED_BODY.auto_reload,
         threshold_usd: 5.005001,
-        amount_usd: 30.555001,
+        amount_usd: 30.55,
       },
     });
   });

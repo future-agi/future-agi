@@ -199,12 +199,17 @@ export function groupConnectedModels(models) {
   return [...groups.values()];
 }
 
-/** Models a single account exposes, as connected-model entries. */
+/**
+ * Models a single account exposes, as connected-model entries. An account
+ * without a list of its own (none, or only "*") serves what was discovered.
+ */
 export function modelsForAccount(account, strategy = DEFAULT_STRATEGY) {
   if (!account) return [];
+  const listed = asArray(account.models).filter((m) => str(m) && m !== "*");
+  const models = listed.length ? listed : asArray(account.discovered_models);
   return normalizeConnectedModels(
     null,
-    [{ ...account, paused: false }],
+    [{ ...account, models, paused: false }],
     strategy,
   );
 }

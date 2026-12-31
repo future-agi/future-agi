@@ -360,7 +360,7 @@ def test_big_runs_need_a_confirm_and_runs_over_the_cap_are_refused(
     assert body["result"]["error_code"] == "INSTANT_EVAL_CONFIRM"
     assert body["result"]["rows_to_read"] == 25
     assert body["result"]["message"] == (
-        "Reading 25 rows costs about 2 credits. Confirm to start."
+        "Reading 25 rows costs about $0.02. Confirm to start."
     )
     assert not EvalTask.objects.filter(project=observe_project).exists()
 
@@ -2436,7 +2436,7 @@ def test_the_credits_left_limit_the_estimate_and_refuse_the_start(
     assert round(check["credits_left"], 2) == 0.6
     assert estimate["credit_max_sample"] == 10
     assert check["message"] == (
-        "This run needs about 1.2 credits; you have 0.6 left this month. "
+        "This run needs about $0.01; you have under $0.01 left this month. "
         "A sample of up to 10 sessions fits."
     )
     by_size = {c["sample_size"]: c for c in estimate["choices"]}
@@ -2483,7 +2483,7 @@ def test_used_up_developer_credits_offer_adding_credits_or_upgrading(
         lambda org_id, event_type, amount=0: refusal,
     )
     message = (
-        "This run needs about 1.2 credits; your credits are used up. "
+        "This run needs about $0.01; your credits are used up. "
         "Add credits or upgrade your plan in billing to run it."
     )
     estimate = _estimate(auth_client, observe_project)
@@ -2655,7 +2655,7 @@ def test_a_run_that_would_cross_a_pause_budget_is_refused_before_it_starts(
     assert round(check["credits_left"], 2) == 0.8
     assert estimate["credit_max_sample"] == 13
     assert check["message"] == (
-        "This run needs about 1.2 credits; your budget limit allows 0.8 more "
+        "This run needs about $0.01; your budget limit allows under $0.01 more "
         "this month. A sample of up to 13 sessions fits."
     )
 
@@ -2705,7 +2705,7 @@ def test_reading_more_and_retrying_are_refused_at_a_reached_pause_budget(
     assert more.status_code == status.HTTP_403_FORBIDDEN
     assert more.json()["result"]["error_code"] == "BUDGET_LIMIT"
     assert more.json()["result"]["message"] == (
-        "This run needs about 0.6 credits; your budget limit allows no more "
+        "This run needs under $0.01; your budget limit allows no more "
         "this month. Raise or remove it in billing to run this."
     )
     assert control("retry_failed").status_code == status.HTTP_403_FORBIDDEN

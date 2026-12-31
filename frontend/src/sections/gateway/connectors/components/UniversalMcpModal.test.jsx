@@ -9,6 +9,7 @@ import {
   buildUniversalClientSnippet,
   buildUniversalMcpUrl,
   resolveEffectiveMcpEndpoint,
+  snippetFile,
 } from "./universalMcpExposure";
 
 const OAUTH_METADATA = {
@@ -98,13 +99,13 @@ describe("UniversalMcpModal", () => {
     );
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-vscode"));
-    expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
-      ".vscode/mcp.json",
+    expect(screen.getByTestId("universal-mcp-snippet-file")).toHaveTextContent(
+      "Save in .vscode/mcp.json",
     );
     const vscodeSnippet = screen.getByTestId(
       "universal-mcp-snippet",
     ).textContent;
-    const parsedVscode = JSON.parse(vscodeSnippet.replace(/^\/\/[^\n]*\n/, ""));
+    const parsedVscode = JSON.parse(vscodeSnippet);
     expect(parsedVscode.inputs).toEqual([
       expect.objectContaining({
         id: "agentccApiKey",
@@ -849,6 +850,43 @@ describe("Universal MCP Omega CLI OAuth command", () => {
     fireEvent.change(keySelect, { target: { value: "raw-id-key-1" } });
     expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
       "Exposes 3 tools at /mcp via triage (key-bound)",
+    );
+  });
+});
+
+describe("snippets that run as copied", () => {
+  const mcpUrl = "https://gw.example.com/mcp";
+  const snippet = (clientId, authMode = "token") =>
+    buildUniversalClientSnippet({ clientId, mcpUrl, authMode });
+
+  it.each(["cursor", "windsurf", "vscode"])(
+    "gives %s JSON a strict parser reads, and its file beside it",
+    (clientId) => {
+      for (const authMode of ["token", "oauth"]) {
+        expect(() => JSON.parse(snippet(clientId, authMode))).not.toThrow();
+      }
+      expect(snippetFile(clientId)).toMatch(/\.json$/);
+    },
+  );
+
+  it("uses the public MCP SDKs, one language per snippet", () => {
+    const python = snippet("sdk");
+    const typescript = snippet("sdk-ts");
+    expect(python).toContain("from mcp import Client");
+    expect(python).not.toMatch(/\bconst\b|\/\/ /);
+    expect(typescript).toContain('from "@modelcontextprotocol/sdk/client/');
+    expect(typescript).not.toMatch(/asyncio|^# /m);
+    for (const text of [python, typescript]) {
+      expect(text).not.toMatch(/futureagi\.mcp|@future-agi\/gateway-sdk/);
+      expect(text).toContain(JSON.stringify(mcpUrl));
+      expect(text).toContain("AGENTCC_API_KEY");
+    }
+  });
+
+  it("says that the SDKs use a key when OAuth is chosen", () => {
+    expect(snippet("sdk", "oauth")).toMatch(/^# SDK clients connect with/);
+    expect(snippet("sdk-ts", "oauth")).toMatch(
+      /^\/\/ SDK clients connect with/,
     );
   });
 });

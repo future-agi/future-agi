@@ -152,6 +152,22 @@ beforeEach(() => {
   });
 });
 
+describe("RunCompare, runs on other versions", () => {
+  it("says above the results which run's environment changed", async () => {
+    renderCompare();
+    const pills = await loaded();
+    const notice = screen.getByTestId("compare-version-changes");
+    expect(notice).toHaveTextContent("Run 3: environment v3 → v4.");
+    expect(notice).not.toHaveTextContent("Run 2");
+    const isBefore = (one, other) =>
+      Boolean(
+        one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    expect(isBefore(pills[0], notice)).toBe(true);
+    expect(isBefore(notice, screen.getByRole("table"))).toBe(true);
+  });
+});
+
 describe("RunCompare, runs of a split", () => {
   it("names each run's lock and split, and warns when a run's split or versions differ from the baseline's", async () => {
     const response = compareRunsResponse();

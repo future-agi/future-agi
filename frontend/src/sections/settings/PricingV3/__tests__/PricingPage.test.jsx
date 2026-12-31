@@ -442,7 +442,7 @@ describe("PricingPage", () => {
       billing_interval: "monthly",
     });
     expect(previewBox).toHaveTextContent("$19.65");
-    expect(previewBox).toHaveTextContent("2027-01-01");
+    expect(previewBox).toHaveTextContent("Jan 1, 2027");
     expect(previewBox).toHaveTextContent("$29.00/mo");
     expect(mockPost).not.toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {});
 
@@ -578,7 +578,7 @@ describe("PricingPage", () => {
       plan: "developer",
       billing_interval: "monthly",
     });
-    expect(details).toHaveTextContent("2027-01-01");
+    expect(details).toHaveTextContent("Jan 1, 2027");
     expect(screen.getByTestId("downgrade-removed-addons")).toHaveTextContent(
       "Security Pack",
     );
@@ -790,7 +790,7 @@ describe("PricingPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     const drawerBody = await screen.findByTestId("usage-rates-drawer-body");
     expect(drawerBody).toHaveTextContent("Observe Trace Ingest");
-    expect(drawerBody).toHaveTextContent("$0.50 / GB");
+    expect(drawerBody).toHaveTextContent("$0.50 per GB");
     expect(drawerBody).not.toHaveTextContent("Seat fee");
     expect(drawerBody).not.toHaveTextContent("Free Only Meter");
   });
@@ -1286,7 +1286,7 @@ describe("PricingPage", () => {
         );
         await waitFor(() =>
           expect(enqueueSnackbar).toHaveBeenCalledWith(
-            "Your plan stays active until 2027-11-01 and does not renew. You then move to Developer.",
+            "Your plan stays active until Nov 1, 2027 and does not renew. You then move to Developer.",
             { variant: "info" },
           ),
         );
@@ -1303,7 +1303,7 @@ describe("PricingPage", () => {
       );
 
       expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
-        "Ends on 2027-01-01. You then move to Developer.",
+        "Ends on Jan 1, 2027. You then move to Developer.",
       );
       fireEvent.click(screen.getByRole("button", { name: "Keep my plan" }));
       await waitFor(() =>
@@ -1390,10 +1390,10 @@ describe("PricingPage", () => {
         screen.getByRole("button", { name: "Reinstate add-on" }),
       ).toBeInTheDocument();
       // Both places name the server's day, and nobody is asked to remove twice.
-      expect(screen.getByText("Inactive on 2027-01-01")).toBeInTheDocument();
+      expect(screen.getByText("Inactive on Jan 1, 2027")).toBeInTheDocument();
       const offer = screen.getByTestId("new-plans-after-addon");
       expect(offer).toHaveTextContent(
-        "Your Enterprise add-on ends on 2027-01-01. You then move to Pay-as-you-go",
+        "Your Enterprise add-on ends on Jan 1, 2027. You then move to Pay-as-you-go",
       );
       expect(offer).not.toHaveTextContent(/remove the/);
     });

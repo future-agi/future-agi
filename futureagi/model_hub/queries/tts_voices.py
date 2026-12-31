@@ -9,6 +9,7 @@ from agentic_eval.core_evals.run_prompt.other_services.manager import (
     OtherServicesManager,
 )
 from model_hub.models.tts_voices import TTSVoice
+from model_hub.utils.custom_model_credentials import CUSTOM_BASE_URL_NOT_SUPPORTED
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tfc.utils.error_codes import get_error_message
 
@@ -98,6 +99,9 @@ def create_custom_voice(
 
         # Extract key if it's a dict
         if isinstance(api_key, dict):
+            if api_key.get("api_base"):
+                # The voice check only calls the provider's own address.
+                raise ValidationError(CUSTOM_BASE_URL_NOT_SUPPORTED)
             if "key" in api_key:
                 api_key = api_key["key"]
             elif "api_key" in api_key:

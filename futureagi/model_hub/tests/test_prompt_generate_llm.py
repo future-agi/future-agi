@@ -5,9 +5,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from django.utils import timezone
 
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+from model_hub.models.api_key import ApiKey
+from model_hub.utils import async_generate_prompt_runner, async_improve_prompt_runner
+from model_hub.utils.direct_prompt_settlement import PROVIDER_REFUSED_MESSAGE
 from model_hub.utils.prompt_generate_llm import (
     PromptGenerateCredentialsError,
+    _lookup_org_byok_key,
     configure_prompt_generator_llm,
     resolve_prompt_generate_llm_config,
 )
@@ -269,3 +275,81 @@ def test_llm_given_key_arguments_handles_dict_and_empty_key():
     llm_none = LLM.__new__(LLM)
     llm_none.api_key = None
     assert llm_none._given_key_arguments() == {}
+
+
+@pytest.mark.django_db
+def test_org_key_the_provider_rejected_is_skipped_until_it_works_again(
+    organization, workspace
+):
+    row = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider="openai",
+        key="sk-customer-saved",
+        auth_failed_at=timezone.now(),
+    )
+    scope = {"organization_id": organization.id, "workspace_id": workspace.id}
+
+    assert _lookup_org_byok_key("openai", **scope) is None
+
+    ApiKey.no_workspace_objects.filter(pk=row.pk).update(auth_failed_at=None)
+    assert _lookup_org_byok_key("openai", **scope) == "sk-customer-saved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("runner", "kind", "request_fields"),
+    [
+        (
+            async_generate_prompt_runner,
+            "generate",
+            {"description": "Write a prompt", "generation_id": "run-1"},
+        ),
+        (
+            async_improve_prompt_runner,
+            "improve",
+            {
+                "original_prompt": "Answer",
+                "improvement_suggestions": "Shorter",
+                "examples": None,
+                "improve_id": "run-1",
+            },
+        ),
+    ],
+    ids=["generate", "improve"],
+)
+async def test_runner_never_sends_the_words_of_a_provider_refusal(
+    runner, kind, request_fields
+):
+    refusal = ProviderRequestRefusalError(
+        "not allowed for arn:aws:bedrock:us-east-1:123456789012:inference-profile/x",
+        status_code=400,
+    )
+    generator = SimpleNamespace(
+        **{f"_{kind}_prompt_async": AsyncMock(side_effect=refusal)}
+    )
+    ws_manager = AsyncMock(direct_job=None)
+
+    with (
+        patch.object(
+            runner.Organization.objects, "get", return_value=SimpleNamespace(id="org-1")
+        ),
+        patch.object(runner, "close_old_connections"),
+        patch("channels.db.close_old_connections"),
+        patch.object(runner, "log_and_deduct_cost_for_api_request", None),
+        patch.object(runner, "PromptGenerator", return_value=generator),
+        patch("model_hub.utils.prompt_generate_llm.configure_prompt_generator_llm"),
+        patch("ee.usage.services.metering.check_usage", None, create=True),
+    ):
+        await getattr(runner, f"{kind}_prompt_async")(
+            organization_id="org-1",
+            user_id="user-1",
+            uid=None,
+            workspace=None,
+            ws_manager=ws_manager,
+            **request_fields,
+        )
+
+    send = getattr(ws_manager, f"send_{kind}_prompt_error_message")
+    send.assert_awaited_once()
+    assert send.await_args.kwargs["error"] == PROVIDER_REFUSED_MESSAGE

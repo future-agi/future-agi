@@ -12,6 +12,15 @@ vi.mock("react-apexcharts", () => ({
 const point = { timestamp: "2026-10-24T00:00:00Z", calls: 8 };
 const chart = () => JSON.parse(screen.getByTestId("chart").textContent);
 
+describe("Usage chart time axis", () => {
+  it("writes the year of a month label with one apostrophe", () => {
+    render(<UsageChart data={[point]} />);
+    expect(chart().options.xaxis.labels.datetimeFormatter.month).toBe(
+      "MMM 'yy",
+    );
+  });
+});
+
 describe("Usage chart outcome semantics", () => {
   it("names four passed and four failed completed runs as a 50% Pass rate on series and axis", () => {
     render(<UsageChart data={[{ ...point, pass_count: 4, fail_count: 4 }]} />);
