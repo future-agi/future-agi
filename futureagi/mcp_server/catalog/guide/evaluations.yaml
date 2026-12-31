@@ -80,6 +80,8 @@ create_eval_template:
     check_internet: 'true lets the judge search the web. Default false.'
     data_injection: 'Agent evaluations only: context the judge reads by itself, for example {"trace_context": true}. Keys: full_row, span_context, trace_context, session_context, call_context.'
     knowledge_bases: 'Agent evaluations only: IDs from list_knowledge_bases that the judge may read.'
+    model_params: 'Settings of the judge model: temperature (0 to 2), max_tokens and reasoning_effort, all optional. Example: {"temperature": 0, "max_tokens": 2000}.'
+    reasoning_effort: 'How much the judge thinks, for models that can reason. Not sent = the default of the model.'
   drop:
     - jev_mapping
     - input_data_types
@@ -120,6 +122,8 @@ update_eval_template:
     check_internet: 'true lets the judge search the web.'
     data_injection: 'Agent evaluations only: context the judge reads by itself, for example {"trace_context": true}.'
     knowledge_bases: 'Agent evaluations only: the complete new list of IDs from list_knowledge_bases.'
+    model_params: 'The complete new settings of the judge model: temperature (0 to 2), max_tokens and reasoning_effort. Example: {"temperature": 0}.'
+    reasoning_effort: 'How much the judge thinks, for models that can reason. Changes only this setting.'
   drop:
     - jev_mapping
     - input_data_types

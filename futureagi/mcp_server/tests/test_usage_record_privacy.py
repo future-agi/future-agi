@@ -372,8 +372,8 @@ READABLE = set(
     persona.communication_style persona.gender persona.languages persona.location
     persona.name persona.personality phone_number play policy_variant
     production_project_name project prompt_folder prompt_version proposer_model
-    provider python_extras python_version q quality_review query_config recorded_by
-    ref remove remove_names repository required_env_choices required_env_names
+    provider python_extras python_version q quality_review query_config
+    reasoning_effort recorded_by ref remove remove_names repository required_env_choices required_env_names
     reset_entrypoint response_format revision role roles run_prompt_config runs
     runtime_version scenario scenarios search search_text secret secret_ref
     secret_refs secret_values seed service sha256 share_actions shows side since
