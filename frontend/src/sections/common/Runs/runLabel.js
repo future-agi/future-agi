@@ -1,5 +1,7 @@
 // Run label `#4B` (D2): experiment ordinal + variant letter. One spelling
 // everywhere a run is named (chips, headers, tooltips, pills).
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
+import { runKindOf } from "./runKind";
 
 /** Letter for a 0-based variant index: 0 -> "A", 25 -> "Z", 26 -> "AA". */
 export function variantLetter(index) {
@@ -64,22 +66,61 @@ export function fileSafeLabel(label) {
   return `${p.ordinal}${p.letter}${p.attempt ? `-${p.attempt}` : ""}`;
 }
 
+const norm = (value) =>
+  typeof value === "string" ? value.trim().toLowerCase() : "";
+
+const modelNameOf = (run) => {
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
+  return r?.target?.model ?? c.model?.id ?? c.model?.name ?? null;
+};
+
+const isGenericRunName = (run, model) => {
+  const raw = typeof run?.name === "string" ? run.name.trim() : "";
+  if (!raw) return true;
+  if (run?.label && norm(raw) === norm(run.label)) return true;
+  if (model && norm(raw) === norm(model)) return true;
+  return false;
+};
+
 /** Short human name: `Support Agent v3`, `Support Reply V4 × gpt-4o-mini`. */
 export function runShortName(run) {
   if (!run) return "";
-  if (run.name) return run.name;
-  const t = run.target ?? {};
-  if (run.target_type === "prompt" && t.prompt_name)
-    return [t.prompt_name, t.prompt_version_name, t.model && `× ${t.model}`]
+  const r = withRecordedTarget(run);
+  const c = r.config ?? {};
+  const t = r.target ?? {};
+  const model = modelNameOf(r);
+  const promptName = c.prompt?.name ?? t.prompt_name;
+  const promptVersion = c.prompt?.version ?? t.prompt_version_name;
+  const agentName = c.agent?.name ?? t.graph_name;
+  const agentVersion = c.agent?.version ?? t.version_name;
+  const customName =
+    typeof r.name === "string" && r.name.trim() && !isGenericRunName(r, model)
+      ? r.name.trim()
+      : null;
+  if (customName) return customName;
+  if (
+    (r.target_type === "prompt" ||
+      r.task_kind === "prompt" ||
+      c.kind === "prompt") &&
+    promptName
+  )
+    return [promptName, promptVersion, model && `× ${model}`]
       .filter(Boolean)
       .join(" ");
-  if (run.target_type === "agent" && t.graph_name)
-    return [t.graph_name, t.version_name].filter(Boolean).join(" ");
-  if (run.target_type === "external")
+  if (
+    (r.target_type === "agent" ||
+      r.task_kind === "graph" ||
+      c.kind === "agent") &&
+    agentName
+  )
+    return [agentName, agentVersion].filter(Boolean).join(" ");
+  if (r.name) return r.name;
+  if (r.target_type === "external")
     return [t.branch, t.commit].filter(Boolean).join("@") || "External run";
-  if (run.target_type === "http" && t.url)
+  if (r.target_type === "http" && t.url)
     return `${t.method ?? "POST"} ${t.url}`;
-  return run.experiment_name ?? "";
+  return r.experiment_name ?? "";
 }
 
 /** `#4B Support Agent v3` (label + short name) for menus and tooltips. */
@@ -107,11 +148,16 @@ const firstPart = (s) =>
  */
 export function runSpokenName(run, { preserveCase = false } = {}) {
   if (!run) return "";
-  const c = run.config ?? {};
-  const t = run.target ?? {};
-  const kind = c.kind ?? run.kind ?? run.target_type;
+  const r = withRecordedTarget(run);
+  const c = r.config ?? {};
+  const t = r.target ?? {};
+  const kind =
+    c.kind ??
+    (r.target_type === "prompt" || r.target_type === "agent"
+      ? r.target_type
+      : runKindOf(r));
   let raw;
-  if (kind === "harness") raw = c.harness?.name ?? t.harness ?? run.name;
+  if (kind === "harness") raw = c.harness?.name ?? t.harness ?? r.name;
   else if (kind === "agent")
     raw = [
       c.agent?.name ?? t.graph_name,
@@ -129,22 +175,25 @@ export function runSpokenName(run, { preserveCase = false } = {}) {
     ]
       .filter(Boolean)
       .join(" ");
-  else raw = run.name;
-  const n = firstPart(raw || runShortName(run));
+  else raw = r.name;
+  const n = firstPart(raw || runShortName(r));
   if (!n || preserveCase) return n;
   return `${n[0].toUpperCase()}${n.slice(1)}`;
 }
 
 /** `claude-sonnet-4-5`, `gpt-4.1-mini +1` (every model the run called). */
 export function runModelsText(run) {
-  const c = run?.config ?? {};
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
   const ids = [
     ...new Set(
       [
-        ...(Array.isArray(c.models) ? c.models.map((m) => m?.id) : []),
-        c.model?.id,
+        ...(Array.isArray(c.models)
+          ? c.models.map((m) => m?.id ?? m?.name)
+          : []),
+        c.model?.id ?? c.model?.name,
         c.voice?.llm?.model,
-        run?.target?.model,
+        r?.target?.model,
       ].filter(Boolean),
     ),
   ];

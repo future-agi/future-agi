@@ -16,7 +16,10 @@ import {
   comparisonKeyOf,
 } from "src/sections/experiment-detail/matrix/comparableRuns";
 import { resolveComparePlan } from "src/sections/experiment-detail/results/comparePlan";
-import { promptLinkOf } from "src/sections/common/RunSettings/targetLinks";
+import {
+  promptLinkOf,
+  withRecordedTarget,
+} from "src/sections/common/RunSettings/targetLinks";
 import {
   movementPill,
   serializePills,
@@ -94,8 +97,9 @@ const hostOf = (url) => {
  * `CI · main@a1f3c9e`, `POST api.acme.ai/v1/support/reply`.
  */
 export function runConfigLine(run) {
-  const t = run?.target ?? {};
-  switch (run?.target_type) {
+  const r = withRecordedTarget(run);
+  const t = r?.target ?? {};
+  switch (r?.target_type) {
     case "prompt": {
       const temp = t.model_params?.temperature;
       return [
@@ -113,11 +117,11 @@ export function runConfigLine(run) {
       return ref ? `CI · ${ref}` : "External run";
     }
     case "http": {
-      const url = t.url ?? run?.http?.url;
+      const url = t.url ?? r?.http?.url;
       return url ? `${t.method ?? "POST"} ${hostOf(url)}` : "HTTP endpoint";
     }
     default:
-      return run?.name ?? "";
+      return r?.name ?? "";
   }
 }
 
@@ -139,22 +143,26 @@ export function distinctConfigLine(run, siblings) {
 
 /** `gpt-4o-mini`, or the agent / external / HTTP stand-in. */
 export function modelOf(run) {
-  const t = run?.target ?? {};
+  const r = withRecordedTarget(run);
+  const t = r?.target ?? {};
   if (t.model) return t.model;
-  if (run?.target_type === "agent") return `${t.graph_name ?? "Agent"} (agent)`;
-  if (run?.target_type === "external") return "External (CI)";
-  if (run?.target_type === "http") return "HTTP endpoint";
+  if (r?.config?.model?.id) return r.config.model.id;
+  if (r?.config?.model?.name) return r.config.model.name;
+  if (r?.target_type === "agent") return `${t.graph_name ?? "Agent"} (agent)`;
+  if (r?.target_type === "external") return "External (CI)";
+  if (r?.target_type === "http") return "HTTP endpoint";
   return "Unknown";
 }
 
 /** `Support Reply V5`, `Support Agent v3`, `External (CI)`. */
 export function targetVersionOf(run) {
-  const t = run?.target ?? {};
-  if (run?.target_type === "prompt")
+  const r = withRecordedTarget(run);
+  const t = r?.target ?? {};
+  if (r?.target_type === "prompt")
     return [t.prompt_name, t.prompt_version_name].filter(Boolean).join(" ");
-  if (run?.target_type === "agent")
+  if (r?.target_type === "agent")
     return [t.graph_name, t.version_name].filter(Boolean).join(" ");
-  return modelOf(run);
+  return modelOf(r);
 }
 
 /** Group key + label of a run for the `Group by` choice. */

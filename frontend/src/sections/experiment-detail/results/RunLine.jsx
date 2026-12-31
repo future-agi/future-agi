@@ -47,7 +47,9 @@ export function RunLineTitle({ runs, colors }) {
     <Box
       component="span"
       data-testid="run-line"
-      title={live.map((r) => `${r.label} ${r.name ?? ""}`.trim()).join(" · ")}
+      title={live
+        .map((r) => `${r.label} ${runShortName(r)}`.trim())
+        .join(" · ")}
       sx={{
         display: "inline-flex",
         alignItems: "center",

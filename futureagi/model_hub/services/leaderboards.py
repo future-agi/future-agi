@@ -284,6 +284,46 @@ def page_info(count, query):
     }
 
 
+def _leaderboard_run_name(run):
+    raw = run.get("name")
+    text = raw.strip() if isinstance(raw, str) else ""
+    label = run.get("label")
+    recorded = run.get("recorded_target")
+    if not isinstance(recorded, dict):
+        return raw
+    target_type = recorded.get("target_type")
+    target = recorded.get("target")
+    if not isinstance(target, dict):
+        return raw
+    if target_type == "prompt":
+        prompt_label = " ".join(
+            part
+            for part in (
+                target.get("prompt_name"),
+                target.get("prompt_version_name"),
+            )
+            if part
+        )
+        model = target.get("model") or ""
+        if not prompt_label:
+            return raw
+        if (
+            not text
+            or text == label
+            or (model and text.casefold() == str(model).strip().casefold())
+        ):
+            return f"{model} · {prompt_label}" if model else prompt_label
+    elif target_type == "agent":
+        agent_label = " ".join(
+            part
+            for part in (target.get("graph_name"), target.get("version_name"))
+            if part
+        )
+        if agent_label and (not text or text == label):
+            return agent_label
+    return raw
+
+
 def read_board(board, sources, query):
     datasets, runs, definitions = sources
     definition, unavailable = visible_definition(definition_of(board), datasets)
@@ -346,6 +386,7 @@ def read_board(board, sources, query):
                 "created_at",
             )
         }
+        row["name"] = _leaderboard_run_name(run)
         row.update(rank=None, values={}, n={})
         for col in columns:
             row["values"][col["key"]], row["n"][col["key"]] = metric(run, col["key"])

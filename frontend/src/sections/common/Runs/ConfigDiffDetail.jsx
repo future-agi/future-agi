@@ -13,7 +13,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
-import { kindDiffLabel, namedModelOf } from "./configDiff";
+import { kindDiffLabel, namedModelOf, resolvedConfigOf } from "./configDiff";
 import { captureLabel, provenanceOf } from "./provenanceModel";
 
 const names = (list) => (list ?? []).map((x) => x.name ?? x.id).join(", ");
@@ -233,17 +233,26 @@ const msgText = (messages, role) =>
     .join("\n\n");
 
 function PromptDiff({ a, b }) {
+  const sameName = (a?.name ?? null) === (b?.name ?? null);
+  const sideLabel = (p) =>
+    p
+      ? sameName
+        ? p.version ?? "—"
+        : [p.name, p.version].filter(Boolean).join(" ") || "—"
+      : "—";
   const roles = [
     ...new Set(
       [...(a?.messages ?? []), ...(b?.messages ?? [])].map((m) => m.role),
     ),
   ];
-  if (!roles.length)
+  if (!roles.length) {
+    const pair = `${sideLabel(a)} → ${sideLabel(b)}`;
     return (
       <Typography typography="s2" color="text.secondary">
-        {`${a?.version ?? "—"} → ${b?.version ?? "—"} (the message text was not captured)`}
+        {`${pair} (the message text was not captured)`}
       </Typography>
     );
+  }
   return roles.map((role) => {
     const ta = msgText(a?.messages, role);
     const tb = msgText(b?.messages, role);
@@ -461,8 +470,8 @@ const modelNameOf = (run, config) =>
  * harness key / values, or the two kinds side by side.
  */
 const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
-  const ca = a?.config ?? {};
-  const cb = b?.config ?? {};
+  const ca = resolvedConfigOf(a) ?? {};
+  const cb = resolvedConfigOf(b) ?? {};
   const extra = r4Rows(
     chip.axis,
     provenanceOf({ config: ca }),
