@@ -114,7 +114,9 @@ def _query(url):
     return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
 
 
-def test_quickbooks_realm_id_callback_metadata_is_stored(auth_client, vendor, config, user, purges):
+def test_quickbooks_realm_id_callback_metadata_is_stored(
+    auth_client, vendor, config, user, purges
+):
     url, name, cookie = _started(auth_client)
     browser = Client()
     browser.cookies[name] = cookie.value
