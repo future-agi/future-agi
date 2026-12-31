@@ -1,7 +1,6 @@
-"""Prompt values as they are stored: how often they are billed, and how they read.
+"""Prompt values as they are stored: how often they run, and how they read.
 
-Older prompts hold a plain value where a list of row values belongs. No test imports
-a helper of the fix, so each one can run against older code and fail on behaviour.
+Older prompts hold a plain value where a list of row values belongs.
 """
 
 import json
@@ -172,7 +171,7 @@ def test_a_character_of_a_stored_value_is_not_a_row(socket_run):
 def test_a_full_socket_run_drops_the_answers_of_rows_that_are_gone(
     socket_run, variable_names, answers
 ):
-    """The old bug saved one answer per character of "cats"."""
+    """Four saved answers, and the prompt has fewer rows now."""
     run = socket_run(variable_names, saved=["c", "a", "t", "s"])
 
     assert run.output == answers

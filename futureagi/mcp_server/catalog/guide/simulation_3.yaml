@@ -142,7 +142,8 @@ retry_environment_build:
   title: Restart a failed build
   description: >
     Start a failed or stopped environment build again from its approved design. It goes on from the last step that
-    can be kept, named in resume_from, or from the beginning. It calls models and may incur usage charges; poll
+    can be kept, named in resume_from, or from the beginning. If the agent has a newer version since, the design can be
+    read again; its edits and approval are then lost and it waits for approval. It calls models and may incur usage charges; poll
     get_environment_build. Only for builds; repeat a run with run_environment.
   keywords: [try again, resume, rebuild, continue build, build error]
   params:

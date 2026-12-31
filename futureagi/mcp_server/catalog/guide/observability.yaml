@@ -158,7 +158,7 @@ get_session:
     are cut in the middle; open one turn in full with get_trace and get_span.
   keywords: [chat history, transcript, turns, what the user said, forgot, hangs]
   params:
-    id: 'session_id from list_sessions or search_traces, or the session name that your own app sent.'
+    id: 'session_id from list_sessions or search_traces, or the session name that your own app sent. For a name with a dot or a slash use the session_id.'
     page_number: 'Page of turns; the first page is 0. Read on while next is true.'
     page_size: 'Turns per page.'
   drop: [navigation, navigation_context, filters, sort_params, user_id]
@@ -277,7 +277,9 @@ update_alert_rule:
   title: Change or mute an alert rule
   description: >
     Change an alert rule, or mute it with enabled false and unmute it with enabled true.
-    Fields that are not sent stay as they are. A muted rule is not checked and sends nothing.
+    Fields that are not sent stay as they are, except: slack_enabled false forgets the Slack connection
+    and channel, anomaly_detection removes both limits, and a new metric_type removes metric and
+    threshold_metric_value. A muted rule is not checked and sends nothing.
     Metric rules and their IDs come from list_alert_rules; the ID of an error_feed rule is
     in the answer of create_alert_rule. The type of a rule cannot be changed.
   keywords: [snooze, silence, disable alert, too noisy, raise threshold, turn off alert, change recipients]
@@ -310,7 +312,7 @@ update_alert_rule:
     severity_threshold: 'Only for severity_reached: the lowest severity that alerts.'
     email_enabled: 'error_feed only: send email or not.'
     email_recipients: 'error_feed only: the complete new list, up to 10 addresses.'
-    slack_enabled: 'error_feed only: post in Slack or not.'
+    slack_enabled: 'error_feed only: post in Slack or not. false also forgets the Slack connection and channel.'
     slack_connection_id: 'error_feed only: ID of the Slack connection from list_integration_connections.'
     slack_channel_id: 'error_feed only: Slack channel ID, not its name. Example: C0123456789.'
     cooldown_seconds: 'error_feed only: shortest time between two messages, 300 to 86400 with email.'

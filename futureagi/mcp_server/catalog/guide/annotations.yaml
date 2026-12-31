@@ -90,7 +90,7 @@ submit_annotation:
     annotations.label_id: labels[].label_id from get_annotation_item_detail, not labels[].id.
     annotations.value: 'By label type: star {"rating":4}, numeric {"value":0.8}, categorical {"selected":["Correct"]}, text {"text":"..."}, thumbs_up_down {"value":"up"} or {"value":"down"}.'
     annotations.notes: Reason for this label. Saved only when the label has allow_notes. A label sent again without notes loses its earlier note.
-    item_notes: Note on the whole item. An empty string deletes the user's earlier note; omit it to keep that note.
+    item_notes: "Note on the whole item. For a trace or span item it is also the user's note on the span: a text replaces it, and an empty string deletes the item note and all of the user's notes on that span. Omit it to keep them."
   drop: [notes]
 
 complete_annotation_item:

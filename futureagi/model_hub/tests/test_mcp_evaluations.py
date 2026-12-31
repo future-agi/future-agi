@@ -630,3 +630,12 @@ def test_eval_group_name_is_the_callers_mistake(auth_client):
 
     assert response.status_code == 404
     assert "ID" in str(response.json())
+
+
+def test_a_search_of_descriptions_does_not_answer_counts_of_names(agent, auth_client):
+    saved_evaluation("pii-check", description="Finds a zebra in a reply.", config={})
+
+    answer = agent("list_eval_templates", {"search": "zebra", "owner_filter": "system"})
+
+    assert answer["total"] == 1
+    assert "category_counts" not in answer

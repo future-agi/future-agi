@@ -497,7 +497,8 @@ answer_environment_nudge:
   title: Accept or decline a rebuild
   description: >
     Answer an offer from list_environment_nudges. yes starts the rebuild, which calls models and may incur usage charges;
-    on a failed offer it tries again. no declines a pending offer and starts nothing. Poll list_environment_nudges until
+    on a failed offer it tries again. no declines a pending offer and starts nothing. Unsaved changes
+    that started from an older version are set aside; list_environment_drafts shows them under set_aside. Poll list_environment_nudges until
     the state is applied, no_change or failed.
   keywords: [say no, dismiss, update environment, go ahead, popup]
   params:

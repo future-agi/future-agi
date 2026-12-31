@@ -117,7 +117,7 @@ SEARCH_DESCRIPTION = (
     "evidence turned into tests\n"
     "- human review: annotation queues, items, labels\n"
     "- gateway: request logs, cache, guardrails, sessions, routing config, budgets\n"
-    "- skills: published agent skills, their versions, labels, release requests, "
+    "- skills: published agent skills, their versions, labels, "
     "agent contexts and who loaded them"
 )
 

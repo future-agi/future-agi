@@ -38,6 +38,7 @@ from model_hub.serializers.dataset_optimization import (
 )
 from model_hub.utils.dataset_optimization import (
     OPTIMIZATION_RUN_TABLE_CONFIG,
+    TRIAL_TABLE_BASE_COLUMNS,
     calculate_percentage_point_change,
     create_dataset_optimization_steps,
     get_dataset_optimization_steps,

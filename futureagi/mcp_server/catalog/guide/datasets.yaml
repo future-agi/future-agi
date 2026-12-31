@@ -258,7 +258,8 @@ update_dataset_cell:
   description: >
     Replace the value of one cell of a dataset, found by its row ID and column ID in
     get_dataset. The value has to fit the type of the column. Cells that a prompt, an
-    evaluation or another computation fills in cannot be edited. Scores are not updated:
+    evaluation or another computation fills in cannot be edited. On an image, audio or document
+    column send a URL that can be loaded or a data: text; anything else empties the cell. Scores are not updated:
     run_dataset_evals scores again. To add rows use add_dataset_rows.
   keywords:
     [fix, overwrite, wrong expected answer, change value, redact, golden row, label, correct]

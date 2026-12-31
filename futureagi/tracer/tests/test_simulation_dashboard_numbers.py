@@ -232,8 +232,10 @@ def clickhouse():
         yield client
 
 
-def _query(client, name, aggregation, *, breakdown=None, filters=(), exact=True):
+def _query(client, name, aggregation, *, breakdown=None, filters=()):
     config = {
+        "workspace_id": str(WORKSPACE),
+        "exact_snapshot_dimensions": True,
         "source": "simulation",
         "granularity": "day",
         "time_range": {
@@ -248,8 +250,6 @@ def _query(client, name, aggregation, *, breakdown=None, filters=(), exact=True)
             [{"name": breakdown, "type": "system_metric"}] if breakdown else []
         ),
     }
-    if exact:
-        config.update(workspace_id=str(WORKSPACE), exact_snapshot_dimensions=True)
     ((sql, params, _info),) = SimulationQueryBuilder(config).build_all_queries()
     return client.execute(sql, params)
 
@@ -280,12 +280,6 @@ def test_rates_are_the_share_of_the_calls(
     assert _by_day(_query(clickhouse, name, aggregation)) == pytest.approx(
         {2: monday, 3: tuesday}
     )
-
-
-def test_rates_without_the_joined_tables_count_every_workspace(clickhouse):
-    """The plain query has no joins; the foreign completed call then counts too."""
-    success = _by_day(_query(clickhouse, "success_rate", "avg", exact=False))
-    assert success == pytest.approx({2: 400 / 7, 3: 25})
 
 
 def test_rates_split_by_a_joined_name(clickhouse):

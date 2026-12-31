@@ -1593,7 +1593,7 @@
     },
     {
       "name": "update_dataset_cell",
-      "description": "Replace the value of one cell of a dataset, found by its row ID and column ID in get_dataset. The value has to fit the type of the column. Cells that a prompt, an evaluation or another computation fills in cannot be edited. Scores are not updated: run_dataset_evals scores again. To add rows use add_dataset_rows.",
+      "description": "Replace the value of one cell of a dataset, found by its row ID and column ID in get_dataset. The value has to fit the type of the column. Cells that a prompt, an evaluation or another computation fills in cannot be edited. On an image, audio or document column send a URL that can be loaded or a data: text; anything else empties the cell. Scores are not updated: run_dataset_evals scores again. To add rows use add_dataset_rows.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
@@ -5019,7 +5019,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "session_id from list_sessions or search_traces, or the session name that your own app sent."
+            "description": "session_id from list_sessions or search_traces, or the session name that your own app sent. For a name with a dot or a slash use the session_id."
           },
           "page_number": {
             "type": "integer",
@@ -6790,7 +6790,7 @@
     },
     {
       "name": "update_alert_rule",
-      "description": "Change an alert rule, or mute it with enabled false and unmute it with enabled true. Fields that are not sent stay as they are. A muted rule is not checked and sends nothing. Metric rules and their IDs come from list_alert_rules; the ID of an error_feed rule is in the answer of create_alert_rule. The type of a rule cannot be changed.",
+      "description": "Change an alert rule, or mute it with enabled false and unmute it with enabled true. Fields that are not sent stay as they are, except: slack_enabled false forgets the Slack connection and channel, anomaly_detection removes both limits, and a new metric_type removes metric and threshold_metric_value. A muted rule is not checked and sends nothing. Metric rules and their IDs come from list_alert_rules; the ID of an error_feed rule is in the answer of create_alert_rule. The type of a rule cannot be changed.",
       "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
@@ -6849,7 +6849,7 @@
           },
           "slack_enabled": {
             "type": "boolean",
-            "description": "error_feed only: post in Slack or not."
+            "description": "error_feed only: post in Slack or not. false also forgets the Slack connection and channel."
           },
           "slack_connection_id": {
             "anyOf": [
@@ -7998,7 +7998,7 @@
                 "type": "null"
               }
             ],
-            "description": "Note on the whole item. An empty string deletes the user's earlier note; omit it to keep that note."
+            "description": "Note on the whole item. For a trace or span item it is also the user's note on the span: a text replaces it, and an empty string deletes the item note and all of the user's notes on that span. Omit it to keep them."
           }
         },
         "additionalProperties": false,
@@ -19215,7 +19215,7 @@
     },
     {
       "name": "answer_environment_nudge",
-      "description": "Answer an offer from list_environment_nudges. yes starts the rebuild, which calls models and may incur usage charges; on a failed offer it tries again. no declines a pending offer and starts nothing. Poll list_environment_nudges until the state is applied, no_change or failed.",
+      "description": "Answer an offer from list_environment_nudges. yes starts the rebuild, which calls models and may incur usage charges; on a failed offer it tries again. no declines a pending offer and starts nothing. Unsaved changes that started from an older version are set aside; list_environment_drafts shows them under set_aside. Poll list_environment_nudges until the state is applied, no_change or failed.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -20654,7 +20654,7 @@
     },
     {
       "name": "retry_environment_build",
-      "description": "Start a failed or stopped environment build again from its approved design. It goes on from the last step that can be kept, named in resume_from, or from the beginning. It calls models and may incur usage charges; poll get_environment_build. Only for builds; repeat a run with run_environment.",
+      "description": "Start a failed or stopped environment build again from its approved design. It goes on from the last step that can be kept, named in resume_from, or from the beginning. If the agent has a newer version since, the design can be read again; its edits and approval are then lost and it waits for approval. It calls models and may incur usage charges; poll get_environment_build. Only for builds; repeat a run with run_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
