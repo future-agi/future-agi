@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.models.evals_metric import EvalTemplateVersion
 from model_hub.models.experiment_summary import (
     ExperimentSummaryBinding,
@@ -63,7 +64,7 @@ def _run(experiment, run_id):
     )
 
 
-class SummaryBindingView(APIView):
+class SummaryBindingView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -141,7 +142,7 @@ class SummaryBindingView(APIView):
         )
 
 
-class SummaryScoresView(APIView):
+class SummaryScoresView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
