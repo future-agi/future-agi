@@ -563,3 +563,72 @@ def test_the_prompt_list_takes_the_dates_it_took_before(auth_client):
         answer = auth_client.get(url, {"created_at_after": day})
         assert answer.status_code == 200, (day, answer.content)
     assert auth_client.get(url, {"created_at_after": "monday"}).status_code == 400
+
+
+# --- what an agent leaves out keeps its value ------------------------------------
+
+
+def test_new_text_on_a_committed_version_keeps_the_other_fields(call, add_version):
+    placeholders = {"context": [{"type": "text", "message": "Company rules"}]}
+    first = add_version(variable_names={"topic": ["cats"]}, placeholders=placeholders)
+    answer = call(
+        "run_prompt",
+        id=str(first.original_template_id),
+        is_run=False,
+        prompt_config=[_config("Tell me about {{topic}}")],
+    )
+    second = PromptVersion.no_workspace_objects.get(
+        original_template=first.original_template, template_version=answer["version"]
+    )
+    assert second.id != first.id
+    assert second.variable_names == answer["variable_names"] == {"topic": ["cats"]}
+    assert second.placeholders == answer["placeholders"] == placeholders
+
+
+def test_a_prompt_without_messages_does_not_replace_a_draft(call, add_version):
+    draft = add_version(is_draft=True)
+    with pytest.raises(APIExecutionError) as error:
+        call(
+            "run_prompt",
+            id=str(draft.original_template_id),
+            is_run=False,
+            prompt_config=[{"configuration": {"model": "gpt-4o"}}],
+        )
+    assert error.value.status_code == 400
+    draft.refresh_from_db()
+    assert draft.prompt_config_snapshot == _config()
+
+
+def test_a_shortened_value_does_not_replace_the_stored_one(
+    call, add_version, model_calls
+):
+    stored = {"topic": ["x" * 9000]}
+    version = add_version(variable_names=stored)
+    with pytest.raises(APIExecutionError) as error:
+        call(
+            "run_prompt",
+            id=str(version.original_template_id),
+            version="v1",
+            is_run="prompt",
+            variable_names={"topic": ["x… [7000 characters left out] …x"]},
+        )
+    assert error.value.status_code == 400 and model_calls == []
+    version.refresh_from_db()
+    assert version.variable_names == stored
+
+
+def test_a_saved_draft_answers_a_plain_value_as_one_row(
+    auth_client, add_version, prompt_template
+):
+    add_version(is_draft=True, variable_names={"topic": "hello"})
+    response = auth_client.post(
+        _url(prompt_template, "run_template/"),
+        {
+            "name": prompt_template.name,
+            "version": "v1",
+            "prompt_config": [_config("Hi {{topic}}")],
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    assert response.json()["result"]["variable_names"] == {"topic": ["hello"]}

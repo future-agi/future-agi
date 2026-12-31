@@ -805,6 +805,14 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
         "are none. Repeat the call."
         for what in unread
     )
+    if result.get("spans_truncated"):
+        answer["summary"]["spans_truncated"] = True
+        notes.append(
+            f"summary and failed_span_ids cover only the first {len(entries)} of {total} "
+            "spans. search_traces with a filter on trace_id has cost and tokens of the "
+            "whole trace; list_spans with trace_id and status ERROR has every failed "
+            "step."
+        )
     if notes:
         answer["note"] = " ".join(notes)
     answer["spans"] = kept

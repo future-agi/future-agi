@@ -542,6 +542,27 @@ def test_an_agent_sees_how_many_rows_an_average_is_made_of(
     assert for_app["table_data"][0]["dataset_id"]
 
 
+def test_scores_without_an_average_are_not_called_unscored(
+    call, dataset, prompt, user, organization, workspace
+):
+    evaluator = _evaluator(organization, workspace)
+    created = call("create_experiment", **_body(dataset, evaluator, _variants(prompt)))
+    experiment = ExperimentsTable.objects.get(id=created["experiment_id"])
+    # A composite evaluator has no output type of its own.
+    evaluator.template_type, evaluator.config = "composite", {}
+    evaluator.save(update_fields=["template_type", "config"])
+    _score(experiment, "v3-gpt-4o", ["0.8000", "0.8000", "0.8000", "All good"])
+
+    row = next(
+        row
+        for row in _stats(experiment, user, organization, workspace, agent=True)[
+            "table_data"
+        ]
+        if row["experiment_dataset_name"] == "v3-gpt-4o"
+    )
+    assert "Correctness" not in row["scored_rows"]
+
+
 def test_an_evaluator_that_answers_in_words_has_no_average_for_an_agent(
     call, dataset, prompt, user, organization, workspace
 ):

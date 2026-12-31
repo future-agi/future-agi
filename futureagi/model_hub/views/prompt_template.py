@@ -241,6 +241,10 @@ _MCP_SHORTENED_TEXT = re.compile(
 )
 
 
+# The marks of a cut MCP answer that ordinary data does not hold.
+_LEFT_OUT = re.compile(r"\[(?:[\d,]+ characters left out|left out: [\d,]+ bytes)\]")
+
+
 def _contains_truncation_marker(value: Any, *, any_mark: bool = False) -> bool:
     """Return True if any nested string carries the MCP preview truncation marker.
 
@@ -338,6 +342,13 @@ def _agent_run_input_error(prompt_config: Any, variable_names: Any) -> str | Non
         )
     if not isinstance(variable_names, dict):
         return None
+    if _LEFT_OUT.search(json.dumps(variable_names, default=str)):
+        return (
+            "variable_names contains a value that was shortened for display "
+            '("characters left out"), so saving it would lose a part of the value. '
+            "Nothing was saved or run. Leave variable_names out to keep the stored "
+            "values, or send the complete values."
+        )
     rows = {name: len(values) for name, values in variable_names.items()}
     if len(set(rows.values())) > 1:
         counts = ", ".join(f"{name}: {count}" for name, count in rows.items())
@@ -346,6 +357,27 @@ def _agent_run_input_error(prompt_config: Any, variable_names: Any) -> str | Non
             "Send one value per row for every variable. Nothing was saved or run."
         )
     return None
+
+
+def _agent_messages_error(prompt_config: Any) -> str | None:
+    """Why a prompt without messages is refused, or None.
+
+    Text in another shape is stored as it is and never reaches a model.
+    """
+    entry = prompt_config[0] if prompt_config else None
+    messages = entry.get("messages") if isinstance(entry, dict) else None
+    if (
+        isinstance(messages, list)
+        and messages
+        and all(isinstance(message, dict) for message in messages)
+    ):
+        return None
+    return (
+        "prompt_config needs one entry with messages, for example "
+        '[{"messages": [{"role": "user", "content": "Hello"}], '
+        '"configuration": {"model": "gpt-4o-mini"}}]. '
+        "Nothing was saved."
+    )
 
 
 def _requested_run(value):
@@ -1829,23 +1861,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 input_error = _agent_run_input_error(prompt_config, variable_names)
                 if input_error:
                     return self._gm.bad_request(input_error)
-                # Text in another shape is stored as it is and never reaches a model.
-                messages = (
-                    prompt_config[0].get("messages")
-                    if isinstance(prompt_config[0], dict)
-                    else None
-                )
-                if (
-                    not isinstance(messages, list)
-                    or not messages
-                    or not all(isinstance(message, dict) for message in messages)
-                ):
-                    return self._gm.bad_request(
-                        "prompt_config needs one entry with messages, for example "
-                        '[{"messages": [{"role": "user", "content": "Hello"}], '
-                        '"configuration": {"model": "gpt-4o-mini"}}]. '
-                        "Nothing was saved."
-                    )
+                shape_error = _agent_messages_error(prompt_config)
+                if shape_error:
+                    return self._gm.bad_request(shape_error)
             description = validated_data.get("description") or ""
             metadata = validated_data.get("metadata") or {}
             org = request_organization(request)
@@ -2137,6 +2155,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             from_agent = getattr(request, "mcp_response", False)
             if from_agent:
                 input_error = _agent_run_input_error(prompt_updates, variable_names)
+                if not input_error and prompt_updates:
+                    input_error = _agent_messages_error(prompt_updates)
                 if input_error:
                     return self._gm.bad_request(input_error)
 
@@ -2181,12 +2201,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     # Name the latest draft, so that what the agent leaves out keeps
                     # its saved value instead of being cleared.
                     version_to_run = executions[-1].template_version
+                # What the agent leaves out is taken from this version.
+                base = execution_map.get(version_to_run) or executions[-1]
             if from_agent and is_run == "prompt":
                 row_values = variable_names
-                if not row_values and version_to_run in execution_map:
-                    row_values = normalize_prompt_variable_names(
-                        execution_map[version_to_run].variable_names
-                    )
+                if not row_values:
+                    row_values = normalize_prompt_variable_names(base.variable_names)
                 row_count = max(
                     (len(values) for values in row_values.values()), default=1
                 )
@@ -2479,6 +2499,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "evaluation_configs": evaluation_configs,
                         "placeholders": placeholders,
                     }
+                    if from_agent:
+                        fields["variable_names"] = (
+                            variable_names
+                            or prompt_variable_names_answer(base.variable_names)
+                            or {}
+                        )
+                        fields["evaluation_configs"] = (
+                            evaluation_configs or base.evaluation_configs
+                        )
+                        fields["placeholders"] = placeholders or base.placeholders
                 if target.is_draft:
                     for field, value in fields.items():
                         setattr(target, field, value)
@@ -2501,7 +2531,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if edited_named_draft:
                 saved_payload = {
                     "prompt_config": [target.prompt_config_snapshot],
-                    "variable_names": target.variable_names,
+                    "variable_names": prompt_variable_names_answer(
+                        target.variable_names
+                    ),
                     "evaluation_configs": target.evaluation_configs,
                     "template_id": parent_template.id,
                     "placeholders": target.placeholders,
@@ -2541,6 +2573,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     pending_run_id,
                 )
 
+            if from_agent:
+                # What this version holds, not what any version of the prompt held.
+                all_variables = prompt_variable_names_answer(target.variable_names)
+                evaluation_configs = target.evaluation_configs
+                all_placeholders = target.placeholders
             return self._gm.success_response(
                 {
                     "prompt_config": prompt_updates,

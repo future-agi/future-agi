@@ -3221,6 +3221,8 @@ class EvalTemplateListView(APIView):
             )
             result = response.model_dump()
             if for_agent:
+                # They count the matches by name only; an agent also searches texts.
+                result.pop("category_counts", None)
                 # What it checks and what it reads: without these an agent has
                 # to open every evaluation to choose one.
                 from model_hub.utils.eval_validators import (

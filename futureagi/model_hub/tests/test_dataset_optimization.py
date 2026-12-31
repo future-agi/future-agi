@@ -622,7 +622,7 @@ def test_serializer_emits_scoring_fields_for_pass_fail_template(
     # only when at least one row exists; we check the emitted call_executions
     # after adding a row below.
 
-    from model_hub.models.develop_dataset import Row, Cell
+    from model_hub.models.develop_dataset import Cell, Row
 
     row = Row.objects.create(dataset=dataset, order=0)
     Cell.objects.create(dataset=dataset, column=output_column, row=row, value="Passed")
@@ -645,10 +645,10 @@ def test_serializer_emits_scoring_fields_for_pass_fail_template(
 def test_serializer_emits_scoring_fields_for_deterministic_with_choice_scores(
     organization, workspace, dataset, output_column
 ):
+    from model_hub.models.develop_dataset import Cell, Row
     from tfc.temporal.dataset_optimization.activities import (
         _prepare_dataset_execution_data,
     )
-    from model_hub.models.develop_dataset import Row, Cell
 
     template = _make_template(
         organization,
@@ -673,10 +673,10 @@ def test_serializer_emits_scoring_fields_for_deterministic_with_choice_scores(
 def test_serializer_emits_scoring_fields_for_percentage_no_choice_scores(
     organization, workspace, dataset, output_column
 ):
+    from model_hub.models.develop_dataset import Cell, Row
     from tfc.temporal.dataset_optimization.activities import (
         _prepare_dataset_execution_data,
     )
-    from model_hub.models.develop_dataset import Row, Cell
 
     template = _make_template(
         organization,
@@ -700,10 +700,10 @@ def test_serializer_emits_scoring_fields_for_percentage_no_choice_scores(
 def test_serializer_preserves_pre_existing_keys(
     organization, workspace, dataset, output_column
 ):
+    from model_hub.models.develop_dataset import Cell, Row
     from tfc.temporal.dataset_optimization.activities import (
         _prepare_dataset_execution_data,
     )
-    from model_hub.models.develop_dataset import Row, Cell
 
     template = _make_template(
         organization,
@@ -745,8 +745,9 @@ def test_serializer_preserves_pre_existing_keys(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("body", [None, {"name": "x"}])
 def test_stop_endpoint_transitions_running_run_via_scoped_lock(
-    auth_client, output_column, user_eval_metric
+    auth_client, output_column, user_eval_metric, body
 ):
     """Regression: before ``select_for_update(of=("self",))`` this endpoint
     raised ``FOR UPDATE cannot be applied to the nullable side of an outer
@@ -766,10 +767,11 @@ def test_stop_endpoint_transitions_running_run_via_scoped_lock(
         "model_hub.views.dataset_optimization.cancel_dataset_optimization",
         return_value=True,
     ):
-        response = auth_client.post(f"/model-hub/dataset-optimization/{run.id}/stop/")
+        response = auth_client.post(
+            f"/model-hub/dataset-optimization/{run.id}/stop/", body, format="json"
+        )
     assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert body["result"]["success"] is True
+    assert response.json()["result"]["success"] is True
     run.refresh_from_db()
     assert run.status == OptimizeDataset.StatusType.CANCELLED
 

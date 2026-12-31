@@ -6,9 +6,10 @@ Following the same patterns as simulate.views.agent_prompt_optimiser.
 
 import structlog
 from django.db import transaction
-from django.http import Http404
 from django.db.models import Avg, Count, Q
+from django.http import Http404
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -16,17 +17,16 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from model_hub.models.choices import SourceChoices
+from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
 from model_hub.models.dataset_optimization_trial import DatasetOptimizationTrial
 from model_hub.models.dataset_optimization_trial_item import (
     DatasetOptimizationItemEvaluation,
     DatasetOptimizationTrialItem,
 )
-from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
-from model_hub.models.optimize_dataset import OptimizeDataset
-from drf_yasg.utils import swagger_auto_schema
-
-from model_hub.models.choices import SourceChoices
 from model_hub.models.develop_dataset import Column
+from model_hub.models.optimize_dataset import OptimizeDataset
+from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationCreateSerializer,
     DatasetOptimizationDetailApiResponseSerializer,
@@ -36,28 +36,26 @@ from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationStopApiResponseSerializer,
     DatasetOptimizationTrialSerializer,
 )
-from model_hub.utils.llm_providers import is_model_in_catalog
-from model_hub.utils.not_measured import not_measured_listing
-from model_hub.utils.workspace_scope import request_organization
 from model_hub.utils.dataset_optimization import (
     OPTIMIZATION_RUN_TABLE_CONFIG,
-    TRIAL_TABLE_BASE_COLUMNS,
     calculate_percentage_point_change,
     create_dataset_optimization_steps,
     get_dataset_optimization_steps,
     get_optimization_graph_data,
 )
+from model_hub.utils.llm_providers import is_model_in_catalog
+from model_hub.utils.not_measured import not_measured_listing
+from model_hub.utils.workspace_scope import request_organization
 from tfc.temporal.dataset_optimization.client import (
     cancel_dataset_optimization,
 )
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
-from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
-from tfc.utils.api_serializers import EmptyRequestSerializer
-from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 
 logger = structlog.get_logger(__name__)
 
@@ -421,6 +419,8 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     @validated_request(
         request_serializer=EmptyRequestSerializer,
         responses={200: DatasetOptimizationStopApiResponseSerializer},
+        # A body is ignored: refusing it would let the paid run go on.
+        strict_request_validation=False,
     )
     @action(detail=True, methods=["post"])
     def stop(self, request, *args, **kwargs):

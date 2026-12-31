@@ -206,12 +206,12 @@ update_dataset_prompt:
     are lost: all first clears the whole column. To run the column again without a change
     use run_dataset_prompts.
   keywords: [edit prompt, rewrite instructions, regenerate, new wording, swap model]
-  require: [scope]
+  require: [scope, config]
   params:
     dataset_id: 'ID from list_datasets.'
     column_id: 'ID of the prompt column: column_id from add_dataset_prompt, or a column in get_dataset with origin_type run_prompt.'
     name: 'New column name, not used by another column. Left out or null: the name stays.'
-    config: 'Only what changes, for example {"messages": [{"role": "user", "content": "Answer in one line: {{question}}"}]}. messages replaces the whole prompt.'
+    config: 'Only what changes; {} keeps all settings, for example for a new name. Example: {"messages": [{"role": "user", "content": "Answer in one line: {{question}}"}]}. messages replaces the whole prompt.'
     config.messages: 'The complete new prompt; {{question}} puts in the value of the column "question".'
     config.model: 'New model name, such as gpt-4o-mini.'
     config.temperature: 'Randomness, 0 to 2.'

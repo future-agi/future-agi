@@ -691,3 +691,14 @@ def test_a_required_input_stays_in_the_default_list(tmp_path):
             [made] = generate_tool_manifest(CONTRACT_PATH, catalog)["tools"]
             assert made["short"] == ["sort"]
             assert "sort" in made["inputSchema"]["properties"]
+
+
+def test_an_edit_of_a_prompt_column_requires_its_config():
+    # The API refuses a request without it; an empty object keeps all settings.
+    schema = registry.get("update_dataset_prompt").input_schema
+    assert "config" in schema["required"]
+
+
+def test_a_credit_limit_says_what_a_credit_is_worth():
+    text = registry.get("run_environment").input_schema["properties"]["max_credits"]
+    assert "100 credits are $1" in text["description"]

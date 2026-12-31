@@ -3915,13 +3915,13 @@ class EditRunPromptColumnView(APIView):
             validated_data = request.validated_data
             dataset_id = validated_data["dataset_id"]
             column_id = validated_data["column_id"]
-            # Both are optional: what is left out stays as it is saved.
-            config = validated_data.get("config") or {}
+            # The name is optional; an empty config keeps the saved settings.
+            config = validated_data["config"]
             name = validated_data.get("name")
             scope = validated_data.get("scope", "all")
             # The edit form always sends its tools, so there a config without tools
             # has none. An agent leaves out what it does not change, or sends null.
-            keep_tools = validated_data.get("config") is None or (
+            keep_tools = (
                 getattr(request, "mcp_response", False) and config.get("tools") is None
             )
 

@@ -761,6 +761,9 @@ def test_a_span_of_a_trace_over_the_read_limit_opens(agent, stored, auth_client)
     trace = agent("get_trace", id=trace_id)
     assert trace["summary"]["failed_span_ids"] == [failed["id"]]
     assert "of 1050 spans" in trace["note"]
+    # The totals are those of the spans that were read, and the answer says so.
+    assert trace["summary"]["spans_truncated"] is True
+    assert "summary and failed_span_ids cover only the first 1000" in trace["note"]
     for arguments in ({}, {"trace_id": trace_id.replace("-", "")}):
         answer = agent("get_span", id=failed["id"], **arguments)
         span = answer["observation_span"]
