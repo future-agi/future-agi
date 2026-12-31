@@ -3450,12 +3450,16 @@ def test_a_failed_agent_call_is_not_blamed_on_the_platform():
     ids=["as_written_by_the_kit", "unvalidated_role_text_is_ignored"],
 )
 def test_a_missing_agent_postgres_role_tells_the_user_to_add_a_roles_file(
-    extra_reason_keys,
+    settings, extra_reason_keys
 ):
+    from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    # failure-cause.json as the kit writes it: no cause, only the typed reason.
     raw = json.dumps(
         {
             "schema_version": 2,
-            "cause": "runtime_validation_failed",
+            "cause": None,
             "reason": {
                 "code": "agent_postgres_role_missing",
                 "owner": "source",
@@ -3464,38 +3468,50 @@ def test_a_missing_agent_postgres_role_tells_the_user_to_add_a_roles_file(
             },
         }
     ).encode("utf-8")
-
     record = parse_guest_failure_record(raw)
     assert record is not None
     assert record.reason_code == "agent_postgres_role_missing"
     assert record.name is None
 
-    verdict = attribute(
-        exit_code=78, platform_cause=None, guest=record, preflight_reason=None
+    # The failure as the gateway holds it: failure.json blames the agent, which
+    # alone would read as agent_crashed_on_start.
+    failure = {
+        "domain": "environment",
+        "stage": "validating_environment",
+        "code": "authoring_runtime_validation_failed",
+        "cause": "unknown",
+        "details": {
+            "harness_failure": {
+                "domain": "agent",
+                "code": "agent_postgres_role_missing",
+                "message": 'The agent switches to PostgreSQL role "analyst_ro".',
+            },
+        },
+    }
+    attempt = SimpleNamespace(
+        id=uuid4(),
+        job_id=uuid4(),
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+        terminal_failure=dict(failure),
     )
+    verdict, _ = _apply_failure_attribution(
+        attempt, exit_code=78, platform_cause=None, guest=record
+    )
+    assert verdict is not None
     assert verdict.attribution == Attribution.USER_ACTIONABLE
     assert verdict.code == "agent_postgres_role_missing"
     assert verdict.fields == {}
     assert verdict.evidence_source == "guest"
+    assert attempt.incident_ref is None
 
-    attempt = SimpleNamespace(
-        failure_attribution=verdict.attribution,
-        incident_ref=None,
-        terminal_failure={
-            "public_code": verdict.code,
-            "public_fields": verdict.fields,
-            "evidence_source": verdict.evidence_source,
-        },
-    )
     public = public_failure_for_dict({}, attempt=attempt)
     assert public is not None
     assert public["attribution"] == Attribution.USER_ACTIONABLE
     assert public["code"] == "agent_postgres_role_missing"
     assert public["title"] == "Your repo needs a change"
-    assert public["message"] == (
-        "Your agent switches to a Postgres role your project never creates. "
-        "Add a roles file that creates it, then rebuild."
-    )
+    assert public["message"] == COPY["agent_postgres_role_missing"]
     assert public["fields"] == {}
     assert public["actions"] == ["edit_source", "retry"]
     assert public["incident_ref"] is None
