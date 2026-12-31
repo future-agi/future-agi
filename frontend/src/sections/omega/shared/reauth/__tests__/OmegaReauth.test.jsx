@@ -387,6 +387,13 @@ describe("a session that cannot confirm here", () => {
       ).toBeDisabled(),
     );
     expect(screen.getByTestId("omega-reauth-action")).toBeDisabled();
+    // Closing it would not stop the sign-in either.
+    const cancel = within(info).getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeDisabled();
+    expect(within(info).queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.click(cancel);
+    fireEvent.keyDown(within(info).getByRole("dialog"), { key: "Escape" });
+    expect(screen.getByTestId("omega-reauth-info")).toBeInTheDocument();
     await address.release({ status: 503, data: {} });
     await waitFor(() => expect(location.pathname).toBe("/auth/jwt/login"));
   });

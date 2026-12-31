@@ -492,6 +492,8 @@ services:
       # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Set to 1 to show "Run in Omega Console" on Skills; off while empty.
+      VITE_OMEGA_CONSOLE_SKILLS: ${VITE_OMEGA_CONSOLE_SKILLS:-}
       # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}

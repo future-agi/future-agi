@@ -137,7 +137,8 @@ export default function OmegaReauth({ children }) {
       {needed && isInfoOpen && way !== REAUTH_WAY.PROMPT && (
         <ClosableDialog
           open
-          onClose={closeInfo}
+          // The provider is opening: closing this would not stop it.
+          onClose={isLeaving ? undefined : closeInfo}
           maxWidth="xs"
           fullWidth
           data-testid="omega-reauth-info"
@@ -155,6 +156,7 @@ export default function OmegaReauth({ children }) {
               size="small"
               variant="outlined"
               color="inherit"
+              disabled={isLeaving}
               onClick={closeInfo}
             >
               Cancel
