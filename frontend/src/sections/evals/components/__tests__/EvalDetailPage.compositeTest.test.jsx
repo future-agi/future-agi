@@ -46,8 +46,8 @@ vi.mock("../../hooks/useEvalDetail", () => ({
   useUpdateEval: () => ({ mutateAsync: mocks.update }),
   useDuplicateEval: () => ({ mutate: mocks.duplicate }),
   evalDetailQuery: (id) => ({
-    queryKey: ["evals", "detail", id],
     // eslint-disable-next-line @tanstack/query/exhaustive-deps -- test stub
+    queryKey: ["evals", "detail", id],
     queryFn: async () => mocks.childDetails[id] ?? null,
   }),
 }));
