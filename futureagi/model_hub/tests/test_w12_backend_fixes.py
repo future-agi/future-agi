@@ -213,7 +213,7 @@ def test_experiment_detail_eval_entry_includes_eval_type(organization, workspace
         dataset=dataset, name="eval type detail", user=user
     )
     template = EvalTemplate.no_workspace_objects.create(
-        name="code evaluator",
+        name="code_evaluator",
         owner="user",
         organization=organization,
         workspace=workspace,
@@ -221,7 +221,7 @@ def test_experiment_detail_eval_entry_includes_eval_type(organization, workspace
         config={"eval_type_id": "CustomCodeEval"},
     )
     metric = UserEvalMetric.no_workspace_objects.create(
-        name="code evaluator",
+        name="code_evaluator",
         template=template,
         dataset=dataset,
         user=user,
