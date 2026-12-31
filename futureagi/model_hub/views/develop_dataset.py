@@ -55,6 +55,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.exceptions import ValidationError as RequestValidationError
 from rest_framework.generics import CreateAPIView
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -14259,6 +14260,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
 
         except (serializers.ValidationError, ValidationError):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_FEEDBACK"))
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in lsubmitting the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -14293,6 +14296,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
             raise
         except (serializers.ValidationError, ValidationError):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_FEEDBACK"))
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -14579,6 +14584,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                 }
             )
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in submitting the feedback: {str(e)}")
             return self._gm.internal_server_error_response(

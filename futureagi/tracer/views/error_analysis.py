@@ -2,8 +2,11 @@ from datetime import timedelta
 
 import humanize
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -573,7 +576,7 @@ class TraceErrorTaskView(APIView):
         try:
             try:
                 project = projects_for_config_request(request).get(id=project_id)
-            except Project.DoesNotExist:
+            except (Project.DoesNotExist, DjangoValidationError, ValueError):
                 return self._gm.not_found("Project not found")
 
             task, created = self.db.get_or_create_task_for_project(project)
@@ -593,6 +596,8 @@ class TraceErrorTaskView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             return self._gm.internal_server_error_response(str(e))
 
@@ -617,7 +622,7 @@ class TraceErrorTaskView(APIView):
             status = data.get("status")
             try:
                 project = projects_for_config_request(request).get(id=project_id)
-            except Project.DoesNotExist:
+            except (Project.DoesNotExist, DjangoValidationError, ValueError):
                 return self._gm.not_found("Project not found")
 
             task, _created = self.db.get_or_create_task_for_project(project)
@@ -677,5 +682,7 @@ class TraceErrorTaskView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             return self._gm.internal_server_error_response(str(e))
