@@ -45,7 +45,7 @@ const MODEL_HUB_EXPERIMENTS = modelHubException(
 );
 
 const ACTIVE_WORK = simulateException(
-  "The workspace's active runs, fixes and builder jobs in one answer, for the side menu; asked only when the simulate.activeWork capability is on; backend route pending.",
+  "The workspace's active and lately ended runs, fixes and builder jobs in one answer, for the side menu; asked only when the simulate.activeWork capability is on; backend route pending.",
 );
 const SOURCE_CHANGES = simulateException(
   "What a source file changed since the environment's copy, and saving the accepted changes; backend routes pending.",

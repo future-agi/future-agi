@@ -30,7 +30,7 @@ import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
 import { useSettingsOpen, syncSettingsOpen } from "./states";
 
 import { Button, IconButton, Typography } from "@mui/material";
-import RunningNow from "./RunningNow";
+import Activity from "./Activity";
 import { useShellNavData } from "./useShellNavData";
 import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 import SVGColor from "src/components/svg-color";
@@ -138,9 +138,16 @@ export default function NavVertical({
           )}
         </Stack>
         <WorkspaceSwitcher />
-        <Box sx={{ flexShrink: 0, pt: "4px" }}>
-          <SearchCommandsButton />
-        </Box>
+        <Stack
+          direction="row"
+          alignItems="center"
+          sx={{ flexShrink: 0, pt: "4px", pr: 0.5 }}
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <SearchCommandsButton />
+          </Box>
+          <Activity />
+        </Stack>
         {!onGateway && (
           <NavSectionVertical
             data={navDashboardData}
@@ -183,7 +190,6 @@ export default function NavVertical({
           pb: 1,
         }}
       >
-        {!onGateway && <RunningNow />}
         <NavSectionVertical
           data={navUpgradeData}
           slotProps={{
