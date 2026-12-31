@@ -5,17 +5,24 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from difflib import get_close_matches
+from functools import wraps
 from hashlib import blake2b
 from math import isfinite
 from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 from uuid import UUID
 
 import structlog
 from django.conf import settings
-from django.db import DatabaseError, connection, transaction
+from django.db import (
+    DatabaseError,
+    close_old_connections,
+    connection,
+    transaction,
+)
 from django.db.models import F
 from django.http import Http404
 from django.utils import timezone
@@ -118,16 +125,22 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.clickhouse.query_builders.base import long_window_interval
 from tracer.services.clickhouse.query_builders.dashboard import (
     DISTRIBUTION_QUERY_MODE,
+    EVAL_DATASET_DIMENSION,
+    EVAL_SOURCE_DIMENSIONS,
     GRANULARITY_TO_CH,
     METRIC_UNITS,
+    PRESENCE_SYSTEM_METRIC_FILTERS,
+    SYSTEM_METRICS,
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
     _generate_time_buckets,
     calendar_preset_day,
 )
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
+    DATASET_BREAKDOWN_COLUMNS,
     DATASET_FILTER_COLUMNS,
     DATASET_METRIC_UNITS,
+    DATASET_SYSTEM_METRICS,
     DatasetQueryBuilder,
     dataset_metric_filter_applies,
 )
@@ -138,8 +151,10 @@ from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     _STRING_DIMENSION_METRICS,
+    SIMULATION_BREAKDOWN_COLUMNS,
     SIMULATION_FILTER_COLUMNS,
     SIMULATION_METRIC_UNITS,
+    SIMULATION_SYSTEM_METRICS,
     SimulationQueryBuilder,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
@@ -210,6 +225,8 @@ from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.services.simulation_recordings import (
     request_organization as recording_organization,
 )
+from tracer.utils.eval_helpers import resolve_eval_template_id
+from tracer.utils.filter_operators import normalize_col_type
 from tracer.utils.helper import get_annotation_labels_by_project
 from tracer.utils.property_registry import (
     names_a_stored_definition,
@@ -359,6 +376,291 @@ class DashboardQueryScopeError(ValueError):
 
 class ReservedDashboardQueryError(ValueError):
     """A dashboard query names a skill file-read evidence key."""
+
+
+# The system names each source's query builder reads, by their place in a query.
+# The builders treat any other name as an attribute, or leave it out.
+_SYSTEM_NAMES: dict[str, dict[str, frozenset[str]]] = {
+    "traces": {
+        "metric": frozenset(SYSTEM_METRICS),
+        "breakdown": frozenset(
+            {*SYSTEM_METRICS, "skill", "skill_version", "skill_agent", "skill_file"}
+        ),
+        "filter": frozenset({*SYSTEM_METRICS, *PRESENCE_SYSTEM_METRIC_FILTERS, "tags"}),
+    },
+    "datasets": {
+        "metric": frozenset(DATASET_SYSTEM_METRICS),
+        "breakdown": frozenset(DATASET_BREAKDOWN_COLUMNS),
+        "filter": frozenset(DATASET_FILTER_COLUMNS),
+    },
+    "simulation": {
+        "metric": frozenset(SIMULATION_SYSTEM_METRICS),
+        "breakdown": frozenset(SIMULATION_BREAKDOWN_COLUMNS),
+        "filter": frozenset(SIMULATION_FILTER_COLUMNS),
+    },
+    # What an eval metric can be split and filtered by besides trace names.
+    "evals": {
+        "metric": frozenset(),
+        "breakdown": frozenset({*EVAL_SOURCE_DIMENSIONS, EVAL_DATASET_DIMENSION}),
+        "filter": frozenset({*EVAL_SOURCE_DIMENSIONS, EVAL_DATASET_DIMENSION}),
+    },
+}
+
+
+def _unknown_system_name(name, *, role: str, sources: set[str]) -> str | None:
+    """Why ``name`` cannot be used in this place of a query, or None if it can."""
+    name = str(name or "")
+    allowed = frozenset().union(*(_SYSTEM_NAMES[item][role] for item in sources))
+    if name in allowed or ("traces" in sources and name.lower() in allowed):
+        return None
+    close = get_close_matches(name.lower(), sorted(allowed))
+    return f"Unknown {role} name {name!r}. " + (
+        f"Closest valid names: {', '.join(close)}."
+        if close
+        else f"Valid names: {', '.join(sorted(allowed))}."
+    )
+
+
+def _mcp_metric_error(metric: dict, workspace) -> str | None:
+    source = metric.get("source") or "traces"
+    source = "traces" if source in ("all", "both") else source
+    name, metric_id = metric.get("name"), metric.get("id")
+    kind = metric.get("type")
+    if kind == "custom_attribute" and not metric.get("attribute_key"):
+        return (
+            f"Metric {name!r} needs attribute_key: the attribute's exact name, "
+            f"for example {name!r}."
+        )
+    if kind == "eval_metric" and source == "traces" and not metric.get("property_id"):
+        # Names are looked up in the caller's organization only.
+        eval_id = resolve_eval_template_id(
+            metric.get("config_id") or name, organization_id=workspace.organization_id
+        )
+        try:
+            UUID(str(eval_id))
+        except ValueError:
+            return (
+                f"Unknown eval {name!r}. Use the name (an ID) and property_id of an "
+                "eval_metric entry from list_dashboard_metrics."
+            )
+    if kind != "system_metric" or source not in ("traces", "datasets", "simulation"):
+        return None
+    # The builders read id first; name is then only the label of the series.
+    error = _unknown_system_name(metric_id or name, role="metric", sources={source})
+    if error is None:
+        if (
+            metric_id
+            and str(metric_id).lower() != str(name).lower()
+            and _unknown_system_name(name, role="metric", sources={source}) is None
+        ):
+            return (
+                f"Metric id {metric_id!r} and name {name!r} are two different "
+                "metrics. Send one name and leave id out."
+            )
+        return None
+    if metric_id and not _unknown_system_name(name, role="metric", sources={source}):
+        return f"Metric id {metric_id!r} is not a metric name. Leave id out."
+    for other in ("traces", "datasets", "simulation"):
+        if other != source and not _unknown_system_name(
+            metric_id or name, role="metric", sources={other}
+        ):
+            return (
+                f"{metric_id or name!r} is a metric of source {other!r}: add "
+                f'"source": "{other}" to the metric.'
+            )
+    return error
+
+
+def _mcp_dashboard_query_error(query_config: dict, workspace) -> str | None:
+    """The first name in a query that its builder would misread or leave out.
+
+    The web app picks names from the catalog and old widgets may hold any name,
+    so only MCP callers, who type them, get this check.
+    """
+    metrics = [item for item in query_config.get("metrics") or () if item]
+    sources = {
+        {"dataset": "datasets", "simulation": "simulation"}.get(
+            query_config.get("workflow") or "", "traces"
+        )
+    }
+    for metric in metrics:
+        error = _mcp_metric_error(metric, workspace)
+        if error:
+            return error
+        if metric.get("source") in ("datasets", "simulation"):
+            sources.add(metric["source"])
+        if metric.get("type") == "eval_metric":
+            sources.add("evals")
+
+    def sources_of(item):
+        own = "datasets" if item.get("source") == "dataset" else item.get("source")
+        return sources | ({own} if own in _SYSTEM_NAMES else set())
+
+    selections = list(query_config.get("filters") or ())
+    for metric in metrics:
+        selections.extend(metric.get("filters") or ())
+    for item in selections:
+        config = item.get("filter_config") or {}
+        col_type = normalize_col_type(config.get("col_type"))
+        if col_type not in ("", "SYSTEM_METRIC"):
+            continue
+        name = item.get("column_id")
+        error = _unknown_system_name(name, role="filter", sources=sources_of(item))
+        if error and not col_type:
+            return (
+                f"Filter {name!r} is missing col_type: SPAN_ATTRIBUTE for a trace "
+                "attribute, SYSTEM_METRIC for a built-in name."
+            )
+        if error:
+            return f"{error} For a trace attribute send col_type SPAN_ATTRIBUTE."
+        if str(name).lower() == "project":
+            # Rows hold the project's ID, so a name would match none of them.
+            values = config.get("filter_value")
+            for value in values if isinstance(values, (list, tuple)) else [values]:
+                if value not in (None, "") and not _is_uuid(value):
+                    return (
+                        f"Filter 'project' compares project IDs, and {value!r} is "
+                        "not one. Take the ID from list_projects, or leave this "
+                        "filter out and send project_ids."
+                    )
+    for item in query_config.get("breakdowns") or ():
+        if item.get("type", "system_metric") != "system_metric":
+            continue
+        error = _unknown_system_name(
+            item.get("name"), role="breakdown", sources=sources_of(item)
+        )
+        if error:
+            return f"{error} For a trace attribute send type custom_attribute."
+    return None
+
+
+def _is_uuid(value: Any) -> bool:
+    try:
+        UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
+_COST_AND_TOKEN_METRICS = frozenset(
+    {
+        "cost",
+        "tokens",
+        "total_tokens",
+        "input_tokens",
+        "output_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+    }
+)
+
+
+def _mcp_cost_by_attribute_note(query_config: dict) -> str | None:
+    """What cost or tokens split or filtered by a trace attribute leave out.
+
+    The attribute is often on the root span only and the cost on the model
+    spans below it, so a complete answer can be 0 for every value.
+    """
+    if query_config.get("workflow") in ("dataset", "simulation"):
+        return None
+
+    def filtered_by(item):
+        for entry in item.get("filters") or ():
+            config = entry.get("filter_config") or {}
+            if normalize_col_type(config.get("col_type")) == "SPAN_ATTRIBUTE":
+                yield entry.get("column_id")
+
+    keys = [
+        item.get("name")
+        for item in query_config.get("breakdowns") or ()
+        if item.get("type") == "custom_attribute"
+    ]
+    group = query_config.get("group_by") or {}
+    if group.get("type") == "attribute":
+        keys.append(group.get("key"))
+    keys.extend(filtered_by(query_config))
+    for metric in query_config.get("metrics") or ():
+        name = str(metric.get("id") or metric.get("name") or "").lower()
+        if (
+            name not in _COST_AND_TOKEN_METRICS
+            or metric.get("type", "system_metric") != "system_metric"
+            or metric.get("source") in ("datasets", "simulation")
+        ):
+            continue
+        for key in (*keys, *filtered_by(metric)):
+            return (
+                "Cost and token numbers here cover only spans that carry the "
+                f"attribute {key!r} themselves. It is often on a trace's first span "
+                "only, and the cost on other spans, so these numbers can be too low "
+                "or 0. For whole traces use run_sql and take the attribute from the "
+                f"trace: max(attrs_string['{key}']) OVER (PARTITION BY trace_id)."
+            )
+    return None
+
+
+# How long an MCP caller waits for a query that moved to the background.
+MCP_PENDING_WAIT_SECONDS = 12.0
+
+
+def _dashboard_pending(response) -> bool:
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    return (
+        isinstance(result, dict)
+        and result.get("query_status") == "pending"
+        and not result.get("metrics")
+    )
+
+
+def _mcp_waits_for_values(tool_name: str):
+    """Answer an MCP caller with the values of a query that is still running.
+
+    The browser polls a pending chart; a model reads the empty answer as "no
+    data". This goes outside ``bounded_dashboard_action_request``, whose
+    PostgreSQL transaction and time limit last as long as one read, so nothing
+    is held between looks. A look only reads the state of the running query and
+    never starts it again.
+    """
+
+    def decorate(view_method):
+        @wraps(view_method)
+        def wrapped(view, request, *args, **kwargs):
+            response = view_method(view, request, *args, **kwargs)
+            if not getattr(request, "mcp_response", False):
+                return response
+            wait_until = monotonic() + MCP_PENDING_WAIT_SECONDS
+            while _dashboard_pending(response) and monotonic() < wait_until:
+                if not connection.in_atomic_block:
+                    close_old_connections()
+                sleep(0.5)
+                response = view_method(
+                    view, request, *args, **{**kwargs, "_poll_only": True}
+                )
+            data = getattr(response, "data", None)
+            result = data.get("result") if isinstance(data, dict) else None
+            if isinstance(result, dict):
+                if _dashboard_pending(response):
+                    result["message"] = (
+                        "The query is still running and has no values yet. Repeat "
+                        f"the same {tool_name} call in a few seconds."
+                    )
+                elif result.get("query_status") == "degraded":
+                    result["message"] = (
+                        "The query did not finish, so this is not an empty result. "
+                        "Use a shorter time_range or fewer projects and breakdowns."
+                    )
+                else:
+                    note = _mcp_cost_by_attribute_note(
+                        getattr(request, "mcp_query_config", {})
+                    )
+                    if note:
+                        result["message"] = note
+            return response
+
+        wrapped.__wrapped__ = getattr(view_method, "__wrapped__", view_method)
+        return wrapped
+
+    return decorate
 
 
 def _dashboard_query_attribute_keys(query_config: Any) -> Iterator[Any]:
@@ -2899,6 +3201,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     # Query endpoint — routes each metric to the right builder by source
     # ------------------------------------------------------------------
 
+    @_mcp_waits_for_values("query_dashboard_metrics")
     @bounded_dashboard_action_request(resource="dashboard_query")
     @validated_request(
         request_serializer=DashboardReadQuerySerializer,
@@ -2932,6 +3235,20 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 **request.validated_data,
                 "allow_sampled": False,
             }
+            if getattr(request, "mcp_response", False):
+                request.mcp_query_config = query_config
+                invalid_name = _mcp_dashboard_query_error(
+                    query_config, request.workspace
+                )
+                if invalid_name:
+                    return self._gm.bad_request(invalid_name)
+            if kwargs.get("_poll_only"):
+                return DashboardWidgetViewSet()._execute_ch_query_config(
+                    query_config,
+                    request.workspace,
+                    _read_deadline=read_deadline,
+                    _poll_only=True,
+                )
             return DashboardWidgetViewSet()._execute_ch_query_config(
                 query_config,
                 request.workspace,
@@ -3099,7 +3416,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             bounded_shape_requested = any(
                 key in request.query_params
                 for key in ("page", "page_size", "search", "category", "source")
-            )
+            ) or getattr(request, "mcp_response", False)
             common_catalog_args = {
                 "project_ids_param": ",".join(project_ids),
                 "agent_definition_id": str(
@@ -6727,9 +7044,17 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 workspace=request.workspace,
             )
 
-            serializer = DashboardWidgetSerializer(data=request.data)
+            serializer = DashboardWidgetSerializer(
+                data=request.data, context={"request": request}
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if getattr(request, "mcp_response", False):
+                invalid_name = _mcp_dashboard_query_error(
+                    serializer.validated_data["query_config"], request.workspace
+                )
+                if invalid_name:
+                    return self._gm.bad_request(invalid_name)
 
             widget = serializer.save(
                 dashboard=dashboard,
@@ -6750,10 +7075,22 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         try:
             instance = self.get_object()
             serializer = DashboardWidgetSerializer(
-                instance, data=request.data, partial=kwargs.get("partial", False)
+                instance,
+                data=request.data,
+                partial=kwargs.get("partial", False),
+                context={"request": request},
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if (
+                getattr(request, "mcp_response", False)
+                and "query_config" in serializer.validated_data
+            ):
+                invalid_name = _mcp_dashboard_query_error(
+                    serializer.validated_data["query_config"], request.workspace
+                )
+                if invalid_name:
+                    return self._gm.bad_request(invalid_name)
 
             widget = serializer.save()
             instance.dashboard.updated_by = request.user
@@ -6895,6 +7232,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         _exact_worker=False,
         cache_identity_override=None,
         _read_deadline=None,
+        _poll_only=False,
     ):
         """Execute a query_config; every result, cached or fresh, leaves here."""
         response = self._execute_ch_query_config_inner(
@@ -6904,6 +7242,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             _exact_worker=_exact_worker,
             cache_identity_override=cache_identity_override,
             _read_deadline=_read_deadline,
+            _poll_only=_poll_only,
         )
         data = getattr(response, "data", None)
         if isinstance(data, dict) and "result" in data:
@@ -6919,10 +7258,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         _exact_worker=False,
         cache_identity_override=None,
         _read_deadline=None,
+        _poll_only=False,
     ):
         """Execute a query_config against ClickHouse and return formatted results.
 
         Routes each metric to the appropriate builder based on source.
+        ``_poll_only`` reports on a background read and never starts a read.
         """
         statement_timeout_ms = (
             settings.GRAPH_BACKGROUND_WALL_MS
@@ -7149,6 +7490,16 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     )
             elif _dashboard_refresh_is_running(cached):
                 return self._gm.success_response(cached)
+            if _poll_only:
+                return self._gm.success_response(
+                    _pending_dashboard_payload(query_config)
+                    if cached is None  # the state could not be read
+                    else _dashboard_degraded_payload(
+                        query_config,
+                        error_code="read_budget_exceeded",
+                        refresh_state=cached,
+                    )
+                )
 
             # Independently refreshed rollups cannot establish latest physical
             # span state. Exact trace reads must not fall back to those values.
@@ -7603,6 +7954,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         # wall; discarding it would repeat already completed database work.
         return self._gm.success_response(formatted)
 
+    @_mcp_waits_for_values("query_dashboard_widget")
     @validated_request(
         request_serializer=DashboardSampleOptInSerializer,
         query_serializer=DashboardRefreshQuerySerializer,
@@ -7630,7 +7982,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 **stored_dashboard_query_for_read(widget.query_config),
                 "allow_sampled": False,
             }
+            request.mcp_query_config = query_config
 
+            if kwargs.get("_poll_only"):
+                return self._execute_ch_query_config(
+                    query_config, request.workspace, _poll_only=True
+                )
             refresh = request.validated_query_data["refresh"]
             return self._execute_ch_query_config(
                 query_config,

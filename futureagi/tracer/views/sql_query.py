@@ -1,5 +1,7 @@
 from datetime import timedelta
+from time import monotonic, sleep
 
+from django.db import close_old_connections, connection
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_yasg import openapi
@@ -107,6 +109,29 @@ class SQLViewMixin:
         return super().handle_exception(exc)
 
 
+# How long run_sql waits for its rows before it answers with the job.
+MCP_WAIT_SECONDS = 12.0
+
+
+def _wait_for_mcp_job(actor, project_id, job):
+    """The job once it finished, or as it stands after ``MCP_WAIT_SECONDS``.
+
+    Only its PostgreSQL row is read, with a fresh access check each time, and
+    the connection is given back before each sleep.
+    """
+    if connection.in_atomic_block:
+        # The job is sent to the worker when this transaction commits.
+        return job
+    wait_until = monotonic() + MCP_WAIT_SECONDS
+    delay = 0.1
+    while job.state not in service.TERMINAL_STATES and monotonic() < wait_until:
+        close_old_connections()
+        sleep(delay)
+        delay = min(delay * 1.5, 0.5)
+        job = service.execution(actor, project_id, job.id)
+    return job
+
+
 @workspace_read_only
 class SQLQueryViewSet(SQLViewMixin, ViewSet):
     """Read-only scans; creating a personal execution record grants no write access."""
@@ -151,8 +176,22 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
     )
     def run(self, request):
         receipt = service.submit_receipt(self.actor(), **request.validated_data)
+        job = receipt.job
+        if getattr(request, "mcp_response", False):
+            # A model needs the rows in this answer; the browser polls the job.
+            job = _wait_for_mcp_job(
+                self.actor(), request.validated_data["project_id"], job
+            )
+            snapshot = {**service.snapshot(job), "reused": receipt.reused}
+            if snapshot["state"] in service.TERMINAL_STATES:
+                return self.execution_response(snapshot)
+            snapshot["error"] = (
+                "The query is not finished yet; call get_sql_result with id "
+                f"{job.id} and the same project_id."
+            )
+            return self.execution_response(snapshot, status=202)
         return self.execution_response(
-            {**service.snapshot(receipt.job), "reused": receipt.reused}, status=202
+            {**service.snapshot(job), "reused": receipt.reused}, status=202
         )
 
     @action(detail=False, methods=["post"])

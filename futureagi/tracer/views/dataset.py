@@ -58,6 +58,7 @@ from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
 from tracer.services.dataset_bulk import SPANS_UNAVAILABLE, import_spans_bulk
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
 from tracer.services.dataset_sources import (
+    DatasetImportResponseSerializer,
     DatasetSourcePreviewSerializer,
     DatasetSourceResponseSerializer,
     preview_sources,
@@ -273,7 +274,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
 
             if not project:
-                raise ValueError("Project id cannot be null")
+                return self._gm.bad_request(_no_project_message(select_all))
 
             if not Project.no_workspace_objects.filter(
                 workspace_scope_q("workspace", workspace, org),
@@ -409,6 +410,10 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 f"Error creating the dataset observe {str(e)}"
             )
 
+    @swagger_auto_schema(
+        request_body=AddToExistingDatasetObserveSerializer,
+        responses={200: DatasetImportResponseSerializer},
+    )
     @action(detail=False, methods=["post"])
     def add_to_existing_dataset(self, request, *args, **kwargs):
         try:
@@ -484,7 +489,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     deadline=read_deadline,
                 )
                 if not project:
-                    raise ValueError("Project id cannot be null")
+                    return self._gm.bad_request(_no_project_message(select_all))
 
             span_id_list = _resolve_selected_span_ids(
                 request,
@@ -613,6 +618,15 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.internal_server_error_response(
                 f"Error adding to existing dataset {str(e)}"
             )
+
+
+def _no_project_message(select_all):
+    if select_all:
+        return "Send the project whose traces should be added."
+    return (
+        "None of these traces, spans or sessions was found in one project of this "
+        "workspace. Check the IDs."
+    )
 
 
 def _request_organization(request):

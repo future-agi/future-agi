@@ -318,6 +318,14 @@ from tracer.utils.request_authority import (
 from tracer.utils.sdk_urls import sdk_url_lines
 from tracer.utils.skill_files_read import nonspan_attributes, stored_file_attributes
 from tracer.utils.workspace_scope import request_project_queryset
+from tracer.views.agent_answers import (
+    TRACE,
+    AgentFilterError,
+    compact_trace,
+    for_agent,
+    list_page,
+    list_query,
+)
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -2896,11 +2904,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 result=result,
                 reader=self.attachment_reader,
             )
-            return self._gm.success_response(result)
+            return self._gm.success_response(
+                compact_trace(result) if for_agent(request) else result
+            )
         except Trace.DoesNotExist as exc:
             recorded_result = _resolve_recorded_experiment_trace(request, trace_id)
             if recorded_result is not None:
-                return self._gm.success_response(recorded_result)
+                return self._gm.success_response(
+                    compact_trace(recorded_result)
+                    if for_agent(request)
+                    else recorded_result
+                )
             hint = exc.args[0] if exc.args else None
             logger.info(
                 "trace_detail_not_found",
@@ -2915,12 +2929,20 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 ),
             )
             return self._gm.not_found(
-                f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
+                # The web text says "try again", which an agent would do.
+                "No trace with this ID in this workspace. search_traces gives the IDs; "
+                "with the first characters only, filter it on trace_id, starts_with."
+                if for_agent(request)
+                else f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:
             recorded_result = _resolve_recorded_experiment_trace(request, trace_id)
             if recorded_result is not None:
-                return self._gm.success_response(recorded_result)
+                return self._gm.success_response(
+                    compact_trace(recorded_result)
+                    if for_agent(request)
+                    else recorded_result
+                )
             logger.warning(
                 "trace_detail_bounded_read_incomplete",
                 trace_id=str(kwargs.get("pk") or ""),
@@ -4815,6 +4837,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     @validated_request(
         read_post=True,
         query_serializer=TraceObserveListTopicQuerySerializer,
+        serializer_context=lambda request: {"for_agent": for_agent(request)},
         responses={
             200: TraceObserveListResponseSerializer,
             **ERROR_RESPONSES,
@@ -4885,7 +4908,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                             {
                                 "metadata": {"total_rows": 0},
                                 "table": [],
-                                "config": get_default_trace_config(),
+                                **(
+                                    {}
+                                    if for_agent(request)
+                                    else {"config": get_default_trace_config()}
+                                ),
                             }
                         ),
                         topic_meta,
@@ -4896,9 +4923,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 if not project or project.trace_type not in ("observe", "experiment"):
                     return self._gm.bad_request(
-                        "Project should be of type observe or experiment"
+                        "No tracing project with this project_id in this workspace. "
+                        "list_projects gives the IDs."
+                        if for_agent(request)
+                        else "Project should be of type observe or experiment"
                     )
                 org_project_ids = None
+            if for_agent(request) and not kwargs.get("bounded_export"):
+                validated_data = list_query(
+                    validated_data, TRACE, org_project_ids or [project_id]
+                )
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # body (Trace.objects + _root_span_qs / _all_span_qs /
@@ -4929,8 +4963,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
-        except UnsupportedFilterShapeError:
-            return self._gm.bad_request("Trace filter configuration is invalid")
+        except AgentFilterError as exc:
+            return self._gm.bad_request(str(exc))
+        except UnsupportedFilterShapeError as exc:
+            return self._gm.bad_request(
+                f"These filters cannot be used together: {exc}."
+                if for_agent(request)
+                else "Trace filter configuration is invalid"
+            )
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:
@@ -7838,6 +7878,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 else {}
             ),
         }
+        if for_agent(request) and not bounded_export:
+            response = list_page(
+                response,
+                TRACE,
+                query=validated_data,
+                names={
+                    str(item.id): item.name
+                    for item in (*eval_configs, *annotation_labels)
+                },
+                window=builder.parse_time_range(filters),
+            )
 
         return self._gm.success_response(response)
 

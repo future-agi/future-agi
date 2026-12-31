@@ -15,6 +15,7 @@ Two independent passes guard every query:
 
 import re
 from collections import Counter
+from difflib import get_close_matches
 
 import sqlglot
 from sqlglot import exp
@@ -536,7 +537,13 @@ def _analyze(sql: str):
             for _, (node, source) in scope.selected_sources.items():
                 if isinstance(source, exp.Table):
                     if source.name not in COLUMNS:
-                        raise UnsafeQuery(f"Unknown dataset: {source.name}.")
+                        close = get_close_matches(source.name.lower(), COLUMNS)
+                        hint = (
+                            f"Closest valid datasets: {', '.join(close)}."
+                            if close
+                            else f"Valid datasets: {', '.join(COLUMNS)}."
+                        )
+                        raise UnsafeQuery(f"Unknown dataset: {source.name}. {hint}")
                     references.append(source)
                 elif not isinstance(source, QueryScope):
                     raise UnsafeQuery("Unsupported table source.")

@@ -272,6 +272,10 @@ EVAL_TASK_FILTERS_SCHEMA = {
 FILTER_ITEM_ALLOWED_KEYS = set(FILTER_ITEM_SCHEMA["properties"])
 FILTER_CONFIG_ALLOWED_KEYS = set(FILTER_CONFIG_SCHEMA["properties"])
 FILTER_ITEM_REQUIRED_KEYS = set(FILTER_ITEM_SCHEMA["required"])
+FILTER_ITEM_FORM = (
+    'One filter is {"column_id": "status", "filter_config": {"filter_type": "text", '
+    '"filter_op": "equals", "filter_value": "ERROR"}}.'
+)
 FILTER_CONFIG_REQUIRED_KEYS = set(FILTER_CONFIG_SCHEMA["required"])
 EVAL_TASK_FILTER_ALLOWED_KEYS = set(EVAL_TASK_FILTERS_SCHEMA["properties"])
 
@@ -617,7 +621,7 @@ class FilterItemField(serializers.JSONField):
         missing_keys = sorted(FILTER_ITEM_REQUIRED_KEYS - set(value))
         if missing_keys:
             raise serializers.ValidationError(
-                f"Missing filter item keys: {', '.join(missing_keys)}"
+                f"Missing filter item keys: {', '.join(missing_keys)}. {FILTER_ITEM_FORM}"
             )
 
         extra_keys = sorted(set(value) - self.allowed_item_keys)
@@ -637,7 +641,8 @@ class FilterItemField(serializers.JSONField):
         missing_config_keys = sorted(FILTER_CONFIG_REQUIRED_KEYS - set(config))
         if missing_config_keys:
             raise serializers.ValidationError(
-                f"Missing filter config keys: {', '.join(missing_config_keys)}"
+                f"Missing filter config keys: {', '.join(missing_config_keys)}. "
+                f"{FILTER_ITEM_FORM}"
             )
 
         extra_config_keys = sorted(set(config) - FILTER_CONFIG_ALLOWED_KEYS)
@@ -743,7 +748,8 @@ class FilterItemField(serializers.JSONField):
         )
         if allowed_ops is None:
             raise serializers.ValidationError(
-                f"Unsupported filter_type {filter_type!r}."
+                f"Unsupported filter_type {filter_type!r}. "
+                f"Use one of: {', '.join(sorted(FILTER_TYPE_ALLOWED_OPS))}."
             )
         if filter_op not in allowed_ops and not filter_op_is_allowed(
             filter_type,
@@ -753,7 +759,8 @@ class FilterItemField(serializers.JSONField):
             allow_session_numeric_membership=self.allow_session_numeric_membership,
         ):
             raise serializers.ValidationError(
-                f"Unsupported filter_op {filter_op!r} for filter_type {filter_type!r}."
+                f"Unsupported filter_op {filter_op!r} for filter_type {filter_type!r}. "
+                f"Use one of: {', '.join(sorted(allowed_ops))}."
             )
 
         if filter_op in RANGE_FILTER_OPS:
@@ -851,7 +858,8 @@ class FilterItemField(serializers.JSONField):
             if filter_op not in span_allowed_ops:
                 raise serializers.ValidationError(
                     f"Unsupported filter_op {filter_op!r} for SPAN_ATTRIBUTE "
-                    f"filter_type {filter_type!r}."
+                    f"filter_type {filter_type!r}. "
+                    f"Use one of: {', '.join(sorted(span_allowed_ops))}."
                 )
 
             if filter_op not in NO_VALUE_FILTER_OPS:

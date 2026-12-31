@@ -179,6 +179,9 @@ class SpanReferenceQuerySerializer(RunScopeQueryMixin, StrictInputSerializer):
         selector = attrs.keys() - RUN_SCOPE_KEYS
         if not selector or selector == {"project_id"}:
             return attrs
+        if self.context.get("for_agent") and selector <= {"project_id", "trace_id"}:
+            # An agent names the trace it is reading beside the span.
+            return attrs
         missing = (self.fields.keys() - RUN_SCOPE_KEYS) - attrs.keys()
         if missing:
             raise serializers.ValidationError(

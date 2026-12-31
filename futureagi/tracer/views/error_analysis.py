@@ -225,9 +225,11 @@ class TraceErrorAnalysisView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
+        except Exception:
+            logger.exception("trace_error_analysis_failed", trace_id=str(trace_id))
             return self._gm.bad_request(
-                f"Error fetching trace error analysis: {str(e)}"
+                "The error analysis of this trace could not be loaded. "
+                "Check the trace ID and try again."
             )
 
 
@@ -398,11 +400,9 @@ class ErrorClusterFeedView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
+        except Exception:
             logger.exception("feed_api_error")
-            return self._gm.internal_server_error_response(
-                f"Failed to fetch clusters: {str(e)}"
-            )
+            return self._gm.internal_server_error_response("Failed to fetch clusters")
 
 
 class ErrorClusterDetailView(APIView):
@@ -501,10 +501,10 @@ class ErrorClusterDetailView(APIView):
 
         except ValueError:
             return self._gm.bad_request("Invalid trend_days parameter")
-        except Exception as e:
-            logger.exception(f"Error fetching cluster data: {str(e)}")
+        except Exception:
+            logger.exception("error_cluster_detail_failed", cluster_id=cluster_id)
             return self._gm.internal_server_error_response(
-                f"Failed to fetch cluster data: {str(e)}"
+                "Failed to fetch cluster data"
             )
 
 
@@ -593,8 +593,11 @@ class TraceErrorTaskView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except Exception:
+            logger.exception("trace_error_task_load_failed", project_id=str(project_id))
+            return self._gm.internal_server_error_response(
+                "The error analysis settings of this project could not be loaded"
+            )
 
     @validated_request(
         request_serializer=TraceErrorTaskUpdateRequestSerializer,
@@ -677,5 +680,10 @@ class TraceErrorTaskView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except Exception:
+            logger.exception(
+                "trace_error_task_update_failed", project_id=str(project_id)
+            )
+            return self._gm.internal_server_error_response(
+                "The error analysis settings of this project could not be updated"
+            )

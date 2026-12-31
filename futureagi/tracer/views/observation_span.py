@@ -145,6 +145,9 @@ from tracer.serializers.trace import (
     TraceSerializer,
 )
 from tracer.services.attachments.references import attributes_as_sent
+from tracer.services.clickhouse.application_read_policy import (
+    application_read_settings,
+)
 from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_READ_EXPLICIT_SEGMENT,
     AttributeReadMetadata,
@@ -326,6 +329,15 @@ from tracer.utils.skill_files_read import (
     stored_file_attributes,
 )
 from tracer.utils.sql_queries import SQL_query_handler
+from tracer.views.agent_answers import (
+    SPAN,
+    AgentFilterError,
+    canonical_trace_id,
+    compact_span,
+    for_agent,
+    list_page,
+    list_query,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1634,6 +1646,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
     @validated_request(
         query_serializer=SpanReferenceQuerySerializer,
+        serializer_context=lambda request: {"for_agent": for_agent(request)},
         responses={
             200: ObservationSpanDetailResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -1654,8 +1667,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # project set with a run's hidden project, never describe a span.
         selector = {k: v for k, v in query.items() if k not in RUN_SCOPE_KEYS}
         # ``project_id`` alone pins a bare span id to the project the span was
-        # opened from; any other selector is a full physical reference.
-        physical_reference = selector if selector.keys() - {"project_id"} else None
+        # opened from; any other selector is a full physical reference. An agent
+        # may add the trace alone, which the serializer refuses to anyone else.
+        physical_reference = (
+            selector if selector.keys() - {"project_id", "trace_id"} else None
+        )
         pinned_project_id = None if physical_reference else selector.get("project_id")
         try:
             observation_span_id = kwargs.get("pk")
@@ -1736,6 +1752,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 observation_span_id,
                 analytics,
                 authorized_project_ids=authorized_project_ids,
+                trace_id=selector.get("trace_id"),
             )
         except PhysicalSpanDetailError as exc:
             error_status, message = {
@@ -1754,7 +1771,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             }[exc.code]
             return self._gm.custom_error_response(error_status, message, code=exc.code)
         except TraceDetailNotFound:
-            return self._gm.not_found(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
+            return self._gm.not_found(
+                "No span with this ID"
+                + (" in this trace" if selector.get("trace_id") else "")
+                + ". get_trace and list_spans give the IDs; with the first characters "
+                "only, filter list_spans on span_id, starts_with."
+                if for_agent(request)
+                else get_error_message("OBSERVATION_SPAN_NOT_FOUND")
+            )
         except TraceDetailReadUnavailable as exc:
             logger.warning(
                 "span_detail_bounded_read_incomplete",
@@ -1807,6 +1831,63 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Span details could not be loaded"
             )
 
+    def _span_of_a_long_trace(
+        self, request, span_id, analytics, *, project_ids, trace_id
+    ):
+        """One span of a trace with more spans than the detail read opens.
+
+        An agent only has the span ID, so the full reference that the web app
+        sends is looked up here, inside the caller's projects. The read by
+        reference then opens the span alone.
+        """
+        from tracer.services.clickhouse.v2.trace_detail_reads import (
+            TraceDetailNotFound,
+        )
+
+        rows = analytics.execute_ch_query(
+            f"""
+            SELECT toString(project_id) AS reference_project_id, trace_id,
+                   observation_type, service_name,
+                   argMax(start_time, _version) AS latest_start_time,
+                   toString(max(_version)) AS latest_version
+            FROM spans
+            PREWHERE project_id IN %(project_ids)s AND id = %(span_id)s
+              {"AND trace_id = %(trace_id)s" if trace_id else ""}
+            GROUP BY project_id, trace_id, observation_type, service_name,
+                     toStartOfHour(start_time)
+            HAVING argMax(is_deleted, _version) = 0
+            ORDER BY max(_version) DESC, reference_project_id DESC, trace_id DESC
+            LIMIT 1
+            """,  # noqa: S608 - Only a fixed condition is interpolated.
+            {
+                "project_ids": tuple(project_ids),
+                "span_id": span_id,
+                "trace_id": trace_id,
+            },
+            timeout_ms=5_000,
+            settings=application_read_settings({"max_threads": 1}),
+        ).data
+        if not rows:
+            raise TraceDetailNotFound
+        row = rows[0]
+        start = row["latest_start_time"]
+        start = start.replace(tzinfo=UTC) if start.tzinfo is None else start
+        return self._retrieve_clickhouse(
+            request,
+            span_id,
+            analytics,
+            authorized_project_ids=[row["reference_project_id"]],
+            physical_reference={
+                "project_id": row["reference_project_id"],
+                "trace_id": row["trace_id"],
+                "observation_type": row["observation_type"],
+                "service_name": row["service_name"],
+                "start_hour": start.replace(minute=0, second=0, microsecond=0),
+                "expected_start_time": start,
+                "expected_version": row["latest_version"],
+            },
+        )
+
     def _retrieve_clickhouse(
         self,
         request,
@@ -1815,17 +1896,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         *,
         authorized_project_ids,
         physical_reference=None,
+        trace_id=None,
     ):
         """Retrieve span detail from ClickHouse with eval metrics."""
         from tracer.constants.provider_logos import PROVIDER_LOGOS
         from tracer.services.clickhouse.v2.trace_detail_reads import (
             TRACE_DETAIL_DEADLINE_MS,
+            TraceDetailNotFound,
+            TraceDetailReadUnavailable,
             read_span_detail,
+            read_trace_detail,
         )
 
         # The recording evidence read below, and its candidate probe, run
         # under what is left of the detail's wall, as the trace detail's do.
         read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
+        agent = for_agent(request)
         config_by_id = {}
 
         def _resolve_eval_config_ids(project_id):
@@ -1854,21 +1940,46 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 authorized_project_id=authorized_project_ids[0],
             )
         else:
-            detail_read = read_span_detail(
-                analytics=analytics,
-                project_ids=list(authorized_project_ids),
-                span_id=str(observation_span_id),
-                eval_config_ids_resolver=_resolve_eval_config_ids,
-                # This endpoint renders span fields and eval metrics only. Avoid an
-                # unrelated score-table read that adds latency and can make an
-                # otherwise valid span detail unavailable.
-                include_annotations=False,
-            )
+            # This endpoint renders span fields and eval metrics only. Avoid an
+            # unrelated score-table read that adds latency and can make an
+            # otherwise valid span detail unavailable.
+            trace_id = canonical_trace_id(trace_id) if trace_id else None
+            try:
+                if trace_id:
+                    # The caller says which trace: two can hold the same span id.
+                    detail_read = read_trace_detail(
+                        analytics=analytics,
+                        project_ids=list(authorized_project_ids),
+                        trace_id=trace_id,
+                        eval_config_ids_resolver=_resolve_eval_config_ids,
+                        include_annotations=False,
+                    )
+                else:
+                    detail_read = read_span_detail(
+                        analytics=analytics,
+                        project_ids=list(authorized_project_ids),
+                        span_id=str(observation_span_id),
+                        eval_config_ids_resolver=_resolve_eval_config_ids,
+                        include_annotations=False,
+                    )
+            except TraceDetailReadUnavailable as exc:
+                if not agent or exc.code != "span_limit_exceeded":
+                    raise
+                # get_trace opens such a trace and names its failed spans.
+                return self._span_of_a_long_trace(
+                    request,
+                    str(observation_span_id),
+                    analytics,
+                    project_ids=authorized_project_ids,
+                    trace_id=trace_id,
+                )
             matching_rows = [
                 candidate
                 for candidate in detail_read.spans
                 if str(candidate.get("id") or "") == str(observation_span_id)
             ]
+            if trace_id and not matching_rows:
+                raise TraceDetailNotFound
             if len(matching_rows) != 1:
                 from tracer.services.clickhouse.v2.trace_detail_reads import (
                     TraceDetailReadUnavailable,
@@ -1941,8 +2052,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "observation_type": row.get("observation_type"),
             "start_time": row.get("start_time"),
             "end_time": row.get("end_time"),
-            "input": _parse_json(row.get("input")),
-            "output": _parse_json(row.get("output")),
+            # Plain text is not JSON. The web app keeps its historical {} for it;
+            # an agent would read {} as "the call had no input".
+            "input": _parse_json(
+                row.get("input"), default=row.get("input") if agent else None
+            ),
+            "output": _parse_json(
+                row.get("output"), default=row.get("output") if agent else None
+            ),
             "model": row.get("model"),
             "model_parameters": _parse_json(row.get("model_parameters")),
             "latency_ms": row.get("latency_ms"),
@@ -2051,19 +2168,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     observation_span.get("resource_attributes")
                 ),
             )
-            return self._gm.success_response(
-                {
-                    "observation_span": observation_span,
-                    "evals_metrics": None,
-                    "enrichment": {
-                        "evals": {
-                            "status": "unverified",
-                            "complete": False,
-                            "reason": "full_physical_identity_not_supported",
-                        },
+            result = {
+                "observation_span": observation_span,
+                "evals_metrics": None,
+                "enrichment": {
+                    "evals": {
+                        "status": "unverified",
+                        "complete": False,
+                        "reason": "full_physical_identity_not_supported",
                     },
-                }
-            )
+                },
+            }
+            return self._gm.success_response(compact_span(result) if agent else result)
 
         # Handle prompt version name (from PG, small config table)
         if observation_span["prompt_version"]:
@@ -2312,9 +2428,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 span_resource=span_resource,
                 span_evidence=span_evidence,
             )
-        return self._gm.success_response(
-            {"observation_span": observation_span, "evals_metrics": evals_metrics}
-        )
+        result = {"observation_span": observation_span, "evals_metrics": evals_metrics}
+        return self._gm.success_response(compact_span(result) if agent else result)
 
     @swagger_auto_schema(
         responses={
@@ -3579,6 +3694,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     @validated_request(
         read_post=True,
         query_serializer=SpanObserveListQuerySerializer,
+        serializer_context=lambda request: {"for_agent": for_agent(request)},
         responses={
             200: SpanObserveListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -3644,9 +3760,21 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         {
                             "metadata": {"total_rows": 0},
                             "table": [],
-                            "config": get_default_span_config(include_user_fields=True),
+                            **(
+                                {}
+                                if for_agent(request)
+                                else {
+                                    "config": get_default_span_config(
+                                        include_user_fields=True
+                                    )
+                                }
+                            ),
                         }
                     )
+            if for_agent(request) and not kwargs.get("bounded_export"):
+                validated_data = list_query(
+                    validated_data, SPAN, org_project_ids or [project_id]
+                )
 
             # Direct-write CH25-only path post-migration. D-027: the previous PG fallback
             # body (ObservationSpan.objects.filter + per-config metric
@@ -3672,8 +3800,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
-        except UnsupportedFilterShapeError:
-            return self._gm.bad_request("Span filter configuration is invalid")
+        except AgentFilterError as exc:
+            return self._gm.bad_request(str(exc))
+        except UnsupportedFilterShapeError as exc:
+            return self._gm.bad_request(
+                f"These filters cannot be used together: {exc}."
+                if for_agent(request)
+                else "Span filter configuration is invalid"
+            )
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
@@ -4779,6 +4913,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "table": table_data,
             "config": column_config,
         }
+        if for_agent(request) and not bounded_export:
+            response = list_page(
+                response,
+                SPAN,
+                query=validated_data,
+                names={
+                    str(item.id): item.name  # type: ignore[attr-defined]
+                    for item in (*eval_configs, *annotation_labels)
+                },
+                window=builder.parse_time_range(filters),
+            )
 
         return self._gm.success_response(response)
 
