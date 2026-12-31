@@ -405,6 +405,8 @@ services:
       # 1/true -> force on, 0/false -> force off) and optional Console URL.
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Set to 1 to show "Run in Omega Console" on Skills; off while empty.
+      VITE_OMEGA_CONSOLE_SKILLS: ${VITE_OMEGA_CONSOLE_SKILLS:-}
       # Optional nginx upstreams for /omega/api/ and /omega/console/ (automatically
       # set when layering deploy/docker-compose.omega.standalone.yml).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}

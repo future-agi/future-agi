@@ -1055,6 +1055,18 @@ def test_the_ui_calls_the_api_on_backend_port_by_default() -> None:
         assert frontend["environment"]["VITE_HOST_API"] == default, overlay
 
 
+def test_distributed_passes_the_omega_console_switches_to_the_ui() -> None:
+    """The service has no env_file: a switch it does not name stays in .env."""
+    frontend = _compose(DISTRIBUTED_COMPOSE)["services"]["frontend"]
+    assert "env_file" not in frontend
+    for name in (
+        "VITE_OMEGA_CONSOLE",
+        "VITE_OMEGA_CONSOLE_URL",
+        "VITE_OMEGA_CONSOLE_SKILLS",
+    ):
+        assert frontend["environment"][name] == f"${{{name}:-}}"
+
+
 @pytest.mark.parametrize(
     "file", ["docker-compose.distributed.yml", "docker-compose.frontend.yml"]
 )
