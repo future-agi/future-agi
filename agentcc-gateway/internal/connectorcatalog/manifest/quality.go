@@ -38,7 +38,7 @@ var handCuratedDocsSpecAllowlist = map[string]bool{
 	"confluence/futureagi-rest":   true,
 	"ghost-cms/futureagi-rest":    true,
 	"jira/futureagi-rest":         true,
-	"linkedin/futureagi-rest":  true, // LinkedIn publishes OIDC docs, not a machine-readable REST spec.
+	"linkedin/futureagi-rest":     true, // LinkedIn publishes OIDC docs, not a machine-readable REST spec.
 	"metabase/futureagi-rest":     true,
 	"okta/futureagi-rest":         true,
 	"serper/futureagi-rest":       true,
