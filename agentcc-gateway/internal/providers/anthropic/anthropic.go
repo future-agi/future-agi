@@ -284,18 +284,22 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		for scanner.Scan() {
 			line := scanner.Text()
-
-			if strings.HasPrefix(line, "event: ") {
-				currentEvent = strings.TrimPrefix(line, "event: ")
+			if line == "" {
+				currentEvent = ""
 				continue
 			}
 
-			if !strings.HasPrefix(line, "data: ") {
+			if rawEvent, ok := strings.CutPrefix(line, "event:"); ok {
+				currentEvent = strings.TrimSpace(rawEvent)
 				continue
 			}
 
-			data := strings.TrimPrefix(line, "data: ")
-			_ = currentEvent // Event type is also embedded in the JSON data.
+			rawData, ok := strings.CutPrefix(line, "data:")
+			if !ok {
+				continue
+			}
+
+			data := strings.TrimSpace(rawData)
 			if err := answer.Check(data); err != nil {
 				errs <- common.ReadError(err, 0, "anthropic: stream read")
 				return
@@ -307,6 +311,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			answer.EventInTurn(ctx, len(data), func() { chunk, done, err = state.parseSSELine(currentEvent, data) })
 			if state.begun {
 				models.StreamStarted(ctx)
+			}
+			if state.active {
+				models.StreamActivity(ctx)
 			}
 			if err != nil {
 				var apiErr *models.APIError

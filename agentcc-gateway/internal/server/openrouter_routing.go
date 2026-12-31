@@ -211,6 +211,7 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 		return parentCtx, func() {}, false
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, d)
+	ctx = models.WithExplicitTimeout(ctx, d)
 	return ctx, cancel, true
 }
 

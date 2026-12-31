@@ -50,6 +50,29 @@ func WithStreamLimitGoOn(parent context.Context, timeout time.Duration, goOn fun
 
 type streamLimitKey struct{}
 
+type explicitTimeoutKey struct{}
+
+// WithExplicitTimeout records an explicitly requested or per-model configured
+// timeout (already clamped to server.max_request_timeout) on ctx so streaming
+// provider calls honor it instead of truncating to a shorter default client
+// timeout.
+func WithExplicitTimeout(parent context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return parent
+	}
+	return context.WithValue(parent, explicitTimeoutKey{}, d)
+}
+
+// ExplicitTimeout returns the explicit per-model or caller timeout recorded on
+// ctx by WithExplicitTimeout, if any.
+func ExplicitTimeout(ctx context.Context) (time.Duration, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	d, ok := ctx.Value(explicitTimeoutKey{}).(time.Duration)
+	return d, ok && d > 0
+}
+
 type streamLimit struct {
 	context.Context // the parent
 	outer           *streamLimit
@@ -217,6 +240,37 @@ func StreamStarted(ctx context.Context) {
 	if !l.started {
 		l.started = true
 		l.moveOnLocked()
+	}
+}
+
+// StreamHasStarted reports whether ctx is under a WithStreamLimit whose answer
+// has begun (StreamStarted).
+func StreamHasStarted(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.started
+}
+
+// StreamActivity extends the idle deadline of every started WithStreamLimit on
+// ctx when non-keepalive model activity arrives (such as extended-thinking
+// deltas). It never bypasses unstarted start deadlines or parent hard ceilings.
+func StreamActivity(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	for l := streamLimitOf(ctx); l != nil; l = l.outer {
+		l.mu.Lock()
+		if l.err == nil && l.started {
+			l.moveOnLocked()
+		}
+		l.mu.Unlock()
 	}
 }
 

@@ -86,6 +86,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		attemptID := latestStreamAttempt(rc)
 		h.rewriteUpstreamRouting(rc, callProvider, rc.Request)
 		attemptCtx, attemptCancel := streamAttemptContext(ctx, rc) // I3: the deadline cuts a stream that started
+		if explicit, ok := models.ExplicitTimeout(callCtx); ok {
+			attemptCtx = models.WithExplicitTimeout(attemptCtx, explicit)
+		}
 		// Preserve the admitted credential without inheriting the short-lived
 		// failover context's cancellation after the first chunk.
 		attemptCtx = models.CopyInclusiveCredential(attemptCtx, beginCtx)

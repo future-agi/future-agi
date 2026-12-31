@@ -37,6 +37,14 @@ func waitForStreamStart(begin, live context.Context, started time.Time, chunks <
 	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, anyForm, received...)
 	until, limited := begin.Deadline()
 	for limited && err == context.DeadlineExceeded && live.Err() == nil {
+		if models.StreamHasStarted(live) {
+			// The model has already begun (for example streaming extended-thinking
+			// deltas that emit no visible chat chunk yet); live's WithStreamLimit
+			// still cuts silence and server.max_request_timeout still bounds total time.
+			longer = true
+			chunk, prefixes, err = waitForManagedStreamStart(live, chunks, errs, anyForm, prefixes...)
+			break
+		}
 		waits := models.StreamIsPaused(live) // first: a wait that ends now is in Waited then
 		left := time.Until(until) + answer.Waited(live, started)
 		if waits {

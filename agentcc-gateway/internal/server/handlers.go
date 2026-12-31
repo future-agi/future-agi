@@ -1615,12 +1615,30 @@ func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Durat
 	release := func() {}
 	if _, asked := middleware.RequestTimeoutHeader(r); asked {
 		ctx, release = context.WithTimeout(ctx, timeout)
+		ctx = models.WithExplicitTimeout(ctx, timeout)
 	}
 	ctx, cancel := models.WithStreamLimit(ctx, timeout)
 	return ctx, func() {
 		cancel()
 		release()
 	}
+}
+
+// withExplicitStreamModelTimeout records an explicit routing.model_timeouts
+// value on ctx for streamed calls so common.DoStream honors it above a shorter
+// provider client timeout. Caller timeout headers already attach explicit
+// timeout in withRequestTimeout and keep precedence.
+func (h *Handlers) withExplicitStreamModelTimeout(ctx context.Context, r *http.Request, rc *models.RequestContext, orgCfg *tenant.OrgConfig) context.Context {
+	if rc == nil || !rc.IsStream {
+		return ctx
+	}
+	if _, asked := middleware.RequestTimeoutHeader(r); asked {
+		return ctx
+	}
+	if d, ok := h.resolveModelTimeoutFor(orgCfg, rc.Model, h.maxTimeout); ok && d > 0 {
+		return models.WithExplicitTimeout(ctx, d)
+	}
+	return ctx
 }
 
 // clampTimeout holds d at server.max_request_timeout, the ceiling
@@ -1816,6 +1834,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
+	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	defer cancel()
 
 	// --- Phase 12A: Advanced routing pipeline ---

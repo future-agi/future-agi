@@ -184,6 +184,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			defer cancelOuter()
 		}
 	}
+	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	if !nativePassThrough {
 		if rc.Routing.ComputerUse.Required {
 			writeAnthropicErrorFromError(w, computerUseUnavailable())

@@ -345,3 +345,96 @@ func TestStreamLimitGoesOnWhenItMay(t *testing.T) {
 		})
 	}
 }
+
+func TestExplicitTimeout(t *testing.T) {
+	if d, ok := ExplicitTimeout(nil); ok || d != 0 {
+		t.Fatalf("ExplicitTimeout(nil) = (%v, %v), want (0, false)", d, ok)
+	}
+	if d, ok := ExplicitTimeout(context.Background()); ok || d != 0 {
+		t.Fatalf("ExplicitTimeout(bg) = (%v, %v), want (0, false)", d, ok)
+	}
+	if ctx := WithExplicitTimeout(context.Background(), 0); ctx != context.Background() {
+		t.Fatalf("WithExplicitTimeout(bg, 0) wrapped parent unexpectedly")
+	}
+	if ctx := WithExplicitTimeout(context.Background(), -time.Second); ctx != context.Background() {
+		t.Fatalf("WithExplicitTimeout(bg, -1s) wrapped parent unexpectedly")
+	}
+
+	ctx := WithExplicitTimeout(context.Background(), 4*time.Minute)
+	limited, cancel := WithStreamLimit(ctx, time.Minute)
+	defer cancel()
+	if d, ok := ExplicitTimeout(limited); !ok || d != 4*time.Minute {
+		t.Fatalf("ExplicitTimeout through WithStreamLimit = (%v, %v), want (4m, true)", d, ok)
+	}
+}
+
+func TestStreamHasStarted(t *testing.T) {
+	if StreamHasStarted(nil) || StreamHasStarted(context.Background()) {
+		t.Fatal("plain/nil context should not report StreamHasStarted")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := WithStreamLimit(context.Background(), limit)
+		defer cancel()
+		if StreamHasStarted(ctx) {
+			t.Fatal("unstarted limit reported StreamHasStarted=true")
+		}
+		StreamStarted(ctx)
+		if !StreamHasStarted(ctx) {
+			t.Fatal("started limit reported StreamHasStarted=false")
+		}
+		StreamAgain(ctx)
+		if StreamHasStarted(ctx) {
+			t.Fatal("reset limit after StreamAgain reported StreamHasStarted=true")
+		}
+	})
+}
+
+func TestStreamActivityExtendsStartedLimits(t *testing.T) {
+	t.Run("does not bypass unstarted start deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, after := newStream(t, context.Background())
+			for range 5 {
+				StreamActivity(ctx)
+				if err := after(10 * time.Second); err != nil {
+					t.Fatalf("ended early: %v", err)
+				}
+			}
+			if err := after(10 * time.Second); err != context.DeadlineExceeded {
+				t.Fatalf("err = %v, want DeadlineExceeded at start limit", err)
+			}
+		})
+	})
+
+	t.Run("extends nested started limits without StreamWait up to parent hard deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*limit)
+			defer cancelHard()
+			outer, cancelOuter := WithStreamLimit(hard, limit)
+			defer cancelOuter()
+			inner, cancelInner := WithStreamLimit(outer, limit)
+			defer cancelInner()
+
+			StreamStarted(outer)
+			StreamStarted(inner)
+			for range 6 {
+				time.Sleep(40 * time.Second)
+				synctest.Wait()
+				if inner.Err() != nil || outer.Err() != nil {
+					t.Fatalf("cut while actively reporting StreamActivity: inner=%v outer=%v", inner.Err(), outer.Err())
+				}
+				StreamActivity(inner)
+			}
+			// After 240s of activity (4x limit), going silent for 1m must still time out.
+			time.Sleep(59 * time.Second)
+			synctest.Wait()
+			if inner.Err() != nil {
+				t.Fatalf("ended early during silence: %v", inner.Err())
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if !errors.Is(inner.Err(), context.DeadlineExceeded) {
+				t.Fatalf("inner.Err() = %v, want DeadlineExceeded after 1m silence", inner.Err())
+			}
+		})
+	})
+}
