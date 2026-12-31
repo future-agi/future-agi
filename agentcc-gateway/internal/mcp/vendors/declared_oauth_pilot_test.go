@@ -167,7 +167,7 @@ func TestLaneKDeclaredOAuthPilotAdmission(t *testing.T) {
 				t.Fatalf("client sources = %v", provider.Auth.OAuth2.ClientSources)
 			}
 			request := mcp.ClientAdmissionRequest{
-				OrgID: "org-a", CatalogRef: appID + "/futureagi-rest@1.1.0",
+				OrgID: "org-a", CatalogRef: appID + "/futureagi-rest@" + provider.Version,
 				URL: runtime + "/" + appID + "/mcp", CredentialMode: "per_user",
 			}
 			gate, err := NewClientAdmission(&manifest.Catalog{Apps: []*manifest.App{app}}, runtime)
