@@ -936,12 +936,45 @@ type protocolWriter struct {
 	// writers, which see the call (setCacheScope).
 	cacheScope string
 
-	mu          sync.Mutex
-	wroteHeader bool
-	mayStream   bool
-	sse         *SSEWriter // non-nil once the response is a stream
-	pending     []byte     // the handler's answer, written after streaming began
-	timer       *time.Timer
+	mu               sync.Mutex
+	wroteHeader      bool
+	mayStream        bool
+	sse              *SSEWriter // non-nil once the response is a stream
+	pending          []byte     // the handler's answer, written after streaming began
+	timer            *time.Timer
+	writeDeadline    time.Time
+	deadlineModified bool
+}
+
+// mcpWriteGrace is how long after a call's upstream deadline a plain-JSON MCP
+// POST response still has to flush its answer to the client. Var so unit tests
+// can shorten it deterministically.
+var mcpWriteGrace = 15 * time.Second
+
+// extendWriteDeadline pushes the connection's HTTP write deadline past
+// deadline + mcpWriteGrace while the response is still plain JSON. SSE
+// responses refresh their own write deadline on every event and keep-alive.
+func (pw *protocolWriter) extendWriteDeadline(deadline time.Time) {
+	pw.mu.Lock()
+	defer pw.mu.Unlock()
+	if pw.sse != nil || pw.wroteHeader {
+		return
+	}
+	target := deadline.Add(mcpWriteGrace)
+	if !target.After(pw.writeDeadline) {
+		return
+	}
+	pw.writeDeadline = target
+	pw.deadlineModified = true
+	_ = http.NewResponseController(pw.w).SetWriteDeadline(target)
+}
+
+// extendPostWriteDeadline advances the POST response's HTTP write deadline
+// past deadline + mcpWriteGrace for plain-JSON callers.
+func extendPostWriteDeadline(ctx context.Context, deadline time.Time) {
+	if pr := postRequestOf(ctx); pr != nil && pr.writer != nil {
+		pr.writer.extendWriteDeadline(deadline)
+	}
 }
 
 func newProtocolWriter(w http.ResponseWriter, r *http.Request, pr *postRequest, info Implementation, cancel context.CancelFunc) *protocolWriter {
@@ -1071,6 +1104,11 @@ func (pw *protocolWriter) Unwrap() http.ResponseWriter { return pw.w }
 func (pw *protocolWriter) writeHeaderLocked(code int) {
 	pw.stopTimerLocked()
 	pw.mayStream = false
+	if pw.deadlineModified {
+		// Upstream work is done; tighten to a bounded grace window so a slow
+		// reader cannot keep a multi-minute write deadline open.
+		_ = http.NewResponseController(pw.w).SetWriteDeadline(time.Now().Add(mcpWriteGrace))
+	}
 	dst := pw.w.Header()
 	for k, vs := range pw.hdr {
 		dst[k] = vs
@@ -1137,12 +1175,17 @@ func (pw *protocolWriter) finish() {
 	pw.mu.Lock()
 	pw.stopTimerLocked()
 	pw.mayStream = false
-	sse, pending := pw.sse, pw.pending
+	sse, pending, deadlineModified := pw.sse, pw.pending, pw.deadlineModified
 	if sse == nil && !pw.wroteHeader {
 		pw.writeHeaderLocked(http.StatusOK)
 	}
 	pw.mu.Unlock()
 	if sse == nil {
+		if deadlineModified {
+			rc := http.NewResponseController(pw.w)
+			_ = rc.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
+		}
 		return
 	}
 	if len(pending) > 0 {

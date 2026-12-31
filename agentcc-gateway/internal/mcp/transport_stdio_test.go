@@ -70,6 +70,7 @@ type stdioHelper struct {
 	failInitialize bool
 	silent         bool
 	exitAfterShake bool
+	sequential     bool
 	writeMu        sync.Mutex
 	out            *bufio.Writer
 }
@@ -96,6 +97,8 @@ func runStdioHelper(flags []string) int {
 			h.silent = true
 		case "--exit-after-handshake":
 			h.exitAfterShake = true
+		case "--sequential":
+			h.sequential = true
 		}
 	}
 	if sleeper {
@@ -139,7 +142,11 @@ func runStdioHelper(flags []string) int {
 						time.Sleep(time.Hour)
 					}
 				}
-				go h.answer(&msg)
+				if h.sequential {
+					h.answer(&msg)
+				} else {
+					go h.answer(&msg)
+				}
 			}
 		}
 		if err != nil {
@@ -201,11 +208,16 @@ func (h *stdioHelper) answer(msg *Message) {
 		result = struct{}{}
 	case MethodToolsCall:
 		var p struct {
-			Name      string                 `json:"name"`
-			Arguments map[string]interface{} `json:"arguments"`
+			Name      string                     `json:"name"`
+			Arguments map[string]interface{}     `json:"arguments"`
+			Meta      map[string]json.RawMessage `json:"_meta"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
-		result = ToolCallResult{Content: []ContentPart{{Type: "text", Text: h.callTool(p.Name, p.Arguments)}}}
+		if p.Name == "progress_work" {
+			result = ToolCallResult{Content: []ContentPart{{Type: "text", Text: h.runProgressWork(p.Meta["progressToken"], p.Arguments)}}}
+		} else {
+			result = ToolCallResult{Content: []ContentPart{{Type: "text", Text: h.callTool(p.Name, p.Arguments)}}}
+		}
 	default:
 		h.write(NewErrorResponse(msg.ID, ErrCodeMethodNotFound, "unknown method"))
 		return
@@ -278,6 +290,32 @@ func (h *stdioHelper) callTool(name string, args map[string]interface{}) string 
 		return "ok"
 	}
 	return "unknown tool " + name
+}
+
+func (h *stdioHelper) runProgressWork(tok json.RawMessage, args map[string]interface{}) string {
+	number := func(key string) int {
+		v, _ := args[key].(float64)
+		return int(v)
+	}
+	steps := number("steps")
+	interval := time.Duration(number("interval_ms")) * time.Millisecond
+	for i := 1; i <= steps; i++ {
+		time.Sleep(interval)
+		if len(tok) > 0 {
+			params, _ := json.Marshal(map[string]any{
+				"progressToken": tok,
+				"progress":      i,
+				"total":         steps,
+				"message":       fmt.Sprintf("step %d", i),
+			})
+			h.write(&Message{JSONRPC: "2.0", Method: MethodProgress, Params: params})
+		}
+	}
+	text, _ := args["text"].(string)
+	if text == "" {
+		text = "progress-done"
+	}
+	return text
 }
 
 func (h *stdioHelper) write(msg *Message) {

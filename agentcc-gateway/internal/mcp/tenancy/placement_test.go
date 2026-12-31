@@ -74,7 +74,7 @@ func TestCredentialPlacementApplied(t *testing.T) {
 			"url": urlA, "transport": "http", "era": "auto",
 			"credential": map[string]any{"mode": "shared", "id": "", "state": "active", "header": "",
 				"secret": fingerprint([]string{"api_key", "X-Api-Key", value})},
-			"legacy_auth": "", "timeout_ms": 0, "forward_headers": []string(nil), "propagate_depth": false,
+			"legacy_auth": "",
 		})
 		if sp.fp != want {
 			t.Fatal("a secret pushed as before changed its fingerprint")

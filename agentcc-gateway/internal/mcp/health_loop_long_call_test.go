@@ -1,0 +1,341 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// fakeBusySSEServer serves the 2024-11-05 HTTP+SSE transport and lets a test
+// block pings while a tool call is running, or emit notifications/progress.
+type fakeBusySSEServer struct {
+	*httptest.Server
+	sessions  atomic.Int32
+	callBusy  atomic.Bool
+	blockPing bool
+	onCall    func(req Message, emit func(any)) (any, *RPCError)
+}
+
+func newFakeBusySSEServer(t *testing.T, blockPing bool, onCall func(req Message, emit func(any)) (any, *RPCError)) *fakeBusySSEServer {
+	t.Helper()
+	s := &fakeBusySSEServer{blockPing: blockPing, onCall: onCall}
+	var (
+		chMu sync.Mutex
+		cur  chan []byte
+	)
+	send := func(msg any) {
+		raw, _ := json.Marshal(msg)
+		chMu.Lock()
+		c := cur
+		chMu.Unlock()
+		if c != nil {
+			select {
+			case c <- raw:
+			default:
+			}
+		}
+	}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sse":
+			s.sessions.Add(1)
+			ch := make(chan []byte, 64)
+			chMu.Lock()
+			cur = ch
+			chMu.Unlock()
+			flusher, _ := w.(http.Flusher)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprintf(w, "event: endpoint\ndata: /messages\n\n")
+			flusher.Flush()
+			defer func() {
+				chMu.Lock()
+				if cur == ch {
+					cur = nil
+				}
+				chMu.Unlock()
+			}()
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case raw := <-ch:
+					fmt.Fprintf(w, "event: message\ndata: %s\n\n", raw)
+					flusher.Flush()
+				}
+			}
+		case "/messages":
+			var msg Message
+			if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			if msg.IsNotification() {
+				return
+			}
+			go func(m Message) {
+				switch m.Method {
+				case MethodInitialize:
+					resp, _ := NewResponse(m.ID, map[string]any{
+						"protocolVersion": "2024-11-05",
+						"capabilities":    map[string]any{"tools": map[string]any{}},
+						"serverInfo":      map[string]string{"name": "sse-fake", "version": "1"},
+					})
+					send(resp)
+				case MethodToolsList:
+					resp, _ := NewResponse(m.ID, ListToolsResult{Tools: []Tool{{Name: "work", InputSchema: json.RawMessage(`{"type":"object"}`)}}})
+					send(resp)
+				case MethodResourcesList:
+					resp, _ := NewResponse(m.ID, ListResourcesResult{Resources: []Resource{}})
+					send(resp)
+				case MethodPromptsList:
+					resp, _ := NewResponse(m.ID, ListPromptsResult{Prompts: []Prompt{}})
+					send(resp)
+				case MethodPing:
+					if s.blockPing && s.callBusy.Load() {
+						return // single-worker SSE server cannot answer ping while busy
+					}
+					resp, _ := NewResponse(m.ID, struct{}{})
+					send(resp)
+				case MethodToolsCall:
+					s.callBusy.Store(true)
+					defer s.callBusy.Store(false)
+					res, rpcErr := s.onCall(m, send)
+					if rpcErr != nil {
+						send(NewErrorResponse(m.ID, rpcErr.Code, rpcErr.Message))
+						return
+					}
+					resp, _ := NewResponse(m.ID, res)
+					send(resp)
+				}
+			}(msg)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestHealthLoopDoesNotKillBusyStdioServer(t *testing.T) {
+	cmd, args := stdioHelperCommand("--sequential")
+	c := NewClient(ClientConfig{
+		ServerID:      "busy-stdio",
+		TransportType: "stdio",
+		Command:       cmd,
+		Args:          args,
+		PingInterval:  30 * time.Millisecond,
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	pidBefore := stdioPid(t, c)
+
+	// 400ms > 3 * (PingInterval + pingTimeout) = 210ms; without in-flight
+	// awareness, healthLoop kills the single-threaded stdio subprocess mid-call.
+	raw, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"busy-stdio-ok","delay_ms":400}`), CallOptions{})
+	if err != nil {
+		t.Fatalf("long stdio call failed: %v", err)
+	}
+	if string(raw) == "" || !resultHas(raw, "busy-stdio-ok") {
+		t.Fatalf("unexpected result: %s", raw)
+	}
+	if pidAfter := stdioPid(t, c); pidAfter != pidBefore {
+		t.Fatalf("stdio child restarted during active call: pid %d -> %d", pidBefore, pidAfter)
+	}
+	if !c.Healthy() {
+		t.Fatal("client marked unhealthy while executing a healthy long call")
+	}
+}
+
+func TestHealthLoopDoesNotKillBusySSEServer(t *testing.T) {
+	srv := newFakeBusySSEServer(t, true, func(_ Message, _ func(any)) (any, *RPCError) {
+		time.Sleep(350 * time.Millisecond)
+		return ToolCallResult{Content: []ContentPart{{Type: "text", Text: "busy-sse-ok"}}}, nil
+	})
+	c := NewClient(ClientConfig{
+		ServerID:      "busy-sse",
+		URL:           srv.URL + "/sse",
+		TransportType: "sse",
+		PingInterval:  30 * time.Millisecond,
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	raw, err := c.CallToolRaw(ctx, "work", json.RawMessage(`{}`), CallOptions{})
+	if err != nil {
+		t.Fatalf("long SSE call failed: %v", err)
+	}
+	if !resultHas(raw, "busy-sse-ok") {
+		t.Fatalf("unexpected result: %s", raw)
+	}
+	if got := srv.sessions.Load(); got != 1 {
+		t.Fatalf("SSE sessions opened = %d, want 1 (no spurious reconnect)", got)
+	}
+	if !c.Healthy() {
+		t.Fatal("SSE client marked unhealthy during active call")
+	}
+}
+
+func TestHealthLoopDoesNotKillBusyHTTPServerOnPingTimeout(t *testing.T) {
+	var pingBusy atomic.Bool
+	f := newFakeUpstream(t, "/mcp", func(f *fakeUpstream) {
+		f.onCall = func(fakeRequest, func(any)) (any, *RPCError) {
+			pingBusy.Store(true)
+			defer pingBusy.Store(false)
+			time.Sleep(350 * time.Millisecond)
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": "busy-http-ok"}}}, nil
+		}
+	})
+	stallPing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && pingBusy.Load() {
+			var body []byte
+			buf := make([]byte, 4096)
+			for {
+				n, err := r.Body.Read(buf)
+				body = append(body, buf[:n]...)
+				if err != nil {
+					break
+				}
+			}
+			var msg Message
+			if json.Unmarshal(body, &msg) == nil && msg.Method == MethodPing {
+				<-r.Context().Done()
+				return
+			}
+		}
+		f.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(stallPing.Close)
+
+	c := NewClient(ClientConfig{
+		ServerID:      "busy-http",
+		URL:           stallPing.URL + "/mcp",
+		TransportType: "http",
+		PingInterval:  30 * time.Millisecond,
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	raw, err := c.CallToolRaw(ctx, "echo", nil, CallOptions{})
+	if err != nil {
+		t.Fatalf("long HTTP call failed: %v", err)
+	}
+	if !resultHas(raw, "busy-http-ok") || !c.Healthy() {
+		t.Fatalf("result=%s healthy=%t, want busy-http-ok and healthy", raw, c.Healthy())
+	}
+}
+
+func TestBusyStdioCrashStillTriggersImmediateReconnect(t *testing.T) {
+	cmd, args := stdioHelperCommand("--sequential")
+	c := NewClient(ClientConfig{
+		ServerID:      "crash-stdio",
+		TransportType: "stdio",
+		Command:       cmd,
+		Args:          args,
+		PingInterval:  30 * time.Millisecond,
+		StdioGrace:    200 * time.Millisecond,
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	firstPID := stdioPid(t, c)
+
+	callErr := make(chan error, 1)
+	started := time.Now()
+	go func() {
+		_, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"never","delay_ms":4000}`), CallOptions{})
+		callErr <- err
+	}()
+	for deadline := time.Now().Add(3 * time.Second); c.inFlight.Load() == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("in-flight call never started")
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	if err := syscall.Kill(firstPID, syscall.SIGKILL); err != nil {
+		t.Fatalf("SIGKILL child: %v", err)
+	}
+	err := <-callErr
+	if err == nil {
+		t.Fatal("call succeeded after child SIGKILL")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("call took %s after child crash, want immediate failure", elapsed)
+	}
+	secondPID := waitReconnected(t, c, firstPID, 10*time.Second)
+	if secondPID == firstPID {
+		t.Fatalf("expected new child PID after crash, still %d", secondPID)
+	}
+}
+
+func TestHungServerStillDetectedAfterCallTimeout(t *testing.T) {
+	cmd, args := stdioHelperCommand("--sequential")
+	c := NewClient(ClientConfig{
+		ServerID:      "hung-stdio",
+		TransportType: "stdio",
+		Command:       cmd,
+		Args:          args,
+		PingInterval:  30 * time.Millisecond,
+		StdioGrace:    200 * time.Millisecond,
+		Call:          CallSettings{Timeout: 120 * time.Millisecond},
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	firstPID := stdioPid(t, c)
+
+	// Single-threaded server blocks for 5s; call times out at 120ms, inFlight
+	// returns to 0, and healthLoop subsequently detects the wedged server and
+	// reconnects a fresh child.
+	_, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"late","delay_ms":5000}`), CallOptions{})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hung call err = %v, want DeadlineExceeded", err)
+	}
+	if got := c.inFlight.Load(); got != 0 {
+		t.Fatalf("inFlight = %d after timed-out call, want 0", got)
+	}
+	secondPID := waitReconnected(t, c, firstPID, 10*time.Second)
+	if secondPID == firstPID {
+		t.Fatalf("wedged stdio server was not reconnected after call timed out")
+	}
+}

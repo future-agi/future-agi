@@ -64,6 +64,7 @@ func callUpstream(s *Server, cc *CallContext) *Denial {
 	// goroutine: it lands in an atomic read once the call returns.
 	var dispatched atomic.Bool
 	ctx := WithDispatchNotice(cc.Context(), func() { dispatched.Store(true) })
+	ctx = prepareUpstreamCallContext(ctx, cc, client, opts)
 	start := time.Now()
 	cc.Timings.UpstreamStarted = start
 	raw, err := client.CallToolRaw(ctx, regTool.OrigName, args, opts)
@@ -117,7 +118,9 @@ func readResource(s *Server, cc *CallContext) *Denial {
 	if d != nil {
 		return d
 	}
-	raw, err := client.ReadResourceRaw(cc.Context(), cc.legacy.resourceURI, s.upstreamCallOptions(cc, client, MethodResourcesRead))
+	opts := s.upstreamCallOptions(cc, client, MethodResourcesRead)
+	ctx := prepareUpstreamCallContext(cc.Context(), cc, client, opts)
+	raw, err := client.ReadResourceRaw(ctx, cc.legacy.resourceURI, opts)
 	var result ReadResourceResult
 	if err == nil {
 		answer.InTurn(cc.Context(), len(raw), func() { err = decodeResult(raw, &result) })
@@ -155,7 +158,9 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 	if cc.legacy.promptArgs != nil {
 		args, _ = json.Marshal(cc.legacy.promptArgs)
 	}
-	raw, err := client.GetPromptRaw(cc.Context(), origName, args, s.upstreamCallOptions(cc, client, MethodPromptsGet))
+	opts := s.upstreamCallOptions(cc, client, MethodPromptsGet)
+	ctx := prepareUpstreamCallContext(cc.Context(), cc, client, opts)
+	raw, err := client.GetPromptRaw(ctx, origName, args, opts)
 	var result GetPromptResult
 	if err == nil {
 		answer.InTurn(cc.Context(), len(raw), func() { err = decodeResult(raw, &result) })
@@ -166,6 +171,22 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 	cc.legacy.promptResult = &result
 	cc.Result = raw
 	return nil
+}
+
+// prepareUpstreamCallContext extends the plain-JSON HTTP write deadline past
+// the call's effective timeout, attaches a deadline extender for progress and
+// long-call updates, and wires downstream SSE notification relay.
+func prepareUpstreamCallContext(ctx context.Context, cc *CallContext, client dispatchClient, opts CallOptions) context.Context {
+	if effTimeout := firstSet(client.CallSettings().Timeout, opts.Timeout); effTimeout > 0 {
+		extendPostWriteDeadline(cc.Context(), time.Now().Add(effTimeout))
+	}
+	ctx = WithDeadlineExtender(ctx, func(deadline time.Time) {
+		extendPostWriteDeadline(cc.Context(), deadline)
+	})
+	ctx = WithUpstreamNotifications(ctx, func(m *Message) {
+		relayNotification(cc.Context(), m)
+	})
+	return ctx
 }
 
 // timeToRefuse is what the caller of a call that reached MaxRequestTimeout needs to get

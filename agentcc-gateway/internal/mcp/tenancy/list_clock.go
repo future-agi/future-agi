@@ -37,24 +37,38 @@ func listClockOf(c mcp.UpstreamClient) listClock {
 
 func (sp spec) cacheTTL() time.Duration { return time.Duration(sp.cacheTTLSeconds) * time.Second }
 
-// takeSpec replaces the settings of a server that keeps its connections, and gives its
-// clients a new interval between two readings of the lists.
+// takeSpec replaces the settings of a server that keeps its connections,
+// propagating updated per-call settings (timeout_ms, forward_headers) and any
+// new tools_cache_ttl_seconds to live clients without disturbing in-flight calls.
 func (e *entry) takeSpec(sp spec) {
-	if e.sp.Swap(&sp).cacheTTLSeconds == sp.cacheTTLSeconds {
-		return
-	}
+	prev := e.sp.Swap(&sp)
+	ttlChanged := prev.cacheTTLSeconds != sp.cacheTTLSeconds
 	e.mu.Lock()
-	clients := []mcp.UpstreamClient{e.client}
+	clients := make([]mcp.UpstreamClient, 0, len(e.users)+1)
+	if e.client != nil {
+		clients = append(clients, e.client)
+	}
 	for _, uc := range e.users {
 		clients = append(clients, uc.client)
 	}
 	e.mu.Unlock()
 	for _, c := range clients {
-		if clock := listClockOf(c); clock != nil {
-			clock.SetToolsCacheTTL(sp.cacheTTL())
+		mcp.SetUpstreamCallSettings(c, sp.client.Call)
+		if ttlChanged {
+			if clock := listClockOf(c); clock != nil {
+				clock.SetToolsCacheTTL(sp.cacheTTL())
+			}
 		}
 	}
-	signal(e.newTTL)
+	if ttlChanged {
+		signal(e.newTTL)
+	}
+}
+
+// syncCallSettings ensures a newly connected client receives any per-call
+// settings saved while it was being built.
+func (e *entry) syncCallSettings(c mcp.UpstreamClient) {
+	mcp.SetUpstreamCallSettings(c, e.spec().client.Call)
 }
 
 // follow calls read after each reading of the lists of c, which was built with the

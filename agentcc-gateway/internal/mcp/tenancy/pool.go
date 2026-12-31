@@ -28,6 +28,8 @@ type Pool struct {
 
 	mu       sync.Mutex // serializes apply, ready and close
 	syncMu   sync.Mutex // serializes store reads with apply and seen updates
+	drainMu  sync.Mutex // leaf lock guarding draining only (never acquires e.mu or p.mu)
+	draining map[*entry]struct{}
 	entries  atomic.Pointer[map[string]*entry]
 	loadErrs atomic.Pointer[map[string]string]
 	// changedApps are the servers of the config that are not served because
@@ -45,7 +47,7 @@ type Pool struct {
 }
 
 func newPool(m *Manager, org string) *Pool {
-	p := &Pool{org: org, m: m}
+	p := &Pool{org: org, m: m, draining: map[*entry]struct{}{}}
 	empty := map[string]*entry{}
 	p.entries.Store(&empty)
 	return p
@@ -57,6 +59,31 @@ func (p *Pool) OrgID() string { return p.org }
 func (p *Pool) touch() { p.gen.Add(1) }
 
 func (p *Pool) current() map[string]*entry { return *p.entries.Load() }
+
+func (p *Pool) addDraining(e *entry) {
+	p.drainMu.Lock()
+	p.draining[e] = struct{}{}
+	p.drainMu.Unlock()
+}
+
+func (p *Pool) removeDraining(e *entry) {
+	p.drainMu.Lock()
+	delete(p.draining, e)
+	p.drainMu.Unlock()
+}
+
+func (p *Pool) drainingEntries() []*entry {
+	p.drainMu.Lock()
+	defer p.drainMu.Unlock()
+	if len(p.draining) == 0 {
+		return nil
+	}
+	out := make([]*entry, 0, len(p.draining))
+	for e := range p.draining {
+		out = append(out, e)
+	}
+	return out
+}
 
 // apply makes the pool serve specs. A config with load errors is refused
 // whole: the pool keeps its last-known-good version and reports the errors,
@@ -153,6 +180,12 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 			p.retireLocked(old, true)
 		}
 	}
+	for _, d := range p.drainingEntries() {
+		sp, exists := specs[d.id]
+		if !exists || sp.credentialFP != d.spec().credentialFP || p.admitSpec(sp, d).Denial != nil {
+			d.retire()
+		}
+	}
 	p.entries.Store(&next)
 	p.loadErrs.Store(loadMsgs)
 	p.snapshot.Store(snapshot)
@@ -184,7 +217,15 @@ func (p *Pool) ready(e *entry) {
 		old.setPending(nil)
 		p.entries.Store(&next)
 		p.publish(e)
-		p.retireLocked(old, false)
+		cfg, known := p.storeConfig()
+		canDrain := old.spec().credentialFP == e.spec().credentialFP &&
+			old.refusalFor(cfg, known) == nil &&
+			(old.spec().source == SourceStatic || !known || old.reasonIn(cfg) == "")
+		if canDrain {
+			old.drain()
+		} else {
+			p.retireLocked(old, false)
+		}
 	default:
 		e.retire()
 	}
@@ -238,6 +279,9 @@ func (p *Pool) close() {
 		if e.serverOwned.Load() {
 			e.detachShared()
 		}
+		p.retireLocked(e, false)
+	}
+	for _, e := range p.drainingEntries() {
 		p.retireLocked(e, false)
 	}
 	empty := map[string]*entry{}

@@ -67,6 +67,7 @@ type stdioOptions struct {
 	stderrRedactor  *privacy.Redactor // the operator's redactor, after the shared credential patterns
 	stderrCut       *atomic.Int64     // lines cut to stderrMaxLine, kept per server
 	onDead          func(error)       // the transport stopped on its own; runs before pending calls fail
+	onMessage       func(*Message)    // server-initiated notifications and requests
 }
 
 func defaultStdioOptions() stdioOptions {
@@ -171,9 +172,11 @@ func (t *StdioTransport) readLoop() {
 		if msg.Error != nil {
 			msg.Error.Message = models.RedactForCaller(msg.Error.Message)
 		}
-		// Requests and notifications from the server are not handled yet.
 		if msg.IsResponse() {
 			t.deliver(&msg)
+		} else if t.opts.onMessage != nil {
+			m := msg
+			t.opts.onMessage(&m)
 		}
 	}
 	cause := scanner.Err()
