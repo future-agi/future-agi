@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Button, Stack, Typography } from "@mui/material";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { notify } from "src/sections/common/ux/toast";
 import {
   collabError,
@@ -191,7 +192,12 @@ export default function useSectionTranslate(names) {
         <TranslationBlock
           result={result}
           info={summary.data ?? info.data}
-          onShowOtherRows={showOthers}
+          // The view is a `system:language` filter of the grid.
+          onShowOtherRows={
+            isSurfaceShown("dataset.filtersSystem.pills")
+              ? showOthers
+              : undefined
+          }
           onClose={() => setResult(null)}
         />
       ) : null,

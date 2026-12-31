@@ -126,7 +126,8 @@ export default function NavVertical({
               aria-label="Close navigation"
               onClick={onCloseNav}
               size="small"
-              sx={{ mr: 0.5 }}
+              // Above the settings panel, which covers the rest of this row.
+              sx={{ mr: 0.5, zIndex: 1 }}
             >
               <SVGColor
                 src="/assets/icons/custom/lucide--x.svg"

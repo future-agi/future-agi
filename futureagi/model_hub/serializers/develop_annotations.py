@@ -232,16 +232,15 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         label_type = attrs.get("type", getattr(self.instance, "type", None))
         project = attrs.get("project", getattr(self.instance, "project", None))
 
-        if self.instance is None or "settings" in attrs:
-            settings_value = attrs.get(
-                "settings",
-                {} if self.instance is None else getattr(self.instance, "settings", {}),
-            )
+        if "settings" in attrs:
+            settings_value = attrs["settings"]
+            # Settings are optional: a label can be created or saved with {}.
+            # Settings that are sent have to be complete.
             try:
                 AnnotationsLabels(
                     type=label_type,
                     settings=settings_value,
-                ).validate_settings(require_non_empty=True)
+                ).validate_settings(require_non_empty=settings_value != {})
             except DjangoValidationError as exc:
                 raise serializers.ValidationError({"settings": exc.messages}) from exc
 

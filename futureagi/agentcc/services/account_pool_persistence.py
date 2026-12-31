@@ -595,6 +595,7 @@ def rehydrate_org_policy_to_gateway(client, org_id, headers, gateway_policy=None
     if all(current.get(k) == v for k, v in persisted.items()):
         return {**current, **persisted}
     try:
+        # The gateway serves this path as GET and POST only; a PUT is a 405.
         gw_status, _ = client.account_pools_request(
             "POST",
             "/-/account-pools/policy",

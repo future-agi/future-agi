@@ -13,8 +13,9 @@ import {
 import { isFindingModels } from "../accountRefresh";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
-// Pool model discovery routes (GET /agentcc/account-pools/models and POST
-// /agentcc/account-pools/models/refresh) are registered in Django and gateway.
+// GET /account-pools/models and POST /account-pools/models/refresh are served
+// by Django (agentcc/urls_account_pools.py) and the gateway
+// (routes_account_pools.go). Every read of the list switches here.
 export const POOL_MODELS_ROUTES_AVAILABLE = true;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = [
@@ -350,7 +351,7 @@ export function useSaveOAuthClientConfig() {
 export const OAUTH_CLIENT_DELETE_AVAILABLE = false;
 
 const isMissingRoute = (err) =>
-  [404, 405, 501].includes(err?.statusCode ?? err?.response?.status);
+  [404, 405, 501, 502].includes(err?.statusCode ?? err?.response?.status);
 
 /** Removes a provider's saved OAuth client app; { supported: false } when the
  * server has no route for it. */

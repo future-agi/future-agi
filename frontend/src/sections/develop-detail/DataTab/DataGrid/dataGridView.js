@@ -329,6 +329,29 @@ export function statsLine(stats, { status } = {}) {
   return parts.length ? { parts } : null;
 }
 
+/**
+ * The second line of a Run Prompt column from the averages the server puts in
+ * its metadata (`column_config_only`): no answer holds `stats` yet. Only once
+ * the prompt completed: during a new run they are the run before's.
+ */
+export function averagesLine(col) {
+  if (col?.originType !== "run_prompt" || col.status !== "Completed")
+    return null;
+  const {
+    average_latency: ms,
+    average_tokens: tokens,
+    average_cost: cost,
+  } = col.metadata ?? {};
+  const texts = [];
+  if (ms > 0) texts.push(secs(ms));
+  if (tokens > 0) texts.push(`${Math.round(tokens)} tok`);
+  // 0 also stands for a model without a known price.
+  if (cost > 0) texts.push(money(Number(cost.toPrecision(3))));
+  if (!texts.length) return null;
+  texts[0] = `avg ${texts[0]}`;
+  return { parts: texts.map((text) => ({ text })) };
+}
+
 // ------------------------------------------------------ G6 / §6 system filters
 export const NO_SPLIT = "__none__";
 
@@ -356,6 +379,24 @@ export function rowIdsFilter(ids, { label } = {}) {
   if (label) filterConfig.label = label;
   return { column_id: "system:row_ids", filter_config: filterConfig };
 }
+
+// Rows added or imported but not saved yet live only in the browser, and the
+// server refuses an id that is none. A view of such rows alone must still ask
+// for no saved row, so it names an id no row has.
+const UNSAVED_ROW_ID = /^(new|imp)-/;
+const NO_SAVED_ROW = "00000000-0000-0000-0000-000000000000";
+const savedIdsOf = (ids) =>
+  (ids ?? []).filter((id) => !UNSAVED_ROW_ID.test(String(id)));
+const savedRowIds = (ids) => {
+  const saved = savedIdsOf(ids);
+  return saved.length ? saved : [NO_SAVED_ROW];
+};
+
+// The table read is a GET, and proxies refuse a URL past 8 KB: so many ids fit.
+export const MAX_NAMED_ROW_IDS = 150;
+/** Too many saved rows for one read to name. */
+export const tooManyNamedRows = (ids) =>
+  savedIdsOf(ids).length > MAX_NAMED_ROW_IDS;
 
 /** `system:source_kind`: rows imported from sessions / traces / files / … */
 export const sourceKindFilter = (kind) => ({
@@ -397,6 +438,15 @@ export const statusFilter = (statuses) => ({
     filter_value: [...new Set(statuses ?? [])],
   },
 });
+
+const ALL_STATUSES = ["draft", "needs_review", "approved", "archived"];
+/**
+ * The filters of a read that keeps some picked rows. Those that fit a URL go by
+ * name; for more, the caller reads the pages and keeps its own. Naming every
+ * status keeps picked archived rows, which the table hides.
+ */
+export const pickedRowsFilters = (ids) =>
+  tooManyNamedRows(ids) ? [statusFilter(ALL_STATUSES)] : [rowIdsFilter(ids)];
 
 /** W3-1 Tags role: rows tagged with any of these (`metadata.tags`). */
 export const tagsFilter = (tags) => ({
@@ -520,7 +570,7 @@ export function systemFilters({
         filter_value: [...splitIds],
       },
     });
-  if (rowIds?.length) out.push(rowIdsFilter(rowIds));
+  if (rowIds?.length) out.push(rowIdsFilter(savedRowIds(rowIds)));
   if (sourceKind) out.push(sourceKindFilter(sourceKind));
   if (sourceProject) out.push(sourceProjectFilter(sourceProject));
   if (invalidOnly) out.push(invalidFilter());
@@ -661,6 +711,28 @@ export function effectiveSplitIds(baseIds, ops, rowId) {
     });
   });
   return ids;
+}
+
+/**
+ * Put a saved membership change into the rows the grid already shows, so the
+ * Splits cells change with the server's answer. The table is read again after
+ * it, which takes longer on a large dataset or a busy server.
+ */
+export function showSplitMembership(api, rowIds, { add, remove }) {
+  if (!isGridApiLive(api)) return;
+  (rowIds ?? []).forEach((id) => {
+    const node = api.getRowNode?.(String(id));
+    if (!node?.data) return;
+    const meta = node.data.row_meta;
+    const op = { op: "set_splits", row_ids: [id], add, remove };
+    node.updateData({
+      ...node.data,
+      row_meta: {
+        ...meta,
+        split_ids: effectiveSplitIds(meta?.split_ids, [op], id),
+      },
+    });
+  });
 }
 
 // ------------------------------------------------------- §7 selection + G11

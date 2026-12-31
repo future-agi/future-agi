@@ -64,7 +64,10 @@ def _payload(schedule, user, *, include_webhook=True):
         "threshold": schedule.threshold,
         "notification_emails": list(schedule.notification_emails or []),
         "webhook_url": webhook,
-        "next_run_at": _iso(
+        # No next run while the tick would skip it (schedule_refusal).
+        "next_run_at": None
+        if schedules.schedule_refusal(schedule.experiment)
+        else _iso(
             schedules.next_run_at(
                 schedule.frequency,
                 clock,
@@ -195,6 +198,12 @@ class ExperimentScheduleView(APIView):
             return self._gm.success_response(
                 _payload(None, request.user, include_webhook=True)
             )
+        refusal = schedules.schedule_refusal(
+            experiment,
+            alerts=bool(data["notification_emails"] or data["webhook_url"]),
+        )
+        if refusal:
+            return self._gm.bad_request(refusal)
         schedule = _save_schedule(experiment, request.user, data)
         return self._gm.success_response(
             _payload(schedule, request.user, include_webhook=True)

@@ -28,6 +28,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from model_hub.models.workspace_tags import ExperimentTag, tag_name_key
+from model_hub.services.experiment_waiting_rerun import shown_status_in
 from model_hub.services.results_filter_expression import (
     MAX_SUBSTRING_CHARS,
     PublicQueryError,
@@ -120,7 +121,7 @@ def _condition(comparison):
             return Q(name__icontains=value)
         return Q(name__in=values)
     if field == "status":
-        return Q(status__in=values)
+        return shown_status_in(values)
     if field == "tag":
         return _tagged([tag_name_key(v) for v in values])
     try:

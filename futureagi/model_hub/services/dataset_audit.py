@@ -1,17 +1,20 @@
 """Bounded audit projections from existing durable records; no invented history."""
 
 from django.core import signing
-from django.db.models import CharField, F, Q, Value
-from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Coalesce, Concat
+from django.db.models import CharField, F, OuterRef, Q, Subquery, Value
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.experiments import ExperimentRun
 from model_hub.models.row_activity import RowActivity
+from model_hub.services.run_metadata_public import RUN_WRITE_METADATA_KEY
+from tfc.constants.levels import Level
 
 CURSOR_ERROR = "This audit cursor is invalid or expired."
 _CURSOR_SALT = "model-hub.dataset-audit.v1"
@@ -231,6 +234,16 @@ def _sources(datasets, experiment, tenant, scope):
         )
         for action in retained_actions
     ]
+    # The database writes a run's start itself and knows no person.
+    logged_sources = [
+        (
+            action,
+            _with_starter(source, "target_id", tenant[0])
+            if action == AuditAction.EXPERIMENT_RUN_STARTED
+            else source,
+        )
+        for action, source in logged_sources
+    ]
     if scope["kind"] == "workspace":
         accounts = AuditLog.objects.filter(
             Q(changes__workspace_id=tenant[1]) | Q(metadata__workspace_id=tenant[1]),
@@ -259,37 +272,89 @@ def _sources(datasets, experiment, tenant, scope):
             ),
         ),
         ("dataset.rows_deleted", _normalized(rows, "row", "at", "actor_id", "actor")),
-        # A run has no durable initiating actor field. Do not misattribute it
-        # to the experiment's owner or read arbitrary model/metadata payloads.
-        ("experiment.run_started", _normalized(runs, "run", "started_at")),
+        (
+            "experiment.run_started",
+            _with_starter(_normalized(runs, "run", "started_at"), "pk", tenant[0]),
+        ),
     ]
+
+
+def _with_starter(queryset, run_id, organization_id):
+    """Name who started each run: the person the server wrote into the run.
+
+    A scheduled run starts in the name of the experiment's creator (see
+    experiment_schedules). Only an active member of the organization is named; a
+    run whose record has nobody (scores of a saved version) or somebody else's
+    name (a remote rescore copies its source's record) stays without a name.
+    """
+    creator = (
+        ExperimentRun.all_objects.filter(pk=OuterRef(run_id))
+        .exclude(metadata__has_key="remote_job_id")
+        .annotate(
+            creator=KeyTextTransform(
+                "created_by_id",
+                KeyTransform(
+                    "creation", KeyTransform(RUN_WRITE_METADATA_KEY, "metadata")
+                ),
+            )
+        )
+    )
+    member = (
+        OrganizationMembership.no_workspace_objects.filter(
+            organization_id=organization_id, is_active=True, deleted=False
+        )
+        .annotate(
+            member_id=Cast("user_id", CharField()),
+            member_name=Coalesce(
+                NullIf("user__name", Value("")),
+                "user__email",
+                output_field=CharField(),
+            ),
+        )
+        .filter(member_id=OuterRef("run_creator"))
+    )
+    return queryset.annotate(
+        run_creator=Subquery(creator.values("creator")[:1], output_field=CharField()),
+        audit_actor_id=Subquery(member.values("member_id")[:1]),
+        audit_actor_name=Subquery(
+            member.values("member_name")[:1], output_field=CharField()
+        ),
+    )
 
 
 def _scope(kind, obj):
     return {"kind": kind, "id": str(obj.pk), "name": obj.name}
 
 
-def _display(value):
+def _display(value, key=None):
     if value is None:
         return "—"
     if isinstance(value, bool):
         return "true" if value else "false"
+    if key == "level":
+        # Only membership entries have a level; it is stored as a number.
+        return Level.LEVEL_TO_ORG_STRING.get(value, str(value))
     return str(value)
 
 
-def _membership_changes(raw):
+def _membership_changes(raw, flat_side="before"):
     raw = raw if isinstance(raw, dict) else {}
+    changed = {
+        name: raw[key]
+        for key, name in (("role", "role"), ("level", "level"), ("ws_level", "level"))
+        if isinstance(raw.get(key), dict)
+    }
     if "before" in raw or "after" in raw:
         sides = raw
-    elif isinstance(raw.get("ws_level"), dict):
+    elif changed:
+        # A changed role or level is stored as {"old": ..., "new": ...}.
         sides = {
-            side: {"level": raw["ws_level"][key]}
+            side: {name: pair.get(key) for name, pair in changed.items()}
             for side, key in (("before", "old"), ("after", "new"))
-            if key in raw["ws_level"]
         }
     else:
-        # Historical removal records contain a flat before snapshot.
-        sides = {"before": raw}
+        # A removal stores the access that was taken, an addition the one given.
+        sides = {flat_side: raw}
     types = {"role": str, "level": int, "is_active": bool}
     return {
         side: {
@@ -318,7 +383,8 @@ def _entry(action, obj, requested_scope):
         scope, source = requested_scope, "log"
         label = summary = ACCOUNT_LABELS[action]
         target = {"kind": "user", "id": str(obj.target_id), "label": None}
-        changes = _membership_changes(obj.changes)
+        added = action == AuditAction.WS_MEMBER_ADDED
+        changes = _membership_changes(obj.changes, "after" if added else "before")
     elif isinstance(obj, AuditLog):
         meta = obj.metadata
         scope = {
@@ -399,8 +465,8 @@ def _entry(action, obj, requested_scope):
         "diff": [
             {
                 "field": key.replace("_", " "),
-                "before": _display(before.get(key)),
-                "after": _display(after.get(key)),
+                "before": _display(before.get(key), key),
+                "after": _display(after.get(key), key),
             }
             for key in sorted(before.keys() | after.keys())
         ],

@@ -47,16 +47,17 @@ export function buildExperimentRow(columnConfig = []) {
 
   const inputs = [];
   const setups = [];
+  const runIndexes = new Map();
   for (const unsorted of groups.values()) {
-    // The grid lists a group's columns by name and letters them from A.
-    // Agent steps keep the API's order: it is the flow's step order.
+    // The grid lists a group's columns by name and continues lettering runs
+    // across groups. Agent steps keep the API's order: it is the flow's step
+    // order.
     const groupIsAgent = Boolean(unsorted[0]?.is_agent || unsorted[0]?.isAgent);
     const members = groupIsAgent
       ? unsorted
       : [...unsorted].sort((a, b) =>
           String(a?.name ?? "").localeCompare(String(b?.name ?? "")),
         );
-    let letterIndex = 0;
     const first = members[0];
     const isBase = members.length === 1 && Boolean(first?.is_base_column);
     if (members.length === 1 && !isBase && !isExperimentOrigin(first)) {
@@ -76,14 +77,18 @@ export function buildExperimentRow(columnConfig = []) {
       if (isBase) {
         setups.push({ col, letter: "", paletteIndex: null, isBase: true });
       } else {
+        const runKey = col?.dataset_id ?? col?.id;
+        if (!runIndexes.has(runKey)) {
+          runIndexes.set(runKey, runIndexes.size);
+        }
+        const runIndex = runIndexes.get(runKey);
         setups.push({
           col,
-          letter: toExcelLetters(letterIndex),
-          paletteIndex: letterIndex,
+          letter: toExcelLetters(runIndex),
+          paletteIndex: runIndex,
           groupName: first?.group?.name ?? "",
           isBase: false,
         });
-        letterIndex += 1;
       }
     }
   }

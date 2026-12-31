@@ -3,6 +3,7 @@ import {
   Button,
   IconButton,
   Stack,
+  TextField,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -20,6 +21,8 @@ export default function ImprovePromptFormLeft({
   isImprovingPrompt,
   isValid,
   control,
+  promptText = "",
+  onPromptTextChange,
 }) {
   const theme = useTheme();
 
@@ -83,6 +86,24 @@ export default function ImprovePromptFormLeft({
             />
           </IconButton>
         </Stack>
+        {onPromptTextChange && (
+          <TextField
+            label="Prompt to improve"
+            placeholder="Paste the prompt you want to improve"
+            value={promptText}
+            onChange={(event) => onPromptTextChange(event.target.value)}
+            disabled={isImprovingPrompt}
+            required
+            multiline
+            rows={8}
+            fullWidth
+            InputLabelProps={{ shrink: true }}
+            sx={{
+              flexShrink: 0,
+              "& .MuiOutlinedInput-root": { typography: "s1" },
+            }}
+          />
+        )}
         {followUpPrompts?.length > 0 && (
           <Stack
             ref={followUpMessagesContainerRef}
@@ -123,9 +144,11 @@ export default function ImprovePromptFormLeft({
             disabled={isImprovingPrompt}
             control={control}
             placeholder={
-              followUpPrompts?.length > 0
-                ? "Make more changes"
-                : "Describe your task..."
+              onPromptTextChange
+                ? "Say what should be better..."
+                : followUpPrompts?.length > 0
+                  ? "Make more changes"
+                  : "Describe your task..."
             }
             rows={followUpPrompts?.length > 0 ? 3 : 8}
           />
@@ -169,4 +192,7 @@ ImprovePromptFormLeft.propTypes = {
   control: PropTypes.object,
   isImprovingPrompt: PropTypes.bool,
   isValid: PropTypes.bool,
+  promptText: PropTypes.string,
+  // Given only while the window asks for the prompt to improve.
+  onPromptTextChange: PropTypes.func,
 };

@@ -1,11 +1,12 @@
 """Real schema forward/back rehearsal on pytest's seeded disposable database."""
 
+import os
+import subprocess
+import sys
 from collections import Counter
-from unittest.mock import patch
+from pathlib import Path
 
 import pytest
-from django.core.management import call_command
-from django.core.management.commands import makemigrations
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
@@ -31,15 +32,27 @@ def test_migration_graph_has_one_leaf_per_app_and_models_match():
     assert leaves
     assert all(count == 1 for count in leaves.values()), dict(leaves)
     assert not loader.detect_conflicts()
-    # makemigrations also checks the direct alias's migration history.
-    # Only this command's history reads use the already-isolated test connection;
-    # never unblock all aliases or change the suite's database permissions.
-    with patch.object(
-        makemigrations,
-        "connections",
-        {"default": connection, "default_direct": connection},
-    ):
-        call_command("makemigrations", check=True, dry_run=True, verbosity=1)
+    # makemigrations also checks the applied history. Do that here, on the
+    # already-isolated test connection: the subprocess below opens its own.
+    # Never unblock all aliases or change the suite's database permissions.
+    loader.check_consistent_history(connection)
+    # Look for model drift in a fresh interpreter. Other tests on this worker
+    # may have registered models that the application itself never loads.
+    script = """
+import django
+django.setup()
+from django.core.management import call_command
+call_command("makemigrations", "--check", "--dry-run", verbosity=1)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.test"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_forward_and_rollback_preserve_seeded_versions(

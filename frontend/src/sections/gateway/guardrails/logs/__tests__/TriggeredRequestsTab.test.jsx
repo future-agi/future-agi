@@ -156,6 +156,58 @@ describe("Guardrails > Logs", () => {
     expect(screen.queryByTestId("row-c-log")).toBeNull();
   });
 
+  // A row as GET request-logs/ answers it (test_api.py
+  // test_list_request_logs_says_what_the_checks_did keeps the field there).
+  it("names a redacted request, says why, and filters by it", async () => {
+    const user = userEvent.setup();
+    get.mockResolvedValue({
+      data: {
+        count: 3,
+        results: [
+          ...LOGS.results,
+          {
+            id: "ec5edf63",
+            request_id: "01MAMHMB9RVTSVQ9J96HYM4B4F",
+            model: "openai/gpt-4o-mini",
+            started_at: "2026-12-24T17:29:54.744424Z",
+            status_code: 200,
+            error_message: "",
+            guardrail_triggered: true,
+            guardrail_results: [
+              {
+                mode: "enforce",
+                name: "keyword-blocklist",
+                score: 1,
+                action: "redact",
+                message: "Redacted blocklist matches (2 found)",
+                outcome: "redacted",
+                threshold: 0.8,
+                policy_scope: "key",
+              },
+            ],
+            metadata: {
+              guardrail_name: "keyword-blocklist",
+              guardrail_action: "redacted",
+              auth_key_name: "c0-redact-key",
+            },
+          },
+        ],
+      },
+    });
+    renderPage(<TriggeredRequestsTab gatewayId="gw-1" />);
+    const row = await screen.findByTestId("row-ec5edf63");
+    expect(within(row).getByText("Redacted")).toBeInTheDocument();
+    expect(
+      within(row).getByText("Redacted blocklist matches (2 found)"),
+    ).toBeInTheDocument();
+    expect(within(row).queryByText("No reason recorded")).toBeNull();
+
+    const action = screen.getByRole("group", { name: "Action" });
+    await user.click(within(action).getByRole("button", { name: "Redacted" }));
+    expect(screen.getByTestId("row-ec5edf63")).toBeInTheDocument();
+    expect(screen.queryByTestId("row-029f80a9")).toBeNull();
+  });
+
   it("opens filtered to one rule from a rule's drawer link", async () => {
     renderPage(<TriggeredRequestsTab gatewayId="gw-1" />, {
       route: "/dashboard/gateway/guardrails/logs?rule=prompt-injection",

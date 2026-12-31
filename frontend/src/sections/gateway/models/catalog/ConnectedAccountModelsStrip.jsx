@@ -17,8 +17,11 @@ import {
 import { refreshModelsToast } from "../../providers/refreshModelsToast";
 
 export default function ConnectedAccountModelsStrip() {
+  // Every member opens this page: silent keeps a gateway refusal of this list
+  // from signing them out.
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
+    silent: true,
   });
   const refreshModels = useRefreshPoolModels();
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -48,18 +51,13 @@ export default function ConnectedAccountModelsStrip() {
     }
   };
 
-  const effectiveSyncTime =
-    lastSyncedAt || modelsQuery.data?.last_refreshed_at || null;
-  const formattedSync = effectiveSyncTime
-    ? new Date(effectiveSyncTime).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "Not synced yet";
+  // Nothing to show until a connected account offers models; the Connected
+  // accounts page is where that starts. A failed read is not an empty list.
+  if (!pooledModels.length && !modelsQuery.isError) return null;
 
-  // Nothing to show until an account is connected; the Connected accounts
-  // page is where that starts.
-  if (!pooledModels.length) return null;
+  const summary = pooledModels.length
+    ? `${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`
+    : "Model list unavailable";
 
   return (
     <Box
@@ -88,15 +86,22 @@ export default function ConnectedAccountModelsStrip() {
           >
             <Typography variant="m3">Models via connected accounts</Typography>
             <Typography variant="s2" color="text.secondary">
-              {`${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`}
+              {summary}
             </Typography>
-            <Typography
-              variant="s3"
-              color="text.secondary"
-              data-testid="models-last-synced"
-            >
-              Last synced: {formattedSync}
-            </Typography>
+            {/* The list does not say when it was synced; a refresh does. */}
+            {lastSyncedAt && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                data-testid="models-last-synced"
+              >
+                Last synced:{" "}
+                {new Date(lastSyncedAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </Typography>
+            )}
           </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
@@ -119,16 +124,18 @@ export default function ConnectedAccountModelsStrip() {
           </Stack>
         </Stack>
 
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          {pooledModels.slice(0, 10).map((m) => (
-            <Chip
-              key={`${m.provider}-${m.id}`}
-              size="small"
-              variant="outlined"
-              label={m.id}
-            />
-          ))}
-        </Stack>
+        {pooledModels.length > 0 && (
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+            {pooledModels.slice(0, 10).map((m) => (
+              <Chip
+                key={`${m.provider}-${m.id}`}
+                size="small"
+                variant="outlined"
+                label={m.id}
+              />
+            ))}
+          </Stack>
+        )}
       </Stack>
     </Box>
   );

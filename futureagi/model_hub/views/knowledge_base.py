@@ -1,8 +1,8 @@
 """The ``/model-hub/knowledge-base/`` route: create, update and delete.
 
 ``CreateKnowledgeBaseView`` does the work. This view adds what its callers need
-to see: a knowledge base without files is ready at once, a refused duplicate
-file is named, and a delete that matched nothing is not reported as done.
+to see: a refused duplicate file is named, and a delete that matched nothing is
+not reported as done.
 """
 
 from collections import Counter
@@ -12,7 +12,6 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from rest_framework import status
 
-from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.views.develop_dataset import (
     CreateKnowledgeBaseView,
@@ -27,16 +26,7 @@ class KnowledgeBaseView(CreateKnowledgeBaseView):
     @wraps(CreateKnowledgeBaseView.post)
     def post(self, request, *args, **kwargs):
         response = super().post(request, *args, **kwargs)
-        if response.status_code != status.HTTP_200_OK:
-            return self._name_duplicate_files(request, response)
-        result = response.data["result"]
-        if not result["file_ids"] and not request.data.get("dataset_id"):
-            # Indexing sets the final status. With nothing to index it never
-            # runs, and the knowledge base would stay "Processing".
-            KnowledgeBaseFile.objects.filter(
-                id=result["kb_id"], status=StatusType.PROCESSING.value
-            ).update(status=StatusType.COMPLETED.value)
-        return response
+        return self._name_duplicate_files(request, response)
 
     @wraps(CreateKnowledgeBaseView.patch)
     def patch(self, request, *args, **kwargs):

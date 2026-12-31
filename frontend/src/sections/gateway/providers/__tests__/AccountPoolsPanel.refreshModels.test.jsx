@@ -14,7 +14,6 @@ vi.mock("../hooks/useAccountPools", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    POOL_MODELS_ROUTES_AVAILABLE: true,
     extractPoolError: (err, fallback) => err?.message || fallback,
     useAccountPools: (...args) => mockPoolsQuery(...args),
     useAccountPoolModels: () => ({ data: { models: [] }, isLoading: false }),
@@ -30,6 +29,9 @@ vi.mock("../hooks/useAccountPools", async (importOriginal) => {
 });
 vi.mock("../hooks/useAccountPoolPolicy", () => ({
   default: () => ({ policy: {}, setCodexSharing: vi.fn() }),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 3 }),
 }));
 
 import { AuthContext } from "src/auth/context/jwt/auth-context";
@@ -83,7 +85,6 @@ describe("Connected Accounts > Refresh Models", () => {
       live_synced: 0,
       live_failed: 0,
       static_fallback_count: 6,
-      skipped_count: 0,
       live_model_count: 0,
       connected_provider_count: 1,
     });

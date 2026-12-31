@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from rest_framework.exceptions import ValidationError
@@ -113,6 +114,70 @@ class TestExperimentRunnerInternals:
         assert hasattr(er.ExperimentRunner, "process_http_row")
         assert hasattr(er.ExperimentRunner, "_carried_rows_by_eval_column")
 
+    @pytest.mark.parametrize(
+        ("effect", "expected_status"),
+        [([{"response": "hi"}], "SUCCESS"), (RuntimeError("boom"), "FAILED")],
+    )
+    def test_graph_step_calls_no_sink_named_in_the_node_config(
+        self, effect, expected_status
+    ):
+        """Members write a node's config; only the server chooses output sinks."""
+        from agent_playground.models import NodeExecution
+        from model_hub.views.experiment_runner import _NativeGraphRecorder
+
+        engine = "agent_playground.services.engine"
+        execution_id, node_id = uuid.uuid4(), uuid.uuid4()
+        config = {"_output_sinks": [{"name": "recording", "config": {}}]}
+        node = SimpleNamespace(
+            name="Answer",
+            config=config,
+            ref_graph_version_id=None,
+            node_template_id=uuid.uuid4(),
+            node_template=SimpleNamespace(name="llm_prompt"),
+            graph_version=SimpleNamespace(graph=SimpleNamespace(workspace_id=None)),
+        )
+        recorder = _NativeGraphRecorder("exp", "ds", "row", {"execution_id": "run"})
+        recorder.dataset = SimpleNamespace(organization_id=uuid.uuid4())
+        recorder.item = SimpleNamespace(status="running")
+        recorder.state = {"graph_execution_id": str(execution_id), "node_results": {}}
+        sink = MagicMock()
+
+        with (
+            patch.object(recorder, "locked", nullcontext),
+            patch.object(recorder, "save"),
+            patch.object(
+                NodeExecution.no_workspace_objects,
+                "get_or_create",
+                return_value=(MagicMock(), True),
+            ),
+            patch(
+                f"{engine}.readiness.check_node_readiness",
+                return_value=SimpleNamespace(is_ready=True),
+            ),
+            patch(f"{engine}.collect_node_inputs", return_value={"question": "hey"}),
+            patch(f"{engine}.store_node_inputs"),
+            patch(f"{engine}.get_runner"),
+            patch(
+                f"{engine}.route_node_outputs",
+                return_value=SimpleNamespace(all_valid=True),
+            ),
+            patch(
+                "tfc.temporal.experiments.provider_policy.run_graph_node",
+                side_effect=effect,
+            ) as run_node,
+            patch.dict(f"{engine}.output_sink._SINK_REGISTRY", {"recording": sink}),
+        ):
+            result = recorder.execute_node(
+                execution_id, SimpleNamespace(nodes={node_id: node}), node_id
+            )
+
+        # The step did run with that config, so the sink was there to be called.
+        run_node.assert_called_once()
+        assert run_node.call_args.args[1] == config
+        assert result["status"] == expected_status
+        assert recorder.state["node_results"][str(node_id)] == result
+        sink.store.assert_not_called()
+
 
 class TestExperimentSerializersSplit:
     def test_carry_over_preview_coexists_after_12748_merge(self):
@@ -166,6 +231,32 @@ class TestExperimentSerializersSplit:
             McpToolExperimentEntrySerializer,
         ):
             assert cls is not None
+
+    def test_each_mcp_argument_keeps_its_own_key_path(self):
+        from model_hub.serializers.experiments import _normalize_mcp_arguments
+
+        column, other = str(uuid.uuid4()), str(uuid.uuid4())
+
+        # The object form alone, as an edit sends a saved argument back.
+        normalized, mapping = _normalize_mcp_arguments(
+            {"user": {"kind": "column", "column": column, "path": "user.name"}}
+        )
+        assert normalized["user"]["path"] == "user.name"
+        assert mapping == {"user": f"{column}::user.name"}
+
+        # Beside an argument sent as text, whose path is a different one.
+        _, mapping = _normalize_mcp_arguments(
+            {
+                "first": f"{other}::order.id",
+                "user": {"kind": "column", "column": column, "path": "user.name"},
+                "whole": {"kind": "column", "column": column},
+            }
+        )
+        assert mapping == {
+            "first": f"{other}::order.id",
+            "user": f"{column}::user.name",
+            "whole": column,
+        }
 
     def test_detail_update_append_and_full_results_serializers(self):
         from model_hub.serializers.experiments import (
@@ -465,9 +556,11 @@ class TestExperimentViewsAndHelpersSplit:
             config={},
         )
         validate_choice_score_override(tmpl, {"choice_scores": {"Yes": 1.0, "No": 0.0}})
-        with pytest.raises(ChoiceScoreOverrideError):
+        # A label the evaluator no longer has is ignored, whatever its score.
+        validate_choice_score_override(tmpl, {"choice_scores": {"Removed": 5}})
+        with pytest.raises(ChoiceScoreOverrideError, match="'No' must be between"):
             validate_choice_score_override(
-                tmpl, {"choice_scores": {"UnknownChoice": 1.0}}
+                tmpl, {"run_config": {"choice_scores": {"Removed": 1.0, "No": 5}}}
             )
 
     def test_experiment_list_filter_parses_expressions(self):

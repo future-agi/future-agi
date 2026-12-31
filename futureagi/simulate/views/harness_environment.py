@@ -322,6 +322,10 @@ from simulate.services.hosted_harness import (
     effective_max_executions_per_run,
 )
 from simulate.services.live_view_flag import live_view_enabled
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -602,7 +606,9 @@ def _counted_paginator(count: int) -> type[Paginator]:
     return CountedPaginator
 
 
-class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
+class HarnessEnvironmentViewSet(
+    CallersCreditUnitMixin, HarnessStartingRecordsMixin, viewsets.ViewSet
+):
     """The environments surface: list, delete, and start a simulation.
 
     An environment is the job that built it (the world itself lives in object
@@ -2997,6 +3003,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         request_serializer=EvidenceImportRunEpochSerializer,
         responses={200: EvidenceImportReviewSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
         operation_id="simulate_api_harness-environments_run_evidence_epoch",
     )
     @action(
@@ -3918,6 +3925,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             503: RunNotCreatedErrorSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"])
     def run(self, request, pk=None):

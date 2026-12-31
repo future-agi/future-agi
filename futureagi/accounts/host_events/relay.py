@@ -3,9 +3,13 @@
 One drain: take up to ``BATCH`` due rows under a short lease (``FOR UPDATE SKIP LOCKED``,
 so two drains never take the same row and a drain that died hands its rows back when
 the lease lapses), freeze each row's event the first time, POST them signed, then mark
-each row delivered or schedule its retry with exponential backoff. Nothing is ever
+each row delivered or schedule its retry with exponential backoff. No revocation is ever
 dropped: a row stays pending until EE answers ``applied``, ``replayed`` or ``ignored``.
 Delivery is at least once; EE refuses a second application of the same event id.
+
+The purge of a workspace that was only switched off first waits
+``WORKSPACE_PURGE_HOLD``, and is called off when the workspace is active again before EE
+has begun it.
 
 Drains run from two places: every 3 s from the Temporal schedule
 (``tfc.temporal.schedules.omega_host_events``; it picks up every captured write and retries),
@@ -31,6 +35,7 @@ from accounts.lifecycle.delivery import settle_lifecycle
 from accounts.lifecycle.interpret import LIFECYCLE_SOURCES, split_lifecycle
 from accounts.models.host_event_outbox import HostEventOutbox, HostEventStatus
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -43,6 +48,11 @@ MAX_ORGANIZATIONS_PER_EVENT = 500
 BACKLOG_ALERT_SECONDS = 15 * 60
 # A purge (READINESS 3.22) must finish within E02's hour; alert well before it.
 PURGE_ALERT_SECONDS = 45 * 60
+# A workspace that was only switched off can be switched back on, but EE cannot restore
+# what it purged. Its event waits this long, which leaves EE half of that hour.
+WORKSPACE_PURGE_HOLD = timedelta(minutes=30)
+# A row's last_error once EE has begun its purge, or finished it with no receipt here.
+_PURGE_BEGUN = ("ee_purge_pending", "ee_receipt_invalid", "receipt_not_recorded")
 RETENTION = timedelta(days=7)
 _PURGE_CHUNK = 1000
 # A 3 s drain need not look for old rows every time.
@@ -102,6 +112,12 @@ def _claim(limit, now):
             # may differ from this process's; every retry time after that is this clock's.
             .filter(Q(attempts=0) | Q(next_attempt_at__lte=now))
             .filter(Q(lease_until__isnull=True) | Q(lease_until__lt=now))
+            # A hard-deleted workspace (operation DELETE) cannot come back: no hold.
+            .exclude(
+                source="workspace",
+                operation="UPDATE",
+                captured_at__gt=now - WORKSPACE_PURGE_HOLD,
+            )
             .order_by("id")
             .values_list("id", flat=True)[:limit]
         )
@@ -133,15 +149,49 @@ def _split(event, base_id, occurred_ms):
     ]
 
 
+def _called_off(rows, now):
+    """Ids of the switched-off workspaces' rows that must no longer purge anything.
+
+    The workspace is active again, or it was and a newer row, still held, covers it.
+    A row whose last answer says EE began or finished the purge is never called off:
+    the data is going or gone, so the relay keeps asking for its receipt.
+    """
+    switched_off = {
+        row.id: row.workspace_id
+        for row in rows
+        if row.source == "workspace"
+        and row.operation == "UPDATE"
+        and row.last_error not in _PURGE_BEGUN
+    }
+    if not switched_off:
+        return set()
+    workspace_ids = set(switched_off.values())
+    active = Workspace._base_manager.filter(
+        id__in=workspace_ids, is_active=True, deleted=False
+    ).values_list("id", flat=True)
+    held = HostEventOutbox.objects.filter(
+        status=HostEventStatus.PENDING,
+        source="workspace",
+        operation="UPDATE",
+        workspace_id__in=workspace_ids,
+        captured_at__gt=now - WORKSPACE_PURGE_HOLD,
+    ).values_list("workspace_id", flat=True)
+    keep = set(active) | set(held)
+    return {row_id for row_id, ws_id in switched_off.items() if ws_id in keep}
+
+
 def _freeze(rows, now):
     """Interpret rows that have no event yet. Returns the rows that have something to send."""
     lookups = _lookups()
+    called_off = _called_off(rows, now)
     fresh = [row for row in rows if row.event is None]
     interpreted = collapse([(row.id, interpret(row, lookups)) for row in fresh])
     by_id = dict(interpreted)
     skipped = []
-    for row in fresh:
-        event = by_id[row.id]
+    for row in rows:
+        if row.event is not None and row.id not in called_off:
+            continue
+        event = None if row.id in called_off else by_id[row.id]
         if event is None:
             row.status, row.lease_until, row.delivered_at = (
                 HostEventStatus.SKIPPED,

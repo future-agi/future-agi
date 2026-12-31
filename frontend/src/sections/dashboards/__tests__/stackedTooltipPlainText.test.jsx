@@ -84,7 +84,7 @@ vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
   attributeInventoryKey: ({ key, type }) => `${key}:${type}`,
 }));
 
-const RAW_LABEL = '<b data-x="1">tier & \'gold\'</b>';
+const RAW_LABEL = "<b data-x=\"1\">tier & 'gold'</b>";
 const ESCAPED_LABEL =
   "&lt;b data-x=&quot;1&quot;&gt;tier &amp; &#039;gold&#039;&lt;/b&gt;";
 
@@ -152,7 +152,7 @@ describe("Stacked widget chart tooltips render breakdown labels as plain text", 
       const options = h.apex.mock.calls.at(-1)?.[0]?.options;
       const titleFormatter = options?.tooltip?.y?.title?.formatter;
       expect(typeof titleFormatter).toBe("function");
-      expect(titleFormatter(RAW_LABEL)).toBe(ESCAPED_LABEL);
+      expect(titleFormatter(RAW_LABEL)).toBe(`${ESCAPED_LABEL}: `);
       expect(titleFormatter(null)).toBe("");
     },
   );
@@ -207,7 +207,7 @@ describe("Stacked widget chart tooltips render breakdown labels as plain text", 
     const options = h.apex.mock.calls.at(-1)?.[0]?.options;
     const titleFormatter = options?.tooltip?.y?.title?.formatter;
     expect(typeof titleFormatter).toBe("function");
-    expect(titleFormatter(RAW_LABEL)).toBe(ESCAPED_LABEL);
+    expect(titleFormatter(RAW_LABEL)).toBe(`${ESCAPED_LABEL}: `);
     expect(titleFormatter(undefined)).toBe("");
   });
 });

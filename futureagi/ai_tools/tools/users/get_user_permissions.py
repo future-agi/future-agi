@@ -1,4 +1,3 @@
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -10,11 +9,11 @@ from ai_tools.registry import register_tool
 
 
 class GetUserPermissionsInput(PydanticBaseModel):
-    user_id: Optional[UUID] = Field(
+    user_id: UUID | None = Field(
         default=None,
         description="UUID of the user to check. Defaults to the current user.",
     )
-    workspace_id: Optional[UUID] = Field(
+    workspace_id: UUID | None = Field(
         default=None,
         description="Workspace UUID to check permissions for. Defaults to the current workspace.",
     )
@@ -109,11 +108,13 @@ class GetUserPermissionsTool(BaseTool):
         org_role = target_user.get_organization_role(org)
         has_global_access = target_user.has_global_workspace_access(org)
 
+        workspace_name = workspace.display_name or workspace.name
+
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
                 ("Organization Role", org_role or "—"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                ("Workspace", f"{workspace_name} (`{workspace.id}`)"),
                 ("Workspace Role", workspace_role or "—"),
                 ("Global Workspace Access", "Yes" if has_global_access else "No"),
                 ("Can Access Workspace", "Yes" if can_access else "No"),
@@ -130,7 +131,7 @@ class GetUserPermissionsTool(BaseTool):
                 "user_id": str(target_user.id),
                 "user_email": target_user.email,
                 "workspace_id": str(workspace.id),
-                "workspace_name": workspace.name,
+                "workspace_name": workspace_name,
                 "organization_role": org_role,
                 "workspace_role": workspace_role,
                 "has_global_access": has_global_access,

@@ -146,8 +146,6 @@ export const getPassFailChartData = (values) => {
 
   values?.forEach((item) => {
     const output = item?.output || {};
-    const pass = toFiniteNumber(output.pass) ?? 0;
-    const fail = toFiniteNumber(output.fail) ?? 0;
     const error = toFiniteNumber(output.error) ?? 0;
     const unknown = toFiniteNumber(output.unknown) ?? 0;
     const passCount = toFiniteNumber(output.pass_count) ?? 0;
@@ -155,6 +153,15 @@ export const getPassFailChartData = (values) => {
     const errorCount = toFiniteNumber(output.error_count) ?? 0;
     const unknownCount = toFiniteNumber(output.unknown_count) ?? 0;
     const totalCells = toFiniteNumber(item?.total_cells) ?? 0;
+    // The pass and fail rates are shares of the scored cells. The stack shows
+    // shares of all cells, so its four parts add up to 100.
+    const hasCounts = totalCells > 0 && passCount + failCount > 0;
+    const pass = hasCounts
+      ? Number(((passCount / totalCells) * 100).toFixed(2))
+      : toFiniteNumber(output.pass) ?? 0;
+    const fail = hasCounts
+      ? Number(((failCount / totalCells) * 100).toFixed(2))
+      : toFiniteNumber(output.fail) ?? 0;
     const status = resolvePassFailStatus({
       status: output.status,
       totalCells,
@@ -184,6 +191,40 @@ export const getPassFailChartData = (values) => {
   return { graphLabels, graphData };
 };
 
+/**
+ * compare-stats answers {dataset id: [get_eval_stats entry]} in snake_case.
+ * This gives the comparison the names it reads.
+ */
+export const readCompareEvalStats = (result) =>
+  Object.fromEntries(
+    Object.entries(result ?? {}).map(([datasetId, items]) => [
+      datasetId,
+      (items ?? []).filter(Boolean).map((item) => ({
+        ...item,
+        outputType: item.output_type,
+        totalAvg: item.total_avg,
+        totalPassRate: item.total_pass_rate,
+        totalChoicesAvg: item.total_choices_avg,
+        isNumericEval: item.is_numeric_eval,
+        isNumericEvalPercentage: item.is_numeric_eval_percentage,
+      })),
+    ]),
+  );
+
+/** compare-stats of prompts: {dataset id: get_prompt_stats answer}. */
+export const readComparePromptStats = (result) =>
+  Object.fromEntries(
+    Object.entries(result ?? {}).map(([datasetId, stats]) => [
+      datasetId,
+      {
+        ...stats,
+        avgTokens: stats?.avg_tokens,
+        avgCost: stats?.avg_cost,
+        avgTime: stats?.avg_time,
+      },
+    ]),
+  );
+
 /** An evaluation's total: its choice shares, pass rate or average score. */
 export const getEvalTotal = (item) => {
   if (item.output_type === "choices") return item.total_choices_avg;
@@ -193,12 +234,16 @@ export const getEvalTotal = (item) => {
 
 /**
  * One entry per evaluation, with the results of every compared dataset.
- * `average` is the mean of the datasets' totals; for choices it is the first
- * dataset's choice shares. The `total_*` fields stay the first dataset's.
+ * `average` is the mean of the datasets' totals; for choices it is each
+ * choice's shares in all datasets added up, of which the card names the
+ * largest. The camelCase total of the evaluation's kind is the same value. The
+ * `total_*` fields stay the first dataset's.
  */
 export const generateCompareEvalData = (data) => {
   const mergedMap = {};
   const totalsMap = {};
+  // {eval id: {choice: its shares in all datasets added up}}
+  const sharesMap = {};
 
   Object.entries(data)?.forEach(([datasetId, items], datasetIndex) => {
     items?.forEach((item) => {
@@ -216,7 +261,16 @@ export const generateCompareEvalData = (data) => {
         mergedMap[id].result.push(...result);
       }
 
-      // A choices total is an object, so it is not a finite number.
+      if (item.output_type === "choices") {
+        Object.entries(item.total_choices_avg ?? {}).forEach(
+          ([choice, share]) => {
+            sharesMap[id] = sharesMap[id] ?? {};
+            sharesMap[id][choice] =
+              (sharesMap[id][choice] ?? 0) + Number(share);
+          },
+        );
+        return;
+      }
       const total = toFiniteNumber(getEvalTotal(item));
       if (total !== null) totalsMap[id].push(total);
     });
@@ -224,13 +278,19 @@ export const generateCompareEvalData = (data) => {
 
   return Object.values(mergedMap).map((item) => {
     if (item.output_type === "choices") {
-      return { ...item, average: item.total_choices_avg };
+      // item is the first one's entry: null choices there say nothing of the
+      // rest.
+      const shares = sharesMap[item.id] ?? item.total_choices_avg ?? null;
+      return { ...item, average: shares, totalChoicesAvg: shares };
     }
     const totals = totalsMap[item.id];
     const mean = totals.reduce((sum, v) => sum + v, 0) / totals.length;
+    const average = totals.length ? Number(mean.toFixed(2)) : null;
     return {
       ...item,
-      average: totals.length ? Number(mean.toFixed(2)) : null,
+      average,
+      [item.output_type === "Pass/Fail" ? "totalPassRate" : "totalAvg"]:
+        average,
     };
   });
 };

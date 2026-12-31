@@ -848,6 +848,40 @@ class TestParkedCopy:
         assert harness_releases.parked_checkpoint(canceled) is None
         assert kept["object_key"] not in store
 
+    @pytest.mark.parametrize("end", ["cancel", "fail"])
+    def test_ending_a_copy_removes_only_its_own_workspace(self, parked, store, end):
+        from simulate.services.hosted_harness import request_cancellation
+
+        others = [
+            f"harness-authoring/{parked.organization_id}/{parked.id}/b.tar.gz",
+            f"harness-customizations/{parked.organization_id}/{uuid.uuid4()}/b.tar.gz",
+            f"harness-customizations/{uuid.uuid4()}/{parked.id}/b.tar.gz",
+        ]
+        for key in others:
+            store[key] = b"kept"
+            payload = dict(parked.payload)
+            payload["metadata"] = {
+                **payload["metadata"],
+                "customization_parked": {"object_key": key},
+            }
+            HostedHarnessJob.no_workspace_objects.filter(id=parked.id).update(
+                payload=payload, state=HostedHarnessJob.State.PARKED
+            )
+            parked.refresh_from_db()
+
+            if end == "cancel":
+                ended = request_cancellation(parked, "user_canceled")
+                assert ended.state == HostedHarnessJob.State.CANCELED
+            else:
+                HostedHarnessJob.no_workspace_objects.filter(id=parked.id).update(
+                    state=HostedHarnessJob.State.RUNNING
+                )
+                ended = harness_releases.fail_customization(parked, "x", "failed")
+                assert ended.state == HostedHarnessJob.State.FAILED
+
+            assert store[key] == b"kept"
+            assert "customization_parked" not in ended.payload["metadata"]
+
     def test_continuing_and_reparking_with_new_workspace_removes_old_checkpoint(
         self, parked, store, auth_client
     ):
@@ -1287,9 +1321,10 @@ class TestTimedOutCopy:
                 "workspace_id": job.workspace_id,
             },
         )
-        conversation.latest_workspace_object_key = "saved-approved-design"
+        key = f"harness-conversations/{job.organization_id}/{conversation.id}/a.tar.gz"
+        conversation.latest_workspace_object_key = key
         conversation.save(update_fields=["latest_workspace_object_key"])
-        store["saved-approved-design"] = _checkpoint()
+        store[key] = _checkpoint()
         return job
 
     def test_continue_restores_checkpoint_and_clears_failure(
@@ -1310,6 +1345,20 @@ class TestTimedOutCopy:
 
         with tarfile.open(fileobj=io.BytesIO(checkpoint)) as archive:
             assert archive.extractfile("design.json").read() == b"{}"
+
+    def test_a_copy_starts_again_only_from_its_own_chat_workspace(self, failed, store):
+        organization_id = failed.organization_id
+        for key in (
+            f"harness-conversations/{organization_id}/{uuid.uuid4()}/a.tar.gz",
+            f"harness-conversations/{uuid.uuid4()}/{failed.conversation.id}/a.tar.gz",
+            f"harness-authoring/{organization_id}/{failed.id}/a.tar.gz",
+        ):
+            store[key] = _checkpoint()
+            failed.payload["metadata"]["customization_resume_object_key"] = key
+
+            launch = customization_launch_for(failed)
+
+            assert harness_releases.DESIGN_CHECKPOINT_PATH not in dict(launch.uploads)
 
     def test_without_a_checkpoint_cannot_continue(self, failed, auth_client):
         from simulate.models import HostedHarnessConversation

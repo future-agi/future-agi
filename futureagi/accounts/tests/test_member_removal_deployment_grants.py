@@ -20,6 +20,7 @@ from accounts.services.gateway_key_refs import revoke_member_gateway_keys_in_ato
 from accounts.views.workspace_management import _retire_user_gateway_keys_in_atomic
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.deployment_grant import AgentccDeploymentGrant
+from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
 from agentcc.services import deployment_grants
 
 
@@ -47,6 +48,11 @@ def _make_grant(
     *,
     deployment_id: str = "dep-1",
 ) -> AgentccDeploymentGrant:
+    # Only an agent key can be the parent of a grant.
+    AgentccEEAgentKey.objects.get_or_create(
+        api_key=parent_key,
+        defaults={"organization": organization, "workspace": workspace},
+    )
     return AgentccDeploymentGrant.objects.create(
         api_key=grant_key,
         parent_key=parent_key,

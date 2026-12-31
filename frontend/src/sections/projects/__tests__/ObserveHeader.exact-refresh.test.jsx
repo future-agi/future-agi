@@ -124,6 +124,10 @@ vi.mock("../SharedComponents", () => {
   MockObserveIconButton.propTypes = { children: PropTypes.node };
   return { ObserveIconButton: MockObserveIconButton };
 });
+// The Automation rules button has its own test (ObserveHeader.automation-rules).
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: false, canDelete: false }),
+}));
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
 vi.mock("../../project-detail/ConfigureProject", () => ({
@@ -702,6 +706,64 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     ).toHaveLength(count);
   });
 
+  it("exports the calls of a voice project also while Spans is pressed", async () => {
+    // LLMTracingView keeps the call list open there, whatever the tab.
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { id: "project-1", name: "Calls", source: "simulator" };
+    const filterTrace = [
+      {
+        column_id: "status",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "ERROR",
+        },
+      },
+    ];
+    axios.get.mockResolvedValueOnce({ data: "trace_id\nt1\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:calls");
+    URL.revokeObjectURL = vi.fn();
+    const names = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function click() {
+        names.push(this.getAttribute("download"));
+      });
+
+    try {
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          refreshData={vi.fn()}
+          selectedTab="spans"
+          filterTrace={filterTrace}
+          filterSpan={[]}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() => expect(names).toEqual(["Calls_traces.csv"]));
+      expect(axios.get).toHaveBeenCalledWith(
+        "/tracer/trace/get_trace_export_data/",
+        {
+          params: {
+            project_id: "project-1",
+            filters: JSON.stringify(filterTrace),
+          },
+          responseType: "text",
+        },
+      );
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      h.projectDetail = { source: "traces" };
+    }
+  });
+
   it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
     h.projectDetail = { source: "simulator" };
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
@@ -784,8 +846,11 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     "the %s (%s) export sends the address's topic only where its list takes one",
     async (text, selectedTab, pathname, expectedEndpoint, sendsTopic) => {
       h.pathname = pathname;
-      // The header offers this export on LLM Tracing only for a voice project.
-      h.projectDetail = { source: "simulator" };
+      // On LLM Tracing the header offers this export for a voice project's calls
+      // and for the Spans tab of any other project.
+      h.projectDetail = {
+        source: selectedTab === "spans" ? "traces" : "simulator",
+      };
       window.history.replaceState(
         {},
         "",
@@ -884,7 +949,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       h.projectDetail = {
         id: "project-1",
         name: "billing-prod",
-        source: "simulator",
+        source: "traces",
       };
       render(
         <ObserveHeader
@@ -980,8 +1045,11 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       headerConfig,
       viewConfig = null,
     }) => {
-      // The header button is offered on the Trace page only for a voice project.
-      h.projectDetail = { source: "simulator" };
+      // On LLM Tracing the header offers this export for a voice project's calls
+      // and for the Spans tab of any other project.
+      h.projectDetail = {
+        source: headerConfig.selectedTab === "spans" ? "traces" : "simulator",
+      };
       axios.get.mockResolvedValueOnce({ data: "id\n1\n" });
       const origCreate = URL.createObjectURL;
       const origRevoke = URL.revokeObjectURL;

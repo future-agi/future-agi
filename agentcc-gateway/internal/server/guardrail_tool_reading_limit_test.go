@@ -121,8 +121,9 @@ func TestSecretDetection_ASearchThatDoesNotEndInTime(t *testing.T) {
 }
 
 // A check that does not come back in time after the messages are done costs the
-// rewrite of the tools and nothing else. One that is not done with the messages in
-// time is unavailable. The check goes on reading and writing its tools.
+// rewrite of the tools and nothing else. With the action redact, one that is
+// not done with the messages in time is unavailable (503) whatever fail_open
+// says. The check goes on reading and writing its tools.
 func TestSecretDetection_ACheckThatDoesNotComeBackInTime(t *testing.T) {
 	const limit = 300 * time.Millisecond
 	slow := strings.Repeat("z", 4000) // searched without a goroutine, which nothing stops
@@ -140,7 +141,7 @@ func TestSecretDetection_ACheckThatDoesNotComeBackInTime(t *testing.T) {
 						}
 						path, body := toolBody(route, text, tool, "use "+definitionSecret)
 						code, reply := g.send(t, postBlockKey, otherAPISurface{path: path, body: func(string) string { return body }}, "", nil)
-						if in == "message" && !failOpen {
+						if in == "message" {
 							if code != http.StatusServiceUnavailable || g.providerCalls() != 0 {
 								t.Errorf("status %d, provider calls %d, want 503 and none: %.300s", code, g.providerCalls(), reply)
 							}
@@ -150,12 +151,6 @@ func TestSecretDetection_ACheckThatDoesNotComeBackInTime(t *testing.T) {
 							t.Fatalf("status %d, provider calls %d, want 200 and 1: %.300s", code, g.providerCalls(), reply)
 						}
 						sent, record := g.calls.bodies[0], fmt.Sprint(g.entry(t)["guardrail_results"])
-						if in == "message" {
-							if !strings.Contains(record, "guardrail_unavailable") {
-								t.Errorf("record %s, want that the check was unavailable", record)
-							}
-							return
-						}
 						if !strings.Contains(sent, `"my [REDACTED:aws_access_key]"`) || !strings.Contains(sent, `"use `+definitionSecret+`"`) {
 							t.Errorf("sent %.300s, want the message rewritten and the tools as they were", sent)
 						}
@@ -252,8 +247,9 @@ func TestSecretDetection_ToolsThatDoNotFitIntoTheTime(t *testing.T) {
 	}
 }
 
-// A check that has no time for the messages themselves is unavailable, and
-// fail_open decides about it, or it refuses the request, by the kind of rewrite.
+// A check that has no time for the messages themselves is unavailable: the
+// action redact returns 503 whatever fail_open says, while a check's own
+// remediation follows fail_open.
 func TestSecretDetection_MessagesThatDoNotFitIntoTheTime(t *testing.T) {
 	text := strings.Repeat(nearMiss, 100_000) // more than 100 ms on a fast machine
 	for _, m := range definitionModes[:2] {
@@ -264,7 +260,7 @@ func TestSecretDetection_MessagesThatDoNotFitIntoTheTime(t *testing.T) {
 					path, body := toolBody(route, text, "a tool")
 					code, reply := g.send(t, postBlockKey, otherAPISurface{path: path, body: func(string) string { return body }}, "", nil)
 					want := http.StatusServiceUnavailable
-					if failOpen {
+					if failOpen && m.name != "redact" {
 						want = http.StatusOK
 					}
 					if code != want {
@@ -277,7 +273,8 @@ func TestSecretDetection_MessagesThatDoNotFitIntoTheTime(t *testing.T) {
 }
 
 // A request with a secret in a place that is sent as it is has the response
-// header that says a guardrail triggered, on every route.
+// header that says a guardrail triggered, on every route, under action log
+// with a check's own remediation (redact refuses the request with 403).
 func TestSecretDetection_ASentPlaceHasTheTriggeredHeader(t *testing.T) {
 	for _, tc := range []struct{ name, path, body string }{
 		{"chat", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"stop":["SECRET"]}`},
@@ -291,7 +288,8 @@ func TestSecretDetection_ASentPlaceHasTheTriggeredHeader(t *testing.T) {
 	} {
 		for _, where := range []string{"rule", "organization", "key policy"} {
 			for text, want := range map[string]string{definitionSecret: "true", "END": ""} {
-				g := definitionGateway(t, where, "secret-detection", "redact", nil, secrets.New(nil))
+				cfg := map[string]any{"remediation": "mask"}
+				g := definitionGateway(t, where, "secret-detection", "log", cfg, secrets.New(cfg))
 				body := strings.ReplaceAll(tc.body, "SECRET", text)
 				code, reply, header := g.sendCapturingHeaders(t, otherAPISurface{path: tc.path, body: func(string) string { return body }}, "")
 				if got := header.Get("x-agentcc-guardrail-triggered"); code != http.StatusOK || got != want || g.providerCalls() != 1 {

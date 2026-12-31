@@ -118,6 +118,21 @@ func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
 		{"metadata", `,"metadata":{"request":"1"}`, `,"metadata":{"request":"2"}`, "hit_exact"},
 		{"safety_identifier", `,"safety_identifier":"a"`, `,"safety_identifier":"b"`, "hit_exact"},
 		{"prompt_cache_key", `,"prompt_cache_key":"a"`, `,"prompt_cache_key":"b"`, "hit_exact"},
+		{"trace_id", `,"trace_id":"a"`, `,"trace_id":"b"`, "hit_exact"},
+		{"a trace_id only one request sends", ``, `,"trace_id":"a"`, "hit_exact"},
+		{"request_id", `,"request_id":"a"`, `,"request_id":"b"`, "hit_exact"},
+		{"x_request_id", `,"x_request_id":"a"`, `,"x_request_id":"b"`, "hit_exact"},
+		{"conversation_id", `,"conversation_id":"a"`, `,"conversation_id":"b"`, "hit_exact"},
+		{"trace", `,"trace":{"id":"a"}`, `,"trace":{"id":"b"}`, "hit_exact"},
+		{"tags", `,"tags":["a"]`, `,"tags":["b"]`, "hit_exact"},
+		{"caller_ref", `,"caller_ref":"a"`, `,"caller_ref":"b"`, "hit_exact"},
+		{"litellm_metadata", `,"litellm_metadata":{"a":"1"}`, `,"litellm_metadata":{"a":"2"}`, "hit_exact"},
+		{"store", `,"store":true`, `,"store":false`, "hit_exact"},
+		{"prompt_cache_retention", ``, `,"prompt_cache_retention":"24h"`, "hit_exact"},
+		{"service_tier auto", ``, `,"service_tier":"auto"`, "hit_exact"},
+		{"service_tier default", `,"service_tier":"default"`, ``, "hit_exact"},
+		{"service_tier flex", ``, `,"service_tier":"flex"`, "miss"},
+		{"service_tier priority", `,"service_tier":"default"`, `,"service_tier":"priority"`, "miss"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			responseCacheBackends(t, func(t *testing.T, backend cache.Backend) {
@@ -161,7 +176,7 @@ func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
 // provider they asked for.
 func TestResponseCacheKeepsProvidersApart(t *testing.T) {
 	org := managedOrg()
-	org.Cache = &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}
+	org.Cache = &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: new(true)}}
 	g := newRoutingGateway(t, org)
 	withOrderedCatalog(t, g)
 	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
@@ -205,10 +220,11 @@ func TestResponseCacheTextMatchKeepsTheQuestion(t *testing.T) {
 		{"a decimal", "round 1.5 up", "round 15 up", "miss"},
 		{"an operator", "simplify a-b", "simplify a+b", "miss"},
 		{"a mark before a word", "explain !ready", "explain ready", "miss"},
-		{"a question and a statement", "it is ready?", "it is ready.", "miss"},
+		{"a factorial", "what is 5!", "what is 5", "miss"},
 		{"case", "What is the capital of France", "what is the CAPITAL of france", "hit_semantic"},
 		{"spaces", "what is the capital of France", "  what is  the   capital of France ", "hit_semantic"},
 		{"a full stop at the end", "name the capital of France", "name the capital of France.", "hit_semantic"},
+		{"a question mark at the end", "how do i reset my password?", "how do i reset my password", "hit_semantic"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			responseCacheBackends(t, func(t *testing.T, backend cache.Backend) {
@@ -284,7 +300,7 @@ func twoProviderCacheServer(t *testing.T, change func(*config.Config), redisClie
 		t.Fatal(err)
 	}
 	tenants := tenant.NewStore()
-	tenants.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
+	tenants.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: new(true)}}})
 	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
 	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(100))
 	srv = New(cfg, "", registry, pipeline.NewEngine(plugin), nil, nil, nil, nil, testModelDBPtr(), tenants, nil, redisClients...)
@@ -342,6 +358,164 @@ func TestResponseCacheKeepsNamedProvidersApart(t *testing.T) {
 						t.Errorf("%s for %s: %q %s", path, name, status, answer)
 					}
 				}
+			}
+		})
+	}
+}
+
+// "a/gpt-5.5" and "gpt-5.5" are one request when both names can only go to
+// provider a, whichever name comes first, on every endpoint that the cache covers.
+func TestResponseCacheSharesAModelWithItsOnlyProvider(t *testing.T) {
+	const chat, completions, messages, genai = "/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1beta/models/gpt-5.5:generateContent"
+	ask := func(t *testing.T, srv *Server, path, model, prompt string) (string, string) {
+		t.Helper()
+		body := `{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"` + prompt + `"}]}`
+		switch path {
+		case completions:
+			body = `{"model":"` + model + `","max_tokens":16,"prompt":"` + prompt + `"}`
+		case genai:
+			body = `{"contents":[{"role":"user","parts":[{"text":"` + prompt + `"}]}],"generationConfig":{"maxOutputTokens":16}}`
+			if provider, _, named := strings.Cut(model, "/"); named {
+				path += "?provider=" + provider
+			}
+		}
+		return cacheAsk(t, srv, path, body)
+	}
+	for _, tc := range []struct {
+		name            string
+		ownKey          bool // the providers are the organization's, not the gateway's
+		modelsOfB       []string
+		mapTo, orgMapTo string
+		want            string
+	}{
+		{"one provider of the gateway", false, []string{"other"}, "", "", "hit_exact"},
+		{"one provider of the organization", true, []string{"other"}, "", "", "hit_exact"},
+		{"two of the gateway", false, []string{"gpt-5.5"}, "", "", "miss"},
+		{"two of the organization", true, []string{"gpt-5.5"}, "", "", "miss"},
+		{"the gateway maps the bare name to another", false, []string{"other"}, "b", "", "miss"},
+		{"the organization maps the bare name to another", true, []string{"other", "third"}, "", "b", "miss"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
+				cfg.OrgProviders.AllowPrivateURLs = true
+				if tc.ownKey {
+					cfg.Auth.Keys[0].KeyType = "byok"
+				} else {
+					b := cfg.Providers["b"]
+					b.Models = tc.modelsOfB
+					cfg.Providers["b"] = b
+				}
+				if tc.mapTo != "" {
+					cfg.ModelMap = map[string]string{"gpt-5.5": tc.mapTo}
+				}
+			})
+			if tc.ownKey {
+				org := *srv.handlers.tenantStore.Get("org-cache")
+				org.Providers = map[string]*tenant.ProviderConfig{
+					"a": {Enabled: true, APIKey: "org-a", Models: []string{"gpt-5.5"}},
+					"b": {Enabled: true, APIKey: "org-b", Models: tc.modelsOfB},
+				}
+				if tc.orgMapTo != "" {
+					org.ModelMap = map[string]string{"gpt-5.5": tc.orgMapTo}
+				}
+				srv.handlers.tenantStore.Set("org-cache", &org)
+			}
+			for i, path := range []string{chat, completions, messages, genai} {
+				for _, names := range [][2]string{{"a/gpt-5.5", "gpt-5.5"}, {"gpt-5.5", "a/gpt-5.5"}} {
+					prompt := fmt.Sprintf("question %d for %s", i, names[0])
+					if status, _ := ask(t, srv, path, names[0], prompt); status != "miss" {
+						t.Fatalf("%s: %s first: %q, want miss", path, names[0], status)
+					}
+					if status, body := ask(t, srv, path, names[1], prompt); status != tc.want {
+						t.Errorf("%s: %s after %s: %q %s, want %s", path, names[1], names[0], status, body, tc.want)
+					}
+				}
+			}
+			// Chat and completions share an entry under the same name too.
+			ask(t, srv, chat, "a/gpt-5.5", "both")
+			if status, body := ask(t, srv, completions, "a/gpt-5.5", "both"); status != "hit_exact" {
+				t.Errorf("a completion after the same chat: %q %s, want hit_exact", status, body)
+			}
+		})
+	}
+}
+
+// queuedJobCacheServer is twoProviderCacheServer with its jobs kept in Redis, so
+// that each one is resolved again when it runs.
+func queuedJobCacheServer(t *testing.T, change func(*config.Config)) *Server {
+	t.Helper()
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.Redis.Prefix = fmt.Sprintf("agentcc-test:queued-job:%d:", time.Now().UnixNano())
+		change(cfg)
+	}, client)
+	return srv
+}
+
+// cacheJob runs body as a queued job for model with what its submit stored in
+// metadata, and returns the cache status and the job. The status is empty when
+// the job did not complete.
+func cacheJob(t *testing.T, srv *Server, model, body string, metadata map[string]string) (status, answer string) {
+	t.Helper()
+	var req models.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	req.Model = model
+	job := &async.Job{
+		ID: async.GenerateJobID(), Status: async.StatusQueued, OrgID: "org-cache", EndpointType: "chat",
+		Request: &req, Metadata: metadata, CreatedAt: time.Now(), TTL: time.Minute, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := srv.asyncWorker.Submit(job); err != nil {
+		t.Fatal(err)
+	}
+	var done *async.Job
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if done = srv.handlers.asyncStore.Get(job.ID); done != nil && (done.Status == async.StatusCompleted || done.Status == async.StatusFailed) {
+			break
+		}
+	}
+	raw, _ := json.Marshal(done)
+	if done != nil && done.Status == async.StatusCompleted {
+		status = done.Metadata["cache_status"]
+	}
+	return status, string(raw)
+}
+
+// A queued job shares the entry in the same way. The provider list counts as it
+// is when the job runs, not as it was when the job was submitted.
+func TestResponseCacheSharesAModelWithItsOnlyProviderInAQueuedJob(t *testing.T) {
+	for _, tc := range []struct {
+		name, modelOfB, noted, want string
+	}{
+		{"one provider", "other", "", "hit_exact"},
+		{"two providers", "gpt-5.5", "", "miss"},
+		{"one provider at the submit, two at the run", "gpt-5.5", "1", "miss"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := queuedJobCacheServer(t, func(cfg *config.Config) {
+				b := cfg.Providers["b"]
+				b.Models = []string{tc.modelOfB}
+				cfg.Providers["b"] = b
+			})
+			const body = `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`
+			if status, answer := cacheAsk(t, srv, "/v1/chat/completions", body); status != "miss" {
+				t.Fatalf("setup: %q %s, want miss", status, answer)
+			}
+			metadata := map[string]string{"org_id": "org-cache", "key_org_id": "org-cache", "key_type": "internal"}
+			if tc.noted != "" {
+				metadata["cache_only_provider"] = tc.noted
+			}
+			if status, answer := cacheJob(t, srv, "a/gpt-5.5", body, metadata); status != tc.want || !strings.Contains(answer, "from-a") {
+				t.Errorf("job for a/gpt-5.5 after gpt-5.5: %q %s, want %s from-a", status, answer, tc.want)
 			}
 		})
 	}
@@ -496,20 +670,10 @@ func TestResponseCacheKeepsLocksAndRulesApart(t *testing.T) {
 // stored with. It still gets the answer of the locked provider, and so does a
 // job that names its provider in the model.
 func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("TEST_REDIS_ADDR not set")
-	}
-	client, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: 2 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
-		cfg.Redis.Prefix = fmt.Sprintf("agentcc-test:queued-lock:%d:", time.Now().UnixNano())
+	srv := queuedJobCacheServer(t, func(cfg *config.Config) {
 		cfg.ModelMap = map[string]string{"gpt-5.5": "a"}
 		cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true}
-	}, client)
+	})
 	const body = `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`
 	if status, answer := cacheAsk(t, srv, "/v1/chat/completions", body); status != "miss" || !strings.Contains(answer, "from-a") {
 		t.Fatalf("setup: %q %s, want a miss answered by a", status, answer)
@@ -522,26 +686,7 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 		if tc.lock != "" {
 			metadata["provider_locked"], metadata["provider_lock_target"] = "true", tc.lock
 		}
-		var req models.ChatCompletionRequest
-		if err := json.Unmarshal([]byte(body), &req); err != nil {
-			t.Fatal(err)
-		}
-		req.Model = tc.model
-		job := &async.Job{
-			ID: async.GenerateJobID(), Status: async.StatusQueued, OrgID: "org-cache", EndpointType: "chat",
-			Request: &req, Metadata: metadata, CreatedAt: time.Now(), TTL: time.Minute, ExpiresAt: time.Now().Add(time.Hour),
-		}
-		if err := srv.asyncWorker.Submit(job); err != nil {
-			t.Fatal(err)
-		}
-		var done *async.Job
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if done = srv.handlers.asyncStore.Get(job.ID); done != nil && (done.Status == async.StatusCompleted || done.Status == async.StatusFailed) {
-				break
-			}
-		}
-		answer, _ := json.Marshal(done)
-		if done == nil || done.Status != async.StatusCompleted || done.Metadata["cache_status"] != tc.cache || !strings.Contains(string(answer), tc.answer) {
+		if status, answer := cacheJob(t, srv, tc.model, body, metadata); status != tc.cache || !strings.Contains(answer, tc.answer) {
 			t.Errorf("job %+v: %s", tc, answer)
 		}
 	}
@@ -580,10 +725,11 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 	for _, tc := range []struct{ name, body, finish, maxCost, clamped, second, answer string }{
 		{"lowered, cut", r7BudgetBody, "length", "300", "300", "miss", "max_tokens=2000"},
 		{"lowered, complete", r7BudgetBody, "stop", "300", "300", "hit_exact", "max_tokens=300"},
-		{"max_completion_tokens lowered, cut", newName, "length", "300", "297", "miss", "max_tokens=2000"},
+		{"max_completion_tokens lowered, cut", newName, "length", "300", "300", "miss", "max_tokens=2000"},
 		{"not lowered, cut", r7BudgetBody, "length", "4000", "", "hit_exact", "max_tokens=2000"},
-		{"set on a call without one, cut", noLimit, "length", "8000", "", "miss", "max_tokens=0"},
-		{"set on a call without one, complete", noLimit, "stop", "8000", "", "hit_exact", "max_tokens=4096"},
+		{"set on a call without one, cut", noLimit, "length", "3000", "3000", "miss", "max_tokens=0"},
+		{"set on a call without one, complete", noLimit, "stop", "3000", "3000", "hit_exact", "max_tokens=3000"},
+		{"none on a call without one, cut", noLimit, "length", "8000", "", "hit_exact", "max_tokens=0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := limitUpstream(tc.finish)

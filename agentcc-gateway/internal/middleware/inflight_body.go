@@ -298,19 +298,61 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 		writeGateError(w, r, errTooManyEntries(message))
 		return false
 	}
-	if room.ofBatch {
-		return true
-	}
-	if _, ok := room.add(r.Context(), more, held, nil); !ok {
-		writeInFlightBodyExceeded(w, r)
+	if refusal := room.hold(r.Context(), more); refusal != nil {
+		writeGateError(w, r, refusal)
 		return false
 	}
-	room.charged.Add(more)
 	return true
 }
 
+// hold gets more for a request that is in memory, or says why it has to be refused.
+func (room *bodyRoom) hold(ctx context.Context, more int64) *models.APIError {
+	if more <= room.small || room.ofBatch {
+		return nil
+	}
+	if _, ok := room.add(ctx, more, room.charged.Load(), nil); !ok {
+		return errInFlightBodyExceeded(ctx)
+	}
+	room.charged.Add(more)
+	return nil
+}
+
+// OptionTexts are the texts that checks read in the options of a picture or speech
+// request: how many, how many of them are empty, and the bytes that they have in the body.
+type OptionTexts struct{ All, Empty, Bytes int64 }
+
+// memory is what the texts cost with the checks of a caller, for their number and for
+// their bytes. The bytes of the body that they come from are in it.
+func (t OptionTexts) memory(checks CallerChecks) (number, bytes int64) {
+	return (t.All-t.Empty)*optionTexts[checks] + t.Empty*emptyOptionTexts[checks], t.Bytes * optionBytes[checks]
+}
+
+// RoomForOptionTexts gets the room that checks need for texts, those in the options of a
+// request whose body has size bytes, or says why the request has to be refused. A request
+// holds at most the room that one can have.
+func RoomForOptionTexts(ctx context.Context, checks CallerChecks, texts OptionTexts, size int64) *models.APIError {
+	room, _ := ctx.Value(bodyRoomKey{}).(*bodyRoom)
+	if room == nil {
+		return nil
+	}
+	number, bytes := texts.memory(checks)
+	memory := number + bytes
+	more := memory/plannedPerByte - size
+	if more <= room.small {
+		return nil
+	}
+	most := room.tracker.mostOfOneRequest()
+	// A few long texts are not too many. They hold the most that a request can.
+	if number/plannedPerByte > most && memory/plannedPerByte/2 > most {
+		possible := int64(float64(texts.All) * float64(2*most*plannedPerByte) / float64(memory)) // of the same kind
+		slog.WarnContext(ctx, "request has too many texts in its options", "texts", texts.All, "possible", possible, "body_bytes", size, "expected_memory_bytes", memory)
+		return errTooManyEntries(fmt.Sprintf("The options of the request have too many texts: %d, and at most %d are possible", texts.All, possible))
+	}
+	return room.hold(ctx, min(more, most-room.charged.Load()))
+}
+
 func errTooManyEntries(message string) *models.APIError {
-	return &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message}
+	return (&models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message}).MarkLimitRefusal()
 }
 
 // bodyWait is the context value of a request whose body does not wait as others do.
@@ -341,17 +383,20 @@ func WithBodyAlreadyRead(ctx context.Context) context.Context {
 }
 
 func writeInFlightBodyExceeded(w http.ResponseWriter, r *http.Request) {
-	if r.Context().Err() != nil {
-		writeGateError(w, r, models.ErrEndedBeforeCall(r.Context()))
-		return
+	writeGateError(w, r, errInFlightBodyExceeded(r.Context()))
+}
+
+func errInFlightBodyExceeded(ctx context.Context) *models.APIError {
+	if ctx.Err() != nil {
+		return models.ErrEndedBeforeCall(ctx)
 	}
-	writeGateError(w, r, &models.APIError{
-		Status:     http.StatusServiceUnavailable,
-		Type:       models.ErrTypeServer,
-		Code:       "server_overloaded",
-		Message:    "Gateway in-flight request body limit exceeded; please retry after backoff",
-		RetryAfter: "1",
-	})
+	return (&models.APIError{
+		Status:        http.StatusServiceUnavailable,
+		Type:          models.ErrTypeServer,
+		Code:          "server_overloaded",
+		Message:       "Gateway in-flight request body limit exceeded; please retry after backoff",
+		RetryAfterSec: 1,
+	}).MarkLimitRefusal()
 }
 
 // AnsweredBodyWithoutRoom answers a request whose chunked body found no room, and

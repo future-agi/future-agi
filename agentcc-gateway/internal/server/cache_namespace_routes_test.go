@@ -25,13 +25,15 @@ func semanticCacheServer(t *testing.T, up *httptest.Server) *Server {
 	return cacheTestServer(t, up, plugin, 0)
 }
 
-func cacheTestServer(t *testing.T, up *httptest.Server, plugin *cacheplugin.Plugin, orgTTL int) *Server {
+// cacheTestServer runs plugin in front of an OpenAI-format provider. Its key may
+// use only keyModels, any model without them.
+func cacheTestServer(t *testing.T, up *httptest.Server, plugin *cacheplugin.Plugin, orgTTL int, keyModels ...string) *Server {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "cached", Key: "sk-agentcc-cached", Owner: "user", KeyType: "internal", Metadata: map[string]string{"org_id": "org-cache"}}}
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "cached", Key: "sk-agentcc-cached", Owner: "user", KeyType: "internal", Models: keyModels, Metadata: map[string]string{"org_id": "org-cache"}}}
 	tenantStore := tenant.NewStore()
-	tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, DefaultTTL: orgTTL, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
+	tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, DefaultTTL: orgTTL, Semantic: &tenant.SemanticCacheConfig{Enabled: new(true)}}})
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5.5"}}
 	providerRegistry, err := providers.NewRegistry(cfg)
 	if err != nil {

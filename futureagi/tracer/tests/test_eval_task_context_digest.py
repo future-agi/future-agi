@@ -571,8 +571,7 @@ def _bounded_reader(client):
     return reader
 
 
-def test_capped_read_passes_the_limit_and_ranks_tool_spans_first(settings):
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+def test_capped_read_passes_the_limit_and_ranks_tool_spans_first():
     # The read answers in rank order (tool first); the result is in time order.
     rows = [
         _raw_row("tool-late", "tool", START + timedelta(seconds=9)),
@@ -610,8 +609,7 @@ def test_capped_read_passes_the_limit_and_ranks_tool_spans_first(settings):
     assert [s.id for s in page.spans] == ["llm-early", "tool-late"]
 
 
-def test_capped_read_skips_the_count_below_the_cap(settings):
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+def test_capped_read_skips_the_count_below_the_cap():
     client = _RecordingClient([_raw_row("tool-1", "tool", START)], count=99)
 
     page = _bounded_reader(client).list_by_session_bounded(
@@ -695,8 +693,7 @@ def test_uncapped_session_read_keeps_its_cost_coverage(reader):
     assert context["cost_coverage"]["status"] == "complete"
 
 
-def test_capped_trace_read_passes_the_limit_and_ranks_tool_spans_first(settings):
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+def test_capped_trace_read_passes_the_limit_and_ranks_tool_spans_first():
     rows = [
         _raw_row("tool-late", "tool", START + timedelta(seconds=9)),
         _raw_row("llm-early", "llm", START),
@@ -730,8 +727,7 @@ def test_capped_trace_read_passes_the_limit_and_ranks_tool_spans_first(settings)
     assert [s.id for s in page.spans] == ["llm-early", "tool-late"]
 
 
-def test_capped_trace_read_skips_the_count_below_the_cap(settings):
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+def test_capped_trace_read_skips_the_count_below_the_cap():
     client = _RecordingClient([_raw_row("tool-1", "tool", START)], count=99)
 
     page = _bounded_reader(client).list_by_trace_bounded(

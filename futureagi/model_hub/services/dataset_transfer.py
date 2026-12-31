@@ -26,16 +26,21 @@ from rest_framework.exceptions import (
 )
 
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import SourceChoices
+from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.validators.dataset_validators import available_dataset_copy_name
 from model_hub.views.develop_dataset import (
     _request_dataset_queryset,
     _request_organization,
 )
 from tfc.middleware.workspace_context import get_current_workspace
+from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
+    bound_key_names_other_workspace,
+)
 from tfc.utils.error_codes import get_error_message
 
 BATCH_SIZE = 1000
@@ -82,6 +87,9 @@ def _source_dataset(request, dataset_id):
 
 
 def _target_workspace(request, organization, to_workspace_id):
+    # An API key of one workspace acts only there, whatever its user may open.
+    if bound_key_names_other_workspace(request, to_workspace_id):
+        raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
     target = Workspace.no_workspace_objects.filter(
         pk=to_workspace_id, organization=organization, is_active=True
     ).first()
@@ -113,6 +121,14 @@ COPY_NOT_MIGRATED = (
 )
 
 
+def _copied_rows(dataset):
+    """The rows the grid shows, which are the ones a copy takes.
+
+    A copy keeps no row status: an archived row would come back as a live one.
+    """
+    return shown_rows(Row.no_workspace_objects.filter(dataset=dataset))
+
+
 def _plan(dataset):
     columns = Column.no_workspace_objects.filter(dataset=dataset)
     counts = dict(columns.values_list("source").annotate(n=Count("id")).order_by())
@@ -127,7 +143,7 @@ def _plan(dataset):
         dataset_version__dataset=dataset, deleted=False
     ).count()
     return {
-        "rows": Row.no_workspace_objects.filter(dataset=dataset).count(),
+        "rows": _copied_rows(dataset).count(),
         "columns": copied,
         "columns_left_out": sum(counts.values()) - copied,
         # A copy is a new dataset; the source keeps its folder, versions, and runs.
@@ -221,23 +237,21 @@ def copy_dataset(request, transfer):
     row_ids = {}
     rows = []
     for row_id, order in (
-        Row.no_workspace_objects.filter(dataset=source)
-        .order_by("order", "id")
-        .values_list("id", "order")
+        _copied_rows(source).order_by("order", "id").values_list("id", "order")
     ):
         row_ids[row_id] = uuid.uuid4()
         rows.append(Row(id=row_ids[row_id], dataset=copy, order=order))
     Row.no_workspace_objects.bulk_create(rows, batch_size=BATCH_SIZE)
 
     cells = []
-    for row_id, column_id, value, value_infos in (
+    for row_id, column_id, value, value_infos, status in (
         Cell.no_workspace_objects.filter(
             row__dataset=source,
             row__deleted=False,
             column_id__in=[uuid.UUID(c) for c in column_ids],
         )
         .order_by("id")
-        .values_list("row_id", "column_id", "value", "value_infos")
+        .values_list("row_id", "column_id", "value", "value_infos", "status")
         .iterator(chunk_size=BATCH_SIZE)
     ):
         if row_id not in row_ids:
@@ -250,6 +264,12 @@ def copy_dataset(request, transfer):
                 column_id=column_ids[str(column_id)],
                 value=value,
                 value_infos=value_infos,
+                # A failed cell holds an error, not data.
+                status=(
+                    CellStatus.ERROR.value
+                    if status == CellStatus.ERROR.value
+                    else CellStatus.PASS.value
+                ),
             )
         )
         if len(cells) >= BATCH_SIZE:

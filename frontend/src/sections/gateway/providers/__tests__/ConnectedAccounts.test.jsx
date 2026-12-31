@@ -60,9 +60,9 @@ describe("ConnectedAccountsPage", () => {
     axios.get.mockImplementation((url) => {
       const normalized = String(url || "").replace(/\/+$/, "");
       if (normalized.endsWith("/agentcc/account-pools/analytics")) {
+        // As futureagi/agentcc/views/account_pool_analytics.py answers.
         return Promise.resolve({
           data: {
-            source: "live",
             range: "7d",
             scope: "all",
             summary: {
@@ -73,7 +73,7 @@ describe("ConnectedAccountsPage", () => {
               error_count: 0,
               error_rate_pct: 0,
               avg_latency_ms: 210,
-              unique_users: 2,
+              unique_users: 1,
               unique_api_keys: 1,
               active_accounts: 1,
             },
@@ -82,27 +82,45 @@ describe("ConnectedAccountsPage", () => {
                 account_pool_id: "acc_codex_1",
                 label: "Team Codex",
                 provider: "openai-codex",
+                scope: "workspace_pool",
                 requests: 12,
                 tokens: 4500,
+                cached_tokens: 1200,
                 cost_usd: 0.042,
+                error_count: 0,
+                error_rate_pct: 0,
+                last_used_at: "2026-10-20T09:32:45Z",
+                top_model: "gpt-5.3-codex",
               },
             ],
             by_user: [
               {
                 user_id: "u1",
                 email: "alice@example.com",
+                name: "Alice",
                 requests: 12,
                 tokens: 4500,
+                cached_tokens: 1200,
                 cost_usd: 0.042,
+                error_count: 0,
+                error_rate_pct: 0,
+                last_used_at: "2026-10-20T09:32:45Z",
+                account_count: 1,
               },
             ],
             by_api_key: [
               {
                 api_key_id: "gw_key_1",
                 name: "Prod Key",
+                key_prefix: "fai_live_cd",
                 requests: 12,
                 tokens: 4500,
+                cached_tokens: 1200,
                 cost_usd: 0.042,
+                error_count: 0,
+                error_rate_pct: 0,
+                last_used_at: "2026-10-20T09:32:45Z",
+                account_count: 1,
               },
             ],
             recent_logs: [],
@@ -110,7 +128,9 @@ describe("ConnectedAccountsPage", () => {
         });
       }
       if (normalized.endsWith("/agentcc/account-pools/models")) {
-        return Promise.resolve({ data: { models: [] } });
+        return Promise.resolve({
+          data: { object: "list", models: [], data: [] },
+        });
       }
       if (normalized.endsWith("/agentcc/account-pools/policy")) {
         return Promise.resolve({
@@ -322,6 +342,51 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     });
 
+    it("keeps Refresh for an account whose access token only ran out, and offers Reconnect once a refresh fails", async () => {
+      const account = {
+        id: "acc_idle",
+        label: "Idle",
+        provider: "google",
+        auth_type: "oauth",
+        scope: "personal",
+        status: "expired",
+        token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      accountsResponse([account]);
+      renderPage();
+
+      // The gateway still uses this account and renews its token itself.
+      const button = await screen.findByTestId(
+        "pool-refresh-oauth-btn-acc_idle",
+      );
+      expect(button).toHaveTextContent("Refresh");
+      expect(
+        screen.getByTestId("pool-health-badge-acc_idle"),
+      ).toHaveTextContent("Token expired");
+      expect(screen.queryByText("Re-auth needed")).toBeNull();
+
+      axios.post.mockRejectedValue({
+        response: {
+          status: 502,
+          data: {
+            error: {
+              code: "oauth_exchange_failed",
+              message: "OAuth token exchange failed",
+            },
+          },
+        },
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toHaveTextContent("Reconnect"));
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "/agentcc/account-pools/acc_idle/oauth/refresh",
+        ),
+        {},
+        expect.any(Object),
+      );
+    });
+
     it("preserves scope and label when an admin reconnects a personal account", async () => {
       const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
       accountsResponse([
@@ -388,6 +453,25 @@ describe("ConnectedAccountsPage", () => {
       ).toBeTruthy();
     });
 
+    it("saves the BYOK & Credits fallback, also before the first account is connected", async () => {
+      accountsResponse([]);
+      axios.put.mockResolvedValue({
+        data: { strategy: "cache_sticky_balanced", fallback_to_byok: false },
+      });
+      renderPage();
+      const checkbox = await screen.findByTestId("byok-fallback-toggle");
+      await waitFor(() => expect(checkbox).toBeEnabled());
+      expect(screen.getByTestId("pool-strategy-select")).toBeEnabled();
+      fireEvent.click(checkbox);
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith(
+          "/agentcc/account-pools/policy",
+          { fallback_to_byok: false },
+          expect.any(Object),
+        ),
+      );
+    });
+
     it("shows the reloaded policy after a fallback change is saved", async () => {
       const policy = {
         strategy: "cache_sticky_balanced",
@@ -405,8 +489,9 @@ describe("ConnectedAccountsPage", () => {
       });
       renderPage();
       const checkbox = await screen.findByTestId("byok-fallback-toggle");
+      // The controls stay disabled until the gateway's policy is loaded.
+      await waitFor(() => expect(checkbox).not.toBeDisabled());
       expect(checkbox).toBeChecked();
-      expect(checkbox).not.toBeDisabled();
       expect(screen.getByTestId("pool-strategy-select")).not.toBeDisabled();
       fireEvent.click(checkbox);
       await waitFor(() =>
@@ -427,6 +512,7 @@ describe("ConnectedAccountsPage", () => {
           provider: "anthropic",
           auth_type: "oauth",
           scope: "personal",
+          status: "active",
           daily_token_cap: 5000,
           monthly_usd_cap: 20,
         },

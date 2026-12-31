@@ -20,7 +20,8 @@ import { fDateLocal } from "src/utils/format-time";
 import { LocalDateTime } from "src/components/date-time/LocalDateTime";
 import Iconify from "src/components/iconify";
 import KeysEmptyState from "src/sections/keys/view/KeysEmptyState";
-import { personalKeyRows } from "src/sections/keys/view/personalKeys";
+import { keyAccessLabel, keyKindLabel } from "src/sections/keys/view/keyScopes";
+import { maskedKeyRows } from "src/sections/keys/view/personalKeys";
 import {
   keyNameColumnWidth,
   MAX_KEY_NAME_WIDTH,
@@ -85,14 +86,16 @@ const ApiKeysLandingPage = () => {
         const pageSize = request.endRow - request.startRow;
         const pageNumber = Math.floor(request.startRow / pageSize);
 
+        const [sort] = request.sortModel ?? [];
+
         try {
-          const { colId, sort } = request?.sortModel?.[0] ?? {};
+          // Every kind of key, as on the Keys page (dev-keys-view.jsx), which
+          // is the page the settings address opens.
           const apiParams = {
             search: debouncedSearchQuery?.length ? debouncedSearchQuery : null,
             current_page_index: pageNumber,
             page_size: pageSize,
-            type: "user",
-            ...(colId && sort ? { sort_field: colId, sort_order: sort } : {}),
+            ...(sort && { sort_field: sort.colId, sort_order: sort.sort }),
           };
 
           const { data } = await axios.get(endpoints.keys.getKeys, {
@@ -106,8 +109,7 @@ const ApiKeysLandingPage = () => {
 
           // Each row keeps the masked hints the list answer sent, so an Owner
           // can tell keys apart.
-          const rawTable = data?.result?.table ?? [];
-          const rows = personalKeyRows(rawTable);
+          const rows = maskedKeyRows(data?.result?.table ?? []);
           const totalRows =
             data?.result?.metadata?.total_rows ??
             data?.result?.metadata?.totalRows;
@@ -117,9 +119,7 @@ const ApiKeysLandingPage = () => {
 
           params.success({
             rowData: rows,
-            ...(Number.isFinite(totalRows) && rawTable.length === rows.length
-              ? { rowCount: totalRows }
-              : {}),
+            ...(Number.isFinite(totalRows) ? { rowCount: totalRows } : {}),
           });
         } catch (error) {
           params.fail();
@@ -145,6 +145,7 @@ const ApiKeysLandingPage = () => {
         field: "api_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        // Only the masked hint is known here, so the server cannot order by it.
         sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
@@ -155,6 +156,16 @@ const ApiKeysLandingPage = () => {
         minWidth: MIN_KEY_HINT_WIDTH,
         sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
+      },
+      {
+        // What the key may do: as chosen when a personal key was created, or
+        // the kind of any other key.
+        headerName: "Access",
+        field: "scope",
+        width: 150,
+        sortable: false,
+        cellRenderer: (params) =>
+          keyKindLabel(params.data?.type) ?? keyAccessLabel(params.value),
       },
       {
         headerName: "Created by",
@@ -179,7 +190,7 @@ const ApiKeysLandingPage = () => {
         headerName: "Expires",
         field: "expires_at",
         flex: 1,
-        // Expiry sorting is not enabled in this grid.
+        // Most keys never expire, so an order by date says little here.
         sortable: false,
         cellRenderer: CellRenderer,
       },
@@ -236,7 +247,9 @@ const ApiKeysLandingPage = () => {
   };
 
   return (
-    <Box sx={{ height: "100%", pb: 9, display: "flex", flexDirection: "column" }}>
+    <Box
+      sx={{ height: "100%", pb: 9, display: "flex", flexDirection: "column" }}
+    >
       {/* On a wide screen this is one row; on a phone the description and the
           controls wrap onto their own rows, so nothing scrolls sideways. */}
       <Box

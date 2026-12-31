@@ -677,7 +677,7 @@ def outside_attempt_request(
     number: int,
     summary: str,
     locked_paths: list[str] | None,
-    budget_credits: int | None,
+    budget_credits: Decimal | int | None,
     reader: CodingAgentReader | None,
 ) -> FixRequest:
     """The request of the next outside attempt on a run, sent by ``reader`` (None for a
@@ -721,20 +721,21 @@ def attempt_budget_credits(
     source_run: HostedHarnessJob,
     scope: FixRequest,
     previous: AgentFixRun | None,
-    given: int | None = None,
-) -> int:
+    given: Decimal | int | None = None,
+) -> Decimal | int:
     """An attempt's limit in credits. Left out, its worst-case hold with BUDGET_HEADROOM
     on top, since a check run holds its actual cost once that is more than the estimate,
     up to what an Epoch may use. Given, at least the hold, or the attempt's own check runs
     would be refused. An attempt whose hold is more than an Epoch may use is refused,
     never cut short."""
-    hold = max(1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous)))
+    hold_usd = outside_attempt_hold_usd(source_run, scope, previous)
+    hold = max(1, math.ceil(hold_usd))
     if hold > BUDGET_CREDITS_MAX:
         raise HostedHarnessError(
             "fix_attempt_too_large",
             f"An attempt on this run could need {hold:,} credits, more than the"
-            f" {BUDGET_CREDITS_MAX:,} an Epoch may use. Run the environment on fewer"
-            " scenarios, then fix the new run.",
+            f" {BUDGET_CREDITS_MAX:,} credits an Epoch may use. Run the environment on"
+            " fewer scenarios, then fix the new run.",
             status_code=422,
         )
     credits = (
@@ -742,7 +743,7 @@ def attempt_budget_credits(
         if given is None
         else given
     )
-    if credits < hold:
+    if credits < hold_usd:
         raise HostedHarnessError(
             "fix_budget_below_hold",
             f"This attempt's check runs can hold up to {hold:,} credits. Give a budget"

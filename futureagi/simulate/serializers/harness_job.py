@@ -4,7 +4,6 @@ import math
 import re
 import uuid
 from collections.abc import Mapping
-from decimal import Decimal
 from typing import Any, get_args
 from urllib.parse import urlsplit
 
@@ -34,7 +33,6 @@ from simulate.credential_validation import (
     has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
-    is_valid_stored_credential_alias,
     usable_env_choices,
 )
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
@@ -51,6 +49,7 @@ from simulate.serializers.harness_source_selection import (
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
 )
+from simulate.serializers.run_policy import RunLimitCreditsField
 from simulate.services.connected_agent_config import (
     CHAT_TRANSPORTS,
     PROCESS_NEEDS_CODE,
@@ -75,6 +74,7 @@ from simulate.services.phone_telephony import (
     PHONE_DESTINATION_NOT_ALLOWED,
     dial_destination_error,
 )
+from simulate.services.run_limit_unit import CREDIT_UNIT_HELP
 from simulate.services.url_gym import (
     validate_website_auth_secret_ref,
     validate_website_source,
@@ -699,15 +699,7 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
                 )
-            allow_legacy = bool(
-                self.context.get("adaptation") or self.context.get("composition")
-            )
-            reserved_alias = (
-                not is_valid_stored_credential_alias(alias)
-                if allow_legacy
-                else is_runner_reserved_environment(alias)
-            )
-            if reserved_alias:
+            if is_runner_reserved_environment(alias):
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
@@ -1161,12 +1153,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
-            allow_legacy = bool(
-                self.context.get("adaptation") or self.context.get("composition")
-            )
-            problems = check_credential_values(
-                secret_values, allow_legacy_stored=allow_legacy
-            )
+            problems = check_credential_values(secret_values)
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             agent = data.get("agent")
@@ -1245,6 +1232,64 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             # Written by builds and default moves; they name each pair's kept archive.
             "default_pairs",
             "default_pair_sealed",
+            # Written only when a build or a copy pauses, stops or goes on; they name the
+            # workspace kept for it.
+            "build_checkpoint",
+            "build_resume",
+            "build_user_inputs",
+            "customization",
+            "customization_parked",
+            "customization_result",
+            "customization_resume_object_key",
+            # The environment's own records of its chat, drafts, version moves and checks.
+            "conversation_checkpoints",
+            "draft_saves",
+            "draft_validation",
+            "evidence_adds",
+            "failed_scenario_changes",
+            "scenario_extend",
+            "provided_bundle_recorded",
+            "agent_check_hold",
+            "agent_default_hand_move",
+            "first_build_base_agent_version_id",
+            "first_build_unread_agent_version_id",
+            "validation_move",
+            "validation_move_result",
+            "validation_move_tries",
+            "validation_move_busy_waits",
+            "validation_move_busy_wait_since",
+            # Written only on the checks and measured runs the platform starts itself.
+            "certify_only",
+            "agent_reading",
+            "scenario_proving",
+            "scenario_keys",
+            "proving_asked",
+            "validation_outcome",
+            "scenario_proofs_recorded",
+            "held_back_locked_version_id",
+            "held_back_read_left_out",
+            "rl_test_eval",
+            # Written only when a run is made or launched.
+            "environment_job_id",
+            "run_request",
+            "version_pins",
+            "release_versions",
+            "execution_manifest",
+            "rerun_execution_keys",
+            "verify_held_back",
+            "coding_agent_key_id",
+            "rl_api_key_id",
+            "policy_endpoint",
+            "policy_routed_seen",
+            "alk_features",
+            # Written only by metering and admission.
+            "harness_spend",
+            "usage_limit",
+            "usage_reports",
+            "authoring_usage_reports",
+            "run_budget",
+            "sandbox_runtime",
+            "capacity_wait_from",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -1491,12 +1536,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             for alias, value in existing_credentials.items():
                 if value or alias not in merged_credentials:
                     merged_credentials[alias] = value
-            allow_legacy = bool(
-                self.context.get("adaptation") or self.context.get("composition")
-            )
-            problems = check_credential_values(
-                merged_credentials, allow_legacy_stored=allow_legacy
-            )
+            problems = check_credential_values(merged_credentials)
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             attrs["credential_values"] = merged_credentials
@@ -1819,17 +1859,12 @@ class HarnessRunCreateSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField(required=False, allow_null=True)
     environment_version_id = serializers.UUIDField(required=False, allow_null=True)
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
-    max_credits = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        coerce_to_string=False,
-        min_value=Decimal("0.01"),
-        max_value=Decimal(str(MAX_RUN_CREDITS)),
+    max_credits = RunLimitCreditsField(
         required=False,
-        allow_null=True,
         help_text=(
             "Per-run credit limit at list rates. Omitting it uses the workspace maximum "
-            "if one is configured; a value above the workspace maximum is refused."
+            "if one is configured; a value above the workspace maximum is refused. "
+            f"{CREDIT_UNIT_HELP}"
         ),
     )
     source_run_id = serializers.UUIDField(
@@ -2765,8 +2800,7 @@ class RunLimitRefusalSerializer(serializers.Serializer):
     """Structured refusal when a run credit limit or workspace policy rejects a request."""
 
     # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
-    # run_limit_unpriced, run_limit_unavailable, run_limit_page_outdated,
-    # usage_check_failed.
+    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
     error = serializers.CharField()
     message = serializers.CharField()
     retryable = serializers.BooleanField(required=False, default=False)

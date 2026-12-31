@@ -28,6 +28,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
@@ -39,7 +40,9 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "src/sections/settings/integrations/utils";
 import {
   useIntegrationConnections,
@@ -1535,6 +1538,7 @@ function SectionTitle({ step, title, subtitle }) {
 
 export default function ErrorFeedAlerts() {
   const navigate = useNavigate();
+  const canEdit = useCanTriageErrorFeed();
   const [returningDraft] = useState(readReturningDraft);
   useEffect(() => {
     if (!new URLSearchParams(window.location.search).has("resume_alert"))
@@ -1562,11 +1566,12 @@ export default function ErrorFeedAlerts() {
   const visibleRules = rules.slice(page * pageSize, (page + 1) * pageSize);
   const [editing, setEditing] = useState(null);
   const [createOpen, setCreateOpen] = useState(Boolean(returningDraft));
-  const canWrite = useCanTriageErrorFeed();
   const save = useSaveErrorFeedAlert();
   const remove = useDeleteErrorFeedAlert();
   const test = useTestErrorFeedAlert();
-  const ruleDrawerOpen = canWrite && (createOpen || Boolean(editing));
+  // `?create=1` or a returning draft asks for the form; a Viewer stays on the
+  // rules, where Create alert is off and says why.
+  const ruleDrawerOpen = canEdit && (createOpen || Boolean(editing));
   const ruleDrawerCovered = useDrawerCovered(ruleDrawerOpen);
 
   return (
@@ -1611,16 +1616,21 @@ export default function ErrorFeedAlerts() {
             Notify Slack or email when an issue matches your rule.
           </Typography>
         </Box>
-        {canWrite && (
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<Iconify icon="solar:add-linear" width={18} />}
-            onClick={() => setCreateOpen(true)}
-          >
-            Create alert
-          </Button>
-        )}
+        {/* A disabled button fires no pointer events, so the reason a Viewer
+            can't create an alert sits on a wrapper. */}
+        <Tooltip title={canEdit ? "" : VIEWER_CANT_CREATE_ALERTS} arrow>
+          <span>
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<Iconify icon="solar:add-linear" width={18} />}
+              onClick={() => setCreateOpen(true)}
+              disabled={!canEdit}
+            >
+              Create alert
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
       <Box
         sx={{
@@ -1643,21 +1653,23 @@ export default function ErrorFeedAlerts() {
               icon="solar:bell-linear"
               title="No Error Feed alerts yet"
               description={
-                canWrite
+                canEdit
                   ? "Create a rule to send matching issue notifications to Slack or email."
                   : "Alert rules for this workspace will show here."
               }
               action={
-                canWrite ? (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    size="small"
-                    onClick={() => setCreateOpen(true)}
-                  >
-                    Create alert
-                  </Button>
-                ) : undefined
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  onClick={() => setCreateOpen(true)}
+                  disabled={!canEdit}
+                >
+                  Create alert
+                </Button>
+              }
+              actionDisabledReason={
+                canEdit ? undefined : VIEWER_CANT_CREATE_ALERTS
               }
               sx={{ pt: 6, pb: 6 }}
             />
@@ -1809,13 +1821,13 @@ export default function ErrorFeedAlerts() {
                         <Stack direction="row" alignItems="center" gap={0.5}>
                           <Switch
                             size="small"
-                            disabled={!canWrite}
                             checked={rule.enabled !== false}
+                            disabled={!canEdit}
                             inputProps={{
                               "aria-label": `Toggle ${rule.name || "alert"}`,
                             }}
                             onChange={(e) => {
-                              if (!canWrite) return;
+                              if (!canEdit) return;
                               save.mutate({
                                 id: rule.id,
                                 enabled: e.target.checked,
@@ -1831,59 +1843,65 @@ export default function ErrorFeedAlerts() {
                         </Stack>
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                        {canWrite && (
-                          <Stack
-                            direction="row"
-                            alignItems="center"
-                            justifyContent="flex-end"
-                            gap={0.5}
+                        <Tooltip
+                          title={canEdit ? "" : viewerCant("change alerts")}
+                          describeChild
+                        >
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          justifyContent="flex-end"
+                          gap={0.5}
+                        >
+                          <LoadingButton
+                            size="small"
+                            variant="outlined"
+                            disabled={!canEdit}
+                            loading={
+                              test.isPending &&
+                              String(test.variables) === String(rule.id)
+                            }
+                            onClick={() => test.mutate(rule.id)}
+                            startIcon={
+                              <Iconify
+                                icon="solar:play-circle-linear"
+                                width={14}
+                              />
+                            }
                           >
-                            <LoadingButton
-                              size="small"
-                              variant="outlined"
-                              loading={
-                                test.isPending &&
-                                String(test.variables) === String(rule.id)
-                              }
-                              onClick={() => test.mutate(rule.id)}
-                              startIcon={
-                                <Iconify
-                                  icon="solar:play-circle-linear"
-                                  width={14}
-                                />
-                              }
-                            >
-                              Test
-                            </LoadingButton>
-                            <IconButton
-                              size="small"
-                              aria-label={`Edit ${rule.name || "alert"}`}
-                              onClick={() => setEditing(rule)}
-                            >
-                              <SvgColor
-                                src="/assets/icons/ic_edit.svg"
-                                sx={{ width: 16, height: 16 }}
-                              />
-                            </IconButton>
-                            <IconButton
-                              size="small"
-                              aria-label={`Delete ${rule.name || "alert"}`}
-                              onClick={() => {
-                                if (
-                                  window.confirm(
-                                    `Delete “${rule.name || "this alert"}”?`,
-                                  )
+                            Test
+                          </LoadingButton>
+                          <IconButton
+                            size="small"
+                            aria-label={`Edit ${rule.name || "alert"}`}
+                            disabled={!canEdit}
+                            onClick={() => setEditing(rule)}
+                          >
+                            <SvgColor
+                              src="/assets/icons/ic_edit.svg"
+                              sx={{ width: 16, height: 16 }}
+                            />
+                          </IconButton>
+                          <IconButton
+                            size="small"
+                            aria-label={`Delete ${rule.name || "alert"}`}
+                            disabled={!canEdit}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Delete “${rule.name || "this alert"}”?`,
                                 )
-                                  remove.mutate(rule.id);
-                              }}
-                            >
-                              <SvgColor
-                                src="/assets/icons/ic_delete.svg"
-                                sx={{ width: 16, height: 16 }}
-                              />
-                            </IconButton>
-                          </Stack>
-                        )}
+                              )
+                                remove.mutate(rule.id);
+                            }}
+                          >
+                            <SvgColor
+                              src="/assets/icons/ic_delete.svg"
+                              sx={{ width: 16, height: 16 }}
+                            />
+                          </IconButton>
+                        </Stack>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                     );

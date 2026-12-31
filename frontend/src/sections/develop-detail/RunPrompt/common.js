@@ -653,6 +653,16 @@ export const DUMMY_MODEL_PARAMS = [
   },
 ];
 
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Variable names are free text, so match them literally. The replacer callback
+// keeps "$" in the replacement from being read as a substitution pattern.
+const replaceVariable = (text, rawVar, replacement) =>
+  text.replace(
+    new RegExp(`{{\\s*${escapeRegExp(rawVar)}\\s*}}`, "g"),
+    () => `{{${replacement}}}`,
+  );
+
 /**
  * Replace template variables with their corresponding field names.
  * Handles direct column matches, JSON dot notation, and images indexed access.
@@ -682,8 +692,7 @@ export const replaceVariablesWithFields = (
     );
 
     if (column) {
-      const replacePattern = new RegExp(`{{\\s*${rawVar}\\s*}}`, "g");
-      updatedText = updatedText.replace(replacePattern, `{{${column.field}}}`);
+      updatedText = replaceVariable(updatedText, rawVar, column.field);
       return;
     }
 
@@ -703,13 +712,10 @@ export const replaceVariablesWithFields = (
         (jsonColumn.dataType === "json" ||
           jsonSchemas?.[jsonColumn.field]?.keys?.length)
       ) {
-        const replacePattern = new RegExp(
-          `{{\\s*${rawVar.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*}}`,
-          "g",
-        );
-        updatedText = updatedText.replace(
-          replacePattern,
-          `{{${jsonColumn.field}.${jsonPath}}}`,
+        updatedText = replaceVariable(
+          updatedText,
+          rawVar,
+          `${jsonColumn.field}.${jsonPath}`,
         );
         return;
       }
@@ -733,13 +739,10 @@ export const replaceVariablesWithFields = (
         matchedColumn?.dataType === "images" ||
         (matchedColumn && jsonSchemas?.[matchedColumn.field]?.max_array_count)
       ) {
-        const replacePattern = new RegExp(
-          `{{\\s*${rawVar.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*}}`,
-          "g",
-        );
-        updatedText = updatedText.replace(
-          replacePattern,
-          `{{${matchedColumn.field}[${index}]}}`,
+        updatedText = replaceVariable(
+          updatedText,
+          rawVar,
+          `${matchedColumn.field}[${index}]`,
         );
         return;
       }

@@ -503,6 +503,25 @@
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "title": "Role",
+                "description": "The role the column plays; \"none\" or null leaves it unmarked.",
+                "type": "string",
+                "enum": [
+                  "input",
+                  "expected",
+                  "metadata",
+                  "id",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -529,7 +548,8 @@
           "body": [
             "new_column_name",
             "column_type",
-            "source"
+            "source",
+            "role"
           ]
         }
       },
@@ -3866,7 +3886,7 @@
           "topic": {
             "type": "string",
             "maxLength": 128,
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window."
           }
         },
         "additionalProperties": false
@@ -4229,7 +4249,7 @@
           "topic": {
             "type": "string",
             "maxLength": 128,
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window."
           }
         },
         "additionalProperties": false
@@ -4798,6 +4818,19 @@
               }
             ]
           },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
+          },
           "last_run": {
             "anyOf": [
               {
@@ -4894,18 +4927,6 @@
           "reuse_existing": {
             "title": "Reuse existing",
             "type": "boolean"
-          },
-          "run_condition": {
-            "$ref": "#/definitions/RunCondition"
-          },
-          "webhook_url": {
-            "title": "Webhook url",
-            "type": "string",
-            "format": "uri",
-            "maxLength": 2048
-          },
-          "webhook_condition": {
-            "$ref": "#/definitions/WebhookCondition"
           }
         },
         "additionalProperties": false,
@@ -4920,6 +4941,7 @@
           "RunCondition": {
             "anyOf": [
               {
+                "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
                 "required": [
                   "eval_config_id",
                   "operator",
@@ -4943,15 +4965,8 @@
                     ]
                   },
                   "value": {
-                    "anyOf": [
-                      {
-                        "title": "Value",
-                        "type": "object"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "title": "Value",
+                    "description": "Any valid JSON value."
                   },
                   "task_id": {
                     "title": "Task id",
@@ -5226,6 +5241,7 @@
           "WebhookCondition": {
             "anyOf": [
               {
+                "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
                 "required": [
                   "eval_config_id",
                   "operator"
@@ -5248,15 +5264,8 @@
                     ]
                   },
                   "value": {
-                    "anyOf": [
-                      {
-                        "title": "Value",
-                        "type": "object"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "title": "Value",
+                    "description": "Any valid JSON value."
                   }
                 }
               },
@@ -5286,6 +5295,9 @@
             "sampling_rate",
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "last_run",
             "spans_limit",
             "run_type",
@@ -5294,10 +5306,7 @@
             "evals_details",
             "evals",
             "failed_spans",
-            "reuse_existing",
-            "run_condition",
-            "webhook_url",
-            "webhook_condition"
+            "reuse_existing"
           ]
         }
       },
@@ -5330,6 +5339,19 @@
                 "type": "null"
               }
             ]
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
           },
           "name": {
             "title": "Name",
@@ -5654,18 +5676,6 @@
               "$ref": "#/definitions/EvalConfigUpdateItem"
             }
           },
-          "run_condition": {
-            "$ref": "#/definitions/RunCondition"
-          },
-          "webhook_url": {
-            "title": "Webhook url",
-            "type": "string",
-            "format": "uri",
-            "maxLength": 2048
-          },
-          "webhook_condition": {
-            "$ref": "#/definitions/WebhookCondition"
-          },
           "edit_type": {
             "title": "Edit type",
             "type": "string",
@@ -5745,12 +5755,25 @@
               "error_localizer": {
                 "title": "Error localizer",
                 "type": "boolean"
+              },
+              "pinned_version": {
+                "anyOf": [
+                  {
+                    "title": "Pinned version",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
           "RunCondition": {
             "anyOf": [
               {
+                "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
                 "required": [
                   "eval_config_id",
                   "operator",
@@ -5774,15 +5797,8 @@
                     ]
                   },
                   "value": {
-                    "anyOf": [
-                      {
-                        "title": "Value",
-                        "type": "object"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "title": "Value",
+                    "description": "Any valid JSON value."
                   },
                   "task_id": {
                     "title": "Task id",
@@ -6057,6 +6073,7 @@
           "WebhookCondition": {
             "anyOf": [
               {
+                "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
                 "required": [
                   "eval_config_id",
                   "operator"
@@ -6079,15 +6096,8 @@
                     ]
                   },
                   "value": {
-                    "anyOf": [
-                      {
-                        "title": "Value",
-                        "type": "object"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "title": "Value",
+                    "description": "Any valid JSON value."
                   }
                 }
               },
@@ -6113,6 +6123,9 @@
           "body": [
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "name",
             "filters",
             "sampling_rate",
@@ -6122,9 +6135,6 @@
             "status",
             "evals",
             "eval_config_updates",
-            "run_condition",
-            "webhook_url",
-            "webhook_condition",
             "edit_type",
             "eval_task_id"
           ]
@@ -6271,6 +6281,19 @@
                 "type": "null"
               }
             ]
+          },
+          "pinned_version": {
+            "anyOf": [
+              {
+                "title": "Pinned version",
+                "description": "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6300,7 +6323,8 @@
             "filters",
             "error_localizer",
             "kb_id",
-            "model"
+            "model",
+            "pinned_version"
           ]
         }
       },
@@ -7748,6 +7772,9 @@
             "maximum": 10,
             "minimum": 1
           },
+          "trial_reducer": {
+            "$ref": "#/definitions/ExperimentTrialReducer"
+          },
           "max_concurrency": {
             "title": "Max concurrency",
             "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
@@ -7976,6 +8003,35 @@
                 "type": "integer",
                 "maximum": 2147483647,
                 "minimum": 0
+              }
+            }
+          },
+          "ExperimentTrialReducer": {
+            "description": "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+            "required": [
+              "kind"
+            ],
+            "type": "object",
+            "properties": {
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "mean",
+                  "median",
+                  "mode",
+                  "max",
+                  "pass_at_k",
+                  "pass_hat_k",
+                  "at_least"
+                ]
+              },
+              "n": {
+                "title": "N",
+                "description": "With at_least: how many of the row's trials must pass.",
+                "type": "integer",
+                "maximum": 10,
+                "minimum": 1
               }
             }
           },
@@ -8648,6 +8704,7 @@
             "error_policy",
             "limits",
             "trials",
+            "trial_reducer",
             "max_concurrency"
           ]
         }
@@ -9915,8 +9972,9 @@
                   },
                   "budget_credits": {
                     "title": "Budget credits",
+                    "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
                     "type": "integer",
-                    "maximum": 500,
+                    "maximum": 50000,
                     "minimum": 1
                   },
                   "max_minutes": {
@@ -15794,7 +15852,7 @@
             "anyOf": [
               {
                 "title": "Max credits",
-                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
                 "type": "number",
                 "format": "decimal",
                 "maximum": 2147483647.0,
@@ -20640,7 +20698,7 @@
             "anyOf": [
               {
                 "title": "Max credits",
-                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. Here 1 credit is always $1.00.",
                 "type": "number",
                 "format": "decimal",
                 "maximum": 2147483647.0,
@@ -21961,8 +22019,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
+            "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             "type": "integer",
-            "maximum": 500,
+            "maximum": 50000,
             "minimum": 1
           },
           "max_minutes": {
@@ -22226,9 +22285,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
-            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at $500. Its hold is the most its check runs can hold at once. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             "type": "integer",
-            "maximum": 500,
+            "maximum": 50000,
             "minimum": 1
           },
           "files": {
@@ -22764,8 +22823,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
+            "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             "type": "integer",
-            "maximum": 500,
+            "maximum": 50000,
             "minimum": 1
           },
           "max_minutes": {
@@ -23049,35 +23109,10 @@
             "type": "string",
             "description": "Comma-separated billing modes (managed, byok)."
           },
-          "error_category": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated error categories (denied, budget, rate_limit, provider)."
-          },
           "credential_type": {
             "type": "string",
             "minLength": 1,
             "description": "Comma-separated credential types (managed, byok)."
-          },
-          "agent_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent ids."
-          },
-          "run_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent run ids."
-          },
-          "step": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent steps."
-          },
-          "policy_variant": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated routing policy variants (stable, candidate)."
           },
           "env": {
             "type": "string",
@@ -23105,6 +23140,30 @@
           },
           "is_error": {
             "type": "boolean"
+          },
+          "error_category": {
+            "type": "string",
+            "description": "Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Comma-separated agent run ids (x-agentcc-run-id)."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id."
+          },
+          "step": {
+            "type": "string",
+            "description": "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id."
+          },
+          "policy_variant": {
+            "type": "string",
+            "description": "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id."
+          },
+          "error_class": {
+            "type": "string",
+            "description": "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id."
           },
           "cache_hit": {
             "type": "boolean"
@@ -23178,12 +23237,7 @@
             "api_key_id",
             "account_pool_id",
             "billing_mode",
-            "error_category",
             "credential_type",
-            "agent_id",
-            "run_id",
-            "step",
-            "policy_variant",
             "env",
             "request_id",
             "model",
@@ -23191,6 +23245,12 @@
             "min_status_code",
             "max_status_code",
             "is_error",
+            "error_category",
+            "run_id",
+            "agent_id",
+            "step",
+            "policy_variant",
+            "error_class",
             "cache_hit",
             "fallback_used",
             "guardrail_triggered",

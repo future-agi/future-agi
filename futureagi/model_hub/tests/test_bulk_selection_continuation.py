@@ -20,6 +20,7 @@ from model_hub.services.bulk_selection import (
 )
 from model_hub.views.annotation_queues import QueueItemViewSet
 from tracer.services.clickhouse.list_cursor import ListCursor
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
 pytestmark = pytest.mark.unit
 
@@ -120,6 +121,16 @@ def test_sparse_post_filter_continuation_consumes_the_checked_raw_prefix():
     assert result.continuation.order == (rows[-1]["start_time"], "not-selected-2")
 
 
+class _ReachedDuringTheRead:
+    asked = 0
+
+    def remaining_ms(self, *_args, **_kwargs):
+        self.asked += 1
+        if self.asked > 1:
+            raise ReadDeadlineExceeded("read deadline exceeded")
+        return 100
+
+
 def test_bounded_reader_forwards_signed_scan_checkpoint(monkeypatch):
     end = datetime(2026, 8, 30, tzinfo=UTC)
     start = end - timedelta(days=1)
@@ -159,9 +170,12 @@ def test_bounded_reader_forwards_signed_scan_checkpoint(monkeypatch):
         cap=10,
         cursor=cursor,
         resumable=True,
+        # The read used up the time: how far it came is returned all the same.
+        deadline=_ReachedDuringTheRead(),
     )
 
     assert page.complete is False
+    assert captured["widen_to_request_window"] is True
     assert captured["cursor_start_time"] == cursor.order[0]
     assert captured["cursor_order_token"] == "trace-9"
     assert captured["continuation_slice_start"] == cursor.scan_slice_start

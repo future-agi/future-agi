@@ -349,6 +349,16 @@ def test_totals_by_trace_ids_batches_large_id_lists():
     }
 
 
+def test_totals_by_trace_ids_reads_the_root_latency_not_the_sum():
+    client = _RecordingClient()
+    _reader_with(client).totals_by_trace_ids(["t1"], ["p1"])
+    assert "sum(latency_ms)" not in client.sql
+    assert "argMax(latency_ms, _version)" in client.sql
+    assert "latest_is_deleted = 0 AND latest_parent = ''" in client.sql
+    assert "parent_span_id = ''" in client.sql
+    assert "sum(newest.1) AS pt" in client.sql
+
+
 def test_project_root_count_event_window_prunes_on_start_time():
     client = _RecordingClient()
     _reader_with(client).count_with_filters(

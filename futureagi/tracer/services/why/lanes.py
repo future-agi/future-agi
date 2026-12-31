@@ -59,6 +59,15 @@ class TooManyKeys(ReadDeadlineExceeded):
     and reported unavailable like a read that ran out of budget."""
 
 
+class PartlyRead(ReadDeadlineExceeded):
+    """One of a lane's sources could not be read, so the lane is reported
+    unavailable; ``events`` are the changes its other sources still name."""
+
+    def __init__(self, message: str, events: list[dict]) -> None:
+        super().__init__(message)
+        self.events = events
+
+
 class SwitchedOff(Exception):
     """The lane is off for the project's organization, so nothing was read and
     it reads not connected."""

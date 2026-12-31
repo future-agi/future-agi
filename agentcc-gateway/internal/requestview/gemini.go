@@ -173,7 +173,7 @@ func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path, count
 					// A tool Google runs (Google Search, code execution, URL
 					// context, ...), by its field, in one spelling.
 					b.tool(snakeCase(dkey), "", nil, nil, "")
-					b.c.sent.Others = append(b.c.sent.Others, values[k])
+					b.leaveSetting(values[k])
 					continue
 				}
 				list, dpaths, ok := geminiList(d, values[k], tpaths[i].to(dkey))
@@ -361,11 +361,12 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 }
 
 // leaveRest keeps the fields of o without those that but names, which are read
-// elsewhere.
+// elsewhere, as settings: of the request, of a declaration or of a part, no
+// message holds them.
 func (b *builder) leaveRest(o map[string]json.RawMessage, but ...string) {
 	for _, key := range slices.Sorted(maps.Keys(o)) {
-		if !slices.Contains(but, key) && !absent(o[key]) {
-			b.c.sent.Others = append(b.c.sent.Others, o[key])
+		if !slices.Contains(but, key) {
+			b.leaveSetting(o[key])
 		}
 	}
 }

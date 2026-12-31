@@ -200,6 +200,22 @@ describe("Webhooks: only an Owner or Admin creates, edits, deletes, test-sends o
       }
     },
   );
+
+  it.each([
+    [8, "Deliveries appear here when an event or a test is sent."],
+    [
+      3,
+      "Deliveries about this workspace's keys appear here. An Owner or Admin sees every delivery.",
+    ],
+  ])(
+    "says whose deliveries an empty list is about (level %s)",
+    (level, text) => {
+      state.orgLevel = level;
+      state.events = [];
+      renderAt("/dashboard/gateway/webhooks/delivery");
+      expect(screen.getByText(text)).toBeVisible();
+    },
+  );
 });
 
 // Each row's Send test, Deliveries, Edit and Delete sit whole inside the

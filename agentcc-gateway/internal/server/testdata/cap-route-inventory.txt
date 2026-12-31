@@ -263,3 +263,10 @@ unsupported POST /agentcc/account-pools/{id}/usage/refresh
 unsupported PUT /v1/account-pools/policy
 unsupported GET /v1/account-pools/{id}/usage
 unsupported POST /v1/account-pools/{id}/usage/refresh
+admin GET /-/account-pools/{id}/limit-reset
+admin POST /-/account-pools/{id}/refresh
+unsupported GET /agentcc/account-pools/{id}/limit-reset
+unsupported POST /agentcc/account-pools/{id}/refresh
+unsupported GET /v1/account-pools/{id}/limit-reset
+unsupported POST /v1/account-pools/{id}/refresh
+admin POST /-/account-pools/{id}/limit-reset/consume

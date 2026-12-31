@@ -1680,6 +1680,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
 
       <SelectAllBanner
         visible={Boolean(observeId) && selectAll && !sessionFilterSelectionMode}
+        everyPageSelected
         visibleCount={
           getLiveSessionGridApi(sessionGridApiRef)?.getDisplayedRowCount?.() ||
           0
@@ -1767,6 +1768,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           refreshSavedViews();
         }}
       />
+
     </>
   );
 };

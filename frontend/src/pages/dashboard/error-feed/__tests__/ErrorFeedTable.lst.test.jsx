@@ -1,3 +1,4 @@
+/* global process */
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +26,7 @@ vi.mock("src/utils/telemetry", () => ({
 }));
 
 import ErrorFeedTable from "../components/ErrorFeedTable";
+import ErrorTrendSparkline from "../components/ErrorTrendSparkline";
 import {
   DEFAULT_TIME_RANGE,
   useErrorFeedApiParams,
@@ -205,6 +207,46 @@ describe("Error Feed table and store semantics", () => {
     expect(screen.getByText("Scanner")).toBeTruthy();
   });
 
+  it("names its count of traces Traces, and the week's events the week's", () => {
+    const midnight = new Date();
+    // The server sends each day as its midnight in UTC.
+    midnight.setUTCHours(0, 0, 0, 0);
+    // One trace can hold several events (FeedListRowSerializer).
+    const row = {
+      cluster_id: "E-3BE077",
+      project_id: "proj-1",
+      project: "Text Project",
+      modality: "text",
+      error: { name: "clk_words failed", type: "eval" },
+      source: "eval",
+      severity: "medium",
+      status: "for_review",
+      occurrences: 111,
+      trace_count: 61,
+      users_affected: 13,
+      trends: [{ timestamp: midnight.toISOString(), value: 7, users: 0 }],
+      last_seen: new Date().toISOString(),
+    };
+
+    // The week's line is drawn in the theme's colours.
+    renderWithProviders(
+      <ErrorFeedTable
+        rows={[row]}
+        total={1}
+        isLoading={false}
+        selected={[]}
+        onSelect={vi.fn()}
+        onSelectAll={vi.fn()}
+        onRowAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Traces")).toBeTruthy();
+    expect(screen.queryByText("Events")).toBeNull();
+    expect(screen.getByText("61")).toBeTruthy();
+    expect(screen.getByLabelText("7 events in last 7d")).toBeTruthy();
+  });
+
   it("totals the activity sparkline from events_7d, not the lifetime trace_count", () => {
     const row = {
       cluster_id: "S-ACT01",
@@ -248,4 +290,30 @@ describe("Error Feed table and store semantics", () => {
     expect(screen.getByLabelText("2 events in last 7d")).toBeTruthy();
     expect(screen.queryByLabelText("50 events in last 7d")).toBeNull();
   });
+
+  it("keeps the oldest of the seven days for a viewer west of UTC", () => {
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // Without the zone the test passes whatever the code does.
+      expect(new Date("2026-12-19T00:00:00Z").getDate()).toBe(18);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-25T15:00:00Z"));
+      const { container } = renderWithProviders(
+        <ErrorTrendSparkline
+          data={[{ timestamp: "2026-12-19T00:00:00Z", value: 7, users: 0 }]}
+        />,
+      );
+      const week = screen.getByLabelText("7 events in last 7d");
+      // The first of the seven days is named by the server's date.
+      fireEvent.mouseEnter(container.querySelector("rect"));
+      expect(week.getAttribute("aria-label")).toBe("Dec 19 (UTC): 7 events");
+    } finally {
+      vi.useRealTimers();
+      // Assigning undefined would set the zone to the string "undefined".
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
+  });
+
 });

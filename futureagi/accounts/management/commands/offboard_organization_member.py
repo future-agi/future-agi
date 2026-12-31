@@ -25,8 +25,9 @@ def _parse_uuid(raw: str, label: str) -> uuid.UUID:
 class Command(BaseCommand):
     help = (
         "Atomically revoke a member's organization membership, workspace grants, "
-        "and tenant-scoped credentials (personal keys, gateway keys, MCP grants, "
-        "service grants, pending invites, and active sessions)."
+        "and tenant-scoped credentials (personal keys, AI Gateway keys created by "
+        "the member in this organization including agent and deployment grant keys, "
+        "MCP grants, service grants, pending invites, and active sessions)."
     )
 
     def add_arguments(self, parser):

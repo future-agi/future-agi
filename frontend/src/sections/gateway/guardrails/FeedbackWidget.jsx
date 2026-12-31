@@ -138,12 +138,18 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
         {otherReviews.slice(0, 3).map((review, index) => {
           const opt = optionFor(review.feedback);
           return (
-            <GatewayStatusChip
-              key={review.id || index}
-              tone={opt?.tone || "neutral"}
-              label={opt?.label || review.feedback}
-              showIcon={false}
-            />
+            <React.Fragment key={review.id || index}>
+              <GatewayStatusChip
+                tone={opt?.tone || "neutral"}
+                label={opt?.label || review.feedback}
+                showIcon={false}
+              />
+              {review.comment ? (
+                <Typography typography="s2" color="text.secondary">
+                  {review.comment}
+                </Typography>
+              ) : null}
+            </React.Fragment>
           );
         })}
       </Box>

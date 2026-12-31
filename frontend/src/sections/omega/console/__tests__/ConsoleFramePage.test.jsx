@@ -25,6 +25,9 @@ vi.mock("../console-chrome-link", () => ({
     setFrameShown: chrome.setFrameShown,
   }),
 }));
+vi.mock("../useConsoleSignInExpired", () => ({
+  useConsoleSignInExpired: () => ({ expired: false }),
+}));
 // The viewer's levels and role names, as ConsoleFramePage.host.test.jsx sets
 // the levels. null (the contexts' own default: not loaded) unless a test says
 // otherwise.

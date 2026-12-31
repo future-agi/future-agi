@@ -34,6 +34,8 @@ import {
   streamGatewayTest,
   testsUnavailable,
 } from "../../components/gateway-test-request";
+import { GATEWAY_VIEWER_TRY_REASON } from "../../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../../hooks/useGatewayReadOnly";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../../components/frame/fieldRow";
 import {
@@ -838,7 +840,8 @@ function ViewApiModal({
                   },
                 ],
                 stream: true,
-                params: { temperature, max_tokens: maxTokens },
+                temperature,
+                max_tokens: maxTokens,
               });
               onClose();
             }}
@@ -941,6 +944,8 @@ export default function ModelTryIt({
 
   useEffect(() => () => controllersRef.current.forEach((c) => c.abort()), []);
 
+  // The server refuses a Viewer's test call.
+  const readOnly = useGatewayReadOnly();
   const executePrompt = useCallback(
     async (promptText, overrideOpts = {}) => {
       const text = String(promptText ?? current.prompt).trim();
@@ -949,7 +954,7 @@ export default function ModelTryIt({
       setLastPrompt(text);
 
       const playgroundOff = testsUnavailable(delegatedPlaygroundAvailable);
-      if (playgroundOff) return;
+      if (playgroundOff || readOnly) return;
       const useCompare =
         overrideOpts.compareEnabled !== undefined
           ? overrideOpts.compareEnabled
@@ -1015,6 +1020,7 @@ export default function ModelTryIt({
       current.toolsEnabled,
       delegatedPlaygroundAvailable,
       gatewayId,
+      readOnly,
       row.id,
       setState,
       stopAll,
@@ -1064,6 +1070,9 @@ export default function ModelTryIt({
           Delegated playground testing is unavailable on this deployment. Use
           the API tab to call this model directly with your gateway key.
         </Alert>
+      )}
+      {readOnly && !playgroundDisabled && (
+        <Alert severity="info">{GATEWAY_VIEWER_TRY_REASON}</Alert>
       )}
       {/* Top Toolbar: Compare Toggle + Controls + View API */}
       <Box
@@ -1275,7 +1284,7 @@ export default function ModelTryIt({
             label={starter.label}
             size="small"
             variant="outlined"
-            disabled={isRunning}
+            disabled={isRunning || readOnly}
             onClick={() => handleStarterClick(starter)}
             data-testid={`starter-pill-${starter.id}`}
             sx={{ cursor: "pointer" }}
@@ -1379,7 +1388,10 @@ export default function ModelTryIt({
                 variant="contained"
                 color="primary"
                 disabled={
-                  !current.prompt.trim() || playgroundDisabled || !gatewayId
+                  !current.prompt.trim() ||
+                  playgroundDisabled ||
+                  readOnly ||
+                  !gatewayId
                 }
                 data-testid="try-run-btn"
                 sx={{ px: 2.5 }}

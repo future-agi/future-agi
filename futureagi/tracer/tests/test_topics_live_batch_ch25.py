@@ -203,3 +203,27 @@ def test_the_sweep_hands_the_session_that_ended_to_the_drain(world):
     assert (result["read"], result["failed"]) == (1, 0)
     stored = TopicSessionFact.objects.get(project=world.project)
     assert stored.unit_id == ended and stored.last_seen_at.tzinfo == UTC
+
+
+def test_a_project_far_behind_is_read_for_its_last_two_days(world):
+    """The sessions of a long pause are left out but for the last two days,
+    and a session without text is offered once."""
+    mark = world.now - timedelta(days=6)
+    TopicConfig.objects.filter(pk=world.config.pk).update(last_swept_at=mark)
+    old, recent, silent = (str(uuid.uuid4()) for _ in range(3))
+    seed_ch_spans(
+        [
+            _turn(world.project, old, world.now - timedelta(days=4), "One?", "Yes."),
+            _turn(world.project, recent, world.now - timedelta(hours=1), "Two?", "No."),
+            _turn(world.project, silent, world.now - timedelta(hours=2), "", ""),
+        ]
+    )
+    project = {"project_id": str(world.project.id)}
+
+    waited = live.run_sweep_candidates(project)
+    assert set(waited["unit_ids"]) == {recent, silent}
+    result = live.run_drain_batch({**project, "unit_ids": [silent]})
+    assert result["read"] == 0
+    found = live.run_sweep_candidates(project)
+    assert found["unit_ids"] == [recent]
+    assert found["watermark"]

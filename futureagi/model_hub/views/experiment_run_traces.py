@@ -57,7 +57,8 @@ class ExperimentRunTracesView(APIView):
             "id: a page of the run's items that recorded a trace (plan order), each read from the span store in the "
             f"caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-{MAX_LIMIT} "
             "(default 50). A trace that names another run or none, or that the span store does not hold, is in "
-            "not_joined with its reason, never in traces. A run in another organization or workspace is 404. "
+            "not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists "
+            "those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. "
             "Performs no writes."
         ),
     )

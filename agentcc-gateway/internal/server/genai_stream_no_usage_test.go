@@ -17,7 +17,7 @@ func TestGenAINativeStreamWithoutUsageMetadataEstimatesCost(t *testing.T) {
 	chunk := `{"candidates":[{"content":{"role":"model","parts":[{"text":"Hello world from Gemini stream without usage metadata."}]},"finishReason":"STOP"}]}`
 	scanner.Write([]byte("data: " + chunk + "\n\n"))
 
-	chars := genaiEventOutputChars([]byte(chunk))
+	chars, _ := genaiEventOutputChars([]byte(chunk))
 	if chars == 0 {
 		t.Fatal("genaiEventOutputChars returned 0 for text chunk")
 	}

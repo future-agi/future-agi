@@ -44,7 +44,6 @@ def _stub_scan_clustering_deps(monkeypatch: pytest.MonkeyPatch) -> None:
         "tracer.services.clickhouse",
         "tracer.services.clickhouse.clustering_tables",
         "tracer.services.clickhouse.v2",
-        "tracer.services.clickhouse.v2.trajectory_hydration",
         "tracer.services.grouping",
         "tracer.services.grouping.human_edits",
         "tracer.types",

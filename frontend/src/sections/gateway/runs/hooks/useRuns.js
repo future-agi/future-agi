@@ -42,6 +42,7 @@ export function useRuns({ range, search, page, ordering, asOf }) {
       };
     },
     staleTime: STALE_MS,
+    meta: { errorHandled: true },
     // Another page of this list has the same count. Another list does not.
     placeholderData: (previous, query) =>
       query?.queryKey[2] === list ? previous : undefined,
@@ -66,6 +67,7 @@ export function useRunSummary(runId) {
     },
     enabled: Boolean(runId),
     staleTime: STALE_MS,
+    meta: { errorHandled: true },
   });
 }
 
@@ -86,6 +88,7 @@ export function useRunCalls(runId, page, enabled = true) {
     },
     enabled: Boolean(runId) && enabled,
     staleTime: STALE_MS,
+    meta: { errorHandled: true },
     placeholderData: keepPreviousData,
   });
 }

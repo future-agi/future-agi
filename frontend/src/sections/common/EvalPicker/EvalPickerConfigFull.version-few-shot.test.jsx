@@ -321,6 +321,15 @@ describe("EvalPickerConfigFull: a picked version's few-shot examples", () => {
     stableVersions.data = originalVersions;
   });
 
+  it("tells the dataset test which evaluator type it runs, so an LLM one still offers the ranked run", async () => {
+    renderPicker(vi.fn());
+    await waitFor(() => expect(prompt()).toBe("Historic {{output}}"));
+    expect(capturedProps.dataset).toMatchObject({
+      evalType: "llm",
+      isComposite: false,
+    });
+  });
+
   it("loads the picked version's own few-shot examples; Update asks nothing and saves them with that version", async () => {
     const onSave = vi.fn();
     renderPicker(onSave);
