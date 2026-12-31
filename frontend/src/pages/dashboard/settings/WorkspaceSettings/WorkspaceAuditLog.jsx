@@ -191,6 +191,7 @@ export function OrganizationAuditLogPanel({
     hasNextPage,
     fetchNextPage,
     isFetchingNextPage,
+    isFetchNextPageError,
   } = useOrganizationAuditLogPages(queryParams);
 
   // A plan check that could not run is also a 402 with upgrade_required; only
@@ -219,7 +220,20 @@ export function OrganizationAuditLogPanel({
   );
 
   const loadMore = hasNextPage ? (
-    <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
+    <Box
+      sx={{
+        mt: 2,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 1,
+      }}
+    >
+      {isFetchNextPageError && !isFetchingNextPage && (
+        <Alert severity="error" data-testid="org-audit-load-more-error">
+          Could not load more events.
+        </Alert>
+      )}
       <Button
         variant="outlined"
         size="small"
@@ -227,7 +241,11 @@ export function OrganizationAuditLogPanel({
         onClick={() => fetchNextPage()}
         data-testid="org-audit-load-more"
       >
-        {isFetchingNextPage ? "Loading…" : "Load more"}
+        {isFetchingNextPage
+          ? "Loading…"
+          : isFetchNextPageError
+            ? "Try again"
+            : "Load more"}
       </Button>
     </Box>
   ) : null;
@@ -296,7 +314,7 @@ export function OrganizationAuditLogPanel({
         >
           Audit logs are part of the Security Pack or Enterprise.
         </Alert>
-      ) : isError ? (
+      ) : isError && !isFetchNextPageError ? (
         <Alert
           severity="error"
           sx={{ my: 2 }}

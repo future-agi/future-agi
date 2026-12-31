@@ -12,9 +12,11 @@ import {
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
+  useAccountPools,
   useRefreshPoolModels,
 } from "../../providers/hooks/useAccountPools";
 import { refreshModelsToast } from "../../providers/refreshModelsToast";
+import { formatChartTime } from "../../utils/timeZone";
 
 export default function ConnectedAccountModelsStrip() {
   // Every member opens this page: silent keeps a gateway refusal of this list
@@ -29,6 +31,10 @@ export default function ConnectedAccountModelsStrip() {
   const pooledModels = Array.isArray(modelsQuery.data?.models)
     ? modelsQuery.data.models
     : [];
+  const poolsQuery = useAccountPools({
+    enabled: pooledModels.length > 0,
+    silent: true,
+  });
   const connectedProviderCount = new Set(
     pooledModels.map((m) => m?.provider).filter(Boolean),
   ).size;
@@ -51,8 +57,22 @@ export default function ConnectedAccountModelsStrip() {
     }
   };
 
-  // Nothing to show until a connected account offers models; the Connected
-  // accounts page is where that starts. A failed read is not an empty list.
+  const accounts = Array.isArray(poolsQuery.data?.accounts)
+    ? poolsQuery.data.accounts
+    : [];
+  const syncTimes = [
+    lastSyncedAt,
+    modelsQuery.data?.last_refreshed_at,
+    poolsQuery.data?.health?.last_models_refresh_at,
+    ...accounts.map((account) => account?.last_models_sync_at),
+  ]
+    .map((time) => Date.parse(time))
+    .filter(Number.isFinite);
+  const formattedSync = syncTimes.length
+    ? formatChartTime(Math.max(...syncTimes))
+    : "Not synced yet";
+  // Nothing to show until a connected account offers models; a failed read is
+  // shown so the user can retry it.
   if (!pooledModels.length && !modelsQuery.isError) return null;
 
   const summary = pooledModels.length
@@ -88,18 +108,13 @@ export default function ConnectedAccountModelsStrip() {
             <Typography variant="s2" color="text.secondary">
               {summary}
             </Typography>
-            {/* The list does not say when it was synced; a refresh does. */}
-            {lastSyncedAt && (
+            {!poolsQuery.isLoading && (
               <Typography
                 variant="s3"
                 color="text.secondary"
                 data-testid="models-last-synced"
               >
-                Last synced:{" "}
-                {new Date(lastSyncedAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+                Last synced: {formattedSync}
               </Typography>
             )}
           </Stack>

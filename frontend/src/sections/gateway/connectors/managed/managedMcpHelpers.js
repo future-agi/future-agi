@@ -18,13 +18,15 @@ export const POSTURE_BADGES = {
     label: "Managed by Future AGI",
     icon: "solar:shield-check-bold",
     accent: "primary",
-    detail: "Future AGI manages OAuth sign-in, token refresh, and tool routing.",
+    detail:
+      "Future AGI manages OAuth sign-in, token refresh, and tool routing.",
   },
   dcr: {
     label: "Served through Future AGI",
     icon: "solar:cloud-check-linear",
     accent: "info",
-    detail: "Registered dynamically and served through your Future AGI gateway.",
+    detail:
+      "Registered dynamically and served through your Future AGI gateway.",
   },
   no_auth: {
     label: "Served through Future AGI",
@@ -36,7 +38,8 @@ export const POSTURE_BADGES = {
     label: "Your credentials, served through Future AGI",
     icon: "solar:lock-keyhole-bold",
     accent: "neutral",
-    detail: "Uses your organization's OAuth app, guarded and served by Future AGI.",
+    detail:
+      "Uses your organization's OAuth app, guarded and served by Future AGI.",
   },
   api_key: {
     label: "Your credentials, served through Future AGI",
@@ -145,7 +148,6 @@ export function buildManagedClientInstallMap({
     });
   }
 
-  const omegaRow = byId.get("omega");
   const jsonBlock = JSON.stringify(
     {
       mcpServers: {
@@ -160,18 +162,13 @@ export function buildManagedClientInstallMap({
     null,
     2,
   );
-  const cliCommand = omegaRow?.snippet || "";
-  byId.set("json-cli", {
-    id: "json-cli",
-    name: "JSON & Omega CLI",
+  byId.set("json", {
+    id: "json",
+    name: "MCP JSON config",
     endpoint: endpointUrl,
-    format: "code",
-    snippet: cliCommand
-      ? `# Omega CLI\n${cliCommand}\n\n# Standard MCP JSON config\n${jsonBlock}`
-      : jsonBlock,
-    note:
-      omegaRow?.note ||
-      "Use the Omega CLI command or paste the JSON config into any Streamable HTTP MCP client.",
+    format: "json",
+    snippet: jsonBlock,
+    note: "Paste into any Streamable HTTP MCP client's config and set FUTUREAGI_KEY in its environment.",
     docs: null,
     isPlaceholder: !origin,
   });

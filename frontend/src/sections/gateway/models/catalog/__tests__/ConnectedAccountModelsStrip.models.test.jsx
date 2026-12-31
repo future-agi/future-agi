@@ -143,7 +143,7 @@ describe("ConnectedAccountModelsStrip model list", () => {
 
     expect(await screen.findByText("2 models · 2 providers")).toBeVisible();
     expect(await screen.findByTestId("models-last-synced")).toHaveTextContent(
-      /^Last synced: \d/,
+      /^Last synced: /,
     );
   });
 });

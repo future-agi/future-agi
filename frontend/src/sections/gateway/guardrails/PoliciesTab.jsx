@@ -6,10 +6,10 @@ import {
   Button,
   IconButton,
   ListItemIcon,
+  Switch,
   Menu,
   MenuItem,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -35,16 +35,13 @@ import {
   NOT_ENFORCED_STATUS,
 } from "../utils/guardrailPipeline";
 import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
+import { GATEWAY_VIEWER_POLICIES_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import PolicyDialog from "./PolicyDialog";
 import GuardrailNotes from "./GuardrailNotes";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
-import { GATEWAY_VIEWER_POLICIES_REASON } from "../constants/gatewayAdmin";
-import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 
 export default function PoliciesTab({ gatewayId }) {
-  // The server takes policy changes from a Member and refuses a Viewer, who
-  // can still open a policy to read it.
-  const readOnly = useGatewayReadOnly();
   const {
     data: policies = [],
     isLoading,
@@ -52,6 +49,7 @@ export default function PoliciesTab({ gatewayId }) {
     refetch,
   } = useGuardrailPolicies();
   const guardrailsOff = useGuardrailsOff(gatewayId);
+  const readOnly = useGatewayReadOnly();
   const update = useUpdateGuardrailPolicy();
   const remove = useDeleteGuardrailPolicy();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -60,8 +58,8 @@ export default function PoliciesTab({ gatewayId }) {
   const [deleting, setDeleting] = useState(null);
   const [menu, setMenu] = useState(null);
   // Only key policies are managed here. Org-wide policies (from the API) are
-  // merged into the org's checks, which the Rules tab manages; saving one
-  // from here would replace those checks.
+  // merged into the org's checks, which the Overview and Rules tabs manage;
+  // saving one from here would replace those checks.
   const visible = useMemo(
     () =>
       policies.filter(
@@ -287,7 +285,7 @@ export default function PoliciesTab({ gatewayId }) {
           <ListItemIcon>
             <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
-          Edit
+          {readOnly ? "View" : "Edit"}
         </MenuItem>
         <MenuItem
           disabled={readOnly}
