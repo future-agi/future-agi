@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -21,6 +22,7 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import GeneratedToolRegistry
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.services.dashboard_metrics_catalog import build_metrics_catalog
+from tracer.utils.agent_wait import MAX_WAITING_CALLS, place_to_wait
 from tracer.views import dashboard as view
 
 pytestmark = pytest.mark.django_db
@@ -336,6 +338,17 @@ def test_a_query_that_stays_pending_says_what_to_repeat(call, answers):
     assert result["query_status"] == "pending"
     assert "Repeat the same query_dashboard_metrics call" in result["message"]
     assert answers.call_count > 1
+
+
+def test_a_pending_query_is_answered_at_once_when_enough_calls_wait(call, answers):
+    answers.side_effect = lambda *_args, **_kwargs: pending()
+    with ExitStack() as waiting, patch.object(view, "sleep") as sleep:
+        for _ in range(MAX_WAITING_CALLS):
+            assert waiting.enter_context(place_to_wait())
+        result = call("query_dashboard_metrics", query(system("cost")))
+    assert not sleep.called and answers.call_count == 1
+    assert result["query_status"] == "pending"
+    assert "Repeat the same query_dashboard_metrics call" in result["message"]
 
 
 def test_the_web_app_gets_a_pending_answer_at_once(auth_client, answers):

@@ -225,6 +225,7 @@ from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.services.simulation_recordings import (
     request_organization as recording_organization,
 )
+from tracer.utils.agent_wait import place_to_wait
 from tracer.utils.eval_helpers import resolve_eval_template_id
 from tracer.utils.filter_operators import normalize_col_type
 from tracer.utils.helper import get_annotation_labels_by_project
@@ -619,7 +620,8 @@ def _mcp_waits_for_values(tool_name: str):
     data". This goes outside ``bounded_dashboard_action_request``, whose
     PostgreSQL transaction and time limit last as long as one read, so nothing
     is held between looks. A look only reads the state of the running query and
-    never starts it again.
+    never starts it again. When enough other calls of this process already wait,
+    the pending answer is returned at once.
     """
 
     def decorate(view_method):
@@ -628,14 +630,18 @@ def _mcp_waits_for_values(tool_name: str):
             response = view_method(view, request, *args, **kwargs)
             if not getattr(request, "mcp_response", False):
                 return response
-            wait_until = monotonic() + MCP_PENDING_WAIT_SECONDS
-            while _dashboard_pending(response) and monotonic() < wait_until:
-                if not connection.in_atomic_block:
-                    close_old_connections()
-                sleep(0.5)
-                response = view_method(
-                    view, request, *args, **{**kwargs, "_poll_only": True}
-                )
+            if _dashboard_pending(response):
+                with place_to_wait() as may_wait:
+                    wait_until = monotonic() + (
+                        MCP_PENDING_WAIT_SECONDS if may_wait else 0
+                    )
+                    while _dashboard_pending(response) and monotonic() < wait_until:
+                        if not connection.in_atomic_block:
+                            close_old_connections()
+                        sleep(0.5)
+                        response = view_method(
+                            view, request, *args, **{**kwargs, "_poll_only": True}
+                        )
             data = getattr(response, "data", None)
             result = data.get("result") if isinstance(data, dict) else None
             if isinstance(result, dict):

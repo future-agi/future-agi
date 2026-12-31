@@ -1,6 +1,7 @@
 """run_sql for a model: the rows in one call, and errors that name the way out."""
 
 import re
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +23,7 @@ from tracer.sql_workbench.compiler import UnsafeQuery, validate
 from tracer.sql_workbench.examples import EXAMPLES
 from tracer.sql_workbench.tests.test_mcp_sql import context_for
 from tracer.sql_workbench.tests.test_permissions import tenants as _tenant_fixture
+from tracer.utils.agent_wait import MAX_WAITING_CALLS, place_to_wait
 from tracer.views import sql_query as view
 
 # The guide ------------------------------------------------------------------
@@ -268,6 +270,28 @@ def test_run_sql_that_outlasts_the_wait_says_what_to_call(run_sql):
         answer = run_sql()
     assert answer["state"] == "queued" and answer["result"] == {}
     assert f"call get_sql_result with id {answer['id']}" in answer["error"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_sql_answers_with_the_job_at_once_when_enough_calls_wait(run_sql):
+    with ExitStack() as waiting, patch.object(view, "sleep") as sleep:
+        for _ in range(MAX_WAITING_CALLS):
+            assert waiting.enter_context(place_to_wait())
+        answer = run_sql()
+        assert not sleep.called
+    assert answer["state"] == "queued" and answer["result"] == {}
+    assert f"call get_sql_result with id {answer['id']}" in answer["error"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_sql_gives_its_place_back_after_each_wait(run_sql):
+    with patch.object(view, "sleep"), patch.object(view, "MCP_WAIT_SECONDS", 0.05):
+        run_sql()
+    with ExitStack() as waiting:
+        assert all(
+            waiting.enter_context(place_to_wait()) for _ in range(MAX_WAITING_CALLS)
+        )
+        assert not waiting.enter_context(place_to_wait())
 
 
 @pytest.mark.django_db

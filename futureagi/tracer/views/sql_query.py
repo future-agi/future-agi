@@ -50,6 +50,7 @@ from tracer.sql_workbench.runner import (
     derived_metrics_availability,
     sql_connection_availability,
 )
+from tracer.utils.agent_wait import place_to_wait
 
 # Optional saved-query settings a PATCH changes only when the body names them.
 SAVED_QUERY_SETTINGS = frozenset({"visibility", "chart", "window_hours"})
@@ -117,19 +118,25 @@ MCP_WAIT_SECONDS = 12.0
 def _wait_for_mcp_job(actor, project_id, job):
     """The job once it finished, or as it stands after ``MCP_WAIT_SECONDS``.
 
-    Only its PostgreSQL row is read, with a fresh access check each time, and
-    the connection is given back before each sleep.
+    When enough other calls of this process already wait, the job is returned as
+    it stands. Only its PostgreSQL row is read, with a fresh access check each
+    time, and the connection is given back before each sleep.
     """
     if connection.in_atomic_block:
         # The job is sent to the worker when this transaction commits.
         return job
-    wait_until = monotonic() + MCP_WAIT_SECONDS
-    delay = 0.1
-    while job.state not in service.TERMINAL_STATES and monotonic() < wait_until:
-        close_old_connections()
-        sleep(delay)
-        delay = min(delay * 1.5, 0.5)
-        job = service.execution(actor, project_id, job.id)
+    if job.state in service.TERMINAL_STATES:
+        return job
+    with place_to_wait() as may_wait:
+        if not may_wait:
+            return job
+        wait_until = monotonic() + MCP_WAIT_SECONDS
+        delay = 0.1
+        while job.state not in service.TERMINAL_STATES and monotonic() < wait_until:
+            close_old_connections()
+            sleep(delay)
+            delay = min(delay * 1.5, 0.5)
+            job = service.execution(actor, project_id, job.id)
     return job
 
 
