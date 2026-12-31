@@ -47,6 +47,21 @@ all agents that call several tools in one turn. **What to do:** nothing.
 
 Proof: `TestMiniMaxThinkingStaysWithItsMessage`.
 
+### A stream that is cut in a large event takes less memory
+
+- When a stream breaks off or reaches its time limit in the middle of a large event, the
+  gateway sends nothing of that event. It now also keeps only the start and the end of the
+  large line in it, on `/v1/messages`, `/v1/responses` and the streams of the Assistants API.
+- The usage and the charge are the same as before.
+- When the connection to the provider breaks in the middle of such an event, the caller always
+  gets the error for that. Before, an event with a very large number of entries could give
+  "more entries than the gateway reads" instead.
+
+**Who notices:** people who run the gateway. **What to do:** nothing.
+
+Proof: `TestAnEventThatIsCutShortHasItsStartAndItsEnd`, `TestTheUsageOfACutEventIsThatOfItsWholeBytes`,
+`TestARelayDoesNotPutTogetherAnEventThatWasCut`, `TestDataOfOneLineIsNoCopy`.
+
 ### Calls to Anthropic with many tool results in a row are prepared faster
 
 - The gateway puts tool results and user messages that follow each other into one message for
