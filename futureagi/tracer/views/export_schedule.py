@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from integrations.permissions import INTEGRATION_ADMIN_MESSAGE, can_manage_integrations
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -158,7 +159,7 @@ def _validate_schedule_topic(request, project_id, row_type, filters) -> None:
         ) from exc
 
 
-class ExportScheduleListView(APIView):
+class ExportScheduleListView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated, CanManageExportSchedules]
 
     @validated_request(
@@ -197,7 +198,7 @@ class ExportScheduleListView(APIView):
         return Response(ExportScheduleReadSerializer(schedule).data, status=201)
 
 
-class ExportScheduleDetailView(APIView):
+class ExportScheduleDetailView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated, CanManageExportSchedules]
 
     @validated_request(responses={200: ExportScheduleReadSerializer, **ERROR_RESPONSES})
@@ -264,7 +265,7 @@ class ExportConnectionTestThrottle(UserRateThrottle):
     rate = "20/min"
 
 
-class ExportScheduleConnectionTestView(APIView):
+class ExportScheduleConnectionTestView(RefusesSupportWritesMixin, APIView):
     """Check warehouse credentials before saving; returns only safe messages."""
 
     permission_classes = [IsAuthenticated, CanManageExportSchedules]

@@ -19,15 +19,27 @@ type StreamEnd struct {
 func (e *StreamEnd) Sees(chunk *models.StreamChunk) {
 	for i := range chunk.Choices {
 		c := &chunk.Choices[i]
-		finished := c.FinishReason != nil && *c.FinishReason != ""
-		if e.choices == nil {
-			e.choices = make(map[int]bool, 1)
-		}
-		e.choices[c.Index] = e.choices[c.Index] || finished
-		e.finished = e.finished || finished
-		e.output = e.output || c.Delta.Content != nil && *c.Delta.Content != "" ||
-			c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "" || c.Delta.CallBytes() > 0
+		e.seesChoice(c.Index, c.FinishReason, c.Delta.Content != nil && *c.Delta.Content != "" ||
+			c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "" || c.Delta.CallBytes() > 0)
 	}
+}
+
+// SeesCompletion is Sees for a chunk of a text completion.
+func (e *StreamEnd) SeesCompletion(chunk *models.CompletionStreamChunk) {
+	for i := range chunk.Choices {
+		c := &chunk.Choices[i]
+		e.seesChoice(c.Index, c.FinishReason, c.Text != "")
+	}
+}
+
+func (e *StreamEnd) seesChoice(index int, finishReason *string, output bool) {
+	finished := finishReason != nil && *finishReason != ""
+	if e.choices == nil {
+		e.choices = make(map[int]bool, 1)
+	}
+	e.choices[index] = e.choices[index] || finished
+	e.finished = e.finished || finished
+	e.output = e.output || output
 }
 
 // Complete reports whether the answer is whole: a choice began, and every choice that began

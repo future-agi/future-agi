@@ -71,8 +71,8 @@ var cancelCensus = map[string]int{
 	"server/routes_account_pools_testrun.go Server.handleAccountPoolTest time limit": 1,
 	// Account-pool startup rehydration and OAuth credential mirroring talk only to
 	// the Django control plane and never call provider record sites.
-	"server/routes_account_pools.go Server.initAccountPools time limit":                     1,
-	"server/routes_account_pools.go pushRefreshedOAuthCredentialsToControlPlane time limit": 1,
+	"server/routes_account_pools.go Server.initAccountPools time limit":     1,
+	"server/routes_account_pools.go mirrorAccountToControlPlane time limit": 1,
 	// The background removal of expired stored responses, stopped at the
 	// shutdown. It only deletes files of the state folder.
 	"server/state_dir.go Server.startCleaningResponses cancel": 1,
