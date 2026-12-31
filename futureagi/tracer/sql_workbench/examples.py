@@ -74,8 +74,8 @@ LIMIT 20""",
         "sessions-per-user",
         "Sessions per user",
         "Distinct sessions and spans per end user. A span without a user id counts "
-        "for the user of its trace. The external user id is empty when "
-        "users.first_seen is outside the selected window.",
+        "for the user of its trace, or for one of them if there are several. The "
+        "external user id is NULL when users.first_seen is outside the selected window.",
         """WITH owned AS (
   SELECT coalesce(user_id, max(user_id) OVER (PARTITION BY trace_id)) AS owner_id,
     session_id
@@ -172,7 +172,8 @@ LIMIT 50""",
         "Costliest users, ranked",
         "Dense rank and share of the cost of all traces with a user. Often only "
         "the root span has the user id and its child spans have the cost, so a "
-        "span without a user id counts for the user of its trace.",
+        "span without a user id counts for the user of its trace, or for one of "
+        "them if there are several. With several million spans, use a shorter window.",
         """WITH owned AS (
   SELECT coalesce(user_id, max(user_id) OVER (PARTITION BY trace_id)) AS owner_id,
     cost
