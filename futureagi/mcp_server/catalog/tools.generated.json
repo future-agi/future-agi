@@ -2606,7 +2606,7 @@
             "additionalProperties": {
               "description": "Any valid JSON value."
             },
-            "description": "Values for the {{variables}}. One row: {\"name\": \"Ada\", \"tone\": \"polite\"}. Two rows: {\"name\": [\"Ada\", \"Lin\"], \"tone\": [\"polite\", \"short\"]}. Every list needs the same length."
+            "description": "Values for the {{variables}}. One row: {\"name\": \"Ada\", \"tone\": \"polite\"}. Two rows: {\"name\": [\"Ada\", \"Lin\"], \"tone\": [\"polite\", \"short\"]}. Every list needs the same length. Left out, the saved rows are kept and each is billed; send {} with a new text that has no variables."
           },
           "is_run": {
             "description": "\"prompt\" calls the model and is billed. false only saves."

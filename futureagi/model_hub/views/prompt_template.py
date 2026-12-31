@@ -242,7 +242,9 @@ _MCP_SHORTENED_TEXT = re.compile(
 
 
 # The marks of a cut MCP answer that ordinary data does not hold.
-_LEFT_OUT = re.compile(r"\[(?:[\d,]+ characters left out|left out: [\d,]+ bytes)\]")
+_LEFT_OUT = re.compile(
+    r"\[(?:[\d,]+ characters left out|left out: [\d,]+ bytes|truncated \d+ chars)\]"
+)
 
 
 def _contains_truncation_marker(value: Any, *, any_mark: bool = False) -> bool:
@@ -2191,6 +2193,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if placeholders is None:
                 placeholders = {}
             execution_map = {obj.template_version: obj for obj in executions}
+            # An agent that sends new text and an empty object says that the text has
+            # no variables. The saved rows would run it once for each of them.
+            cleared = bool(
+                from_agent
+                and prompt_updates
+                and isinstance(request.data.get("variable_names"), dict)
+                and not variable_names
+            )
             if from_agent:
                 if not executions:
                     return self._gm.bad_request(
@@ -2205,7 +2215,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 base = execution_map.get(version_to_run) or executions[-1]
             if from_agent and is_run == "prompt":
                 row_values = variable_names
-                if not row_values:
+                if not row_values and not cleared:
                     row_values = normalize_prompt_variable_names(base.variable_names)
                 row_count = max(
                     (len(values) for values in row_values.values()), default=1
@@ -2283,7 +2293,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                         is_draft=True,
                                         prompt_config_snapshot=prompt_updates[0],
                                         variable_names=(
-                                            variable_names
+                                            {}
+                                            if cleared
+                                            else variable_names
                                             or prompt_variable_names_answer(
                                                 execution.variable_names
                                             )
@@ -2303,7 +2315,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 execution.prompt_config_snapshot = prompt_updates[0]
                                 update_fields.append("prompt_config_snapshot")
                         if not forked_from_committed:
-                            if variable_names:
+                            if variable_names or cleared:
                                 execution.variable_names = variable_names
                                 update_fields.append("variable_names")
                             if placeholders:
@@ -2501,7 +2513,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     }
                     if from_agent:
                         fields["variable_names"] = (
-                            variable_names
+                            {}
+                            if cleared
+                            else variable_names
                             or prompt_variable_names_answer(base.variable_names)
                             or {}
                         )

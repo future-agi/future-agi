@@ -599,8 +599,15 @@ def test_a_prompt_without_messages_does_not_replace_a_draft(call, add_version):
     assert draft.prompt_config_snapshot == _config()
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x… [7000 characters left out] …x",
+        "Ada\n\n... [truncated 4312 chars] ...\n\nLin",
+    ],
+)
 def test_a_shortened_value_does_not_replace_the_stored_one(
-    call, add_version, model_calls
+    call, add_version, model_calls, value
 ):
     stored = {"topic": ["x" * 9000]}
     version = add_version(variable_names=stored)
@@ -610,7 +617,7 @@ def test_a_shortened_value_does_not_replace_the_stored_one(
             id=str(version.original_template_id),
             version="v1",
             is_run="prompt",
-            variable_names={"topic": ["x… [7000 characters left out] …x"]},
+            variable_names={"topic": [value]},
         )
     assert error.value.status_code == 400 and model_calls == []
     version.refresh_from_db()
@@ -632,3 +639,58 @@ def test_a_saved_draft_answers_a_plain_value_as_one_row(
     )
     assert response.status_code == 200, response.data
     assert response.json()["result"]["variable_names"] == {"topic": ["hello"]}
+
+
+@pytest.mark.parametrize("stored", [["a", "b", "c"], []])
+@pytest.mark.parametrize("is_draft", [False, True])
+@pytest.mark.parametrize("named", [False, True])
+def test_new_text_without_variables_runs_once(
+    call, add_version, prompt_template, model_calls, stored, is_draft, named
+):
+    add_version(is_draft=is_draft, variable_names={"topic": stored})
+    receipt = call(
+        "run_prompt",
+        id=str(prompt_template.id),
+        is_run="prompt",
+        prompt_config=[_config("Write a haiku")],
+        variable_names={},
+        **({"version": "v1"} if named else {}),
+    )
+    assert model_calls == ["Write a haiku"]
+    ran = PromptVersion.no_workspace_objects.get(
+        original_template=prompt_template, template_version=receipt["version"]
+    )
+    assert ran.variable_names == {}
+    assert ran.output == ["answer 1"]
+
+
+def test_new_text_alone_keeps_the_saved_rows(
+    call, add_version, prompt_template, model_calls
+):
+    add_version(variable_names={"topic": ["a", "b"]})
+    call(
+        "run_prompt",
+        id=str(prompt_template.id),
+        version="v1",
+        is_run="prompt",
+        prompt_config=[_config("About {{topic}}")],
+    )
+    assert sorted(model_calls) == ["About a", "About b"]
+
+
+def test_saving_new_text_can_clear_the_saved_rows(call, add_version, prompt_template):
+    version = add_version(variable_names={"topic": ["a", "b"]})
+    receipt = call(
+        "run_prompt",
+        id=str(prompt_template.id),
+        is_run=False,
+        prompt_config=[_config("Write a haiku")],
+        variable_names={},
+    )
+    saved = PromptVersion.no_workspace_objects.get(
+        original_template=prompt_template, template_version=receipt["version"]
+    )
+    assert saved.pk != version.pk
+    assert saved.variable_names == {}
+    version.refresh_from_db()
+    assert version.variable_names == {"topic": ["a", "b"]}

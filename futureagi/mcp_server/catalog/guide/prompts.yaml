@@ -86,7 +86,7 @@ run_prompt:
     is_run: '"prompt" calls the model and is billed. false only saves.'
     version: 'Version to run, or draft to edit, such as "v4". When saving, leave it out to edit the latest draft, or to start a new draft if there is none. Always send it to run a version as it is.'
     prompt_config: 'The complete prompt; it replaces the stored one. A list with one object: [{"messages": [{"role": "user", "content": "Hello {{name}}"}], "configuration": {"model": "gpt-4o-mini"}}]. Leave it out to run a version as it is.'
-    variable_names: 'Values for the {{variables}}. One row: {"name": "Ada", "tone": "polite"}. Two rows: {"name": ["Ada", "Lin"], "tone": ["polite", "short"]}. Every list needs the same length.'
+    variable_names: 'Values for the {{variables}}. One row: {"name": "Ada", "tone": "polite"}. Two rows: {"name": ["Ada", "Lin"], "tone": ["polite", "short"]}. Every list needs the same length. Left out, the saved rows are kept and each is billed; send {} with a new text that has no variables.'
     run_index: 'Run only this row of variable_names, counting from 0. Leave it out to run every row.'
   drop: [name, source, evaluation_configs, placeholders, is_sdk]
 
