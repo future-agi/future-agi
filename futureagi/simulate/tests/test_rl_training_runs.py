@@ -1064,3 +1064,142 @@ def test_join_running_run_bumps_updated_at_and_prevents_idle_sweep(
     assert tr.state == RlTrainingRun.State.RUNNING
     assert tr.updated_at > timezone.now() - timedelta(minutes=1)
     assert sweep_idle_training_runs() == 0
+
+
+def test_sweep_failed_training_runs_closes_all_failed_hosted_run_promptly(
+    trainer, chat_agent, started
+):
+    from datetime import timedelta
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.rl_training_runs import (
+        TRAINING_RUN_FAILED_GRACE_SECONDS,
+        sweep_failed_training_runs,
+        sweep_idle_training_runs,
+    )
+
+    resp = _start(trainer, {"training_run": "all-failed-run"})
+    assert resp.status_code == 201
+    job_id = resp.json()["run_id"]
+    tr = RlTrainingRun.no_workspace_objects.get(name="all-failed-run")
+
+    # Immediately after failure (within grace window), keep RUNNING.
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
+        state=HostedHarnessJob.State.FAILED,
+        updated_at=now,
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(
+        updated_at=now - timedelta(minutes=10)
+    )
+    assert sweep_failed_training_runs() == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+
+    # Once past the short grace window (well under 24h), mark FAILED in one atomic UPDATE.
+    aged = now - timedelta(seconds=TRAINING_RUN_FAILED_GRACE_SECONDS + 30)
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(updated_at=aged)
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=aged)
+
+    # Idle sweep must not mislabel an all-failed run as FINISHED even after 24h.
+    old = now - timedelta(hours=25)
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(updated_at=old)
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=old)
+    assert sweep_idle_training_runs() == 0
+
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(updated_at=aged)
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=aged)
+    with CaptureQueriesContext(connection) as ctx:
+        closed = sweep_failed_training_runs()
+    assert closed == 1
+    assert len(ctx) == 1
+    assert ctx[0]["sql"].lstrip().upper().startswith("UPDATE")
+
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FAILED
+    assert tr.finished_at is not None
+
+
+def test_sweep_failed_training_runs_skips_mixed_jobs_and_reopens_failed_run(
+    trainer, chat_agent, started
+):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import (
+        TRAINING_RUN_FAILED_GRACE_SECONDS,
+        join_or_create_training_run,
+        sweep_failed_training_runs,
+    )
+
+    first = _start(trainer, {"training_run": "mixed-jobs-run"})
+    second = _start(trainer, {"training_run": "mixed-jobs-run"})
+    assert first.status_code == 201 and second.status_code == 201
+    job1_id, job2_id = first.json()["run_id"], second.json()["run_id"]
+    tr = RlTrainingRun.no_workspace_objects.get(name="mixed-jobs-run")
+
+    aged = timezone.now() - timedelta(seconds=TRAINING_RUN_FAILED_GRACE_SECONDS + 30)
+    HostedHarnessJob.no_workspace_objects.filter(id=job1_id).update(
+        state=HostedHarnessJob.State.FAILED, updated_at=aged
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job2_id).update(
+        state=HostedHarnessJob.State.COMPLETED, updated_at=aged
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=aged)
+
+    assert sweep_failed_training_runs() == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+
+    # If the second job also failed, the run closes as FAILED and can be reopened on retry.
+    HostedHarnessJob.no_workspace_objects.filter(id=job2_id).update(
+        state=HostedHarnessJob.State.FAILED, updated_at=aged
+    )
+    assert sweep_failed_training_runs() == 1
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FAILED
+    assert tr.finished_at is not None
+
+    reopened = join_or_create_training_run(
+        organization=tr.organization,
+        workspace=tr.workspace,
+        environment=tr.environment,
+        name="mixed-jobs-run",
+        trains=tr.trains,
+    )
+    assert reopened.id == tr.id
+    assert reopened.state == RlTrainingRun.State.RUNNING
+    assert reopened.finished_at is None
+
+
+def test_sweep_rl_sessions_closes_failed_training_runs(
+    trainer, chat_agent, started, monkeypatch
+):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import TRAINING_RUN_FAILED_GRACE_SECONDS
+    from simulate.tasks import rl_sessions as rl_sessions_tasks
+    from simulate.tasks.rl_sessions import sweep_rl_sessions
+    from tfc.temporal.drop_in import decorator as temporal_decorator
+
+    monkeypatch.setattr(rl_sessions_tasks, "close_old_connections", lambda: None)
+    monkeypatch.setattr(temporal_decorator, "close_old_connections", lambda: None)
+
+    resp = _start(trainer, {"training_run": "task-failed-run"})
+    assert resp.status_code == 201
+    job_id = resp.json()["run_id"]
+    tr = RlTrainingRun.no_workspace_objects.get(name="task-failed-run")
+
+    aged = timezone.now() - timedelta(seconds=TRAINING_RUN_FAILED_GRACE_SECONDS + 30)
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
+        state=HostedHarnessJob.State.FAILED, updated_at=aged
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=aged)
+
+    counts = sweep_rl_sessions()
+    assert counts["training_runs_closed_failed"] == 1
+    assert counts["training_runs_closed_idle"] == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FAILED
+    assert tr.finished_at is not None

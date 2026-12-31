@@ -249,9 +249,9 @@ def _counted(queryset):
     trial with ``checkpoint_asked_at`` set), an ``isolation_outage`` or ``release_removed``
     with no trainer-side codes (both withhold ``pass_rate`` and ``pass_rate_wilson_95`` as
     ``None`` while still returning ``graded``, ``passed``, and ``failed`` counts), a preflight
-    ``checkpoint_busy`` before any prompt was sent, or a ``policy_only`` evaluation that failed
-    before any trial started. Those give their place back; they still count in
-    ``test_exposures``."""
+    ``checkpoint_busy`` or ``checkpoint_refused`` before any prompt was sent, or a
+    ``policy_only`` evaluation that failed before any trial started. Those give their place
+    back; they still count in ``test_exposures``."""
     min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
     insufficient_coverage = Q(graded=0) | (
         ~Q(stop_reason="evaluation_timeout")
@@ -294,10 +294,12 @@ def _counted(queryset):
         state=RlEvaluation.State.CANCELED,
         stop_reason="release_removed",
     ) & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
-    # A preflight 429 that spent its wait budget never reached _ask, so the checkpoint saw no
-    # test prompt and the evaluation gives its place back.
-    unasked_busy = Q(
-        state=RlEvaluation.State.FAILED, stop_reason="checkpoint_busy"
+    # A preflight 429 (checkpoint_busy) or 401/403/404 (checkpoint_refused) stops before
+    # booting a sandbox or reaching _ask, so the checkpoint saw no test prompt and the
+    # evaluation gives its place back.
+    unasked_preflight_stop = Q(
+        state=RlEvaluation.State.FAILED,
+        stop_reason__in=("checkpoint_busy", "checkpoint_refused"),
     ) & ~Exists(checkpoint_asked)
     return (
         _exposed(queryset)
@@ -305,7 +307,7 @@ def _counted(queryset):
         .exclude(never_played)
         .exclude(isolation_outage)
         .exclude(release_removed)
-        .exclude(unasked_busy)
+        .exclude(unasked_preflight_stop)
     )
 
 

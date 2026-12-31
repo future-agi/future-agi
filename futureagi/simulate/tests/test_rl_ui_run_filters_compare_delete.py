@@ -607,7 +607,8 @@ def test_workspace_runs_ordering_and_counts(
         if row["run"] and row["run"]["kind"] != "untagged"
     ]
     assert everything["status_counts"] == {
-        state: states.count(state) for state in ("running", "finished", "cancelled")
+        state: states.count(state)
+        for state in ("running", "finished", "failed", "cancelled")
     }
     assert everything["deletable_count"] == 6 - states.count("running")
     assert (
@@ -688,3 +689,25 @@ def test_delete_many_runs(
         signed_in_client.get(WORKSPACE_RUNS).json()
     )
     assert RlSession.no_workspace_objects.filter(training_run=second).count() == 1
+
+
+def test_workspace_runs_filter_and_counts_include_failed_state(
+    signed_in_client, user, workspace, lock
+):
+    from simulate.serializers.rl_ui import RlUiWorkspaceRunListSerializer
+
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    failed_run = _run(lock, key, "failed-run", hours_ago=2, state="failed")
+    _run(lock, key, "finished-run", hours_ago=1, state="finished")
+
+    resp = signed_in_client.get(WORKSPACE_RUNS, {"status": "failed"})
+    assert resp.status_code == 200, resp.content
+    body = resp.json()
+    serializer = RlUiWorkspaceRunListSerializer(data=body)
+    assert serializer.is_valid(), serializer.errors
+    assert body["status_counts"]["failed"] == 1
+    assert body["status_counts"]["finished"] == 1
+    assert [row["run"]["run_ref"] for row in body["results"]] == [f"tr_{failed_run.id}"]
+    assert body["results"][0]["run"]["state"] == "failed"
+    assert body["deletable_count"] == 1

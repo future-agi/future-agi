@@ -364,7 +364,9 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
         "seed_system_evals",
         "seed_system_personas",
         "seed_ready_environments",
+        "seed_rl_catalog",
     ]
+    assert ran[-1][1] == {"download_bundles": True}
     assert ran[0][1] == {"interactive": False, "verbosity": 1}
     assert connected == ["model_hub_seed_default_prompt_labels"]
     assert any("createcachetable failed (continuing)" in line for line in logged)
@@ -434,6 +436,85 @@ def test_ready_environments_refused_authorization_is_fatal(
 
     with pytest.raises(command.BootstrapError):
         command.ready_environments(lambda _: None)
+
+
+def test_rl_catalog_failure_never_stops_the_bootstrap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failing(name, log, **options):
+        raise CommandError("RL catalog sync failed")
+
+    monkeypatch.setattr(command, "call", failing)
+    logged: list[str] = []
+
+    assert command.rl_catalog(logged.append) is False
+
+    assert logged == ["seed_rl_catalog failed (continuing): RL catalog sync failed"]
+
+
+def test_migrate_and_seed_reports_a_failed_rl_catalog_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def call(name, log, **options):
+        if name == "seed_rl_catalog":
+            raise CommandError("RL catalog bundle download failed")
+
+    monkeypatch.setattr(command, "call", call)
+    monkeypatch.setattr(command, "ensure_known_migrations", lambda _log: [])
+
+    assert command.migrate_and_seed(lambda _: None) == ["seed_rl_catalog"]
+
+
+def test_rl_catalog_refused_authorization_is_fatal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(name, log, **options):
+        raise command.BootstrapError("seed_rl_catalog is not authorized here.")
+
+    monkeypatch.setattr(command, "call", refused)
+
+    with pytest.raises(command.BootstrapError):
+        command.rl_catalog(lambda _: None)
+
+
+def test_bootstrap_install_and_bootstrap_postgres_run_matching_seed_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tfc.management.commands import bootstrap_postgres
+
+    install_calls: list[tuple[str, dict]] = []
+    postgres_calls: list[tuple[str, dict]] = []
+
+    monkeypatch.setattr(command, "ensure_known_migrations", lambda _log: [])
+    monkeypatch.setattr(
+        command,
+        "call",
+        lambda name, _log, **options: install_calls.append((name, options)),
+    )
+    monkeypatch.setattr(
+        bootstrap_postgres,
+        "call",
+        lambda name, _log, **options: postgres_calls.append((name, options)),
+    )
+
+    assert command.migrate_and_seed(lambda _msg: None) == []
+    bootstrap_postgres.migrate_and_seed_postgres(lambda _msg: None)
+
+    install_seeds = [
+        (name, options) for name, options in install_calls if name.startswith("seed_")
+    ]
+    postgres_seeds = [
+        (name, options) for name, options in postgres_calls if name.startswith("seed_")
+    ]
+    assert [name for name, _ in install_seeds] == [name for name, _ in postgres_seeds]
+    assert [name for name, _ in install_seeds] == [
+        "seed_system_evals",
+        "seed_system_personas",
+        "seed_ready_environments",
+        "seed_rl_catalog",
+    ]
+    assert dict(install_seeds)["seed_rl_catalog"] == {"download_bundles": True}
+    assert dict(postgres_seeds)["seed_rl_catalog"] == {"download_bundles": True}
 
 
 def test_clickhouse_native_schema_failure_is_fatal(

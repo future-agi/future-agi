@@ -2017,6 +2017,54 @@ def test_preflight_429_exhausted_refunds_the_place_when_checkpoint_was_never_ask
     assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
 
 
+def test_preflight_403_refused_refunds_the_place_when_checkpoint_was_never_asked(
+    trainer, lock, provider, checkpoint, kicked, settings
+):
+    # Preflight 403/401/404 fails with checkpoint_refused before booting any sandbox or
+    # sending any test prompt, so checkpoint_asked_at stays None and the place comes back.
+    from simulate.services.rl_evaluations import _counted
+
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    checkpoint.preflight = 403
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-preflight-403"}))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "checkpoint_refused",
+    )
+    assert not evaluation.trial_rows.filter(checkpoint_asked_at__isnull=False).exists()
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+
+
+def test_mid_episode_checkpoint_refused_keeps_the_place_after_prompt(
+    trainer, lock, provider, checkpoint, kicked
+):
+    # Once any trial sent a test prompt (checkpoint_asked_at set), checkpoint_refused
+    # still consumes its place under the held-out cap.
+    from simulate.services.rl_evaluations import _counted
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-asked-refused"}))
+    evaluation.trial_rows.update(
+        state="ungraded",
+        ungraded_code="checkpoint_refused",
+        claimed_at=timezone.now(),
+        checkpoint_asked_at=timezone.now(),
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "checkpoint_refused",
+    )
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
+
+
 def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(
     trainer, lock, provider, checkpoint, kicked
 ):

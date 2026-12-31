@@ -73,10 +73,13 @@ def settle_rl_episode_usage(
 def sweep_rl_sessions() -> dict[str, int]:
     """Expire idle trainer sessions, delete the sandboxes of ended ones, stop path-B runs
     whose key was disabled or whose environment was unlocked, forget the trainer keys
-    of path-B runs that have ended, and close idle training runs."""
+    of path-B runs that have ended, and close failed or idle training runs."""
     from simulate.services.rl_runs import forget_ended_policy_keys, stop_runs
     from simulate.services.rl_sessions import sweep_sessions
-    from simulate.services.rl_training_runs import sweep_idle_training_runs
+    from simulate.services.rl_training_runs import (
+        sweep_failed_training_runs,
+        sweep_idle_training_runs,
+    )
 
     close_old_connections()
     try:
@@ -86,6 +89,7 @@ def sweep_rl_sessions() -> dict[str, int]:
             "runs_stopped_key_revoked": stopped["rl_key_revoked"],
             "runs_stopped_unlocked": stopped["rl_unlocked"],
             "policy_keys_deleted": forget_ended_policy_keys(),
+            "training_runs_closed_failed": sweep_failed_training_runs(),
             "training_runs_closed_idle": sweep_idle_training_runs(),
         }
     finally:

@@ -62,7 +62,9 @@ class EpochModelProxyTests(unittest.TestCase):
         self.assertIsNotNone(self.model)
         self.route = re.compile(self.model["route"])
 
-    def test_only_the_exact_uuid_epoch_model_route_receives_the_longer_read_timeout(self):
+    def test_only_the_exact_uuid_epoch_model_route_receives_the_longer_read_timeout(
+        self,
+    ):
         self.assertIsNotNone(
             self.route.fullmatch(
                 f"/simulate/api/agent-fix-engine/{RUN}/v1/chat/completions"
@@ -245,6 +247,37 @@ class HarnessJobsProxyTests(unittest.TestCase):
         self.assertIn("proxy_set_header Host $host;", body)
         self.assertNotIn("proxy_set_header Authorization", body)
         self.assertEqual(self.template.count("proxy_read_timeout 180s;"), 1)
+        self.assertEqual(
+            self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
+            3,
+        )
+
+
+class RlFrontDoorProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.template = TEMPLATE.read_text()
+        self.rl = re.search(
+            r"location \^~ /simulate/api/rl/v1/ \{(?P<body>.*?)\n    \}",
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(self.rl)
+
+    def test_rl_front_door_gets_unbuffered_timeout_longer_than_backend_relay(self):
+        body = self.rl["body"]
+        timeout_match = re.search(r"proxy_read_timeout\s+(\d+)s;", body)
+        self.assertIsNotNone(timeout_match)
+        # Backend RL session readiness waits up to 120s and relayed calls up to 300s.
+        self.assertGreater(int(timeout_match.group(1)), 300)
+        self.assertIn("client_max_body_size 0;", body)
+        self.assertIn("proxy_pass http://dev_backend;", body)
+        self.assertIn("proxy_buffering off;", body)
+        self.assertIn("proxy_next_upstream off;", body)
+        self.assertIn("proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};", body)
+        self.assertIn("proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};", body)
+        self.assertIn("proxy_http_version 1.1;", body)
+        self.assertIn("proxy_set_header Host $host;", body)
+        self.assertNotIn("proxy_set_header Authorization", body)
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
             3,

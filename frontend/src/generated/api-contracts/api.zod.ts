@@ -143906,7 +143906,13 @@ export const SimulateApiRlAccessReadResponse = zod.object({
   rl_available: zod
     .boolean()
     .describe(
-      "Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this.",
+      "Whether trainer sessions can train on this environment (voice, CUA, unlocked, built-lock bundle, and empty train-split refusals). Hosted runs are not gated by this.",
+    ),
+  held_out_available: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the active lock can be used for held-out test-split evaluation, independent of whether training tasks exist.",
     ),
   reason: zod.union([zod.string().min(1), zod.null()]),
   unavailable_reason: zod.union([
@@ -143918,6 +143924,7 @@ export const SimulateApiRlAccessReadResponse = zod.object({
         "not_locked",
         "not_built",
         "compose_unsupported",
+        "no_train_tasks",
         "other",
       ])
       .describe(
@@ -143933,12 +143940,30 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       session_id: zod.union([zod.string().min(1), zod.null()]),
       task: zod.union([zod.string().min(1), zod.null()]).optional(),
       split: zod.string().min(1).optional(),
-      release: zod.union([zod.looseObject({}), zod.null()]).optional(),
+      release: zod
+        .union([
+          zod
+            .looseObject({})
+            .describe(
+              "Pinned environment and suite identifiers. For sealed releases, digests are the release archive digests (matching grading.provenance). For built locks from a user's agent, digests are the locked version tree hashes and differ from grading.provenance.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
       reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
       weighted_reward_definition: zod
         .union([zod.string().min(1), zod.null()])
         .optional(),
-      grading: zod.union([zod.looseObject({}), zod.null()]).optional(),
+      grading: zod
+        .union([
+          zod
+            .looseObject({})
+            .describe(
+              "Sandbox grading summary. Its provenance digests hash the bundle staged inside the sandbox: they match release digests for sealed releases and differ from release version-tree hashes on built locks.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
       status: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended: zod.union([zod.string().min(1), zod.null()]).optional(),
       reward: zod.union([zod.number(), zod.null()]).optional(),
@@ -144874,7 +144899,7 @@ export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
     .optional()
     .describe("One ready-made environment; not together with environment_id."),
   status: zod
-    .enum(["running", "finished", "cancelled"])
+    .enum(["running", "finished", "failed", "cancelled"])
     .optional()
     .describe("The run's state."),
   trains: zod.enum(["model", "agent"]).optional(),
@@ -144939,6 +144964,7 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
     .object({
       running: zod.number(),
       finished: zod.number(),
+      failed: zod.number(),
       cancelled: zod.number(),
     })
     .describe(
@@ -145093,7 +145119,7 @@ export const SimulateApiRlUiWorkspaceRunsDeleteCreateBody = zod.object({
     .optional()
     .describe("One ready-made environment; not together with environment_id."),
   status: zod
-    .enum(["running", "finished", "cancelled"])
+    .enum(["running", "finished", "failed", "cancelled"])
     .optional()
     .describe("The run's state."),
   trains: zod.enum(["model", "agent"]).optional(),

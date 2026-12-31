@@ -11,8 +11,10 @@ same order, so every install path prepares the datastores the same way:
      logged, not fatal, as in entrypoint.sh)
   3. migrate, then seed_system_evals, then seed_system_personas, then seed_ready_environments (the ready
      environments simulate/ready_environments.json pins, downloaded and
-     registered once each; a failure is logged, not fatal), then, only on the
-     chart's bundled Postgres, the database's limit on idle transactions
+     registered once each; a failure is logged, not fatal), then seed_rl_catalog
+     (pinned RL catalog metadata and hosted bundles; advisory, logged, not fatal),
+     then, only on the chart's bundled Postgres, the database's limit on idle
+     transactions
   4. ClickHouse native schema (``oss_cdc_install --phase native --apply``)
   5. the Metrics ClickHouse schema (``schema_install --apply``: packaged files
      009, 011 and 028-038), only while METRICS_ENABLED is on
@@ -356,6 +358,8 @@ def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
     call("seed_system_personas", log)
     if not ready_environments(log):
         failed.append("seed_ready_environments")
+    if not rl_catalog(log):
+        failed.append("seed_rl_catalog")
     return failed
 
 
@@ -370,6 +374,21 @@ def ready_environments(log: Callable[[str], None]) -> bool:
         raise
     except Exception as exc:  # noqa: BLE001 - advisory step, logged and retried next run
         log(f"seed_ready_environments failed (continuing): {exc}")
+        return False
+    return True
+
+
+def rl_catalog(log: Callable[[str], None]) -> bool:
+    """Seed pinned RL catalog metadata and stage hosted bundles.
+
+    Advisory: a failure is logged and retried on the next run; authorization
+    refusals still fail the bootstrap. Returns False when it failed."""
+    try:
+        call("seed_rl_catalog", log, download_bundles=True)
+    except BootstrapError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - advisory step, logged and retried next run
+        log(f"seed_rl_catalog failed (continuing): {exc}")
         return False
     return True
 
