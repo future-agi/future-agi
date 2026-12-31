@@ -164,7 +164,8 @@ func TestManagedAccessAdvertisesCallableFreeID(t *testing.T) {
 	_, install := installBundledCatalogue(t)
 	install(t, g)
 	want := map[string]bool{"cohere/north-mini-code:free": false, "dots-studio/dots-3-note-preview:free": false, "liquid/lfm-2.5-2.6b:free": false, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": false}
-	for _, row := range buildCatalogAccess(g.srv.handlers.catalog.Load(), managedOptIn(), 5, time.Now()).Data {
+	day := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC) // the list as of a day when all four are offered
+	for _, row := range buildCatalogAccess(g.srv.handlers.catalog.Load(), managedOptIn(), 5, day).Data {
 		if _, ok := want[row.ID]; ok && row.Managed {
 			want[row.ID] = true
 		}

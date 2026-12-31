@@ -7,6 +7,17 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The gateway keeps the last token counts of a stream
+
+- On `/v1beta/models/{model}:streamGenerateContent` and `/v1/messages`, the provider's own stream
+  reports its token counts as it goes. The gateway keeps the last ones.
+- Output without a count is estimated, and the call is marked as estimated.
+- A Messages stream that breaks off keeps the cache counts that it reported.
+
+**Who notices:** people who read the request logs. **What to do:** nothing.
+
+Proof: `TestANativeStreamKeepsItsLastCounts`, `TestANativeStreamAddsTheTextAfterItsLastCounts`.
+
 ### The options of a picture or speech request take less memory
 
 - A picture or speech request can carry options that the gateway has no field of its own for.
