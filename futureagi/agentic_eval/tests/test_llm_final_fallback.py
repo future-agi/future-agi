@@ -7,10 +7,15 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import openai
 import pytest
 
 from agentic_eval.core.llm import llm as llm_mod
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    ProviderRequestRefusalError,
+)
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 
@@ -191,9 +196,8 @@ def test_handle_final_fallback_preserves_empty_completion_error() -> None:
     assert sync_exc.value.from_fallback is True
 
 
-def _run_fallback(instance, payload, answers, asynchronous, **kwargs):
-    """Run a final fallback; ``answers`` maps a model to its text or error."""
-    calls = []
+def _transport(answers, calls):
+    """A completion call; ``answers`` maps a model to its text or error."""
 
     def reply(**request):
         calls.append(request)
@@ -209,6 +213,13 @@ def _run_fallback(instance, payload, answers, asynchronous, **kwargs):
             usage=None,
         )
 
+    return reply
+
+
+def _run_fallback(instance, payload, answers, asynchronous, **kwargs):
+    """Run a final fallback; ``answers`` are those of the direct calls."""
+    calls = []
+    reply = _transport(answers, calls)
     instance._record_call = MagicMock()
     transport = "acompletion" if asynchronous else "completion"
     mock_class = AsyncMock if asynchronous else MagicMock
@@ -434,3 +445,191 @@ def test_a_key_provider_keeps_only_the_key(provider):
         "api_key": "customer-key"
     }
     assert instance._same_provider_routing(_ROUTING, provider) == {}
+
+
+def _add_gateway(instance, answers, asynchronous, calls=None):
+    """Give ``instance`` a gateway client and return the requests it gets."""
+    calls = [] if calls is None else calls
+    mock_class = AsyncMock if asynchronous else MagicMock
+    create = mock_class(side_effect=_transport(answers, calls))
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    name = "_async_gateway_client" if asynchronous else "_gateway_client"
+    setattr(instance, name, client)
+    instance.GATEWAY_MAX_ATTEMPTS = 1
+    return calls
+
+
+def _org_rule():
+    """The gateway's refusal by the organization's provider lock."""
+    return openai.PermissionDeniedError(
+        "provider lock",
+        response=httpx.Response(
+            403, request=httpx.Request("POST", "http://gateway.test/v1")
+        ),
+        body={
+            "message": "provider lock",
+            "code": "model_not_permitted",
+            "metadata": {"reason": "org_provider_denied"},
+        },
+    )
+
+
+@_BOTH
+@pytest.mark.parametrize("model", [_VERTEX, _OPENAI])
+def test_a_fallback_answers_through_the_gateway(asynchronous, model):
+    instance = _stub_llm()
+    instance.api_key = None
+    gateway = _add_gateway(instance, {model: "recovered"}, asynchronous)
+
+    result, direct = _run_fallback(
+        instance, {**_SAMPLE_PAYLOAD, **_ROUTING}, {}, asynchronous
+    )
+
+    assert result == "recovered"
+    assert gateway[-1]["model"] == model
+    # Only a model the gateway could not answer for is tried directly.
+    assert [call["model"] for call in direct] == [_VERTEX][: len(gateway) - 1]
+    # The gateway routes the call itself; nothing of the refused one is sent.
+    assert not set(gateway[-1]) & (set(_ROUTING) - {"extra_headers"})
+    assert gateway[-1]["extra_headers"] is None
+    instance._record_call.assert_called_once()
+    assert instance._record_call.call_args.kwargs == {"model_name": model}
+
+
+def test_a_direct_prompt_fallback_adds_one_metered_gateway_call(monkeypatch):
+    refused = {"ordinal": 1, "model": "refused", "actual_cost": 0}
+    job = SimpleNamespace(
+        kind="generate",
+        stop_requested=False,
+        denied=False,
+        outcome=None,
+        calls=[dict(refused)],
+    )
+    instance = _stub_llm()
+    gateway = _add_gateway(instance, {_VERTEX: "A generated prompt"}, True)
+    monkeypatch.setattr(
+        llm_mod.direct_metering.DirectCall,
+        "observe_usage",
+        lambda call, _response: call.row.update(actual_cost=0.5),
+    )
+
+    result, direct = _run_fallback(
+        instance, dict(_SAMPLE_PAYLOAD), {}, True, direct_job=job
+    )
+
+    assert result == "A generated prompt"
+    assert len(gateway) == 1 and direct == []
+    # The refused call keeps its row; the answer is one more, priced once.
+    assert job.calls[0] == refused
+    assert [
+        (row["ordinal"], row["model"], row["actual_cost"]) for row in job.calls[1:]
+    ] == [(2, _VERTEX, 0.5)]
+
+
+@_BOTH
+def test_each_fallback_tries_the_gateway_then_the_provider(asynchronous):
+    instance = _stub_llm()
+    order = []
+    _add_gateway(instance, {}, asynchronous, calls=order)
+    direct = _transport({_OPENAI: "recovered"}, order)
+    mock_class = AsyncMock if asynchronous else MagicMock
+    transport = "acompletion" if asynchronous else "completion"
+    with patch.object(llm_mod.litellm, transport, mock_class(side_effect=direct)):
+        if asynchronous:
+            result = asyncio.run(
+                instance._handle_final_fallback_async(
+                    _SAMPLE_MESSAGES, dict(_SAMPLE_PAYLOAD)
+                )
+            )
+        else:
+            result = instance._handle_final_fallback(
+                _SAMPLE_MESSAGES, dict(_SAMPLE_PAYLOAD)
+            )
+
+    assert result == "recovered"
+    # Only a direct request carries litellm's own retry setting.
+    assert [
+        ("direct" if "num_retries" in call else "gateway", call["model"])
+        for call in order
+    ] == [
+        ("gateway", _VERTEX),
+        ("direct", _VERTEX),
+        ("gateway", _OPENAI),
+        ("direct", _OPENAI),
+    ]
+
+
+@_BOTH
+def test_a_callers_key_is_never_sent_to_the_gateway_for_a_fallback(asynchronous):
+    instance = _stub_llm()
+    instance.api_key = "customer-key"
+    gateway = _add_gateway(instance, {_VERTEX: "unexpected"}, asynchronous)
+    name = "_try_gateway_completion" + ("_async" if asynchronous else "")
+    attempt = AsyncMock() if asynchronous else MagicMock()
+    setattr(instance, name, attempt)
+
+    result, direct = _run_fallback(
+        instance, dict(_SAMPLE_PAYLOAD), {_OPENAI: "recovered"}, asynchronous
+    )
+
+    assert result == "recovered"
+    assert [call["model"] for call in direct] == [_VERTEX, _OPENAI]
+    attempt.assert_not_called()
+    assert gateway == []
+
+
+@_BOTH
+@pytest.mark.parametrize("model", [_VERTEX, _OPENAI])
+def test_an_org_rule_on_a_fallback_is_raised(monkeypatch, asynchronous, model):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    instance = _stub_llm()
+    rule = _org_rule()
+    gateway = _add_gateway(instance, {model: rule}, asynchronous)
+
+    with pytest.raises(openai.PermissionDeniedError) as caught:
+        _run_fallback(instance, dict(_SAMPLE_PAYLOAD), {}, asynchronous)
+
+    assert caught.value is rule
+    assert gateway[-1]["model"] == model
+
+
+@_BOTH
+def test_the_caller_reports_an_org_rule_on_a_fallback_as_a_refusal(asynchronous):
+    instance = _stub_llm()
+    del instance._raise_if_non_retryable_client_error  # the real one
+    _add_gateway(instance, {_VERTEX: _org_rule()}, asynchronous)
+    direct = []
+    mock_class = AsyncMock if asynchronous else MagicMock
+    transport = "acompletion" if asynchronous else "completion"
+
+    with (
+        patch.object(llm_mod, "MAX_RETRIES", 1),
+        patch.object(llm_mod, "log_to_clickhouse"),
+        patch.object(
+            llm_mod.litellm, transport, mock_class(side_effect=_transport({}, direct))
+        ),
+        pytest.raises(ProviderRequestRefusalError, match="provider lock") as caught,
+    ):
+        if asynchronous:
+            asyncio.run(instance._get_completion_content_async(_SAMPLE_MESSAGES))
+        else:
+            instance._get_completion_content(_SAMPLE_MESSAGES)
+
+    assert caught.value.status_code == 403
+    assert [call["model"] for call in direct] == [_SAMPLE_PAYLOAD["model"]]
+
+
+@_BOTH
+def test_an_empty_gateway_verdict_is_tagged_as_a_fallback(asynchronous):
+    instance = _stub_llm()
+    instance.is_judge = True
+    _add_gateway(instance, {_VERTEX: ""}, asynchronous)
+
+    result, direct = _run_fallback(instance, dict(_SAMPLE_PAYLOAD), {}, asynchronous)
+
+    assert isinstance(result, EmptyCompletionError)
+    assert result.from_fallback is True
+    assert direct == []
+    instance._record_call.assert_not_called()

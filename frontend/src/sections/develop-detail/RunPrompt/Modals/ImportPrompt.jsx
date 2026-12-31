@@ -39,6 +39,7 @@ const getPartsWithHighlighting = (text, validVariables) => {
       return (
         <Typography
           key={index}
+          component="span"
           typography="s1"
           fontWeight={"fontWeightRegular"}
           color={"text.primary"}
@@ -143,6 +144,7 @@ export const ReadOnlyPrompt = ({ title, prompt, allColumns = [] }) => {
         <Box
           sx={{
             wordWrap: "break-word",
+            whiteSpace: "pre-wrap",
             typography: "s1",
             color: "text.primary",
             fontWeight: "fontWeightRegular",
