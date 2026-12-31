@@ -22,6 +22,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -240,7 +241,7 @@ def _label(plan_found: rescore.Plan, version) -> str:
     return f"{name} v{version.version_number}"
 
 
-class WhyRescoreView(InsightsLicenseRequired, APIView):
+class WhyRescoreView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
