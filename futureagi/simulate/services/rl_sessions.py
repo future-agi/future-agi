@@ -2579,24 +2579,32 @@ def close_session(session: RlSession) -> None:
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
-    revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
-    _revoke_metering_key(session.id)
+    stored_key_id = str(getattr(session, "metering_gateway_key_id", "") or "").strip()
+    if (
+        not stored_key_id
+        and isinstance(RlSession, type)
+        and isinstance(session, RlSession)
+        and getattr(session, "id", None)
+    ):
+        stored_key_id = (
+            RlSession.no_workspace_objects.filter(id=session.id)
+            .values_list("metering_gateway_key_id", flat=True)
+            .first()
+            or ""
+        )
+        if stored_key_id:
+            session.metering_gateway_key_id = stored_key_id
+    revoke_ephemeral_sandbox_key(
+        f"rl-session-{session.id}", key_id=stored_key_id or None
+    )
     if (
         session.finished_at is None
         and getattr(session, "test_evaluation_id", None) is None
-        and str(getattr(session, "metering_gateway_key_id", "") or "")
+        and stored_key_id
     ):
         emit_interrupted_usage(session)
     if session.provider_ref:
         _schedule_sandbox_delete(session.id)
-
-
-def _revoke_metering_key(session_id) -> None:
-    """Revoke an ended session's own gateway key; a failure is logged and the sweep retries."""
-    try:
-        rl_gateway_metering.revoke_session_key(session_id)
-    except Exception:  # noqa: BLE001 - best-effort key revoke; sweep retries any missed keys
-        logger.exception("rl_metering_key_revoke_error", session_id=str(session_id))
 
 
 def _is_session_starting(session: Any) -> bool:
@@ -2657,8 +2665,9 @@ def _finalize_deleted_sandbox(session: RlSession, *, emit_usage: bool = True) ->
     # it belongs to the sandbox that ends the session.
     if emit_usage and getattr(session, "test_evaluation_id", None) is None:
         _emit_rl_sandbox_runtime_events(session, deleted_at=deleted_at)
-    _revoke_rl_ephemeral_gateway_key(session.id)
-    _revoke_metering_key(session.id)
+    _revoke_rl_ephemeral_gateway_key(
+        session.id, key_id=_stored_rl_gateway_key_id(session)
+    )
     RlSession.no_workspace_objects.filter(id=session.id).update(
         sandbox_deleted_at=deleted_at
     )
@@ -2762,9 +2771,6 @@ def sweep_sessions() -> dict[str, int]:
         .order_by(F("sandbox_delete_tried_at").asc(nulls_first=True), "ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
-    keys_revoked, key_revoke_failures = rl_gateway_metering.revoke_ended_session_keys(
-        _TERMINAL
-    )
     deleted = 0
     if len(pending) > 1 and _delete_sandbox is _DEFAULT_DELETE_SANDBOX:
         sessions_by_id = {
@@ -2844,8 +2850,11 @@ def sweep_sessions() -> dict[str, int]:
     )
     for unsettled in unsettled_metered:
         emit_interrupted_usage(unsettled)
+    keys_revoked = key_revoke_failures = 0
     try:
-        _revoke_ended_rl_ephemeral_gateway_keys()
+        sweep_result = _revoke_ended_rl_ephemeral_gateway_keys()
+        if isinstance(sweep_result, tuple):
+            keys_revoked, key_revoke_failures = sweep_result
     except Exception:  # noqa: BLE001 - best-effort key sweep; next pass retries
         logger.exception("rl_ephemeral_key_sweep_error")
     return {
@@ -3170,13 +3179,10 @@ def _boot(
             organization=session.organization,
         )
         token = session.bearer()
-        simulator_env = rl_gateway_metering.bind_session_key(
-            session, _platform_simulator_material()
-        )
-        if getattr(session, "metering_gateway_key_id", ""):
-            simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
-        else:
-            _bind_rl_ephemeral_gateway_key(session, simulator_env)
+        simulator_env = dict(_platform_simulator_material())
+        bound_key_id, raced = _bind_session_gateway_key(session, simulator_env)
+        if raced:
+            return
         try:
             # A ready environment has no job of the organization's: no customer egress of its own.
             from simulate.services.hosted_harness import authored_contract_data
@@ -3319,8 +3325,10 @@ def _boot(
                 organization_id=session.organization_id,
             )
         except Exception:
-            _revoke_rl_ephemeral_gateway_key(session.id)
-            _revoke_metering_key(session.id)
+            _revoke_rl_ephemeral_gateway_key(
+                session.id,
+                key_id=bound_key_id or _stored_rl_gateway_key_id(session),
+            )
             raise
     # Recorded at once, so a crash from here on still leaves the sweep a sandbox to delete.
     RlSession.no_workspace_objects.filter(id=session.id).update(
@@ -4763,8 +4771,6 @@ def _judge_usage_record(session: RlSession) -> dict:
     }
 
 
-_RL_GATEWAY_KEY_CACHE_PREFIX = "simulate:rl_session_gateway_key:"
-_RL_GATEWAY_KEY_IDS: dict[str, dict[str, str] | str] = {}
 _SERVER_PLATFORM_CANCEL_REASONS = frozenset({"boot_failed", "sandbox_lost"})
 
 
@@ -4802,79 +4808,26 @@ def _current_platform_org_id() -> str:
     return str(getattr(org, "id", "") or "").strip()
 
 
-def _parse_rl_gateway_key_record(raw: Any) -> tuple[str | None, str | None]:
-    if isinstance(raw, str):
-        key_id = raw.strip()
-        return (key_id or None), None
-    if isinstance(raw, Mapping):
-        key_id = str(raw.get("key_id") or "").strip()
-        org_id = str(raw.get("organization_id") or "").strip()
-        return (key_id or None), (org_id or None)
-    return None, None
-
-
-def _rl_gateway_key_org_cache_key(sid: str) -> str:
-    return f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}:org"
-
-
-def _remember_rl_gateway_key_id(
-    session_id: Any, key_id: str, *, organization_id: Any = None
-) -> None:
-    sid = str(session_id)
-    resolved_org_id = str(organization_id or "").strip()
-    record: dict[str, str] = {"key_id": key_id}
-    if resolved_org_id:
-        record["organization_id"] = resolved_org_id
-    _RL_GATEWAY_KEY_IDS[sid] = record
-    try:
-        cache.set(
-            f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
-            key_id,
-            timeout=MAX_SESSION_SECONDS + 3600,
-        )
-        if resolved_org_id:
-            cache.set(
-                _rl_gateway_key_org_cache_key(sid),
-                resolved_org_id,
-                timeout=MAX_SESSION_SECONDS + 3600,
-            )
-        else:
-            cache.delete(_rl_gateway_key_org_cache_key(sid))
-    except (OSError, RuntimeError, ValueError):
-        logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
-
-
-def _lookup_rl_gateway_key(session_id: Any) -> tuple[str | None, str | None]:
-    sid = str(session_id)
-    key_id, org_id = _parse_rl_gateway_key_record(_RL_GATEWAY_KEY_IDS.get(sid))
+def _stored_rl_gateway_key_id(session: Any) -> str:
+    key_id = str(getattr(session, "metering_gateway_key_id", "") or "").strip()
     if key_id:
-        return key_id, org_id
-    try:
-        cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
-        key_id, org_id = _parse_rl_gateway_key_record(cached)
-        if key_id:
-            if not org_id:
-                cached_org = cache.get(_rl_gateway_key_org_cache_key(sid))
-                if isinstance(cached_org, str) and cached_org.strip():
-                    org_id = cached_org.strip()
-            return key_id, org_id
-    except (OSError, RuntimeError, ValueError):
-        logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
-    return None, None
-
-
-def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
-    return _lookup_rl_gateway_key(session_id)[0]
-
-
-def _forget_rl_gateway_key_id(session_id: Any) -> None:
-    sid = str(session_id)
-    _RL_GATEWAY_KEY_IDS.pop(sid, None)
-    try:
-        cache.delete(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
-        cache.delete(_rl_gateway_key_org_cache_key(sid))
-    except (OSError, RuntimeError, ValueError):
-        logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
+        return key_id
+    if (
+        isinstance(RlSession, type)
+        and isinstance(session, RlSession)
+        and getattr(session, "id", None)
+    ):
+        try:
+            stored = (
+                RlSession.no_workspace_objects.filter(id=session.id)
+                .values_list("metering_gateway_key_id", flat=True)
+                .first()
+                or ""
+            )
+        except DatabaseError:
+            return ""
+        return str(stored).strip()
+    return ""
 
 
 def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
@@ -4913,51 +4866,99 @@ def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
     return models
 
 
-def _bind_rl_ephemeral_gateway_key(
+def _bind_session_gateway_key(
     session: RlSession, simulator_env: dict[str, str]
-) -> str | None:
-    """Mint a per-session ephemeral AgentCC key owned by the platform org,
-    scoped to all simulator/harness/judge models, with customer org/workspace
-    metadata attached for fairness bucketing and audit."""
+) -> tuple[str | None, bool]:
+    """Mint one short-lived, capped gateway key for ``session`` and store its id and
+    minting organization on ``RlSession``.
+
+    Returns ``(key_id, raced)``. When a concurrent boot binds a key first, the newly
+    minted key is revoked by id and ``(None, True)`` is returned so the losing boot
+    exits without raising.
+    """
+    from simulate.services.sandbox_ephemeral_key import (
+        _platform_sandbox_keys_enabled,
+        _platform_sandbox_keys_required,
+        issue_platform_sandbox_key,
+        revoke_ephemeral_sandbox_key,
+    )
+
     simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
+    run_id = _rl_gateway_run_id(session.id)
+    previous_key_id = ""
+    if getattr(session, "id", None):
+        previous_key_id = str(
+            RlSession.no_workspace_objects.filter(id=session.id)
+            .values_list("metering_gateway_key_id", flat=True)
+            .first()
+            or ""
+        ).strip()
+    if previous_key_id:
+        revoke_ephemeral_sandbox_key(run_id, key_id=previous_key_id)
+        RlSession.no_workspace_objects.filter(
+            id=session.id, metering_gateway_key_id=previous_key_id
+        ).update(
+            metering_gateway_key_id="",
+            metering_gateway_organization_id="",
+        )
+        session.metering_gateway_key_id = ""
+        session.metering_gateway_organization_id = ""
     if not (
         simulator_env.get("AGENTCC_BASE_URL")
         or simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
     ):
-        return None
-    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
+        return None, False
 
     org_id = str(session.organization_id or "").strip()
     workspace_id = getattr(session, "workspace_id", None)
     ephemeral = issue_platform_sandbox_key(
-        run_id=_rl_gateway_run_id(session.id),
+        run_id=run_id,
         models=_rl_ephemeral_allowed_models(simulator_env),
         customer_organization_id=org_id,
         customer_workspace_id=workspace_id,
         ttl_seconds=_session_ttl_seconds(),
         extra_metadata={"rl_session_id": str(session.id)},
+        default_on_cloud=True,
     )
     if ephemeral is None:
-        return None
-    simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
-    if "ALK_CLAUDE_GATEWAY_API_KEY" in simulator_env:
-        simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+        if _platform_sandbox_keys_enabled(
+            default_on_cloud=True
+        ) and _platform_sandbox_keys_required(default_on_cloud=True):
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_unavailable",
+                "sandbox runs require per-run ephemeral gateway keys",
+                status_code=503,
+            )
+        return None, False
+
     key_org_id = (
         str(getattr(ephemeral, "organization_id", "") or "").strip()
         or _current_platform_org_id()
     )
-    _remember_rl_gateway_key_id(
-        session.id, ephemeral.key_id, organization_id=key_org_id
-    )
-    if getattr(session, "id", None) and not getattr(
-        session, "metering_gateway_key_id", ""
-    ):
-        updated = RlSession.no_workspace_objects.filter(
+    if getattr(session, "id", None):
+        bound = RlSession.no_workspace_objects.filter(
             id=session.id, metering_gateway_key_id=""
-        ).update(metering_gateway_key_id=ephemeral.key_id)
-        if updated:
-            session.metering_gateway_key_id = ephemeral.key_id
-    return ephemeral.key_id
+        ).update(
+            metering_gateway_key_id=ephemeral.key_id,
+            metering_gateway_organization_id=key_org_id,
+        )
+        if not bound:
+            revoke_ephemeral_sandbox_key(run_id, key_id=ephemeral.key_id)
+            return None, True
+        session.metering_gateway_key_id = ephemeral.key_id
+        session.metering_gateway_organization_id = key_org_id
+
+    simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
+    simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    return ephemeral.key_id, False
+
+
+def _bind_rl_ephemeral_gateway_key(
+    session: RlSession, simulator_env: dict[str, str]
+) -> str | None:
+    """Mint and bind the session's single capped gateway key."""
+    key_id, _ = _bind_session_gateway_key(session, simulator_env)
+    return key_id
 
 
 _RL_EPHEMERAL_RUN_ID_PREFIX = "rl-session-"
@@ -4976,29 +4977,45 @@ def _parse_rl_gateway_run_session_id(run_id: str) -> uuid.UUID | None:
         return None
 
 
-def _revoke_rl_ephemeral_gateway_key(session_id: Any) -> None:
+def _revoke_rl_ephemeral_gateway_key(
+    session_id: Any, *, key_id: str | None = None
+) -> None:
     from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
-    if revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id)):
-        _forget_rl_gateway_key_id(session_id)
+    resolved_key_id = str(key_id or "").strip()
+    if not resolved_key_id:
+        try:
+            resolved_key_id = str(
+                RlSession.no_workspace_objects.filter(id=session_id)
+                .values_list("metering_gateway_key_id", flat=True)
+                .first()
+                or ""
+            ).strip()
+        except DatabaseError:
+            resolved_key_id = ""
+    revoke_ephemeral_sandbox_key(
+        run_id=_rl_gateway_run_id(session_id),
+        key_id=resolved_key_id or None,
+    )
 
 
-def _revoke_ended_rl_ephemeral_gateway_keys() -> None:
+def _revoke_ended_rl_ephemeral_gateway_keys() -> tuple[int, int]:
     """Revoke tracked RL ephemeral sandbox keys whose session ended or vanished.
 
     Reads from the tracked sandbox key registry rather than scanning historical
-    ``RlSession`` rows, so keys minted before ``provider_ref`` was recorded are
-    still revoked once the session ends without adding table-scan overhead.
+    ``RlSession`` rows, so keys minted before ``provider_ref`` was recorded or
+    whose session was deleted with its organization are still revoked cleanly.
     """
     from simulate.services.sandbox_ephemeral_key import (
+        _record_key_sweep_failure,
         list_tracked_sandbox_keys,
         revoke_ephemeral_sandbox_key,
     )
 
     tracked = list_tracked_sandbox_keys()
     if not tracked:
-        return
-    candidates: list[tuple[tuple[bool, bool, str, str], str, str, uuid.UUID]] = []
+        return 0, 0
+    candidates: list[tuple[tuple[bool, str, bool, str], str, str, uuid.UUID]] = []
     for key_id, entry in tracked.items():
         run_id = str(entry.get("run_id") or "").strip()
         session_id = _parse_rl_gateway_run_session_id(run_id)
@@ -5006,32 +5023,32 @@ def _revoke_ended_rl_ephemeral_gateway_keys() -> None:
             continue
         revoke_requested = bool(entry.get("revoke_requested"))
         last_attempt = str(entry.get("last_attempt_at") or "")
-        sort_key = (revoke_requested, bool(last_attempt), last_attempt, key_id)
+        sort_key = (bool(last_attempt), last_attempt, not revoke_requested, key_id)
         candidates.append((sort_key, key_id, run_id, session_id))
     if not candidates:
-        return
+        return 0, 0
     candidates.sort(key=lambda item: item[0])
     session_ids = {session_id for _, _, _, session_id in candidates}
-    sessions_by_id = {
-        sid: (state, provider_ref, sandbox_deleted_at)
-        for sid, state, provider_ref, sandbox_deleted_at in (
-            RlSession.no_workspace_objects.filter(id__in=session_ids).values_list(
-                "id", "state", "provider_ref", "sandbox_deleted_at"
-            )
+    sessions_by_id = dict(
+        RlSession.no_workspace_objects.filter(id__in=session_ids).values_list(
+            "id", "state"
         )
-    }
+    )
     deadline = time.monotonic() + _EPHEMERAL_REVOKE_SECONDS
-    attempted = 0
+    attempted = revoked = failed = 0
     for _, key_id, run_id, session_id in candidates:
         if attempted >= _EPHEMERAL_REVOKE_BATCH or time.monotonic() >= deadline:
             break
-        row = sessions_by_id.get(session_id)
-        if row is not None and row[0] not in _TERMINAL:
+        state = sessions_by_id.get(session_id)
+        if state is not None and state not in _TERMINAL:
             continue
         attempted += 1
         if revoke_ephemeral_sandbox_key(run_id, key_id=key_id):
-            if row is None or not row[1] or row[2] is not None:
-                _forget_rl_gateway_key_id(session_id)
+            revoked += 1
+        else:
+            failed += 1
+            _record_key_sweep_failure(run_id, key_id, now=timezone.now())
+    return revoked, failed
 
 
 def _is_server_platform_failure(session: RlSession) -> bool:
@@ -5050,35 +5067,20 @@ def _is_server_platform_failure(session: RlSession) -> bool:
 def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
     """Read authoritative platform-side gateway metering for an RL session.
 
-    When a per-session ephemeral key was minted, matches strictly on the
-    platform-owned ``api_key_id`` via ``rl_gateway_metering.metered_tokens``
-    (covering both stored ``AgentccRequestLog`` rows and ZDR-off
-    ``AgentccRequestMetricBucket`` counters) across the platform org (current
-    keys) and ``session.organization`` (pre-deploy in-flight keys) so sandbox
-    code cannot evade attribution by altering ``x-agentcc-session-id``.
+    When a per-session key is stored on ``RlSession``, matches on the stored
+    ``metering_gateway_key_id`` and ``metering_gateway_organization_id`` via
+    ``rl_gateway_metering._session_metered_tokens`` (covering both
+    ``AgentccRequestLog`` rows and ZDR-off ``AgentccRequestMetricBucket``
+    counters).
     """
-    key_id, key_org_id = _lookup_rl_gateway_key(session.id)
+    key_id = str(getattr(session, "metering_gateway_key_id", "") or "").strip() or None
     from django.core.exceptions import ValidationError
 
     try:
         if key_id:
-            candidate_org_ids: list[str] = []
-            for raw_org_id in (
-                key_org_id,
-                _current_platform_org_id(),
-                str(session.organization_id or "").strip(),
-            ):
-                if raw_org_id and raw_org_id not in candidate_org_ids:
-                    candidate_org_ids.append(raw_org_id)
-
-            tok_total = 0
-            req_count = 0
-            for org_id in candidate_org_ids:
-                org_tokens, org_requests = rl_gateway_metering.metered_tokens(
-                    key_id, organization_id=org_id
-                )
-                tok_total += org_tokens
-                req_count += org_requests
+            tok_total, req_count = rl_gateway_metering._session_metered_tokens(
+                session, key_id
+            )
             if req_count > 0 or tok_total > 0:
                 return _PlatformGatewayUsage(
                     request_count=req_count,
@@ -5223,15 +5225,11 @@ def _charge_finished_episode(
     server_move_count: int = 0,
     server_platform_failure: bool = False,
 ) -> None:
-    """A session on its own metering key is charged what the gateway logged on that key, once
-    the gateway has flushed its logs (``rl_gateway_metering``); the sandbox's record is then
-    only a hint. Any other session is charged the sandbox's record with server floor guards."""
+    """A session with a stored gateway key id is settled through ``rl_gateway_metering``.
+    Any other session records usage directly with server floor guards."""
     if server_platform_failure:
         return
-    if not (
-        getattr(session, "metering_gateway_key_id", "")
-        or _lookup_rl_gateway_key_id(session.id)
-    ):
+    if not str(getattr(session, "metering_gateway_key_id", "") or "").strip():
         _emit_episode_usage(
             session,
             record,
@@ -5274,25 +5272,15 @@ def _is_metering_already_settled(session: Any) -> bool:
 
 
 def emit_interrupted_usage(session: RlSession) -> None:
-    """Charge once when an episode stops mid-flight after at least one customer
-    turn, server-observed move, or platform gateway call has run; never if it
-    already finished normally.
-
-    Sessions bound to a per-session metering key settle through
-    ``rl_gateway_metering`` so gateway-logged tokens on that key are billed
-    even when the episode is closed, deleted, or swept unfinished.
-    """
+    """Record usage once when an episode stops before completion; never if it already
+    finished normally."""
     if session.finished_at is not None:
         return
     if _is_metering_already_settled(session):
         return
     grading = session.grading or {}
     prior_move_count = len(session.moves or [])
-    key_id = (
-        str(getattr(session, "metering_gateway_key_id", "") or "")
-        or _lookup_rl_gateway_key_id(session.id)
-        or ""
-    )
+    key_id = str(getattr(session, "metering_gateway_key_id", "") or "").strip()
     if key_id:
         has_activity = bool(grading.get("customer_spoke") or prior_move_count > 0)
         _charge_finished_episode(

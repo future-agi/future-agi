@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 
 from agentcc.models import (
@@ -23,12 +24,19 @@ from agentcc.models import (
     AgentccRequestLog,
     AgentccRequestMetricBucket,
 )
-from agentcc.services import gateway_client
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.key_metadata import (
+    KEY_BILLING_METADATA,
+    PLATFORM_FUNDED_BILLING,
+)
 from agentcc.services.log_ingestion import ingest_request_logs
 from ee.usage.schemas.event_types import BillingEventType
 from simulate.models import RlEvaluation, RlSession
-from simulate.services import rl_gateway_metering, rl_sessions
+from simulate.services import (
+    rl_gateway_metering,
+    rl_sessions,
+    sandbox_ephemeral_key,
+)
 from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 from simulate.services.hosted_harness_gateway import _SIMULATOR_SECRETS_PATH
 from simulate.tasks import rl_sessions as rl_tasks
@@ -84,14 +92,21 @@ class FakeGatewayAdmin:
 @pytest.fixture
 def gateway(monkeypatch):
     fake = FakeGatewayAdmin()
-    monkeypatch.setattr(gateway_client, "get_gateway_client", lambda: fake)
-    monkeypatch.setattr("agentcc.services.auth_bridge.get_gateway_client", lambda: fake)
+    sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()
+    cache.clear()
     monkeypatch.setattr(
-        gateway_client, "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080"
+        sandbox_ephemeral_key, "_resolve_registry_redis_client", lambda: None
     )
-    monkeypatch.delenv("ALK_HOSTED_AGENTCC_BASE_URL", raising=False)
+    monkeypatch.setattr(
+        sandbox_ephemeral_key, "_build_gateway_admin_client", lambda: fake
+    )
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-test")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
-    return fake
+    yield fake
+    sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()
+    cache.clear()
 
 
 @pytest.fixture
@@ -183,19 +198,17 @@ def _session(lock, **fields):
 
 
 def _bound(lock, **fields):
-    """A session whose boot minted its metering key; returns it and the raw key handed out."""
+    """A session whose boot minted its gateway key; returns it and the raw key handed out."""
     session = _session(lock, **fields)
-    env = rl_gateway_metering.bind_session_key(
-        session,
-        {
-            "AGENTCC_BASE_URL": "https://gateway.example",
-            "AGENTCC_API_KEY": "shared-platform-key",
-            "ALK_CLAUDE_GATEWAY_API_KEY": "shared-platform-key",
-            "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
-            "SIMULATOR_LLM_FALLBACK_MODELS": "vertex_ai/gemini-3.5-flash-lite",
-            "ALK_HARNESS_MODEL": "vertex_ai/harness-model-x",
-        },
-    )
+    env = {
+        "AGENTCC_BASE_URL": "https://gateway.example",
+        "AGENTCC_API_KEY": "shared-platform-key",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "shared-platform-key",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "SIMULATOR_LLM_FALLBACK_MODELS": "vertex_ai/gemini-3.5-flash-lite",
+        "ALK_HARNESS_MODEL": "vertex_ai/harness-model-x",
+    }
+    rl_sessions._bind_rl_ephemeral_gateway_key(session, env)
     session.refresh_from_db()
     assert session.metering_gateway_key_id
     return session, env["AGENTCC_API_KEY"]
@@ -225,9 +238,21 @@ def _finished(session, usage, graded=True):
 _REQUESTS = itertools.count(1)
 
 
-def _gateway_entry(key_id, org, *, prompt, completion, model, session_header=""):
+def _gateway_entry(
+    key_id,
+    org,
+    *,
+    prompt,
+    completion,
+    model,
+    session_header="",
+    platform_funded=True,
+):
     """One request as the gateway's log flusher sends it (``flusher.go`` logEntry)."""
     n = next(_REQUESTS)
+    meta = {"org_id": str(org.id), "key_org_id": str(org.id)}
+    if platform_funded:
+        meta[f"key_{KEY_BILLING_METADATA}"] = PLATFORM_FUNDED_BILLING
     return {
         "request_id": f"req-ome2660-{n}",
         "timestamp": timezone.now().isoformat(),
@@ -247,7 +272,7 @@ def _gateway_entry(key_id, org, *, prompt, completion, model, session_header="")
         "cost": 0,
         "auth_key_id": key_id,
         "session_id": session_header,
-        "metadata": {"org_id": str(org.id), "key_org_id": str(org.id)},
+        "metadata": meta,
     }
 
 
@@ -271,21 +296,18 @@ def test_the_boot_hands_the_sandbox_its_own_platform_org_key(
     sid = _open(trainer)
     _create(trainer, sid, {"split": "train", "index": 0})
     session = RlSession.no_workspace_objects.get(id=sid)
-    key = AgentccAPIKey.no_workspace_objects.get(
-        gateway_key_id=session.metering_gateway_key_id
-    )
-    assert key.organization_id == platform.id != session.organization_id
-    assert key.metadata["purpose"] == "rl_session_metering"
-    assert key.metadata["rl_session_id"] == str(session.id)
-    assert key.metadata["org_id"] == str(platform.id)
+    assert session.metering_gateway_key_id == "gk-rlm-0001-a1b2c3"
+    assert session.metering_gateway_organization_id == str(platform.id)
+    assert platform.id != session.organization_id
     [created] = gateway.created
-    assert "type" not in created["metadata"] and created["providers"] is None
-    assert created["models"] == ["vertex_ai/gemini-3.7-flash"]
+    assert created["metadata"]["rl_session_id"] == str(session.id)
+    assert created["metadata"]["org_id"] == str(platform.id)
+    assert created["providers"] is None
+    assert "vertex_ai/gemini-3.7-flash" in created["models"]
     secrets = json.loads(provider.uploads[_SIMULATOR_SECRETS_PATH])
     raw = "sk-agentcc-rlm-secret-0001"
     assert secrets["AGENTCC_API_KEY"] == secrets["ALK_CLAUDE_GATEWAY_API_KEY"] == raw
     assert provider.launch_env["AGENTCC_API_KEY"] == raw
-    assert key.key_hash == hashlib.sha256(raw.encode()).hexdigest()
     row = RlSession.no_workspace_objects.filter(id=sid).values().get()
     assert raw not in json.dumps(row, default=str)
     assert not AgentccAPIKey.no_workspace_objects.filter(
@@ -298,7 +320,13 @@ def test_a_retried_boot_binds_a_new_key_and_revokes_the_old(lock, platform, gate
     deleted sandbox's key is revoked, and the session meters on the new one."""
     session, first_raw = _bound(lock)
     first = session.metering_gateway_key_id
-    env = rl_gateway_metering.bind_session_key(session, {"AGENTCC_API_KEY": "shared"})
+    env = {
+        "AGENTCC_BASE_URL": "https://gateway.example",
+        "AGENTCC_API_KEY": "shared",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "shared",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    rl_sessions._bind_rl_ephemeral_gateway_key(session, env)
     session.refresh_from_db()
     assert session.metering_gateway_key_id not in ("", first)
     assert env["AGENTCC_API_KEY"] not in ("shared", first_raw)
@@ -320,61 +348,37 @@ def test_the_platform_org_is_found_from_the_harness_key(
         key_hash=hashlib.sha256(b"sk-harness-prod").hexdigest(),
     )
     session, raw = _bound(lock)
-    key = AgentccAPIKey.no_workspace_objects.get(
-        gateway_key_id=session.metering_gateway_key_id
-    )
-    assert key.organization_id == org.id and raw.startswith("sk-agentcc-rlm-")
+    assert session.metering_gateway_organization_id == str(org.id)
+    assert gateway.created[0]["metadata"]["org_id"] == str(org.id)
+    assert raw.startswith("sk-agentcc-rlm-")
 
 
-@pytest.mark.parametrize("cause", ["no_platform_org", "gateway_url_mismatch"])
 def test_without_a_platform_key_the_episode_is_charged_as_today(
     lock,
     gateway,
     settings,
-    monkeypatch,
     charges,
     scheduled,
-    cause,
     django_capture_on_commit_callbacks,
 ):
-    import httpx
-
-    from accounts.models import Organization
-
+    settings.CLOUD_DEPLOYMENT = ""
     settings.RL_METERING_PLATFORM_ORG_ID = ""
-    if cause == "gateway_url_mismatch":
-        org = Organization.objects.create(name="Future AGI platform")
-        settings.RL_METERING_PLATFORM_ORG_ID = str(org.id)
-        monkeypatch.setenv(
-            "ALK_HOSTED_AGENTCC_BASE_URL", "https://gateway.other.example"
-        )
-        monkeypatch.setattr(
-            httpx,
-            "get",
-            lambda *_a, **_kw: httpx.Response(401, json={"error": {"code": "invalid"}}),
-        )
     session = _session(lock)
-    env = {"AGENTCC_API_KEY": "shared", "ALK_CLAUDE_GATEWAY_API_KEY": "shared"}
-    assert rl_gateway_metering.bind_session_key(session, env) == env
+    env = {
+        "AGENTCC_BASE_URL": "https://gateway.example",
+        "AGENTCC_API_KEY": "shared",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "shared",
+    }
+    assert rl_sessions._bind_rl_ephemeral_gateway_key(session, env) is None
+    assert env["AGENTCC_API_KEY"] == "shared"
     session.refresh_from_db()
     assert session.metering_gateway_key_id == ""
-    assert len(gateway.revoked) == len(gateway.created)
-    if cause == "no_platform_org":
-        assert gateway.created == []
-    assert not AgentccAPIKey.no_workspace_objects.filter(
-        status=AgentccAPIKey.ACTIVE
-    ).exists()
+    assert gateway.created == []
 
     with django_capture_on_commit_callbacks(execute=True):
         _finished(session, _record(150))
     assert [(e.event_type, e.amount) for e in charges] == [("text_call", 150)]
     assert scheduled == []
-
-
-def test_the_same_gateway_host_still_mints(lock, platform, gateway, monkeypatch):
-    monkeypatch.setenv("ALK_HOSTED_AGENTCC_BASE_URL", "http://agentcc-gateway:8080/v1")
-    _bound(lock)
-    assert len(gateway.created) == 1
 
 
 def test_a_sandbox_amount_of_one_is_charged_the_metered_tokens(
@@ -595,7 +599,12 @@ def test_metering_key_rows_are_not_billed_as_gateway_requests(
                 model="m",
             ),
             _gateway_entry(
-                "gk-customer-1", customer, prompt=5, completion=5, model="m"
+                "gk-customer-1",
+                customer,
+                prompt=5,
+                completion=5,
+                model="m",
+                platform_funded=False,
             ),
         ]
     )
@@ -620,9 +629,7 @@ def test_closing_revokes_the_key_and_keeps_its_id(lock, platform, gateway):
     session.refresh_from_db()
     assert gateway.revoked == [key_id]
     assert session.metering_gateway_key_id == key_id
-    key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id=key_id)
-    assert key.status == AgentccAPIKey.REVOKED
-    rl_sessions.close_session(session)
+    assert key_id not in sandbox_ephemeral_key.list_tracked_sandbox_keys()
     assert rl_sessions.sweep_sessions()["metering_keys_revoked"] == 0
     assert gateway.revoked == [key_id]
 
@@ -632,8 +639,7 @@ def test_a_failed_revoke_on_close_is_retried_by_the_sweep(lock, platform, gatewa
     key_id = session.metering_gateway_key_id
     gateway.revoke_down = True
     rl_sessions.close_session(session)
-    key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id=key_id)
-    assert key.status == AgentccAPIKey.ACTIVE
+    assert key_id in sandbox_ephemeral_key.list_tracked_sandbox_keys()
 
     counts = rl_sessions.sweep_sessions()
     assert (
@@ -647,8 +653,8 @@ def test_a_failed_revoke_on_close_is_retried_by_the_sweep(lock, platform, gatewa
         counts["metering_keys_revoked"],
         counts["metering_key_revoke_failures"],
     ) == (1, 0)
-    key.refresh_from_db()
-    assert key.status == AgentccAPIKey.REVOKED and gateway.revoked == [key_id]
+    assert key_id not in sandbox_ephemeral_key.list_tracked_sandbox_keys()
+    assert gateway.revoked == [key_id]
 
 
 def test_the_sweep_revokes_an_expired_sessions_key_and_leaves_live_ones(
@@ -663,10 +669,8 @@ def test_the_sweep_revokes_an_expired_sessions_key_and_leaves_live_ones(
     assert counts["expired"] == 1 and counts["metering_keys_revoked"] == 1
     assert gateway.revoked == [expired.metering_gateway_key_id]
     assert (
-        AgentccAPIKey.no_workspace_objects.get(
-            gateway_key_id=live.metering_gateway_key_id
-        ).status
-        == AgentccAPIKey.ACTIVE
+        live.metering_gateway_key_id
+        in sandbox_ephemeral_key.list_tracked_sandbox_keys()
     )
 
 
@@ -704,20 +708,12 @@ def test_a_test_evaluation_session_gets_no_sweep_charge(
 
 def test_the_key_allows_the_simulator_harness_and_judge_models(lock, platform, gateway):
     _bound(lock)
-    assert gateway.created[0]["models"] == [
+    assert set(gateway.created[0]["models"]) == {
         "vertex_ai/gemini-3.8-flash",
         "vertex_ai/gemini-3.5-flash-lite",
         "vertex_ai/harness-model-x",
         "vertex_ai/gemini-3.7-flash",
-    ]
-
-
-def test_never_mints_when_the_customer_is_the_platform(lock, gateway, settings):
-    settings.RL_METERING_PLATFORM_ORG_ID = str(lock.environment.organization_id)
-    session = _session(lock)
-    env = {"AGENTCC_API_KEY": "shared"}
-    assert rl_gateway_metering.bind_session_key(session, env) == env
-    assert gateway.created == []
+    }
 
 
 def test_a_customer_key_claiming_the_metering_purpose_is_still_billed(
@@ -732,7 +728,16 @@ def test_a_customer_key_claiming_the_metering_purpose_is_still_billed(
         metadata={"purpose": "rl_session_metering", "org_id": str(customer.id)},
     )
     ingest_request_logs(
-        [_gateway_entry("gk-customer-sly", customer, prompt=5, completion=5, model="m")]
+        [
+            _gateway_entry(
+                "gk-customer-sly",
+                customer,
+                prompt=5,
+                completion=5,
+                model="m",
+                platform_funded=False,
+            )
+        ]
     )
     assert [(e.org_id, e.amount) for e in _gateway_requests(charges)] == [
         (str(customer.id), 1)
@@ -762,7 +767,7 @@ def test_a_settle_that_cannot_be_scheduled_charges_the_record_once(
 def test_keys_that_keep_failing_never_hold_back_newer_ones(
     lock, platform, gateway, monkeypatch
 ):
-    monkeypatch.setattr(rl_gateway_metering, "_REVOKE_BATCH", 1)
+    monkeypatch.setattr(rl_sessions, "_EPHEMERAL_REVOKE_BATCH", 1)
     stuck, _ = _bound(lock)
     newer, _ = _bound(lock)
     RlSession.no_workspace_objects.filter(id__in=[stuck.id, newer.id]).update(
@@ -776,14 +781,8 @@ def test_keys_that_keep_failing_never_hold_back_newer_ones(
         return real(key_id)
 
     monkeypatch.setattr(gateway, "revoke_key", revoke)
-    assert rl_gateway_metering.revoke_ended_session_keys(rl_sessions._TERMINAL) == (
-        0,
-        1,
-    )
-    assert rl_gateway_metering.revoke_ended_session_keys(rl_sessions._TERMINAL) == (
-        1,
-        0,
-    )
+    assert rl_sessions._revoke_ended_rl_ephemeral_gateway_keys() == (0, 1)
+    assert rl_sessions._revoke_ended_rl_ephemeral_gateway_keys() == (1, 0)
     assert gateway.revoked == [newer.metering_gateway_key_id]
 
 

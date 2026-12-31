@@ -151,6 +151,21 @@ def _ephemeral_keys_required() -> bool:
     return _on_cloud() and per_run_keys_configured()
 
 
+def _platform_sandbox_keys_enabled(*, default_on_cloud: bool = False) -> bool:
+    if default_on_cloud and _on_cloud():
+        return _env_truthy("AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True)
+    return _ephemeral_keys_enabled()
+
+
+def _platform_sandbox_keys_required(*, default_on_cloud: bool = False) -> bool:
+    if default_on_cloud and _on_cloud():
+        raw = (os.environ.get("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY") or "").strip()
+        if raw:
+            return raw.lower() in {"1", "true", "yes", "on"}
+        return True
+    return _ephemeral_keys_required()
+
+
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
     if override is not None:
         return max(0.01, float(override))
@@ -634,12 +649,14 @@ def _issue_with_client(
     max_concurrent_requests: int | None = None,
     fairness_organization_id: Any = None,
     platform_sandbox: bool = False,
+    required: bool | None = None,
 ) -> EphemeralSandboxKey | None:
     from simulate.services.hosted_harness import HostedHarnessError
 
+    is_required = _ephemeral_keys_required() if required is None else required
     resolved_org_id = str(organization_id or "").strip()
     if not resolved_org_id:
-        if _ephemeral_keys_required():
+        if is_required:
             raise HostedHarnessError(
                 "sandbox_ephemeral_key_org_required",
                 "sandbox runs require an organization to issue a per-run ephemeral gateway key",
@@ -739,7 +756,7 @@ def _issue_with_client(
             run_id=run_id_str,
             error_type=type(exc).__name__,
         )
-        if _ephemeral_keys_required():
+        if is_required:
             raise HostedHarnessError(
                 "sandbox_ephemeral_key_issue_failed",
                 "failed to issue short-lived gateway key for sandbox run",
@@ -757,7 +774,7 @@ def _issue_with_client(
             has_id=bool(key_id),
             has_key=bool(raw_key),
         )
-        if _ephemeral_keys_required():
+        if is_required:
             raise HostedHarnessError(
                 "sandbox_ephemeral_key_issue_failed",
                 "gateway returned an incomplete ephemeral sandbox key response",
@@ -849,6 +866,7 @@ def issue_platform_sandbox_key(
     max_rpm: int | None = None,
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
+    default_on_cloud: bool = False,
 ) -> EphemeralSandboxKey | None:
     """Mint a per-run sandbox key owned by the platform's own organization.
 
@@ -857,13 +875,27 @@ def issue_platform_sandbox_key(
     for attribution; the key carries the platform speech relay marker unless
     ``speech_relay=False`` and ``billing=platform_funded`` so gateway budgets,
     managed credits, and gateway request billing are not charged.
+
+    When ``default_on_cloud=True`` (used by RL sessions), Cloud deployments mint
+    and require a per-session key without the Cloud opt-in settings unless
+    ``AGENTCC_SANDBOX_EPHEMERAL_KEYS=false`` or
+    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=false`` is explicitly set.
     """
-    if not _ephemeral_keys_enabled():
+    if not _platform_sandbox_keys_enabled(default_on_cloud=default_on_cloud):
         return None
 
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    required = _platform_sandbox_keys_required(default_on_cloud=default_on_cloud)
     run_id_str = str(run_id)
     client = _acquire_gateway_admin_client(run_id_str)
     if client is None:
+        if required:
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_unavailable",
+                "sandbox runs require per-run ephemeral gateway keys, but gateway admin credentials are not configured",
+                status_code=503,
+            )
         return None
     attribution: dict[str, str] = dict(extra_metadata) if extra_metadata else {}
     customer_org = str(customer_organization_id or "").strip()
@@ -887,6 +919,7 @@ def issue_platform_sandbox_key(
         max_concurrent_requests=max_concurrent_requests,
         fairness_organization_id=customer_org or None,
         platform_sandbox=True,
+        required=required,
     )
 
 

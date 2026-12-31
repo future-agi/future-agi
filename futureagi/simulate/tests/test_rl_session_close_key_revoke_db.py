@@ -10,11 +10,9 @@ import pytest
 from django.core.cache import cache
 from django.utils import timezone
 
-from agentcc.models import AgentccAPIKey
-from agentcc.services import gateway_client
 from agentcc.services.gateway_client import GatewayClientError
 from simulate.models import RlSession
-from simulate.services import rl_gateway_metering, rl_sessions, sandbox_ephemeral_key
+from simulate.services import rl_sessions, sandbox_ephemeral_key
 from simulate.tests.test_rl_front_door import _key
 
 pytestmark = pytest.mark.django_db
@@ -70,7 +68,6 @@ class _FakeGatewayAdmin:
 def fake_gateway(monkeypatch):
     fake = _FakeGatewayAdmin()
     sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()
-    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
     cache.clear()
     monkeypatch.setattr(
         sandbox_ephemeral_key, "_resolve_registry_redis_client", lambda: None
@@ -78,17 +75,12 @@ def fake_gateway(monkeypatch):
     monkeypatch.setattr(
         sandbox_ephemeral_key, "_build_gateway_admin_client", lambda: fake
     )
-    monkeypatch.setattr(gateway_client, "get_gateway_client", lambda: fake)
-    monkeypatch.setattr("agentcc.services.auth_bridge.get_gateway_client", lambda: fake)
-    monkeypatch.setattr(
-        gateway_client, "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080"
-    )
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-test")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
-    monkeypatch.delenv("ALK_HOSTED_AGENTCC_BASE_URL", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
     yield fake
     sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()
-    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
     cache.clear()
 
 
@@ -145,48 +137,8 @@ def test_close_session_keeps_ephemeral_key_on_revoke_failure_and_revokes_on_retr
     fake_gateway.revoke_down = False
     rl_sessions.close_session(session)
 
+    session.refresh_from_db()
     assert fake_gateway.revoked == [key_id]
+    assert session.metering_gateway_key_id == key_id
     assert sandbox_ephemeral_key._peek_key_id(run_id) is None
     assert key_id not in sandbox_ephemeral_key.list_tracked_sandbox_keys()
-
-
-def test_close_session_keeps_metering_key_on_revoke_failure_and_revokes_on_retry(
-    lock, settings, fake_gateway
-):
-    from accounts.models import Organization
-
-    platform_org = Organization.objects.create(name="RL Close Retry Platform")
-    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_org.id)
-    settings.RL_METERING_SETTLE_DELAY_SECONDS = 120
-
-    session = _create_rl_session(lock)
-    rl_gateway_metering.bind_session_key(
-        session,
-        {
-            "AGENTCC_BASE_URL": "https://gateway.example",
-            "AGENTCC_API_KEY": "shared-platform-key",
-            "ALK_CLAUDE_GATEWAY_API_KEY": "shared-platform-key",
-            "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
-            "ALK_HARNESS_MODEL": "vertex_ai/harness-model-x",
-        },
-    )
-    session.refresh_from_db()
-    key_id = session.metering_gateway_key_id
-    assert key_id
-
-    fake_gateway.revoke_down = True
-    rl_sessions.close_session(session)
-
-    session.refresh_from_db()
-    assert session.state == RlSession.State.CLOSED
-    assert session.metering_gateway_key_id == key_id
-    assert fake_gateway.revoked == []
-    api_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id=key_id)
-    assert api_key.status == AgentccAPIKey.ACTIVE
-
-    fake_gateway.revoke_down = False
-    rl_sessions.close_session(session)
-
-    api_key.refresh_from_db()
-    assert fake_gateway.revoked == [key_id]
-    assert api_key.status == AgentccAPIKey.REVOKED

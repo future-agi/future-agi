@@ -74,9 +74,8 @@ def test_close_session_settles_unfinished_metered_session(monkeypatch):
     )
     monkeypatch.setattr(
         "simulate.services.sandbox_ephemeral_key.revoke_ephemeral_sandbox_key",
-        lambda _name: None,
+        lambda run_id, key_id=None: revoked.append((run_id, key_id)),
     )
-    monkeypatch.setattr(rl_sessions, "_revoke_metering_key", revoked.append)
     monkeypatch.setattr(rl_sessions.transaction, "on_commit", lambda fn: fn())
     monkeypatch.setattr(
         rl_gateway_metering,
@@ -86,7 +85,7 @@ def test_close_session_settles_unfinished_metered_session(monkeypatch):
 
     rl_sessions.close_session(session)
 
-    assert revoked == [session.id]
+    assert revoked == [(f"rl-session-{session.id}", "gk-rlm-0001")]
     assert len(scheduled) == 1
     assert scheduled[0][0] == session.id
     assert scheduled[0][2] == {"billable": False, "server_move_count": 0}
@@ -116,9 +115,10 @@ def test_delete_sandbox_settles_unfinished_metered_session_on_delete_and_early_r
         rl_sessions, "_emit_rl_sandbox_runtime_events", lambda *_a, **_kw: 0
     )
     monkeypatch.setattr(
-        rl_sessions, "_revoke_rl_ephemeral_gateway_key", lambda _id: None
+        rl_sessions,
+        "_revoke_rl_ephemeral_gateway_key",
+        lambda _id, **_kw: None,
     )
-    monkeypatch.setattr(rl_sessions, "_revoke_metering_key", lambda _id: None)
     monkeypatch.setattr(
         "simulate.services.sandbox_admission.release_slot_by_provider_ref",
         lambda *_a, **_kw: None,
@@ -176,9 +176,9 @@ def test_sweep_sessions_settles_unfinished_metered_sessions_without_pending_sand
     monkeypatch.setattr(rl_sessions, "_end_lapsed", lambda _now: (0, 1))
     monkeypatch.setattr(rl_sessions, "cancel_sessions", lambda *_a, **_kw: 0)
     monkeypatch.setattr(
-        rl_gateway_metering,
-        "revoke_ended_session_keys",
-        lambda _states: (1, 0),
+        rl_sessions,
+        "_revoke_ended_rl_ephemeral_gateway_keys",
+        lambda: (1, 0),
     )
     monkeypatch.setattr(
         rl_sessions.RlSession,
@@ -299,9 +299,9 @@ def test_sweep_sessions_not_starved_by_hundred_plus_waived_platform_failures(
     monkeypatch.setattr(rl_sessions, "_end_lapsed", lambda _now: (0, 0))
     monkeypatch.setattr(rl_sessions, "cancel_sessions", lambda *_a, **_kw: 0)
     monkeypatch.setattr(
-        rl_gateway_metering,
-        "revoke_ended_session_keys",
-        lambda _states: (0, 0),
+        rl_sessions,
+        "_revoke_ended_rl_ephemeral_gateway_keys",
+        lambda: (0, 0),
     )
     monkeypatch.setattr(rl_sessions.transaction, "on_commit", lambda fn: fn())
     monkeypatch.setattr(
@@ -418,9 +418,10 @@ def test_forget_sandbox_for_retry_does_not_settle_starting_metered_session(
         rl_sessions, "_emit_rl_sandbox_runtime_events", lambda *_a, **_kw: 0
     )
     monkeypatch.setattr(
-        rl_sessions, "_revoke_rl_ephemeral_gateway_key", lambda _id: None
+        rl_sessions,
+        "_revoke_rl_ephemeral_gateway_key",
+        lambda _id, **_kw: None,
     )
-    monkeypatch.setattr(rl_sessions, "_revoke_metering_key", lambda _id: None)
     monkeypatch.setattr(
         "simulate.services.sandbox_admission.release_slot_by_provider_ref",
         lambda *_a, **_kw: None,

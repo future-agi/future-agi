@@ -24,9 +24,6 @@ from simulate.models import (
     SimulateAsk,
 )
 from simulate.services import erasure as _erasure  # noqa: F401
-from simulate.services import (
-    rl_gateway_metering as _rl_gateway_metering,  # noqa: F401
-)
 from simulate.utils.websocket_notifications import (
     EnvironmentUpdateResource,
     schedule_agent_runtime_update,
