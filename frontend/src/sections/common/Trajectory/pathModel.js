@@ -352,6 +352,17 @@ export const aggregateGraph = (agg) => ({
 
 // ------------------------------------------------------------ sentence
 
+const SENTENCE_HEAD = 6;
+const SENTENCE_TAIL = 3;
+/** pathText, but a long path keeps only its first and last steps. */
+const sentencePath = (steps) => {
+  const list = steps ?? [];
+  const left = list.length - SENTENCE_HEAD - SENTENCE_TAIL;
+  return left > 1
+    ? `${pathText(list.slice(0, SENTENCE_HEAD))} → … ${left} more steps … → ${pathText(list.slice(-SENTENCE_TAIL))}`
+    : pathText(list);
+};
+
 /** The path the sentence features: most failures, then most tries. */
 export function featuredPath(agg) {
   const paths = agg?.paths ?? [];
@@ -371,7 +382,7 @@ export function pathSentence(agg, { label, compare, compareLabel } = {}) {
   const p = featuredPath(agg);
   if (!p) return null;
   const pct = (v) => fmtPct(v, { dp: 0 });
-  const head = `${label}: ${pct(p.share)} of tries (${p.attempts} of ${agg.attempts}) take ${pathText(p.steps)}`;
+  const head = `${label}: ${pct(p.share)} of tries (${p.attempts} of ${agg.attempts}) take ${sentencePath(p.steps)}`;
   let fail;
   if (p.failed === p.attempts) fail = `all ${p.failed} fail`;
   else if (p.failed === 0) fail = "none of those fail";
@@ -390,5 +401,5 @@ export function pathSentence(agg, { label, compare, compareLabel } = {}) {
 /** `Every try takes the same path: …` when a run has one path only. */
 export const onePathText = (agg) =>
   agg?.paths?.length === 1
-    ? `Every try takes the same path: ${pathText(agg.paths[0].steps)}`
+    ? `Every try takes the same path: ${sentencePath(agg.paths[0].steps)}`
     : null;

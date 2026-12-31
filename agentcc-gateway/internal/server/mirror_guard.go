@@ -41,7 +41,8 @@ import (
 //     rules already refuse every such copy; this one stays as a backstop.
 //
 // dispatchMirror applies the three, in that order, before the lookup, and then
-// holds the copy to the org's provider rules (ownKeyPolicyRefusal).
+// holds the copy to the org's provider rules (ownKeyPolicyRefusal) when the
+// org extends them to every endpoint.
 
 // Why the guard refused a mirror copy, as its log says.
 const (
@@ -144,11 +145,12 @@ func (h *Handlers) dispatchChatMirror(ctx, reqCtx context.Context, rc *models.Re
 }
 
 // dispatchMirror copies rc's served non-stream chat request to the target of
-// the mirror rule m picks for it, if any, unless mirrorRefusal or the org's
-// rules (ownKeyPolicyRefusal) refuse that target. A refusal is logged without
-// the request's content or credentials: at debug level for a customer's
-// request, which a node that mirrors its own traffic refuses on every sampled
-// request by design, and for an org's rule, else at info.
+// the mirror rule m picks for it, if any, unless mirrorRefusal refuses that
+// target, or the org's rules (ownKeyPolicyRefusal) when the org extends them
+// to every endpoint. A refusal is logged without the request's content or
+// credentials: at debug level for a customer's request, which a node that
+// mirrors its own traffic refuses on every sampled request by design, and for
+// an org's rule, else at info.
 func (h *Handlers) dispatchMirror(ctx context.Context, m *routing.Mirror, rc *models.RequestContext, orgCfg *tenant.OrgConfig) {
 	if rc.Request == nil {
 		return
@@ -189,7 +191,7 @@ func (h *Handlers) dispatchMirrorRule(ctx context.Context, m *routing.Mirror, ru
 			"source_model", rc.Model, "billing_mode", string(requestBillingMode(rc)))
 		return
 	}
-	if orgCfg.RestrictsProviders() {
+	if orgCfg.RestrictsProviders() && orgCfg.ProviderRulesOnAllEndpoints() {
 		model := rule.TargetModel
 		if model == "" {
 			model = rc.Request.Model
@@ -213,7 +215,8 @@ func (h *Handlers) dispatchMirrorRule(ctx context.Context, m *routing.Mirror, ru
 // never on a Console run, never to a managed provider, never across billing
 // modes unless mixedBillingChains is enabled, customer keys resolve strictly
 // from orgCfg.Providers (never operator credentials), and every target must
-// pass provider ACL, hopPolicyRefusal and the org's rules (ownKeyPolicyRefusal).
+// pass provider ACL and hopPolicyRefusal, and the org's rules
+// (ownKeyPolicyRefusal) when the org extends them to every endpoint.
 // Concurrency is bounded by the shared h.mirrorSlots pool.
 func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, mirrorCfg *models.RequestMirrorConfig) {
 	if rc.Request == nil {
@@ -280,7 +283,7 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 				"source_model", rc.Model)
 			continue
 		}
-		if h.ownKeyPolicyRefusal(rc, orgCfg, targetProvider, targetModel, p) != nil {
+		if orgCfg.ProviderRulesOnAllEndpoints() && h.ownKeyPolicyRefusal(rc, orgCfg, targetProvider, targetModel, p) != nil {
 			slog.DebugContext(ctx, "traffic mirror refused",
 				"reason", mirrorRefusedOrgPolicy, "request_id", rc.RequestID,
 				"target_provider", targetProvider, "target_model", targetModel,

@@ -11,6 +11,7 @@ from django.db import transaction
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.eval_template_as_of import (
     COMPOSITE,
+    VERSION_CHECK_KEYS,
     save_row_as_first_version,
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
@@ -24,7 +25,12 @@ def _dedup_json(snapshot):
     runs only when no jury is live, so that marker and its absence (a version
     saved before juries were versioned) compare equal.
     """
-    canonical = dict(snapshot or {})
+    # A version's check records are not part of what it judges by.
+    canonical = {
+        key: value
+        for key, value in (snapshot or {}).items()
+        if key not in VERSION_CHECK_KEYS
+    }
     if canonical.get("jury") is None:
         canonical.pop("jury", None)
     return json.dumps(canonical, sort_keys=True, default=str)
@@ -178,7 +184,9 @@ def maybe_pin_new_version(
 
     settings = {**inner_config, **run_config}
     # The binding stores its own model, so only a model the request changes counts.
-    settings.pop("model", None)
+    # How a version was checked is not an edit of it either.
+    for key in ("model", *VERSION_CHECK_KEYS):
+        settings.pop(key, None)
     if base_version is None and not version_selected:
         # A binding that follows the template pins the settings it is given.
         changed = bool(settings) or weight_overrides is not None
@@ -207,6 +215,10 @@ def maybe_pin_new_version(
     # Build snapshot: base version → FE config → run_config → top-level fields
     snap = {**base, **inner_config, **run_config}
     snap["model"] = resolved_model
+    # The base version, and the editor that sends its whole snapshot back, say how
+    # that version was checked: this one was not.
+    for key in VERSION_CHECK_KEYS:
+        snap.pop(key, None)
     if weight_overrides is not None:
         snap["composite_weight_overrides"] = weight_overrides
 

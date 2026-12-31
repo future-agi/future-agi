@@ -27,16 +27,23 @@ func TestSecretDetection_APlaceDoesNotCountForTheMessages(t *testing.T) {
 		name, body string
 		described  bool // the descriptions are rewritten
 		recorded   bool // the places reach the threshold
+		refused    bool // the action redact cannot rewrite the matched places
 	}{
-		{"a message and an enum", user + enum, false, false},
-		{"a message that cannot be written and an enum", strings.Replace(user, "my SECRET", "hi", 1) + reason + enum, false, true},
-		{"a message and a description", user + one, false, false},
-		{"a message and two descriptions", user + two, true, true},
+		{"a message and an enum", user + enum, false, false, false},
+		{"a message that cannot be written and an enum", strings.Replace(user, "my SECRET", "hi", 1) + reason + enum, false, true, true},
+		{"a message and a description", user + one, false, false, false},
+		{"a message and two descriptions", user + two, true, true, false},
 	} {
 		for _, where := range []string{"rule", "organization", "key policy"} {
 			g := secretLimitGateway(t, where, "redact", nil, 2*time.Second, false, secrets.New(map[string]any{"max_secrets": 2}))
 			body := strings.ReplaceAll(tc.body, "SECRET", definitionSecret)
 			code, reply := g.send(t, postBlockKey, otherAPISurface{path: "/v1/responses", body: func(string) string { return body }}, "", nil)
+			if tc.refused {
+				if code != http.StatusForbidden || g.providerCalls() != 0 || !strings.Contains(reply, "remediation_unavailable") {
+					t.Errorf("%s, %s: status %d, provider calls %d, want 403 remediation_unavailable and none: %s", tc.name, where, code, g.providerCalls(), reply)
+				}
+				continue
+			}
 			if code != http.StatusOK || g.providerCalls() != 1 {
 				t.Errorf("%s, %s: status %d, provider calls %d, want 200 and 1: %s", tc.name, where, code, g.providerCalls(), reply)
 				continue

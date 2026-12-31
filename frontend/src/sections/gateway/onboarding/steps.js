@@ -34,8 +34,8 @@ export function onboardingSteps({
   requestQuery,
   canRunConsole = false,
   tryModelHref = null,
-  // Whether the gateway serves Try it (delegated_playground_available true).
-  // Try a model opens the model's Try it tab, so it is a link only then.
+  // Whether the gateway serves Try it (delegated_playground_available is not
+  // false). Try a model opens the model's Try it tab: a link only then.
   tryItAvailable = false,
   tryItUnavailableReason = TRY_IT_UNAVAILABLE,
 } = {}) {

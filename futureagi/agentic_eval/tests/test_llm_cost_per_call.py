@@ -261,7 +261,7 @@ def test_no_call_site_counts_and_prices_in_two_steps():
     root = Path(llm_module.__file__).parent
     steps = ("_count_usage", "_price_new_usage")
     calls = {step: [] for step in steps}
-    for name in ("llm.py", "platform_model.py"):
+    for name in ("llm.py", "platform_model.py", "direct_metering.py"):
         source = (root / name).read_text()
         assert "_update_token_usage(" not in source, name
         assert "_update_cost(" not in source, name

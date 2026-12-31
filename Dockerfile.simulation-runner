@@ -9,14 +9,16 @@
 #
 # Build:
 #   docker build -f Dockerfile.simulation-runner \
+#     --build-arg BACKEND_IMAGE=futureagi/future-agi:vX.Y.Z \
 #     --build-arg FI_VERSION=<published-version> \
 #     -t futureagi/future-agi-simulation-runner:latest .
 #
 # Everything else comes from the backend image: its user (root), WORKDIR,
 # STOPSIGNAL, role-aware HEALTHCHECK (a Temporal worker reports healthy
-# while it runs) and SERVICE_VERSION. The default base floats on :latest for
-# a quick local build; a release passes this version's backend pinned by
-# digest (release-images.yml). Conventions: TESTING.md › Image conventions.
+# while it runs) and SERVICE_VERSION. The default base is :latest, which stays
+# on v1.68, so a build of this checkout must pass BACKEND_IMAGE; a release
+# passes this version's backend pinned by digest (release-images.yml).
+# Conventions: TESTING.md › Image conventions.
 #
 # The base must be the default (standard) backend variant, never -slim: the
 # simulation_runner queue runs the hosted-harness activities, which need the

@@ -224,12 +224,11 @@ def _experiment_context(
         or getattr(request.user, "deleted", False)
     ):
         raise AgentTargetNotQualified()
+    person: object = _NO_PERSON
     if check_creator:
-        person: object = experiment.user  # or _NO_PERSON
+        person = experiment.user
     elif request is not None:
         person = request.user
-    else:
-        person = _NO_PERSON
     return experiment, _execution_context(source, person)
 
 
@@ -400,9 +399,9 @@ def ensure_agent_worker_admitted(
     the owning experiment instead; an empty ID alone grants nothing. Ambiguous
     bindings cannot safely select a per-variant budget and are refused.
     """
-    from django.conf import settings
+    from tfc.utils.default_on import on_unless_turned_off
 
-    if getattr(settings, "DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED", True) is False:
+    if not on_unless_turned_off("DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED"):
         raise AgentTargetNotQualified()
     experiment, context = _experiment_context(
         experiment_id, dataset_id=dataset_id, check_creator=False

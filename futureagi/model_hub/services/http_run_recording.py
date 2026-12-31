@@ -27,7 +27,9 @@ from model_hub.services.experiment_run_writes import (
     _digest,
     _planned,
     claim_run_item,
+    evaluator_reason,
     finalize_run,
+    picked_labels,
     record_run_item_result,
     transition_run,
 )
@@ -39,6 +41,7 @@ from model_hub.services.native_run_binding import (
     snapshot_examples,
     validate_snapshot,
 )
+from model_hub.services.recorded_evaluators import pins_definition, recorded_version
 from tfc.routers import force_primary
 
 logger = logging.getLogger(__name__)
@@ -231,6 +234,8 @@ def validate_http_binding(binding, run, dataset, *, retired_ok=False):
         }
         for metric in metrics:
             pin = pins[str(metric.pk)]
+            if pins_definition(pin) and str(metric.template_id) == pin["template_id"]:
+                continue  # Its own definition was pinned: no version row to read.
             version = versions.get(pin["evaluator_version_id"])
             if version is None or str(version.eval_template_id) != pin["template_id"]:
                 raise RunWriteError("HTTP evaluator pin does not match its template")
@@ -261,8 +266,12 @@ def bind_http_run(
     generation=None,
     parent_sources=None,
     evaluator_version_ids=None,
+    actor=None,
 ):
-    """Called in the submission transaction, before admission or dispatch."""
+    """Called in the submission transaction, before admission or dispatch.
+
+    ``actor`` is the person who asked for the run (see stage_submission).
+    """
     eval_only = evaluator_metric_ids is not None
     existing = NativeRunBinding.objects.filter(
         variant=source, execution_id=admission_id
@@ -399,7 +408,7 @@ def bind_http_run(
     run = create_experiment_run(
         run_id=uuid5(NAMESPACE_URL, f"futureagi:http-run:{source.pk}:{admission_id}"),
         dataset_version=generation,
-        created_by=experiment.user,
+        created_by=actor or experiment.user,
         task_kind="external",
         experiment=experiment,
         expected_items=[(link.version_item.example_id, 1) for link in links],
@@ -737,14 +746,17 @@ def record_http_evaluation(runner, row, response, value, status):
         workspace=scope,
         check_definition=True,
     )
-    resolved = (
-        runner._resolved_version
-        or EvalTemplateVersion.objects.resolve_for_metric(runner.user_eval_metric)
+    resolved = runner._resolved_version or recorded_version(
+        runner.user_eval_metric,
+        experiment.dataset.organization_id,
+        scope.pk if scope else None,
     )
+    # As at admission: only the evaluator's own live pin runs as a version. The
+    # default of an unpinned one stamps the run; its live definition runs.
     if (
-        resolved is None
-        or str(resolved.pk) != pin["evaluator_version_id"]
-        or runner._runs_version(resolved) != pin["explicit_pin"]
+        str(resolved.pk) != pin["evaluator_version_id"]
+        or (runner.user_eval_metric.pinned_version_id == resolved.pk)
+        != pin["explicit_pin"]
     ):
         raise RunWriteError("HTTP evaluator ran a different version than its pin")
     item = _claimed_item(run, link, attempt_id)
@@ -761,17 +773,16 @@ def record_http_evaluation(runner, row, response, value, status):
         ),
     }
     if outcome["status"] == "assessed":
-        outcome["value"] = numeric
+        outcome.update(value=numeric, **picked_labels(value))
     else:
         outcome["reason"] = (
             "evaluator_execution_failed"
             if outcome["status"] == "error"
             else "non_numeric_evaluator_output"
         )
-    if isinstance(response, dict):
-        explanation = response.get("reason", response.get("explanation"))
-        if isinstance(explanation, str):
-            outcome["explanation"] = explanation
+    explanation = evaluator_reason(response)
+    if explanation:
+        outcome["explanation"] = explanation
     metadata = deepcopy(item.metadata)
     evidence = metadata[_RUN_KEY]["http"]
     previous = evidence["evaluations"].get(pin["metric_id"])

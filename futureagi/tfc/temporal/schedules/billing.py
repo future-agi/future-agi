@@ -133,6 +133,14 @@ def refill_monthly_scoped_credits_activity():
     return run_monthly_scoped_credit_refills()
 
 
+@temporal_activity(time_limit=1800, queue="default")
+def expire_promotional_credits_activity():
+    """Expire unspent balances of expired promotional managed-credit grants (daily sweep)."""
+    from ee.usage.tasks.promotional_credits import run_promotional_credit_expiry
+
+    return run_promotional_credit_expiry()
+
+
 def get_ee_cloud_schedules() -> list[ScheduleConfig]:
     """Load optional Cloud billing schedules from ``ee.cloud.temporal.get_schedules()``.
 
@@ -220,6 +228,16 @@ BILLING_SCHEDULES: list[ScheduleConfig] = [
         description=(
             "Refill due monthly scoped credit grants for Startup Plan and custom "
             "contracts (idempotent hourly sweep)"
+        ),
+    ),
+    ScheduleConfig(
+        schedule_id="promotional-credit-expiry-daily",
+        activity_name="expire_promotional_credits_activity",
+        cron_expression="0 1 * * *",
+        queue="default",
+        description=(
+            "Expire unspent balances of expired promotional managed-credit grants "
+            "(idempotent daily sweep)"
         ),
     ),
     ScheduleConfig(

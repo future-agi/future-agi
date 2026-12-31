@@ -201,15 +201,21 @@ export default function SettingsAsCodeSection() {
     wsRole === "admin" ||
     (typeof wsLevel === "number" && wsLevel >= 8);
   const canApply = isOrgAdmin || isWsAdmin;
+  // The server refuses a plan from anyone below Workspace Member (level 3).
   const isViewer =
     !isOrgAdmin &&
     (wsRole === "workspace_viewer" ||
       wsRole === "workspace viewer" ||
       wsRole === "viewer" ||
-      wsLevel === 1 ||
+      wsRole === "workspace_operator" ||
+      wsRole === "workspace operator" ||
+      wsRole === "operator" ||
+      (typeof wsLevel === "number" && wsLevel < 3) ||
       (!wsRole &&
         typeof wsLevel !== "number" &&
-        (orgRole === "viewer" || orgRole === "member_view_only")));
+        (orgRole === "viewer" ||
+          orgRole === "operator" ||
+          orgRole === "member_view_only")));
   const canPlan = !isViewer;
 
   const stateQuery = useWorkspaceConfigState(currentWorkspaceId);

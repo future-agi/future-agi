@@ -123,7 +123,9 @@ test('OBS-E2E-076: an owner deletes picked traces from the trace list Actions me
       expect(sent.confirm_count).toBe(2);
       expect(body.deleted_count).toBe(2);
       await expect(page.getByText('2 traces deleted', { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect.poll(() => visibleRowIds(grid), { timeout: UI_READY }).toEqual([kept.traceId]);
+      // Short on purpose: the list reads again right after the delete, not only
+      // when its next automatic refresh is due.
+      await expect.poll(() => visibleRowIds(grid), { timeout: 20_000 }).toEqual([kept.traceId]);
     });
 
     await test.step('storage: the two picked traces are gone, the third is live, and the delete is audited', async () => {

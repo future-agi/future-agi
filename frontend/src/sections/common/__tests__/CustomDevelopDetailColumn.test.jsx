@@ -155,4 +155,28 @@ describe("CustomDevelopDetailColumn status indicator", () => {
     );
     expect(screen.getByText("My Column")).toBeInTheDocument();
   });
+
+  it("shows a Run Prompt column's averages in the dataset grid header", () => {
+    render(
+      <CustomDevelopDetailColumn
+        {...baseProps}
+        versioned
+        datasetId="ds-1"
+        col={colWithOrigin({
+          originType: "run_prompt",
+          status: "Completed",
+          metadata: {
+            run_prompt: false,
+            run_prompt_id: [],
+            average_latency: 2000,
+            average_tokens: 30,
+            average_cost: 0.0012,
+          },
+        })}
+      />,
+    );
+    ["avg 2.0 s", "30 tok", "$0.0012"].forEach((text) =>
+      expect(screen.getByText(text)).toBeInTheDocument(),
+    );
+  });
 });

@@ -244,7 +244,18 @@ def test_invalid_unsaved_changes_are_refused_before_the_run(
 
 
 @pytest.mark.django_db
-def test_the_unsaved_definition_matches_what_save_writes(auth_client, user, workspace):
+@pytest.mark.parametrize(
+    "output_type, choice_scores",
+    [
+        ("deterministic", {"Good": 1.0, "Okay": 0.5, "Bad": 0.0}),
+        ("percentage", {"Good": 1.0, "Okay": 0.5, "Bad": 0.0}),
+        # One label on a Scoring eval: neither saves it nor runs with it.
+        ("percentage", {"Choice 1": 0.5}),
+    ],
+)
+def test_the_unsaved_definition_matches_what_save_writes(
+    auth_client, user, workspace, output_type, choice_scores
+):
     """Test runs what Save would save: the same edit applied by the template
     update and by the unsaved definition gives the same definition."""
     from model_hub.utils.unsaved_eval_definition import unsaved_eval_template
@@ -258,8 +269,8 @@ def test_the_unsaved_definition_matches_what_save_writes(auth_client, user, work
             {"role": "user", "content": "Context: {{context}}"},
         ],
         "model": "gpt-4o",
-        "output_type": "deterministic",
-        "choice_scores": {"Good": 1.0, "Okay": 0.5, "Bad": 0.0},
+        "output_type": output_type,
+        "choice_scores": choice_scores,
         "multi_choice": False,
         "pass_threshold": 0.6,
         "check_internet": True,

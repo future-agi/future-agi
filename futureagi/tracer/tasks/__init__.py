@@ -53,9 +53,6 @@ from tracer.tasks.external_eval import (
 from tracer.tasks.media_purge import purge_observe_media
 from tracer.tasks.trace_delete_cascade import retire_ch_only_dependents_task
 
-# Trajectory store canary report (hourly schedule; read-only)
-from tracer.tasks.trajectory_canary import trajectory_canary_report
-
 __all__ = [
     "process_bulk_export",
     "compute_embedding_projection",
@@ -82,5 +79,4 @@ __all__ = [
     "compute_derived_metric",
     "dispatch_derived_metrics",
     "refresh_derived_metric_project",
-    "trajectory_canary_report",
 ]

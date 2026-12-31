@@ -11,29 +11,18 @@ export const DS_EVALS_TIPS = {
     "Share of scored rows that pass the eval's threshold. Lowest first.",
   mean: "Average score. Pass/Fail evals have no mean.",
   scored: "Rows with a result, of all rows in view.",
-  errors: "Rows where the eval errored (not counted in the pass rate).",
+  errors: "Rows where the eval errored (not part of the pass rate).",
   agreement:
     "How often the eval agrees with your reviewers' labels, and Cohen's kappa.",
 };
 
-/** The catalog, in table order; widths drive the table's minWidth. */
+/**
+ * The catalog, in table order; widths drive the table's minWidth. Mean,
+ * Distribution, Version, Dir. and Judge vs human are left out: neither
+ * eval-stats nor annotation-summary sends them, so they stay blank.
+ */
 export const DS_EVALS_COLUMNS = Object.freeze([
   { id: "name", label: "Eval", locked: true, sortable: true, width: 200 },
-  {
-    id: "version",
-    label: "Version",
-    defaultVisible: false,
-    sortable: false,
-    width: 110,
-  },
-  {
-    id: "direction",
-    label: "Dir.",
-    defaultVisible: false,
-    sortable: false,
-    description: DS_EVALS_TIPS.direction,
-    width: 56,
-  },
   {
     id: "passRate",
     label: "Pass rate",
@@ -41,15 +30,6 @@ export const DS_EVALS_COLUMNS = Object.freeze([
     align: "right",
     width: 128,
   },
-  {
-    id: "mean",
-    label: "Mean",
-    sortable: true,
-    align: "right",
-    description: DS_EVALS_TIPS.mean,
-    width: 72,
-  },
-  { id: "dist", label: "Distribution", sortable: false, width: 116 },
   {
     id: "scored",
     label: "Scored",
@@ -65,14 +45,6 @@ export const DS_EVALS_COLUMNS = Object.freeze([
     align: "right",
     description: DS_EVALS_TIPS.errors,
     width: 72,
-  },
-  {
-    id: "agreement",
-    label: "Judge vs human",
-    defaultVisible: false,
-    sortable: true,
-    description: DS_EVALS_TIPS.agreement,
-    width: 136,
   },
   { id: "failing", label: "Failing rows", sortable: true, width: 176 },
 ]);

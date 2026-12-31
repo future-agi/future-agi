@@ -13,6 +13,7 @@ import structlog
 from django.db.models import QuerySet
 
 from simulate.models import CallExecution, TestExecution
+from simulate.services.harness_storage import TRIAL_MEDIA_PREFIX
 from simulate.services.hosted_harness_ingestion import (
     extract_live_web_health,
     extract_surface_measurement_status,
@@ -51,6 +52,10 @@ _PRIVATE_URL_QUERY_SIGNATURES = (
 )
 
 _INLINE_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+
+# Where hosted artifacts are stored; trajectories kept before they had a private root
+# are under the second one.
+_ARTIFACT_KEY_ROOTS = (TRIAL_MEDIA_PREFIX, "alk-harness/")
 
 
 def _private_object_path(lowered_url: str) -> bool:
@@ -344,16 +349,31 @@ def _iter_response_lines(
         yield from pending.splitlines()
 
 
-def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], str]:
+def _own_artifact_key(object_key: Any, organization_id: Any) -> str:
+    """``object_key`` when it names an artifact stored for ``organization_id``
+    (``<root><organization>/<job>/<digest>``), else ""."""
+    key = object_key.strip() if isinstance(object_key, str) else ""
+    own = (
+        bool(organization_id)
+        and key.startswith(
+            tuple(f"{root}{organization_id}/" for root in _ARTIFACT_KEY_ROOTS)
+        )
+        and all(part not in ("", ".", "..") for part in key.split("/"))
+    )
+    return key if own else ""
+
+
+def _read_call_rlds_steps(
+    call: CallExecution, *, organization_id: Any
+) -> tuple[list[dict[str, Any]], str]:
     meta = _as_dict(call.call_metadata)
     visual = _as_dict(meta.get("alk_visual_artifacts"))
     rlds_meta = _as_dict(visual.get("rlds_trajectory"))
     schema_version = str(rlds_meta.get("schema_version") or "alk.rlds-verl.v1")
-    object_key = rlds_meta.get("object_key")
+    cleaned_key = _own_artifact_key(rlds_meta.get("object_key"), organization_id)
     rlds_format = str(rlds_meta.get("format") or "jsonl").lower()
 
-    if isinstance(object_key, str) and object_key.strip() and rlds_format == "jsonl":
-        cleaned_key = object_key.strip()
+    if cleaned_key and rlds_format == "jsonl":
         response = None
         try:
             if cleaned_key.startswith(PRIVATE_PREFIXES):
@@ -417,7 +437,9 @@ def _build_rlds_record(
 ) -> dict[str, Any]:
     meta = _as_dict(call.call_metadata)
     visual = _as_dict(meta.get("alk_visual_artifacts"))
-    steps, schema_version = _read_call_rlds_steps(call)
+    steps, schema_version = _read_call_rlds_steps(
+        call, organization_id=execution.run_test.organization_id
+    )
     outcome = _call_export_outcome(call, measurement_status)
     reward = _call_export_reward(steps, outcome)
     scenario_name = _call_export_scenario_name(call)

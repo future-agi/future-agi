@@ -62,7 +62,7 @@ const makeOverview = (eventsOverTime) => ({
   representative_traces: [],
 });
 
-describe("OverviewTab EventsUsersChart redraw on equal-length data changes", () => {
+describe("OverviewTab EventsChart redraw on equal-length data changes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apexInstances.length = 0;
@@ -175,7 +175,7 @@ describe("OverviewTab EventsUsersChart redraw on equal-length data changes", () 
     expect(apexConstructor).not.toHaveBeenCalled();
     expect(screen.getByText("All time")).toBeInTheDocument();
     expect(screen.queryByText("Last 7 days")).not.toBeInTheDocument();
-    expect(screen.getByText("42 events · 7 users")).toBeInTheDocument();
+    expect(screen.getByText("42 traces · 7 users")).toBeInTheDocument();
   });
 
   it("omits the user count suffix when users_affected is not provided", () => {
@@ -199,7 +199,7 @@ describe("OverviewTab EventsUsersChart redraw on equal-length data changes", () 
     );
 
     expect(screen.getByText("All time")).toBeInTheDocument();
-    expect(screen.getByText("1 event")).toBeInTheDocument();
+    expect(screen.getByText("1 trace")).toBeInTheDocument();
     expect(screen.queryByText(/\d+\s+users?/i)).not.toBeInTheDocument();
   });
 });

@@ -313,7 +313,11 @@ const CompareData = ({
           ) {
             throw new Error("Invalid comparison response");
           }
-          compareId.current = result.metadata.compare_id;
+          // The server stores nothing for a comparison without rows, so there
+          // is nothing to page through or to delete on leaving (404).
+          compareId.current = result.metadata.total_rows
+            ? result.metadata.compare_id
+            : null;
 
           resetDLabels();
           setHasData(result.table.length > 0);
@@ -648,7 +652,7 @@ const CompareData = ({
 
               if (
                 params.event.target.closest(
-                  ".ag-cell[col-id=APP_CONSTANTS.AG_GRID_SELECTION_COLUMN]",
+                  `.ag-cell[col-id="${APP_CONSTANTS.AG_GRID_SELECTION_COLUMN}"]`,
                 )
               ) {
                 const selected = params.node.isSelected();

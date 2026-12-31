@@ -171,7 +171,7 @@ vi.mock("src/sections/projects/observeHandoff", async (importOriginal) => {
 vi.mock("../loop/LiveCloseLoop", () => ({
   default: (props) => {
     h.plan(props);
-    return <section aria-label="Close the loop" />;
+    return <section id="fix-plan" tabIndex={-1} aria-label="Close the loop" />;
   },
 }));
 // Three steps, as where Ask is denied and Create eval is left out.
@@ -740,6 +740,16 @@ describe("live topic page header", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The 3-step plan below",
     );
+  });
+
+  it("moves the focus to the fix plan card from its button", () => {
+    mount();
+    const card = screen.getByRole("region", { name: "Close the loop" });
+    const scroll = vi.fn();
+    card.scrollIntoView = scroll;
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(card).toHaveFocus();
   });
 
   it("names a saved explanation of a move for the better Why it improved", () => {

@@ -309,7 +309,9 @@ def test_a_shared_trace_whose_link_organization_is_unknown_serves_no_url(
     monkeypatch,
 ):
     spans = _trace_spans()
-    reader = SimpleNamespace(list_by_trace=lambda trace_id, project_id=None: spans)
+    reader = SimpleNamespace(
+        list_by_trace=lambda trace_id, project_id=None, limit=None: spans
+    )
     monkeypatch.setattr(
         shared_link, "_get_shared_trace_project_id", lambda *_: str(uuid.uuid4())
     )

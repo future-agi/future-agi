@@ -27,6 +27,7 @@ describe("sessionReplayPolicy overrides", () => {
       "/custom",
       "/auth",
       "/shared",
+      "/review",
       "/mcp/authorize",
       "/mcp/oauth",
       "/saml2_auth",
@@ -37,6 +38,8 @@ describe("sessionReplayPolicy overrides", () => {
     for (const [path, blocked] of [
       ["/auth/jwt/login", true],
       ["/shared/example-token", true],
+      ["/review/example-token", true],
+      ["/dashboard/develop/dataset-id/review/queue-id", false],
       ["/custom/item", true],
       ["/env-only", false],
       ["/dashboard/observe", false],
@@ -164,6 +167,7 @@ describe("sessionReplayPolicy with an operator-configured list", () => {
       "/dashboard/observe",
       "/auth",
       "/shared",
+      "/review",
       "/mcp/authorize",
       "/mcp/oauth",
       "/saml2_auth",
@@ -175,7 +179,7 @@ describe("sessionReplayPolicy with an operator-configured list", () => {
       true,
     );
     expect(policy.isSessionReplayBlockedPath("/dashboard/tasks")).toBe(false);
-    expect(policy.SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(9);
+    expect(policy.SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(10);
   });
 });
 

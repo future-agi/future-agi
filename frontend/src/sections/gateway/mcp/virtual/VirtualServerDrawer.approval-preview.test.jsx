@@ -188,7 +188,7 @@ describe("the virtual server drawer previews each tool's approval before save", 
     expect(
       within(drawer).getByRole("combobox", { name: "Require approval" }),
     ).toHaveTextContent(
-      "Write and destructive tools, and every tool on an unreviewed server",
+      "Every tool that is not read-only, and every tool on an unreviewed server",
     );
     expect(decisionOf(preview, "docs/update_page")).toBe(
       "Needs approval (write)",

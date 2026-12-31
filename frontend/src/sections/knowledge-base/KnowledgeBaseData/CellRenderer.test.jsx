@@ -57,11 +57,78 @@ describe("knowledge base ProcessingStatusCell", () => {
   it("renders a Retry indexing button for failed rows when onRetry is supplied", () => {
     const onRetry = vi.fn();
     const row = { id: "file-1", error: "Embedding service unavailable" };
-    render(<ProcessingStatusCell value="Failed" data={row} onRetry={onRetry} />);
+    render(
+      <ProcessingStatusCell value="Failed" data={row} onRetry={onRetry} />,
+    );
 
     const retryBtn = screen.getByRole("button", { name: "Retry indexing" });
     fireEvent.click(retryBtn);
     expect(onRetry).toHaveBeenCalledWith(row);
+  });
+
+  // A row of the list as develop_dataset.py sends it. One made from a dataset
+  // has no files, and the retry reads failed files only (400 otherwise).
+  const listRow = (over) => ({
+    id: "kb-1",
+    name: "Refund answers",
+    files_uploaded: 0,
+    status: "Failed",
+    error: "2 row(s) failed to index. Timeout",
+    updated_at: "2026-12-20T10:00:00Z",
+    created_by: "Ana",
+    ...over,
+  });
+
+  it("offers no retry for a knowledge base without files, and keeps the reason", () => {
+    const row = listRow();
+    render(
+      <ProcessingStatusCell value="Failed" data={row} onRetry={vi.fn()} />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Retry indexing" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: `Indexing error: ${row.error}` }),
+    ).toBeInTheDocument();
+  });
+
+  it("says rows, not files, when some rows of a dataset failed", () => {
+    const row = listRow({ status: "PartialCompleted" });
+    render(
+      <ProcessingStatusCell
+        value="PartialCompleted"
+        data={row}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Some rows failed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry indexing" })).toBeNull();
+  });
+
+  it("says that a knowledge base created without files has none yet", () => {
+    const row = listRow({ status: "NotStarted", error: null });
+    render(
+      <ProcessingStatusCell value="NotStarted" data={row} onRetry={vi.fn()} />,
+    );
+
+    expect(screen.getByText("No files yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the retry for a knowledge base with failed files", () => {
+    const row = listRow({ status: "PartialCompleted", files_uploaded: 3 });
+    render(
+      <ProcessingStatusCell
+        value="PartialCompleted"
+        data={row}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Some files failed")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Retry indexing" }),
+    ).toBeInTheDocument();
   });
 });
 

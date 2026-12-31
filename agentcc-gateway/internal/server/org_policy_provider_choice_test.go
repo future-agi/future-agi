@@ -236,6 +236,22 @@ func TestARuleGivesAnInternalKeyNoOtherProvider(t *testing.T) {
 	}
 }
 
+// The gateway's model_map names a provider that the rules refuse, and another
+// provider lists the model: the call goes to that one.
+func TestAMappedModelGoesToTheListingProviderTheOrgRulesAllow(t *testing.T) {
+	srv, calls := newChoiceGateway(t, "", []string{"native", choiceAllowed}, []string{orgPolicyModel}, func(cfg *config.Config, org *tenant.OrgConfig) {
+		org.Routing, org.Providers = denyProviders("native"), nil
+		mapped := cfg.Providers["native"]
+		mapped.Models = []string{"native-only-model"}
+		cfg.Providers["native"] = mapped
+		cfg.ModelMap = map[string]string{orgPolicyModel: "native"}
+	})
+	w := orgPolicyPost(srv, choiceInternalKey, "/v1/embeddings", `{"model":"`+orgPolicyModel+`","input":"hi"}`)
+	if a, b := calls["native"].Load(), calls[choiceAllowed].Load(); w.Code != http.StatusOK || a != 0 || b != 1 {
+		t.Errorf("status %d after %d calls to the refused provider and %d to the allowed one, want 200 after 0 and 1: %s", w.Code, a, b, w.Body)
+	}
+}
+
 // The org's own model_map names one of its providers, and the org has a
 // routing setting, so chat runs over its own providers with it. When the rules
 // or the key's provider list leave the mapped provider out, the provider that
@@ -340,6 +356,138 @@ func TestTheRoutingStrategyRunsAmongTheAllowedProviders(t *testing.T) {
 			}
 		})
 	}
+}
+
+// limitKeyProviders gives key the provider list ids in the config file.
+func limitKeyProviders(cfg *config.Config, key string, ids ...string) {
+	for i := range cfg.Auth.Keys {
+		if cfg.Auth.Keys[i].Key == key {
+			cfg.Auth.Keys[i].Providers = ids
+		}
+	}
+}
+
+// A key's own provider list narrows the choice too. A call goes to the provider
+// that the list allows, whichever comes first, on every endpoint where the
+// gateway chooses the provider. When the list leaves out both, the caller gets
+// the key's 403 and no provider is called.
+func TestACallGoesToTheProviderTheKeyAllows(t *testing.T) {
+	served := []string{orgPolicyModel}
+	for _, e := range orgPolicyEndpoints() {
+		// Decision calls bring the caller's own key.
+		if !e.choosesProvider() || e.name == "systemone" || e.name == "decisions" {
+			continue
+		}
+		// The org's own providers for the org's key. For an internal key the
+		// gateway's: one the org lists the model under, a routing target or one
+		// that lists the model.
+		for _, by := range []string{"own", "org_list", "targets", "gateway_list"} {
+			key := choiceInternalKey
+			if by == "own" {
+				key = orgPolicyKey
+			}
+			setUp := func(cfg *config.Config, org *tenant.OrgConfig, ids []string) {
+				limitKeyProviders(cfg, key, choiceAllowed)
+				if by == "targets" || by == "gateway_list" {
+					org.Providers = nil
+				}
+				if by == "targets" {
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{orgPolicyModel: {{Provider: ids[0]}, {Provider: ids[1]}}}
+				}
+			}
+			for _, refused := range choiceRefused {
+				t.Run(fmt.Sprintf("%s/%s/%s", e.name, by, refused), func(t *testing.T) {
+					ids := []string{refused, choiceAllowed}
+					srv, calls := newChoiceGateway(t, e.format, ids, served, func(cfg *config.Config, org *tenant.OrgConfig) { setUp(cfg, org, ids) })
+					for range 4 { // round robin starts at each target
+						calls[choiceAllowed].Store(0)
+						w := e.callWith(srv, key)
+						e.expectServed(t, w, calls[choiceAllowed].Load())
+					}
+					if n := calls[refused].Load(); n != 0 {
+						t.Errorf("the provider the key leaves out got %d calls", n)
+					}
+				})
+			}
+			t.Run(fmt.Sprintf("%s/%s/none", e.name, by), func(t *testing.T) {
+				srv, calls := newChoiceGateway(t, e.format, choiceRefused, served, func(cfg *config.Config, org *tenant.OrgConfig) { setUp(cfg, org, choiceRefused) })
+				w := e.callWith(srv, key)
+				if n := calls["native"].Load() + calls["zulu"].Load(); w.Code != http.StatusForbidden || n != 0 || !strings.Contains(w.Body.String(), "API key does not have access to") {
+					t.Errorf("status %d after %d calls, want the key's 403 after none: %s", w.Code, n, w.Body)
+				}
+			})
+		}
+	}
+}
+
+// An org may list a model under a provider that only the org has. An internal key
+// whose list leaves that one out is served by the gateway's provider on its list.
+func TestAnInternalKeyGoesOnToTheGatewaysProviderItAllows(t *testing.T) {
+	for _, e := range orgPolicyEndpoints() {
+		// Decision calls bring the caller's own key.
+		if !e.choosesProvider() || e.name == "systemone" || e.name == "decisions" {
+			continue
+		}
+		t.Run(e.name, func(t *testing.T) {
+			srv, calls := newChoiceGateway(t, e.format, []string{"native", choiceAllowed}, []string{orgPolicyModel}, func(cfg *config.Config, org *tenant.OrgConfig) {
+				limitKeyProviders(cfg, choiceInternalKey, choiceAllowed)
+				// An address that the gateway accepts for an org's provider. No call
+				// goes there.
+				cfg.OrgProviders.AllowPrivateURLs = true
+				org.Providers["native"].BaseURL = "http://10.0.0.1:1"
+				delete(cfg.Providers, "native")
+				delete(org.Providers, choiceAllowed)
+			})
+			w := e.callWith(srv, choiceInternalKey)
+			e.expectServed(t, w, calls[choiceAllowed].Load())
+		})
+	}
+}
+
+// The routing strategy runs among the providers of an internal key's list: every
+// call goes to one of them, whatever the strategy. When the list allows none of
+// the model's providers, or the caller names one that it leaves out, the answer
+// is the key's 403.
+func TestTheRoutingStrategyRunsAmongTheProvidersOfTheKey(t *testing.T) {
+	routes := map[string]string{
+		"/v1/chat/completions": `{"model":%q,"messages":[{"role":"user","content":"hi"}]}`,
+		"/v1/messages":         `{"model":%q,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
+		"/v1/embeddings":       `{"model":%q,"input":"hi"}`,
+	}
+	for _, strategy := range []string{"", "round-robin", "weighted", "least-latency"} {
+		for path, body := range routes {
+			t.Run(strategy+path, func(t *testing.T) {
+				srv, calls := newChoiceGateway(t, "", []string{"native", choiceAllowed, "zulu"}, []string{orgPolicyModel}, func(cfg *config.Config, org *tenant.OrgConfig) {
+					org.Providers = nil
+					limitKeyProviders(cfg, choiceInternalKey, choiceAllowed, "zulu")
+					cfg.Routing.DefaultStrategy = strategy
+					cfg.Routing.Failover.Enabled = false
+				})
+				for range 12 {
+					if w := orgPolicyPost(srv, choiceInternalKey, path, fmt.Sprintf(body, orgPolicyModel)); w.Code != http.StatusOK {
+						t.Fatalf("status %d: %s", w.Code, w.Body)
+					}
+				}
+				refused, a, b := calls["native"].Load(), calls[choiceAllowed].Load(), calls["zulu"].Load()
+				if refused != 0 || a+b != 12 || strategy == "round-robin" && a != b {
+					t.Errorf("%d calls to the provider the key leaves out, %d and %d to the others", refused, a, b)
+				}
+				if w := orgPolicyPost(srv, choiceInternalKey, path, fmt.Sprintf(body, "native/"+orgPolicyModel)); w.Code != http.StatusForbidden || calls["native"].Load() != 0 {
+					t.Errorf("a named provider that the key leaves out: status %d, want 403: %s", w.Code, w.Body)
+				}
+			})
+		}
+	}
+	t.Run("none allowed", func(t *testing.T) {
+		srv, calls := newChoiceGateway(t, "", []string{"native", "zulu"}, []string{orgPolicyModel}, func(cfg *config.Config, org *tenant.OrgConfig) {
+			org.Providers = nil
+			limitKeyProviders(cfg, choiceInternalKey, choiceAllowed)
+		})
+		w := orgPolicyPost(srv, choiceInternalKey, "/v1/chat/completions", fmt.Sprintf(routes["/v1/chat/completions"], orgPolicyModel))
+		if w.Code != http.StatusForbidden || calls["native"].Load()+calls["zulu"].Load() != 0 {
+			t.Errorf("status %d, want 403 and no call: %s", w.Code, w.Body)
+		}
+	})
 }
 
 // A model that the org's own refused provider and Future AGI both serve stays

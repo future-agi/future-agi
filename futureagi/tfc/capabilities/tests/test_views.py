@@ -205,7 +205,7 @@ def test_capabilities_view_exposes_voice_provider_import_from_collector_grants(
 @pytest.mark.parametrize(
     ("location", "setting_value", "expected"),
     [
-        (DeploymentLocation.SELF_HOSTED, None, False),
+        (DeploymentLocation.SELF_HOSTED, None, True),
         (DeploymentLocation.SELF_HOSTED, True, True),
         (DeploymentLocation.SELF_HOSTED, False, False),
         (DeploymentLocation.CLOUD, None, True),

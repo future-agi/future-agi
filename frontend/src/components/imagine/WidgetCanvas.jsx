@@ -2,7 +2,6 @@ import React, { useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis from "./useDynamicAnalysis";
@@ -28,6 +27,9 @@ export default function WidgetCanvas({
   projectId,
   savedViewId,
   onSaveView,
+  // Rerun drops the shown analysis first, so it is not offered to somebody
+  // whose new one the server refuses.
+  canRerun = true,
 }) {
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
@@ -139,20 +141,12 @@ export default function WidgetCanvas({
               },
             }}
           >
-            {/* The widget read a side that holds only a preview; its config
-                shows the unavailable value in its place, never the preview. */}
-            {widget.contentUnavailable?.length > 0 && (
-              <Box sx={{ flexShrink: 0, px: 1.5, pt: 1 }}>
-                <ContentUnavailableChip
-                  sides={widget.contentUnavailable}
-                  previewShown={false}
-                />
-              </Box>
-            )}
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={savedViewId ? handleRunAnalysis : undefined}
+              onRunAnalysis={
+                savedViewId && canRerun ? handleRunAnalysis : undefined
+              }
               onSaveView={!savedViewId ? onSaveView : undefined}
             />
           </Box>
@@ -175,4 +169,5 @@ WidgetCanvas.propTypes = {
   projectId: PropTypes.string,
   savedViewId: PropTypes.string,
   onSaveView: PropTypes.func,
+  canRerun: PropTypes.bool,
 };

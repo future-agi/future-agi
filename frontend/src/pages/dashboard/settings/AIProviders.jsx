@@ -9,6 +9,7 @@ import React from "react";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { ShowComponent } from "src/components/show";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -101,17 +102,10 @@ const ConfigureProviders = () => {
   });
 
   const searchDebounce = useDebounce(searchQuery.trim(), 300);
-  const { data: customModalsData } = useQuery({
-    queryKey: ["customModals"],
-    queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.settings.customModal.getCustomModal,
-      );
-      return data;
-    },
-  });
+  const { data: customModalsData } = useQuery(customModelsQuery);
 
   const {
+    deleteNoun,
     openDeleteModal,
     setOpenDeleteModal,
     handleDeleteApiKey,
@@ -454,7 +448,7 @@ const ConfigureProviders = () => {
         edit={false}
       />
       <ConfirmDialog
-        content="Are you sure you want to delete this API key?"
+        content={`Are you sure you want to delete this ${deleteNoun}?`}
         action={
           <LoadingButton
             loading={isDeleting}
@@ -477,7 +471,7 @@ const ConfigureProviders = () => {
         }
         open={!!openDeleteModal}
         onClose={() => setOpenDeleteModal(null)}
-        title="Delete API key"
+        title={`Delete ${deleteNoun}`}
       />
     </Box>
   );

@@ -107,10 +107,11 @@ blob.
 
 Use this when you have shell access to a backend pod but not to `psql`. It
 runs the same rule as Query 1 through the ORM and prints only ids and
-timestamps.
+timestamps. The two settings open the shell for this one process on a
+self-hosted install; Future AGI Cloud always refuses it, so use Query 1 there.
 
 ```sh
-python manage.py shell -c '
+NO_STARTUP_DB_MUTATIONS=false ALLOW_OPERATOR_SHELL=true python manage.py shell -c '
 import json
 from agentcc.models import AgentccGuardrailPolicy as P
 qs = P._base_manager.filter(deleted=False).only(

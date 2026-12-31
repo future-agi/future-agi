@@ -344,7 +344,8 @@ const PersonaListView = ({
         enableSorting: false,
         cell: ({ row }) => {
           const isSystem = row.original?.isDefault;
-          const name = isSystem ? "System" : "You";
+          // The API does not say who made a persona, only that it is not built in.
+          const name = isSystem ? "System" : "Team";
           return (
             <Tooltip
               title={

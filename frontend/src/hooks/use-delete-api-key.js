@@ -11,7 +11,11 @@ export const DELETE_MODAL_TYPE = {
   NORMAL: "normal",
 };
 
-const DELETE_FAILED_MESSAGE = "We couldn't delete this API key. Try again.";
+// What the delete dialog and its messages call the thing being deleted.
+const DELETE_NOUN = {
+  [DELETE_MODAL_TYPE.CUSTOM]: "custom model",
+  [DELETE_MODAL_TYPE.NORMAL]: "API key",
+};
 
 // Mirrors the app-level handler (handleError in src/utils/queryErrorHandler.js,
 // the MutationCache onError in src/app.jsx): it shows a message only for a
@@ -22,14 +26,23 @@ const appHandlerShowsMessage = (error) =>
   error?.statusCode != RESPONSE_CODES.LIMIT_REACHED &&
   Boolean(getGatewayAuthenticationErrorMessage(error) || error?.result);
 
-const showFallbackWhenAppIsSilent = (error) => {
+const showFallbackWhenAppIsSilent = (type) => (error) => {
   if (appHandlerShowsMessage(error)) return;
-  enqueueSnackbar(DELETE_FAILED_MESSAGE, { variant: "error" });
+  enqueueSnackbar(`We couldn't delete this ${DELETE_NOUN[type]}. Try again.`, {
+    variant: "error",
+  });
 };
 
 export const useDeleteApiKey = () => {
   const queryClient = useQueryClient();
-  const [openDeleteModal, setOpenDeleteModal] = useState(null);
+  const [openDeleteModal, setModal] = useState(null);
+  const [type, setType] = useState(DELETE_MODAL_TYPE.NORMAL);
+
+  // The type outlives the modal, so the dialog keeps its words as it fades out.
+  const setOpenDeleteModal = (modal) => {
+    if (modal) setType(modal.type);
+    setModal(modal);
+  };
 
   const { mutate: deleteApiKey, isPending: isDeletingApiKey } = useMutation({
     mutationFn: (id) => axios.delete(endpoints.develop.apiKey.delete(id)),
@@ -42,7 +55,7 @@ export const useDeleteApiKey = () => {
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       setOpenDeleteModal(null);
     },
-    onError: showFallbackWhenAppIsSilent,
+    onError: showFallbackWhenAppIsSilent(DELETE_MODAL_TYPE.NORMAL),
   });
 
   const { mutate: deleteCustomModel, isPending: isDeletingCustomModel } =
@@ -52,11 +65,14 @@ export const useDeleteApiKey = () => {
           data: { ids: [id] },
         }),
       onSuccess: () => {
-        enqueueSnackbar("API key has been deleted", { variant: "success" });
+        enqueueSnackbar("Custom model has been deleted", {
+          variant: "success",
+        });
         queryClient.invalidateQueries({ queryKey: ["customModals"] });
+        queryClient.invalidateQueries({ queryKey: ["model-list"] });
         setOpenDeleteModal(null);
       },
-      onError: showFallbackWhenAppIsSilent,
+      onError: showFallbackWhenAppIsSilent(DELETE_MODAL_TYPE.CUSTOM),
     });
 
   const handleDeleteApiKey = () => {
@@ -70,6 +86,7 @@ export const useDeleteApiKey = () => {
   };
 
   return {
+    deleteNoun: DELETE_NOUN[type],
     openDeleteModal,
     setOpenDeleteModal,
     handleDeleteApiKey,

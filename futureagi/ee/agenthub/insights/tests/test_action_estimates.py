@@ -19,7 +19,7 @@ def test_action_estimate_matches_the_billed_step(
     monkeypatch.setattr(billing, "applies", lambda: cloud)
     checked = []
     monkeypatch.setattr(billing, "check", lambda org, cost: checked.append(cost))
-    monkeypatch.setattr(billing, "credits", lambda cost: cost * 100)
+    monkeypatch.setattr(billing, "credits", lambda cost, org_id=None: cost * 100)
     expected = getattr(billing, f"{action}_cost")()
     response = auth_client.post(
         "/tracer/insights/estimate/",
@@ -55,7 +55,7 @@ def cloud_agent(monkeypatch):
     )
     monkeypatch.setattr(billing, "applies", lambda: True)
     monkeypatch.setattr(billing, "check", lambda org, cost: None)
-    monkeypatch.setattr(billing, "credits", lambda cost: cost * 100)
+    monkeypatch.setattr(billing, "credits", lambda cost, org_id=None: cost * 100)
     yield asked
     cache.delete("insights:agent-models")
 
@@ -227,7 +227,7 @@ def test_a_run_again_into_saved_categories_is_checked_for_the_ones_it_may_invest
     engine = {"kind": "omega", "contract": agent.CONTRACT_V2, "models": AGENT_MODELS}
     monkeypatch.setattr(agent, "resolve_engine", lambda: engine)
     monkeypatch.setattr(billing, "applies", lambda: True)
-    monkeypatch.setattr(billing, "credits", lambda cost: cost * 100)
+    monkeypatch.setattr(billing, "credits", lambda cost, org_id=None: cost * 100)
     checked = []
     refusal = SimpleNamespace(error_code="FREE_TIER_LIMIT", limit=0, current_usage=0)
     monkeypatch.setattr(
@@ -274,7 +274,7 @@ def test_action_estimate_explains_a_credit_refusal(
     auth_client, observe_project, monkeypatch, action
 ):
     monkeypatch.setattr(billing, "applies", lambda: True)
-    monkeypatch.setattr(billing, "credits", lambda cost: 2)
+    monkeypatch.setattr(billing, "credits", lambda cost, org_id=None: 2)
     monkeypatch.setattr(
         billing,
         "check",

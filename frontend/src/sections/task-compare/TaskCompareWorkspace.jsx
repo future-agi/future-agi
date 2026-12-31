@@ -21,14 +21,13 @@ import DesignEmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { isUUID } from "src/utils/utils";
 import { useHideFab } from "src/sections/common/ux/useFabGutter";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import { guardedNavigate } from "src/sections/common/CommandPalette/navigationGuard";
 import { iterateHref } from "src/sections/common/Analysis/analysisLinks";
-import { openAddData } from "src/sections/common/AddData/addDataStore";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import notify from "src/sections/common/ux/toast";
 import EmptyState from "src/sections/common/ux/EmptyState";
@@ -43,6 +42,7 @@ import {
   stepNumbersHelp,
 } from "src/sections/common/Align/milestones";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
+import AddLaneOutputDialog, { addOutputAction } from "./AddLaneOutput";
 import TaskCompareBoundary, { useBoundaryReport } from "./TaskCompareBoundary";
 import useTaskCompareState from "./useTaskCompareState";
 import useWorkspaceData from "./useWorkspaceData";
@@ -329,7 +329,7 @@ TaskCompareWorkspace.propTypes = { datasetId: PropTypes.string.isRequired };
 function Workspace({ datasetId }) {
   useHideFab(true);
   const { role, user } = useAuthContext();
-  const isViewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const isViewer = READ_ONLY_ROLES.includes(role);
   const me = user?.name ?? user?.full_name ?? "You";
   const phone = useMediaQuery("(max-width:420px)");
   const fitLanes = useMediaQuery("(max-width:900px)");
@@ -368,6 +368,9 @@ function Workspace({ datasetId }) {
   const navigate = useNavigate();
   const { params: p, view } = st;
   const lanes = d.lanes;
+  // The lane whose answer is being copied into a dataset.
+  const [copyLaneId, setCopyLaneId] = useState(null);
+  const copyLane = lanes.find((l) => l.id === copyLaneId) ?? null;
   // What the boundary's `Open raw trace` opens if a child throws (written
   // during render on purpose: effects never run for a render that threw).
   const report = useBoundaryReport();
@@ -943,25 +946,11 @@ function Workspace({ datasetId }) {
           },
         ]
       : []),
-    {
-      label: "Add output to dataset as expected…",
-      icon: "solar:database-linear",
-      onClick: () =>
-        openAddData({
-          source: {
-            kind: "experiment",
-            dataset_id: datasetId,
-            run_id: lane.id,
-            row_ids: [d.rowId],
-          },
-          target: null,
-          shape: "rows",
-        }),
-      disabled: lane.kind === "production" || isViewer,
-      reason: isViewer
-        ? "You have view access. Ask an editor to add data."
-        : "Use Observe to add production traces",
-    },
+    addOutputAction(lane, {
+      isViewer,
+      blind: d.blind,
+      onOpen: (picked) => setCopyLaneId(picked.id),
+    }),
     ...(legacyCompare
       ? []
       : [
@@ -2120,7 +2109,11 @@ function Workspace({ datasetId }) {
             baselineId={d.baselineId ?? undefined}
             currentRowId={d.rowId}
             onSelectRow={a.goRow}
-            runs={d.selectionRuns}
+            runs={
+              d.matrix
+                ? d.selectionRuns.filter((r) => !r.unread)
+                : d.selectionRuns
+            }
             laneIds={d.cards ? p.runIds : d.laneIds}
             rowsState={d.rowsState}
             width={RAIL_WIDTH}
@@ -2220,6 +2213,14 @@ function Workspace({ datasetId }) {
           traceId={traceId}
           open
           onClose={() => setTraceId(null)}
+        />
+      ) : null}
+      {copyLane && d.row?.id ? (
+        <AddLaneOutputDialog
+          lane={copyLane}
+          datasetId={datasetId}
+          exampleId={d.row.id}
+          onClose={() => setCopyLaneId(null)}
         />
       ) : null}
     </Box>

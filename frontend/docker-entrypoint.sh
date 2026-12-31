@@ -233,6 +233,10 @@ check_port() {
     echo "[entrypoint] $1 must be a port from 1 to 65535" >&2
     exit 1
   fi
+  # Overrides written up to v1.68 still set 80 and 443.
+  if [ "$2" -lt 1024 ]; then
+    echo "[entrypoint] warning: $1 is $2, but this image now listens on 8080 (HTTP) and 8443 (HTTPS) by default and the shipped Compose files publish 8080: nothing answers on a published port whose container port differs" >&2
+  fi
 }
 
 if [ "$http_enabled" = true ]; then check_port FRONTEND_HTTP_PORT "$http_port"; fi
@@ -256,6 +260,10 @@ if [ "$tls_enabled" = true ]; then
     esac
     if [ ! -s "$path" ] || [ ! -r "$path" ]; then
       echo "[entrypoint] TLS file missing, empty or unreadable: $path" >&2
+      # Up to v1.68 this image ran as root and read a root-owned key.
+      if [ -e "$path" ] && [ ! -r "$path" ]; then
+        echo "[entrypoint] this image runs as uid $(id -u), no longer as root: on the host, make the file mounted at $path readable to that uid (chown $(id -u))" >&2
+      fi
       exit 1
     fi
   done

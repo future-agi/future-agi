@@ -87,7 +87,7 @@ describe("the short way to start a waiting run", () => {
     expect(sdkWaitingShortCommand({ ...ids, lang: "typescript" })).toEqual({
       way: "script",
       command: "npx tsx run_experiment.ts",
-      install: "npm i @future-agi/sdk",
+      install: "npm i @future-agi/sdk@latest",
       fileName: "run_experiment.ts",
     });
     [{ tries: 3 }, { rowIds: ["r1"] }].forEach((more) =>

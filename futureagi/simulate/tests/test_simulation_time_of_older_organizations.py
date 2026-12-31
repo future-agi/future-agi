@@ -89,7 +89,8 @@ def test_a_new_organization_sees_its_price(plan):
 
 
 def test_the_price_is_shown_when_the_plan_cannot_be_read():
-    org = _organization(before=True)
+    # The Startup plan is on the new names, so only this lookup makes its time free.
+    org = _organization("startup", before=True)
     with patch.object(
         existing_companies.Companies,
         "has_simulation_time_free",

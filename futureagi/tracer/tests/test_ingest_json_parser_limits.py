@@ -1,15 +1,17 @@
 """Regression tests for OTLP/HTTP JSON and Langfuse ingestion parser limits.
 
 Verifies that:
-- OTLP/HTTP JSON and Langfuse ingestion views use ``IngestSafeJSONParser`` with
-  at least a 16 MiB cap (matching ``DEV_API_PROXY_OTLP_MAX_BODY_SIZE`` /
-  ``FI_OTLP_MAX_BODY_MIB``), so 10-16 MiB trace batches are accepted instead of
-  failing with non-retryable 400 errors.
-- Payloads above the 16 MiB cap, deep-nesting bombs, byte-transform charsets,
+- The OTLP/HTTP JSON view uses ``IngestSafeJSONParser`` with at least a 16 MiB
+  cap (matching ``DEV_API_PROXY_OTLP_MAX_BODY_SIZE`` / ``FI_OTLP_MAX_BODY_MIB``),
+  so 10-16 MiB trace batches are accepted instead of failing with non-retryable
+  400 errors. The Langfuse ingestion view uses ``LangfuseSafeJSONParser``, whose
+  cap is 150 MiB.
+- Payloads above the parser's cap, deep-nesting bombs, byte-transform charsets,
   and non-strict JSON constants (``NaN`` / ``Infinity``) are rejected with 400
   ``ParseError``.
-- An 11 MiB JSON request passes through the Django middleware stack and view
-  parsing on ``LangfuseIngestionView`` and ``OTLPTraceHTTPView``.
+- An 11 MiB JSON request passes through view parsing on ``OTLPTraceHTTPView``,
+  and an 11 MiB and a 17 MiB one through the Django middleware stack and view
+  parsing on ``LangfuseIngestionView``.
 """
 
 from __future__ import annotations
@@ -25,7 +27,11 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 
 from tfc.utils.drf_hardening import DEFAULT_MAX_JSON_DEPTH, SafeJSONParser
-from tracer.utils.parsers import INGEST_MAX_JSON_BODY_BYTES, IngestSafeJSONParser
+from tracer.utils.parsers import (
+    INGEST_MAX_JSON_BODY_BYTES,
+    IngestSafeJSONParser,
+    LangfuseSafeJSONParser,
+)
 from tracer.views.http_otlp import OTLPTraceHTTPView
 from tracer.views.langfuse_ingestion import LangfuseIngestionView
 
@@ -42,8 +48,17 @@ def _json_payload_of_size(target_bytes: int, key: str = "blob") -> bytes:
 
 def test_ingest_views_use_ingest_safe_json_parser() -> None:
     assert IngestSafeJSONParser in OTLPTraceHTTPView.parser_classes
-    assert IngestSafeJSONParser in LangfuseIngestionView.parser_classes
+    assert LangfuseSafeJSONParser in LangfuseIngestionView.parser_classes
     assert INGEST_MAX_JSON_BODY_BYTES >= SIXTEEN_MIB
+
+
+@override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024)
+def test_langfuse_parser_refuses_a_batch_over_its_cap(monkeypatch) -> None:
+    monkeypatch.setattr("tracer.utils.parsers.LANGFUSE_MAX_JSON_BODY_BYTES", 2048)
+    with pytest.raises(ParseError, match="exceeds maximum allowed size"):
+        LangfuseSafeJSONParser().parse(
+            io.BytesIO(_json_payload_of_size(4096)), media_type="application/json"
+        )
 
 
 @override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=10 * 1024 * 1024)
@@ -170,14 +185,16 @@ def test_otlp_http_view_accepts_11_mib_json_batch() -> None:
     DATA_UPLOAD_MAX_MEMORY_SIZE=10 * 1024 * 1024,
     ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"],
 )
-def test_langfuse_ingestion_accepts_11_mib_json_through_django_middleware() -> None:
-    # Build an 11 MiB Langfuse ingestion batch and send it through Django's
-    # full middleware stack to verify neither middleware nor parser rejects
-    # 10-16 MiB batches with 400/413.
+@pytest.mark.parametrize("size", [ELEVEN_MIB, SIXTEEN_MIB + 1024 * 1024])
+def test_langfuse_ingestion_accepts_large_json_through_django_middleware(
+    size: int,
+) -> None:
+    # Send a large Langfuse ingestion batch through Django's full middleware
+    # stack to verify neither middleware nor parser rejects it with 400/413.
     prefix = b'{"batch":[{"id":"evt-1","type":"trace-create","timestamp":"2026-01-01T00:00:00Z","body":{"id":"t1","name":"'
     suffix = b'"}}]}'
-    body = prefix + (b"y" * (ELEVEN_MIB - len(prefix) - len(suffix))) + suffix
-    assert len(body) == ELEVEN_MIB
+    body = prefix + (b"y" * (size - len(prefix) - len(suffix))) + suffix
+    assert len(body) == size
 
     client = Client()
     with (

@@ -201,10 +201,18 @@ export function useProviderHealth(gatewayId) {
   });
 }
 
-const refreshWithProviderHealth = (queryClient) =>
-  refreshGatewayConfig(queryClient, ["agentcc-provider-health"]);
+// Every write below also re-reads the stored org config (useOrgConfig): a
+// guardrail save posts every section of the cached copy, so one from before
+// the write would undo it. Not done in refreshGatewayConfig itself, because
+// some of its callers already re-read the org config and would read it twice.
 const refreshWithOrgConfig = (queryClient) =>
   refreshGatewayConfig(queryClient, ["agentcc-org-config"]);
+const refreshWithProviderHealth = (queryClient) =>
+  refreshGatewayConfig(
+    queryClient,
+    ["agentcc-org-config"],
+    ["agentcc-provider-health"],
+  );
 
 async function postForResult(url, body) {
   const { data } = await axios.post(url, body, REQUEST_CONFIG);
@@ -268,7 +276,7 @@ export function useSetBudget() {
   return useGatewayConfigWrite(
     ({ gatewayId, level, config }) =>
       postForResult(endpoints.gateway.setBudget(gatewayId), { level, config }),
-    (queryClient) => refreshGatewayConfig(queryClient),
+    refreshWithOrgConfig,
   );
 }
 

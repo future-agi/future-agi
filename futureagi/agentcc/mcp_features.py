@@ -3,6 +3,7 @@
 Upstream OAuth, client OAuth and K2 apps default on only when self-hosted;
 other missing/invalid settings fail closed. The catalogue switch is the
 exception where servers are shown or hidden: there it is on unless turned off.
+The Call log, its export and the client setup text are on unless turned off too.
 """
 
 from __future__ import annotations
@@ -127,12 +128,12 @@ def k2_apps_enabled() -> bool:
 
 def tool_call_explorer_enabled() -> bool:
     """Whether the Call log's page and API are on: on unless switched off."""
-    return feature_enabled(TOOL_CALL_EXPLORER)
+    return tool_calls_enabled()
 
 
 def tool_call_download_enabled() -> bool:
     """Whether the Call log can be exported as a file."""
-    return tool_call_explorer_enabled() and feature_enabled(TOOL_CALL_DOWNLOAD)
+    return tool_call_downloads_enabled()
 
 
 def dcr_one_click_enabled() -> bool:
@@ -189,21 +190,41 @@ def enabled(name: str) -> bool:
     return getattr(settings, name, False) is True
 
 
+def tool_calls_enabled() -> bool:
+    """Whether the tool-call log is on: what its API and the MCP status check."""
+    return bool(
+        getattr(settings, "AGENTCC_MCP_TOOL_CALLS_ENABLED", True)
+    ) and feature_enabled(TOOL_CALL_EXPLORER, default=True)
+
+
+def tool_call_downloads_enabled() -> bool:
+    """Whether the tool-call log can be downloaded."""
+    return (
+        tool_calls_enabled()
+        and bool(getattr(settings, "AGENTCC_MCP_TOOL_CALL_DOWNLOADS_ENABLED", True))
+        and feature_enabled(TOOL_CALL_DOWNLOAD, default=True)
+    )
+
+
 def capabilities() -> dict[str, bool]:
-    """Return deployment-level MCP capability flags."""
+    """Every MCP switch the console waits for, each read where the server
+    itself checks it, so the console offers what a request would be given."""
+    from agentcc.mcp_release_gates import disabled
+
     return {
-        "catalog": enabled(CATALOG),
-        "credential_vault": enabled(CREDENTIAL_VAULT),
-        "virtual_servers": enabled(VIRTUAL_SERVERS),
+        "catalog": disabled(CATALOG) is None,
+        "credential_vault": disabled(CREDENTIAL_VAULT) is None,
+        "virtual_servers": disabled(VIRTUAL_SERVERS) is None,
         "upstream_oauth": enabled(UPSTREAM_OAUTH),
         "connector_oauth_callback_v2": True,
-        "client_oauth": enabled(CLIENT_OAUTH),
+        "client_oauth": client_oauth_enabled(),
         "k2_apps": enabled(K2_APPS),
-        "client_installs": enabled(CLIENT_INSTALLS),
+        # Setup text for a client, made in the browser: it needs no service.
+        "client_installs": feature_enabled(CLIENT_INSTALLS, default=True),
         "tool_call_explorer": tool_call_explorer_enabled(),
         "tool_call_download": tool_call_download_enabled(),
         "siem_export": export_enabled(),
-        "approvals": True,
+        "approvals": feature_enabled(APPROVALS, default=True),
     }
 
 

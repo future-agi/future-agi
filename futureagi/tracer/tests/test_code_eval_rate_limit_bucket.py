@@ -5,9 +5,17 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from tfc.constants.api_calls import APICallTypeChoices
+from tfc.tests import usage_refusal_fixtures
 from tracer.services.eval_tasks.run_entry import _usage_refusal
-from tracer.utils.eval import _tracer_eval_api_call_type
+from tracer.utils.eval import (
+    _enforce_tracer_routed_usage_limit,
+    _tracer_eval_api_call_type,
+)
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 def test_tracer_eval_api_call_type_buckets_code_eval_under_code_evaluator():
@@ -61,3 +69,34 @@ def test_eval_task_usage_limit_checks_code_evaluator_bucket():
     mock_check.assert_called_once_with(
         "org-123", APICallTypeChoices.CODE_EVALUATOR.value
     )
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("logged", [False, True])
+def test_a_refused_tracer_eval_is_reported_once_and_still_raises(
+    monkeypatch, usage_refusals, logged
+):
+    from ee.usage.exceptions import UsageLimitExceeded
+    from ee.usage.schemas.events import CheckResult
+
+    paused = CheckResult(
+        allowed=False,
+        error_code="BUDGET_PAUSED",
+        reason="Usage is paused",
+        dimension="ai_credits",
+    )
+    monkeypatch.setattr("ee.usage.services.metering.check_usage", lambda *_args: paused)
+    row = MagicMock(status="processing") if logged else None
+
+    with pytest.raises(UsageLimitExceeded) as refused:
+        _enforce_tracer_routed_usage_limit(
+            SimpleNamespace(id="org-1"),
+            "turing_large_evaluator",
+            api_call_log_row=row,
+        )
+
+    assert refused.value.check_result is paused
+    if logged:
+        assert row.status == "error"
+        row.save.assert_called_once_with(update_fields=["status"])
+    usage_refusals.assert_one_warning("org-1")

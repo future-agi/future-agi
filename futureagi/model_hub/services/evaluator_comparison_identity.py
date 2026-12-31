@@ -179,6 +179,7 @@ def with_comparison_identity(pin, metric, version, dataset):
     The writer must finalize the complete set before persisting any of these pins.
     """
     from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
+    from model_hub.services.recorded_evaluators import is_definition
 
     # Every experiment gets its own UserEvalMetric row, even when it points at
     # the same template, name and runtime configuration. Resolve one stable
@@ -218,7 +219,13 @@ def with_comparison_identity(pin, metric, version, dataset):
         return {**pin, "comparison": {"metric_id": key, "identity": identity}}
     resolved_default = None
     if metric.pinned_version_id is None:
-        resolved_default = EvalTemplateVersion.objects.get_default(metric.template)
+        # Without a saved version it may use, every unpinned binding here runs the
+        # same definition of the template, which has no row to look up.
+        resolved_default = (
+            version
+            if is_definition(version)
+            else EvalTemplateVersion.objects.resolve_for_metric(metric)
+        )
     for source in candidates:
         resolved = (
             source.pinned_version

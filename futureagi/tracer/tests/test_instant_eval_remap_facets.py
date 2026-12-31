@@ -18,6 +18,7 @@ from datetime import UTC, timedelta
 import pytest
 
 from tracer.services import instant_eval_rows as rows
+from tracer.tests._ch_seed import delete_ch_spans_for_project
 from tracer.tests.test_session_trace_ids_prefilter import START, _client, _ids
 from tracer.tests.test_span_reader_remap_roots import _remap, _root
 
@@ -220,11 +221,7 @@ def unmerged():
         yield client, project
     finally:
         client.command("SYSTEM START MERGES spans")
-        client.command(
-            "ALTER TABLE spans DELETE WHERE project_id = %(p)s "
-            "SETTINGS mutations_sync=2",
-            parameters={"p": project},
-        )
+        delete_ch_spans_for_project(project)
 
 
 @pytest.mark.integration

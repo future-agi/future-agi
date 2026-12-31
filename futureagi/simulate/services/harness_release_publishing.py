@@ -8,6 +8,7 @@ workspace; each version is its own install, so several versions can sit side by 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from django.db import IntegrityError, transaction
@@ -92,9 +93,12 @@ def _serialize_install(
     }
 
 
-def publish_release(organization, release_id, user) -> dict[str, Any]:
+def publish_release(
+    organization, release_id, user, *, administers: Callable[[Any], bool]
+) -> dict[str, Any]:
     """Publish one organization release to the organization. System releases are refused and
-    a release already published is left exactly as it is."""
+    a release already published is left exactly as it is. A release built in a workspace is
+    published by someone who `administers` that workspace."""
     with transaction.atomic():
         release = (
             HarnessEnvironmentRelease.no_workspace_objects.select_for_update()
@@ -111,6 +115,8 @@ def publish_release(organization, release_id, user) -> dict[str, Any]:
             raise PublishingError(
                 "This version is already published and cannot be changed.", 409
             )
+        if release.workspace is not None and not administers(release.workspace):
+            raise PublishingError("release not found", 404)
         release.visibility = ReleaseVisibility.ORGANIZATION
         release.published_at = timezone.now()
         release.published_by = user
@@ -118,13 +124,30 @@ def publish_release(organization, release_id, user) -> dict[str, Any]:
     return _serialize(release, version_number_of(release))
 
 
-def list_versions(organization, name: str, *, include_private: bool) -> list[dict]:
+def list_versions(
+    organization,
+    name: str,
+    *,
+    include_private: bool,
+    administers: Callable[[Any], bool],
+) -> list[dict]:
     """Every version of the organization's environment `name`. Members see the published
-    versions; workspace admins also see private ones so they can choose what to publish."""
+    versions; workspace admins also see the private ones they can publish: those built in a
+    workspace they administer and those built outside any workspace."""
+    publishable: dict[Any, bool] = {None: include_private}
+
+    def listed(release) -> bool:
+        if release.visibility in PUBLISHED_VISIBILITIES:
+            return True
+        built_in = release.workspace_id
+        if built_in not in publishable:
+            publishable[built_in] = include_private and administers(release.workspace)
+        return publishable[built_in]
+
     return [
         _serialize(release, number)
         for number, release in _numbered(organization, name)
-        if include_private or release.visibility in PUBLISHED_VISIBILITIES
+        if listed(release)
     ]
 
 

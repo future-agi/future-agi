@@ -183,14 +183,14 @@ describe("ControlButtons with W3 A's change-set", () => {
     fireEvent.click(screen.getByTestId("layout-btn-Archive dupe"));
     const [kind, op] = fake.calls[0];
     expect(kind).toBe("addOp");
-    expect(op).toMatchObject({
+    // No other field: the server refuses a whole save over one it doesn't know.
+    expect(op).toEqual({
+      id: expect.stringMatching(/^layout_op_/),
       op: "set_status",
       row_ids: ["r3"],
       status: "archived",
       reason: "Duplicate",
-      source: { kind: "layout", layout_id: "v1", name: "Refund review" },
     });
-    expect(op.id).toMatch(/^layout_op_/);
     const [text, opts] = notify.mock.calls[0];
     expect(text).toBe("Row 3 · Archived: Duplicate · in pending changes");
     opts.undo.onUndo();
@@ -202,7 +202,8 @@ describe("ControlButtons with W3 A's change-set", () => {
     render(<ControlButtons {...base} controls={[TAG]} />);
     fireEvent.click(screen.getByTestId("layout-btn-Tag VIP"));
     const op = fake.calls[0][1];
-    expect(op).toMatchObject({
+    expect(op).toEqual({
+      id: expect.stringMatching(/^layout_op_/),
       op: "set_tags",
       row_ids: ["r3"],
       add: ["vip"],

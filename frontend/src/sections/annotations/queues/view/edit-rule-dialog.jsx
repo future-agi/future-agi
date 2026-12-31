@@ -13,7 +13,11 @@ import {
   Typography,
 } from "@mui/material";
 import { useUpdateAutomationRule } from "src/api/annotation-queues/annotation-queues";
-import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
+import {
+  SOURCE_OPTIONS,
+  TRIGGER_FREQUENCY_OPTIONS,
+  isPairwiseQueue,
+} from "../constants";
 import { RuleFilterSection, RuleScopePicker } from "./create-rule-dialog";
 import RuleDestinationFields, {
   defaultDestination,
@@ -101,7 +105,10 @@ export default function EditRuleDialog({
   if (!rule) return null;
 
   const disabled =
-    isPending || !name.trim() || !isScopeReady(sourceType, scope, sourceScope) || !destinationReady(destination, sourceType);
+    isPending ||
+    !name.trim() ||
+    !isScopeReady(sourceType, scope, sourceScope) ||
+    !destinationReady(destination, sourceType);
   const showNameError = nameTouched && !name.trim();
   const disabledTooltipTitle = getRuleSubmitDisabledTooltipTitle(
     sourceType,
@@ -172,7 +179,12 @@ export default function EditRuleDialog({
             </TextField>
           </Stack>
 
-          <RuleDestinationFields value={destination} onChange={setDestination} sourceType={sourceType} />
+          <RuleDestinationFields
+            value={destination}
+            onChange={setDestination}
+            sourceType={sourceType}
+            queueTakesItems={!isPairwiseQueue(queue)}
+          />
 
           <RuleScopePicker
             sourceType={sourceType}

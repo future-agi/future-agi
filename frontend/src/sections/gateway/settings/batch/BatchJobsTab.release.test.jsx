@@ -69,6 +69,7 @@ describe("Batch jobs: what they are, and when submission is off", () => {
         "Batch submission from the console is not available yet. Batches sent with the API are not listed here; open one by its ID above.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/deployment|cluster|Redis/)).toBeNull();
     await user.type(
       screen.getByRole("textbox", { name: "Batch job ID" }),
       "batch-earlier",

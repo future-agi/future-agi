@@ -26,6 +26,11 @@ INSIGHTS_PATH_PREFIXES = (
     "/tracer/internal/insights/",
     "/tracer/instant-eval/",
     "/tracer/why/",
+    "/tracer/topics/",
+    # The Topics list for the customer's own code (tracer/topics_urls.py).
+    "/tracer/v1/projects/*/topics/",
+    # The same reports over the calls of a simulation run (views/run_insights.py).
+    "/simulate/v3/test-executions/*/insights/",
 )
 
 INSIGHTS_PATHS = tuple(

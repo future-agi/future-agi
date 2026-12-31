@@ -240,7 +240,11 @@ export const ScoreCellRenderer = ({ data, context, runId, metricKey }) => {
       error={
         result.status === "error" ? result.error ?? "Run failed" : undefined
       }
-      reason={score?.reason ?? undefined}
+      reason={
+        score?.reason ??
+        ctx.reasons?.[data?.example_id]?.[runId]?.[metricKey] ??
+        undefined
+      }
       showReason={!!ctx.showReasons}
       onFilter={pill && ctx.onFilter ? () => ctx.onFilter(pill) : undefined}
     />

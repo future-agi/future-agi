@@ -34,6 +34,15 @@ WARNING  Bundled datastores run as single replicas with no backups, for evaluati
          Point them at your own services for anything you would mind losing
          (examples/external.yaml).
 {{- end }}
+{{- if and (eq $v.objectStorage.mode "external") (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) }}
+
+WARNING  objectStorage.privateBucket is not set, so agent code, knowledge bases,
+         attachments and other private files share the upload bucket {{ $v.objectStorage.bucket }}.
+         GCS cannot deny anonymous reads by prefix: while that bucket is public,
+         these files can be read without a signature. Create a second bucket with
+         public access prevention and set objectStorage.privateBucket to it
+         (UPGRADING.md).
+{{- end }}
 
 1. Check that every pod is ready
 
@@ -197,8 +206,8 @@ NOTE     The code sandbox (codeExecutor) runs non-privileged (privileged: false,
 {{- else }}
 
 NOTE     Code evals, including built-in function evals such as is_json, are refused: the code
-         sandbox is off (`codeExecutor.localFallback` is ignored and never runs evals in worker
-         pods). Turn it on with codeExecutor.enabled=true.
+         sandbox is off, and eval code never runs in the worker pods. Turn it on with
+         codeExecutor.enabled=true, unless CODE_EXECUTOR_URL names a sandbox of your own.
 {{- end }}
 {{- if not $v.serving.enabled }}
 

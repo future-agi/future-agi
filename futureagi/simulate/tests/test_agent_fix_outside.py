@@ -181,7 +181,7 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 EPOCHS = "/simulate/api/agent-fix-runs"
 BASE = {"agent.py": b"PROMPT = ''\n", "prompts/system.md": b"be kind\n"}
@@ -450,8 +450,7 @@ class TestSubmit:
         # The submit route's docs state the same default.
         budget = AgentFixCodingAgentAttemptSerializer().fields["budget_credits"]
         assert (
-            "Left out, the attempt's hold × 1.25, capped at 500 credits."
-            in budget.help_text
+            "Left out, the attempt's hold × 1.25, capped at $500." in budget.help_text
         )
 
     def test_an_attempt_too_large_for_an_epoch_is_refused_not_cut_short(

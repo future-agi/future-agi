@@ -73,8 +73,9 @@ def test_legacy_retention_patch_is_visible_to_canonical_callers(monkeypatch):
     ],
 )
 def test_core_retention_activity_observes_canonical_patch(
-    monkeypatch, activity_name, callable_name, result
+    monkeypatch, settings, activity_name, callable_name, result
 ):
+    settings.RETENTION_DELETES_DATA = True
     canonical = importlib.import_module("ee.cloud.tasks.retention")
     core_retention = importlib.import_module("tfc.temporal.schedules.retention")
     retention_callable = MagicMock(return_value=result)

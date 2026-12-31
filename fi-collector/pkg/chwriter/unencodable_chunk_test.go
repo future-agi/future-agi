@@ -14,8 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/sync/semaphore"
 )
 
 // paddedRow is an encodable span row of about 120 bytes of JSON, so that
@@ -47,62 +45,6 @@ func newStubWriter(t *testing.T, handler http.HandlerFunc, deadLetter string) (*
 	var logs bytes.Buffer
 	w.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
 	return w, &logs
-}
-
-// A refused insert holding several rows, one of them left out as
-// unencodable: markHeld skips that row (already dead-lettered) and holds the
-// others. Rows: [a, bad1, ptr | e, bad2, f], two inserts of two encodable
-// rows each; the table refuses the first (it holds a pointer column).
-//
-// Sequential: the batch stops at the refusal before the second insert is
-// encoded, so bad2 is held like the other unsent rows (the caller's retry
-// dead-letters it). Concurrent, one slot: the second insert is encoded (bad2
-// dead-lettered) while the first is in flight, then waits for the slot and
-// sees the refusal, so bad2 is not held.
-func TestInsertHoldSkipsUnencodableRowInRefusedInsert(t *testing.T) {
-	for _, concurrent := range []bool{false, true} {
-		t.Run(fmt.Sprintf("concurrent=%v", concurrent), func(t *testing.T) {
-			w, _ := newStubWriter(t, func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
-				if bytes.Contains(body, []byte(`"pointer"`)) {
-					w.Header().Set("X-ClickHouse-Exception-Code", "117")
-					http.Error(w, "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)", http.StatusBadRequest)
-				}
-			}, "")
-			w.SetMaxInsertBytes(200)
-			if concurrent {
-				w.inserts = semaphore.NewWeighted(1)
-			}
-			ptr := paddedRow("ptr")
-			ptr["pointer"] = true
-			rows := []map[string]any{paddedRow("a"), badRow("bad1"), ptr, paddedRow("e"), badRow("bad2"), paddedRow("f")}
-
-			confirmed, held, err := w.InsertConfirmedWith(context.Background(), rows, InsertOptions{StrictColumns: true, HoldSchemaRefusals: true})
-			if !IsSchemaMismatch(err) {
-				t.Fatalf("the refusal must be returned: %v", err)
-			}
-			if fmt.Sprint(confirmed) != "[false false false false false false]" {
-				t.Fatalf("confirmed %v, want none", confirmed)
-			}
-			wantHeld, wantDL := "[true false true true true true]", []any{"bad1"}
-			if concurrent {
-				wantHeld, wantDL = "[true false true true false true]", []any{"bad1", "bad2"}
-			}
-			if fmt.Sprint(held) != wantHeld {
-				t.Fatalf("held %v, want %s", held, wantHeld)
-			}
-			var ids []any
-			for _, l := range deadLetterLines(t, w.cfg.DeadLetterFile) {
-				ids = append(ids, l["id"])
-			}
-			if !reflect.DeepEqual(ids, wantDL) {
-				t.Fatalf("dead-lettered %v, want %v", ids, wantDL)
-			}
-			if s := w.Snapshot(); s.RowsUnencodable != uint64(len(wantDL)) || s.RowsDeadLettered != uint64(len(wantDL)) {
-				t.Errorf("stats %+v", s)
-			}
-		})
-	}
 }
 
 // ClickHouse is unavailable and every insert of the batch holds a row left

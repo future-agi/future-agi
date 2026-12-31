@@ -225,14 +225,16 @@ def test_the_count_statement_is_capped_at_the_count_timeout():
     ((_query, _params, kwargs),) = analytics.calls
     assert kwargs["timeout_ms"] == counts.COUNT_TIMEOUT_MS
     assert kwargs["server_execution_cap_ms"] == counts.COUNT_TIMEOUT_MS
+    # The list waits for this statement: no longer than about a second.
+    assert counts.COUNT_TIMEOUT_MS <= 1000
 
-    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
+    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 1600)
     short_analytics = Analytics([{"val": "claude", "n": 2}])
     short_result = _count(short_analytics, values=("claude",), deadline=short_deadline)
     assert short_result == {"claude": 2}
     ((_query2, _params2, short_kwargs),) = short_analytics.calls
-    assert short_kwargs["timeout_ms"] == 2250
-    assert short_kwargs["server_execution_cap_ms"] == 2250
+    assert short_kwargs["timeout_ms"] == 850
+    assert short_kwargs["server_execution_cap_ms"] == 850
 
 
 def test_a_count_that_hits_the_full_cap_skips_counting_for_other_pages_of_the_field():
@@ -280,7 +282,7 @@ def test_an_expired_request_sets_no_skip_marker():
 
 
 def test_a_cap_shortened_by_the_request_sets_no_skip_marker():
-    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
+    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 1600)
     failing = Analytics(raises=_cap_hit())
     assert _count(failing, values=("gpt-5.1",), deadline=short_deadline) == {}
     assert len(failing.calls) == 1

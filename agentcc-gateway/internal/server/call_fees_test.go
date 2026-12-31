@@ -14,7 +14,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -178,11 +177,6 @@ func TestAMaximumCountsTheFeesOfACall(t *testing.T) {
 	}
 }
 
-// perplexityAPI is an adapter at the address of Perplexity.
-type perplexityAPI struct{ providers.Provider }
-
-func (perplexityAPI) BaseURLHost() string { return "api.perplexity.ai" }
-
 // newPerplexityGateway is maxRunGateway with an own key at Perplexity.
 func newPerplexityGateway(t *testing.T, up *billingUpstream, o maxOptions) (*Server, func(run string) redisstate.AgentBudgetState) {
 	t.Helper()
@@ -192,14 +186,13 @@ func newPerplexityGateway(t *testing.T, up *billingUpstream, o maxOptions) (*Ser
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.handlers.registry.RegisterProvider("perplexity", perplexityAPI{p}, pc.Models)
+	srv.handlers.registry.RegisterProvider("perplexity", p, pc.Models)
 	return srv, run
 }
 
-// On an own key a maximum for one call counts the search of a sonar model too. A
-// model with an unknown number of searches is refused only then: in a run its
-// call goes out as before, and without a maximum too.
-func TestAMaximumCountsTheSearchOnAnOwnKey(t *testing.T) {
+// On an own key a maximum counts the tokens of a sonar model, and not its search. A
+// model with an unknown number of searches is sent too.
+func TestAMaximumLeavesOutTheSearchOnAnOwnKey(t *testing.T) {
 	srv, _ := newPerplexityGateway(t, startBillingUpstream(t), maxOptions{})
 	for i, tc := range []struct {
 		model   string
@@ -207,13 +200,13 @@ func TestAMaximumCountsTheSearchOnAnOwnKey(t *testing.T) {
 		code    string // "" for a call that is sent
 	}{
 		{"sonar-pro", nil, ""},
-		{"sonar-pro", []string{maxCostHdr, "0.15"}, ""},
-		{"sonar-pro", []string{maxCostHdr, "0.13"}, "agent_call_cap_exceeded"},
-		{"sonar-pro", []string{"x-agentcc-run-id", "a", "x-agentcc-budget-usd", "0.13"}, "agent_budget_exhausted"},
+		{"sonar-pro", []string{maxCostHdr, "0.01"}, ""}, // a search costs $0.014
+		{"sonar-pro", []string{maxCostHdr, "0.001"}, "agent_call_cap_exceeded"},
+		{"sonar-pro", []string{"x-agentcc-run-id", "a", "x-agentcc-budget-usd", "0.01"}, ""},
 		{"sonar-deep-research", nil, ""},
-		{"sonar-deep-research", []string{maxCostHdr, "100"}, "call_cap_unenforceable"},
-		{"sonar-deep-research", []string{"x-agentcc-budget-usd", "100"}, "call_cap_unenforceable"},
-		{"sonar-deep-research", []string{"x-agentcc-run-id", "b", "x-agentcc-budget-usd", "100"}, ""},
+		{"sonar-deep-research", []string{maxCostHdr, "1"}, ""},
+		{"sonar-deep-research", []string{"x-agentcc-budget-usd", "1"}, ""},
+		{"sonar-deep-research", []string{"x-agentcc-run-id", "b", "x-agentcc-budget-usd", "1"}, ""},
 	} {
 		w := maxCall(srv, "/v1/chat/completions", maxBody(tc.model, "hi", "", false), tc.headers...)
 		if tc.code == "" && w.Code == http.StatusOK || tc.code != "" && w.Code == http.StatusPaymentRequired && errorCode(t, w) == tc.code {
@@ -223,15 +216,15 @@ func TestAMaximumCountsTheSearchOnAnOwnKey(t *testing.T) {
 	}
 }
 
-// The fee for reading a PDF counts on an own key at OpenRouter, for the models that
-// this gateway's catalogue lists without files.
-func TestAMaximumCountsTheReadingFeeOnAnOwnKey(t *testing.T) {
+// The fee for reading a PDF does not count on an own key at OpenRouter, for the pages of
+// a file in the request and for those of a link.
+func TestAMaximumLeavesOutTheReadingFeeOnAnOwnKey(t *testing.T) {
 	for _, tc := range []struct {
 		part    string
 		maximum float64
 		code    int
 	}{
-		{pdfFile(40), 0, 200}, {pdfFile(40), 0.1, 402}, {pdfFile(40), 0.2, 200}, {pdfLink, 1, 402}, {pdfLink, 2.5, 200},
+		{pdfFile(40), 0, 200}, {pdfFile(40), 0.05, 200}, {pdfFile(40), 0.0001, 402}, {pdfLink, 0.05, 200},
 	} {
 		cfg := managedOptIn()
 		cfg.Providers = map[string]*tenant.ProviderConfig{"openrouter": {APIKey: "org-openrouter-key", APIFormat: "openai", Models: []string{noFiles}, Enabled: true}}
@@ -369,24 +362,24 @@ func TestTheOrgsLimitLeavesDeepResearchOnAnOwnKey(t *testing.T) {
 	}
 }
 
-// A run on an own key holds the listed price of a search, $0.014 for sonar-pro. After
-// the call it counts what is recorded, which has no such price, for every hop.
+// A run on an own key neither holds nor counts the listed price of a search, for every
+// hop. It holds the tokens of the attempts at the estimate, and counts what is recorded.
 func TestARunNeverCountsTheListedPriceOfASearch(t *testing.T) {
-	const fee = 14_000
+	const sonar, cheap = 8*3 + 1_000*15, 8*1 + 1_000*4 // the estimates in micros
 	for _, tc := range []struct {
 		name          string
 		models        []string // the last answers
 		lost          bool     // the first gets no answer; else it ends with a status
-		usage         bool
-		tokens, spent int64 // the most that the tokens of all attempts cost, and what the run counts
+		usage         bool     // of 75 and 1,000 tokens
+		tokens, spent int64    // what the attempts count as together, and what the run counts
 	}{
-		{"one hop, no usage", []string{"sonar-pro"}, false, false, 121_794, 121_794},
-		{"one hop", []string{"sonar-pro"}, false, true, 121_794, 15_225},
-		{"a fallback, no usage", []string{"gpt-cheap", "sonar-pro"}, false, false, 121_794, 121_794},
-		{"a fallback", []string{"gpt-cheap", "sonar-pro"}, false, true, 121_794, 15_225},
-		{"after a lost attempt, no usage", []string{"gpt-cheap", "sonar-pro"}, true, false, 126_392, 126_392},
-		{"lost, then a model without a fee", []string{"sonar-pro", "gpt-cheap"}, true, true, 126_392, 125_869},
-		{"lost, then a model without a fee and a usage", []string{"sonar-pro", "gpt-cheap"}, true, false, 126_392, 126_392},
+		{"one hop, no usage", []string{"sonar-pro"}, false, false, sonar, sonar},
+		{"one hop", []string{"sonar-pro"}, false, true, sonar, 15_225},
+		{"a fallback, no usage", []string{"gpt-cheap", "sonar-pro"}, false, false, sonar, sonar},
+		{"a fallback", []string{"gpt-cheap", "sonar-pro"}, false, true, sonar, 15_225},
+		{"after a lost attempt, no usage", []string{"gpt-cheap", "sonar-pro"}, true, false, sonar + cheap, sonar + cheap},
+		{"lost, then a model without a search", []string{"sonar-pro", "gpt-cheap"}, true, true, sonar + cheap, sonar + 4_075},
+		{"lost, then a model without a search and a usage", []string{"sonar-pro", "gpt-cheap"}, true, false, sonar + cheap, sonar + cheap},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := startBillingUpstream(t)
@@ -406,8 +399,8 @@ func TestARunNeverCountsTheListedPriceOfASearch(t *testing.T) {
 			}
 			w := maxCall(srv, "/v1/chat/completions", maxBody(tc.models[0], "hi", `,"max_tokens":1000`, false), "x-agentcc-run-id", "r", "x-agentcc-budget-usd", "1")
 			st := run("r")
-			if w.Code != http.StatusOK || len(up.calls()) != len(tc.models) || held != tc.tokens+fee || st.SpentMicros != tc.spent || st.HeldMicros != 0 {
-				t.Errorf("HTTP %d, sent %v, held %d, want %d, spent %d, want %d: %s", w.Code, up.calls(), held, tc.tokens+fee, st.SpentMicros, tc.spent, w.Body)
+			if w.Code != http.StatusOK || len(up.calls()) != len(tc.models) || held != tc.tokens || st.SpentMicros != tc.spent || st.HeldMicros != 0 {
+				t.Errorf("HTTP %d, sent %v, held %d, want %d, spent %d, want %d: %s", w.Code, up.calls(), held, tc.tokens, st.SpentMicros, tc.spent, w.Body)
 			}
 		})
 	}
@@ -446,8 +439,8 @@ func TestDeepResearchRunsUnderTheBudgetOfARun(t *testing.T) {
 	}
 }
 
-// Without a maximum nobody reads a PDF for a call on an own key.
-func TestAPDFOnAnOwnKeyIsNotReadWithoutAMaximum(t *testing.T) {
+// Nobody reads a PDF for the price of a call on an own key, with and without a maximum.
+func TestAPDFOnAnOwnKeyIsNotRead(t *testing.T) {
 	cfg := managedOptIn()
 	cfg.Providers = map[string]*tenant.ProviderConfig{"openrouter": {APIKey: "org-openrouter-key", APIFormat: "openai", Models: []string{noFiles}, Enabled: true}}
 	for _, maximum := range []string{"", "0.2"} {
@@ -457,12 +450,12 @@ func TestAPDFOnAnOwnKeyIsNotReadWithoutAMaximum(t *testing.T) {
 				read = len(rc.Billing.PDFs)
 			}
 		}
-		headers, want := map[string]string{}, 0
+		headers := map[string]string{}
 		if maximum != "" {
-			headers[maxCostHdr], want = maximum, 1
+			headers[maxCostHdr] = maximum
 		}
-		if w := g.chat(t, feeBody(noFiles, pdfFile(40)), headers); w.Code != http.StatusOK || read != want {
-			t.Errorf("maximum %q: HTTP %d, %d files read, want %d: %s", maximum, w.Code, read, want, w.Body)
+		if w := g.chat(t, feeBody(noFiles, pdfFile(40)), headers); w.Code != http.StatusOK || read != 0 {
+			t.Errorf("maximum %q: HTTP %d, %d files read, want none: %s", maximum, w.Code, read, w.Body)
 		}
 	}
 }

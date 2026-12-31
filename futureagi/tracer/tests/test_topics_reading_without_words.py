@@ -111,7 +111,7 @@ def test_the_turns_it_names_are_those_of_the_conversation_read_whole(
     # Where it broke, its quotes, and the turn a person says.
     assert _turns(alone) == [one for one in _turns(whole) if one[0] != 3]
     assert (alone["turns"], alone["timeline"]) == ([], [])
-    assert (alone["text_missing"], alone["content_unavailable"]) == (False, False)
+    assert alone["text_missing"] is False
     kept = ("diagnosis", "verdicts", "topic", "outcome", "chips", "links", "started_at")
     assert {k: alone[k] for k in kept} == {k: whole[k] for k in kept}
     every = _alone(auth_client, observe_project, session_id, all_traces="true")

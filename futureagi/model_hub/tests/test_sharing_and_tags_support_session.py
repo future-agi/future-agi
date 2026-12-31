@@ -15,6 +15,7 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.workspace_tags import ExperimentTag, WorkspaceTag
 from model_hub.services import dataset_share as sharing
+from model_hub.tests.test_dataset_access_api import saved_access
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.tests.sign_in import SignedInClient, sign_in
@@ -177,9 +178,7 @@ def _assert_support_refused(response):
 def test_support_session_cannot_change_dataset_grants(
     user, member, workspace, dataset, level
 ):
-    client = sign_in(user, workspace=workspace)
-    saved = client.put(_access_url(dataset), _grant(member, "view"), format="json")
-    assert saved.status_code == status.HTTP_200_OK, saved.content
+    saved_access(dataset, user, "view", **{str(member.pk): "view"})
     state = _sharing_state()
     support = _support_client(user, workspace)
 
@@ -239,14 +238,14 @@ def test_support_session_can_read_access_and_policy(user, workspace, dataset):
 
 
 def test_signed_in_admin_can_change_grants_and_policy(user, member, workspace, dataset):
+    saved_access(dataset, user, "view", **{str(member.pk): "edit"})
     client = sign_in(user, workspace=workspace)
 
-    access = client.put(_access_url(dataset), _grant(member, "edit"), format="json")
+    access = client.put(_access_url(dataset), _grant(member, None), format="json")
     policy = client.put(_policy_url(workspace), {"public_links": True}, format="json")
 
     assert access.status_code == status.HTTP_200_OK, access.content
-    grants = DatasetAccessRecord.objects.get(dataset=dataset).grants
-    assert [(g["user_id"], g["level"]) for g in grants] == [(str(member.pk), "edit")]
+    assert DatasetAccessRecord.objects.get(dataset=dataset).grants == []
     assert policy.status_code == status.HTTP_200_OK, policy.content
     assert WorkspaceSharingPolicy.objects.get(workspace=workspace).public_links is True
 

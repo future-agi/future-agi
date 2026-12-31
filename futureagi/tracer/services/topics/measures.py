@@ -652,10 +652,12 @@ def _error_q(prefix: str) -> Q:
 
 def no_problem_q(prefix: str = "") -> Q:
     """The reading found nothing the agent did wrong: Where it falls short is
-    answered with nothing, or with the word the reader is told to say then,
-    whichever a stored reading kept. ``hour_counts._CLEAN`` is the same in SQL."""
+    answered with nothing, or with the word the reader is told to say then
+    ('None.' and "'none'" too), whichever a stored reading kept.
+    ``hour_counts._CLEAN`` is the same in SQL."""
     answer = f"{prefix}lens_readings__short__answer"
-    return Q(**{answer: ""}) | Q(**{f"{answer}__iexact": NO_PROBLEM_ANSWER})
+    word = rf"^\W*{NO_PROBLEM_ANSWER}\W*$"
+    return Q(**{answer: ""}) | Q(**{f"{answer}__iregex": word})
 
 
 # Shared with analytics' grouped reads.

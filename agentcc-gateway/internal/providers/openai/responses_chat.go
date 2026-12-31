@@ -1381,7 +1381,7 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			status = http.StatusTooManyRequests
 		}
 		apiErr := models.ErrUpstreamProvider(status, common.RedactProviderText(ev.Error.Message, c.secrets...))
-		apiErr.Status = status
+		apiErr.Status, apiErr.FailoverAs502 = status, true
 		if ev.Error.Code != "" {
 			apiErr.Code = common.RedactProviderText(ev.Error.Code, c.secrets...)
 			models.ReserveGatewayCode(apiErr)

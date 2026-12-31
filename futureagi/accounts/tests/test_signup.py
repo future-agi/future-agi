@@ -1355,6 +1355,61 @@ class TestUserProfileDetails:
         org_name = data.get("org_name")
         assert org_name is not None
 
+    def test_profile_says_how_the_password_can_be_changed(
+        self, auth_client, user, organization
+    ):
+        """The Profile page offers what change-password will accept."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from saml2_auth.models import SAMLMetadataModel
+
+        def password_facts():
+            data = auth_client.get("/accounts/get-user-profile-details/").json()
+            return data["has_password"], data["signs_in_with_sso"]
+
+        assert password_facts() == (True, False)
+
+        # As a Google, GitHub or marketplace sign-up is stored.
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        assert password_facts() == (False, False)
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=user, organization=organization, defaults={"is_active": True}
+        )
+        SAMLMetadataModel.objects.create(
+            organization=organization,
+            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+            relay_state="idp-profile-test",
+            is_enabled=True,
+        )
+        assert password_facts() == (False, True)
+
+    def test_the_mailed_link_sets_the_first_password(
+        self, auth_client, api_client, user, no_outbound_email
+    ):
+        """What the Profile page offers an account without a password works."""
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+
+        response = auth_client.post(
+            "/accounts/password-reset-initiate/", {"email": user.email}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        no_outbound_email.assert_called_once()
+        _subject, template, link, recipients = no_outbound_email.call_args.args
+        assert (template, recipients) == ("reset_password.html", [user.email])
+
+        first_password = "FirstPassword1!"
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{link['uid']}/{link['token']}/",
+            {"new_password": first_password, "repeat_password": first_password},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        user.refresh_from_db()
+        assert user.has_usable_password()
+        assert user.check_password(first_password)
+
 
 @pytest.mark.integration
 @pytest.mark.api
