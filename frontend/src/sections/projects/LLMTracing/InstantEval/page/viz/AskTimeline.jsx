@@ -21,8 +21,6 @@ import {
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
@@ -837,7 +835,6 @@ function SquaresPlot({
             item={hoverItem}
             question={question}
             colorOf={colorOf}
-            unit={unit}
           />
         )}
         {hoverColumn && (
@@ -1868,12 +1865,8 @@ export default function AskTimeline({
   );
 }
 
-function SquareCard({ item, question, colorOf, unit }) {
+function SquareCard({ item, question, colorOf }) {
   const record = item.record;
-  // The row's input could not be read: its excerpt is empty, so the label
-  // shows, marked. A user's marker is their latest session's.
-  const unreadable =
-    knownUnavailableSides(record.content_unavailable).length > 0;
   const entry = record.answers?.[question?.configId] || {};
   const explanation = String(entry.explanation || "").split(/\n|(?<=\.)\s/)[0];
   const status =
@@ -1896,32 +1889,19 @@ function SquareCard({ item, question, colorOf, unit }) {
       >
         {[timeOf(record.time), record.user_id].filter(Boolean).join(" · ")}
       </Typography>
-      {(record.label || record.excerpt || unreadable) && (
-        <Stack
-          direction="row"
-          alignItems="flex-start"
-          spacing={0.5}
-          sx={{ mt: 0.5 }}
+      {(record.label || record.excerpt) && (
+        <Typography
+          variant="body1"
+          sx={{
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+            mt: 0.5,
+          }}
         >
-          <Typography
-            variant="body1"
-            sx={{
-              display: "-webkit-box",
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: "vertical",
-              overflow: "hidden",
-              minWidth: 0,
-            }}
-          >
-            {record.excerpt || record.label}
-          </Typography>
-          <ContentUnavailableChip
-            sides={record.content_unavailable}
-            subject={unit === "users" ? "session" : UNITS[unit]?.noun}
-            compact
-            previewShown={false}
-          />
-        </Stack>
+          {record.excerpt || record.label}
+        </Typography>
       )}
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1 }}>
         {status ? (

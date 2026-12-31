@@ -31,8 +31,9 @@ from tracer.services.export_destination import (
     WAREHOUSE_TYPES,
     ExportConfigurationError,
     StorageExportDestination,
-    get_export_destination,
 )
+from tracer.services.export_storage import get_export_destination
+from tracer.services.gcs_export_destination import GcsExportDestination
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
 from tracer.utils.bounded_csv import _format_csv_cell
 from tracer.utils.media_offload import (
@@ -84,6 +85,15 @@ EXPORT_BOOKMARKS_MESSAGE = (
     "Export without the bookmark filter."
 )
 EXPORT_LIMIT_MESSAGES = frozenset({EXPORT_TIMED_OUT_MESSAGE, EXPORT_BOOKMARKS_MESSAGE})
+# A schedule outlives its author's membership; only a new one can run.
+EXPORT_AUTHOR_MESSAGE = (
+    "The person who created this export no longer has access to the project. "
+    "Create it again."
+)
+EXPORT_WORKSPACE_MESSAGE = (
+    "Export workspace is no longer available to the person who created this "
+    "export. Create it again."
+)
 
 # A cancelled export is stored as failed with this text.
 EXPORT_CANCELLED_MESSAGE = "Cancelled by user."
@@ -135,7 +145,7 @@ def read_observe_page(job, cursor):
         or not user.is_active
         or not user.can_access_organization(project.organization)
     ):
-        raise ValueError("Export principal is no longer available")
+        raise ExportConfigurationError(EXPORT_AUTHOR_MESSAGE)
     workspace = project.workspace
     if workspace is not None:
         if (
@@ -144,7 +154,7 @@ def read_observe_page(job, cursor):
             or workspace.organization_id != project.organization_id
             or not user.can_access_workspace(workspace)
         ):
-            raise ValueError("Export workspace is no longer available")
+            raise ExportConfigurationError(EXPORT_WORKSPACE_MESSAGE)
     else:
         default_ws = (
             Workspace.no_workspace_objects.filter(
@@ -158,10 +168,10 @@ def read_observe_page(job, cursor):
         )
         if default_ws is not None:
             if not user.can_access_workspace(default_ws):
-                raise ValueError("Export workspace is no longer available")
+                raise ExportConfigurationError(EXPORT_WORKSPACE_MESSAGE)
             workspace = default_ws
         elif not user.has_global_workspace_access(project.organization):
-            raise ValueError("Export workspace is no longer available")
+            raise ExportConfigurationError(EXPORT_WORKSPACE_MESSAGE)
     options = validate_export_query(job.row_type, job.filters, job.project_id)
     raw_topic = options.pop("topic", None)
     topic = (
@@ -575,7 +585,7 @@ def _remove_unused_upload(job_id, destination, location):
     Only for the private export storage, where the key belongs to this job
     alone; nothing is ever deleted from a customer's bucket or warehouse.
     """
-    if not isinstance(destination, StorageExportDestination):
+    if not isinstance(destination, (StorageExportDestination, GcsExportDestination)):
         return
     from tfc.utils.storage_client import get_storage_client
 

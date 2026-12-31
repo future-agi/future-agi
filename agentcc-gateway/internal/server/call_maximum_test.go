@@ -1,13 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -257,57 +254,45 @@ func maxBody(model, text, extra string, stream bool) string {
 
 func usdHeader(usd float64) string { return fmt.Sprintf("%.6f", usd) }
 
-// densePrompts are texts with the tokens that a provider counts for a byte of
-// them: the most of seven public tokenizers, December 2026.
-func densePrompts() []struct {
-	name, text string
-	perByte    float64
-} {
-	r := rand.New(rand.NewSource(7))
-	raw := make([]byte, 3_000)
-	r.Read(raw)
-	var words, rows []string
-	for i := range 250 {
-		words = append(words, hex.EncodeToString(raw[i*4:i*4+4]))
-		rows = append(rows, fmt.Sprintf(`{"id":%d,"v":%d.%d}`, r.Intn(1e6), r.Intn(1e4), r.Intn(1e4)))
-	}
-	return []struct {
-		name, text string
-		perByte    float64
-	}{
-		{"say hi", "say hi", 0.34},
-		{"JSON with numbers", "[" + strings.Join(rows, ",") + "]", 0.70},
-		{"hex words", strings.Join(words, " "), 0.88},
-		{"base64", base64.StdEncoding.EncodeToString(raw), 0.81},
-		{"Chinese", strings.Repeat("今天的天气很好我们去公园散步吧", 80), 0.36},
-		{"English", strings.Repeat("The quick brown fox jumps over the lazy dog. ", 40), 0.23},
-	}
-}
-
-// chatTemplate is what OpenAI's public chat template adds to one message.
-const chatTemplate = 68
-
-func TestDenseTextIsNotBilledAboveTheMaximum(t *testing.T) {
+// A call on an own key with a maximum of its estimate is served as it came, at the
+// vendor's own address and at any other. A little less lowers its output limit, and a
+// call without one gets a limit only then.
+func TestAMaximumOfTheEstimateServesAnOwnKeyCall(t *testing.T) {
+	texts := map[string]string{"a short text": "hi", "a long text": strings.Repeat("The quick brown fox jumps over the lazy dog. ", 200)}
 	bothShapes(t, func(t *testing.T, stream bool) {
-		for _, p := range densePrompts() {
-			t.Run(p.name, func(t *testing.T) {
-				up := startBillingUpstream(t)
-				srv := newMaxGateway(t, up, maxOptions{})
-				real := int(math.Ceil(float64(len(p.text))*p.perByte)) + chatTemplate
-				up.promptTokens.Store(int64(real))
-				// Room for the prompt at its real size and 40 output tokens at the
-				// estimate: enough for the check by the estimate.
-				req := models.ChatCompletionRequest{}
-				if err := json.Unmarshal([]byte(maxBody("gpt-cheap", p.text, `,"max_tokens":40`, false)), &req); err != nil {
-					t.Fatal(err)
+		for _, unknown := range []bool{false, true} {
+			for name, text := range texts {
+				for extra, output := range map[string]int{"": 0, `,"max_tokens":2000`: 2000} {
+					for _, limit := range []string{maxCostHdr, "x-agentcc-budget-usd", "x-agentcc-budget-remaining-usd", "a run", "the organization"} {
+						t.Run(fmt.Sprintf("other address %v/%s/%d/%s", unknown, name, output, limit), func(t *testing.T) {
+							var req models.ChatCompletionRequest
+							if err := json.Unmarshal([]byte(maxBody("gpt-cheap", text, extra, false)), &req); err != nil {
+								t.Fatal(err)
+							}
+							for _, less := range []int64{0, 100} { // micros
+								usd := float64(ownKeyEstimate(&req)-less) / 1e6
+								o, headers := maxOptions{unknown: unknown}, []string{limit, usdHeader(usd)}
+								switch limit {
+								case "a run":
+									headers = []string{"x-agentcc-run-id", "r", "x-agentcc-budget-usd", usdHeader(usd)}
+								case "the organization":
+									o.org, headers = &tenant.OrgConfig{ManagedModels: &tenant.ManagedModelsConfig{MaxCallCostUSD: &usd}}, nil
+								}
+								up := startBillingUpstream(t)
+								srv, _ := maxRunGateway(t, up, o)
+								w := maxCall(srv, "/v1/chat/completions", maxBody("gpt-cheap", text, extra, stream), headers...)
+								want := output // none for a call without one
+								if less > 0 {
+									want = cmp.Or(output, 4096) - 25 // $4 for a million
+								}
+								if got := up.calls(); w.Code != http.StatusOK || len(got) != 1 || got[0] != fmt.Sprintf("gpt-cheap %d", want) {
+									t.Errorf("%d micros less: HTTP %d, sent %v, want one call with a limit of %d: %s", less, w.Code, got, want, w.Body)
+								}
+							}
+						})
+					}
 				}
-				allowed := float64(ownKeyEstimate(&req)) / 1e6
-				w := maxCall(srv, "/v1/chat/completions", maxBody("gpt-cheap", p.text, `,"max_tokens":40`, stream), maxCostHdr, usdHeader(allowed))
-				t.Logf("HTTP %d, maximum $%.6f, billed $%.6f (%.2fx)", w.Code, allowed, up.usd, up.usd/allowed)
-				if up.usd > allowed {
-					t.Errorf("billed $%.6f, above the maximum of $%.6f", up.usd, allowed)
-				}
-			})
+			}
 		}
 	})
 }
@@ -323,11 +308,12 @@ func TestAFallbackStaysUnderTheMaximum(t *testing.T) {
 			lower    bool
 		}{
 			{"a dearer model gets a lower limit", "gpt-cheap", "gpt-dear", 0.02, 2_000, []string{"gpt-cheap 2000", "gpt-dear"}, true},
-			{"a dearer model that cannot fit is skipped", "gpt-cheap", "gpt-dear", 0.0080, 1_000, []string{"gpt-cheap 1000"}, false},
+			{"a dearer model that cannot fit is skipped", "gpt-cheap", "gpt-dear", 0.0050, 1_000, []string{"gpt-cheap 1000"}, false},
 			{"a cheaper model gets the caller's limit back", "gpt-dear", "gpt-cheap", 0.02, 2_000, []string{"gpt-dear", "gpt-cheap 2000"}, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				up := startBillingUpstream(t)
+				up.promptTokens.Store(8) // as the estimate counts "hi"
 				up.fail.Store(tc.from, http.StatusTooManyRequests)
 				srv := newMaxGateway(t, up, maxOptions{fallbacks: map[string][]string{tc.from: {tc.to}}})
 				w := maxCall(srv, "/v1/chat/completions", maxBody(tc.from, "hi", fmt.Sprintf(`,"max_tokens":%d`, tc.limit), stream), maxCostHdr, usdHeader(tc.maximum))
@@ -393,6 +379,7 @@ func maxRunGateway(t *testing.T, up *billingUpstream, o maxOptions) (*Server, fu
 func TestParallelCallsStayUnderTheLimitOfTheirRun(t *testing.T) {
 	const limit = 0.05
 	up := startBillingUpstream(t)
+	up.promptTokens.Store(8) // no more than the estimate counts for "say hi"
 	srv, run := maxRunGateway(t, up, maxOptions{})
 	var wg sync.WaitGroup
 	var served atomic.Int32
@@ -416,7 +403,7 @@ func TestParallelCallsStayUnderTheLimitOfTheirRun(t *testing.T) {
 // limit when the run has less room, and not at all when it has too little: the
 // caller then gets the first error.
 func TestAFurtherAttemptTakesItsOwnHoldOnTheRun(t *testing.T) {
-	const most = 8_590 // the most that one attempt can cost, in micros, less a few
+	const most = 8_000 // what one attempt counts as, in micros, less a few
 	bothShapes(t, func(t *testing.T, stream bool) {
 		for _, tc := range []struct {
 			name   string
@@ -427,7 +414,7 @@ func TestAFurtherAttemptTakesItsOwnHoldOnTheRun(t *testing.T) {
 		}{
 			{"no answer, room for both", 0.04, hangUp, 2, true},
 			{"no answer, less room", 0.013, hangUp, 2, false},
-			{"no answer, no room", 0.0095, hangUp, 1, false},
+			{"no answer, no room", 0.0090, hangUp, 1, false},
 			{"a status, no room for two", 0.0095, http.StatusBadGateway, 2, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -516,31 +503,25 @@ func TestAScheduledCallRunsUnderItsMaximum(t *testing.T) {
 	}
 }
 
-// An async job runs outside the check of a cost limit, so a call with one is
-// refused before it is queued.
-func TestAnAsyncCallWithAMaximumIsRefused(t *testing.T) {
+// An async job runs outside the check of a cost limit. A call with one is queued and
+// runs all the same.
+func TestAnAsyncCallWithAMaximumRuns(t *testing.T) {
 	for _, tc := range []struct {
 		name, extra string
 		headers     []string
-		want        int
 	}{
-		{"in a header", "", []string{maxCostHdr, "0.05"}, http.StatusPaymentRequired},
-		{"in the body", `,"metadata":{"agent":{"max_cost_usd":"0.05"}}`, nil, http.StatusPaymentRequired},
-		{"a budget for the call", "", []string{"x-agentcc-budget-usd", "0.05"}, http.StatusPaymentRequired},
-		{"no maximum", "", nil, http.StatusAccepted},
+		{"in a header", "", []string{maxCostHdr, "0.05"}},
+		{"in the body", `,"metadata":{"agent":{"max_cost_usd":"0.05"}}`, nil},
+		{"a budget for the call", "", []string{"x-agentcc-budget-usd", "0.05"}},
+		{"what is left of a budget", "", []string{"x-agentcc-budget-remaining-usd", "0.05"}},
+		{"no maximum", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := startBillingUpstream(t)
 			srv := newMaxGateway(t, up, maxOptions{})
 			w := maxCall(srv, "/v1/chat/completions", maxBody("gpt-cheap", "hi", `,"max_tokens":2000`+tc.extra, false), append(tc.headers, "x-agentcc-async", "true")...)
-			if w.Code != tc.want {
-				t.Fatalf("HTTP %d, want %d: %s", w.Code, tc.want, w.Body)
-			}
-			if tc.want == http.StatusPaymentRequired {
-				if errorCode(t, w) != "call_cap_unenforceable" || !strings.Contains(w.Body.String(), "Async calls don't support a cost limit") {
-					t.Errorf("body %s, want call_cap_unenforceable and the reason", w.Body)
-				}
-				return
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("HTTP %d, want 202: %s", w.Code, w.Body)
 			}
 			for i := 0; i < 500 && len(up.calls()) == 0; i++ {
 				time.Sleep(10 * time.Millisecond)

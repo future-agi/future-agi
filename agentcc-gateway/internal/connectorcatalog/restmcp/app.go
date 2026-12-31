@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
@@ -102,19 +103,44 @@ func (e *CompileError) Error() string {
 }
 
 // Compile turns every rest provider of cat into an App. Sunset providers
-// are left out. Anything the runtime cannot serve as declared is refused,
-// naming the app, the provider and the tool: a tool whose request would go
-// anywhere but an https vendor host under its app's vendor.domains above
-// all (the catalog check does not read x-origin, so this is where it is
+// are left out (CompileSunset). Anything the runtime cannot serve as declared
+// is refused, naming the app, the provider and the tool: a tool whose request
+// would go anywhere but an https vendor host under its app's vendor.domains
+// above all (the catalog check does not read x-origin, so this is where it is
 // enforced). A catalog with any refusal is served not at all: Compile then
 // returns no App and a *CompileError listing every refusal.
 func Compile(cat *manifest.Catalog) ([]*App, error) {
+	apps, refused := compileProviders(cat, servedProvider)
+	if len(refused) > 0 {
+		return nil, &CompileError{Refusals: refused}
+	}
+	return apps, nil
+}
+
+// CompileSunset turns the sunset rest providers of cat into Apps, for the
+// connections that an app had when it left the list of apps to add. A provider
+// whose path one of served has, or that the runtime cannot serve as declared,
+// is left out.
+func CompileSunset(cat *manifest.Catalog, served []*App) []*App {
+	taken := make(map[string]bool, len(served))
+	for _, app := range served {
+		taken[app.Path] = true
+	}
+	apps, _ := compileProviders(cat, func(p *manifest.Provider) bool {
+		return p.Kind == manifest.KindREST && !servedProvider(p)
+	})
+	return slices.DeleteFunc(apps, func(app *App) bool { return taken[app.Path] })
+}
+
+// compileProviders turns the providers of cat that include takes into Apps, and
+// lists what it refused of them.
+func compileProviders(cat *manifest.Catalog, include func(*manifest.Provider) bool) ([]*App, []Refusal) {
 	var apps []*App
 	var refused []Refusal
 	paths := map[string]*App{}
 	for _, a := range cat.Apps {
 		for _, p := range a.Providers {
-			if !servedProvider(p) {
+			if !include(p) {
 				continue
 			}
 			app, rs := compileApp(a, p)
@@ -159,10 +185,7 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 			apps = append(apps, app)
 		}
 	}
-	if len(refused) > 0 {
-		return nil, &CompileError{Refusals: refused}
-	}
-	return apps, nil
+	return apps, refused
 }
 
 func sameToolSet(a, b *App) bool {

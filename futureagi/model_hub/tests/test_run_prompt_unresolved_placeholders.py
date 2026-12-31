@@ -1,19 +1,21 @@
-"""Run Prompt refuses a prompt whose placeholders have no value.
+"""What Run Prompt does with placeholders that have no value in a row.
 
-A placeholder the template prints but this row cannot fill (a missing or
-deleted column, a column whose value could not be read, a missing key) used
-to render as an empty string, or the original messages were returned with
-their placeholders intact, and the prompt was still sent. Strict rendering
-raises ``UnresolvedPromptPlaceholdersError`` naming them instead.
+In Mustache, a row is sent with empty text for a placeholder it cannot fill: a
+missing or deleted column, a missing key, an index past the end of a list. Jinja
+refuses such a row and names the placeholder. A prompt that could not be prepared
+at all, or whose values could not be read, is not sent.
 
-Only the template is checked: placeholder-looking text inside a value stays
-literal, and a column the template does not use never blocks the row.
+``render_template(strict=True)`` raises ``UnresolvedPromptPlaceholdersError``
+naming the missing placeholders. Only the template is checked:
+placeholder-looking text inside a value stays literal.
 """
 
+import json
 import uuid
 from unittest import mock
 
 import pytest
+from django.db import OperationalError
 
 from model_hub.models.choices import (
     DatasetSourceChoices,
@@ -370,22 +372,44 @@ class TestPopulatePlaceholders:
 
         assert _text(rendered) == value
 
-    @pytest.mark.parametrize("template_format", ["jinja", None, "mustache"])
-    def test_a_missing_column_name_is_refused(
-        self, organization, workspace, user, template_format
+    def _outcome(self, dataset, row, output, content, template_format):
+        """The text that is sent, or the names in the row's error.
+
+        Mustache sends empty text for a missing value. Jinja has always refused
+        such a row; its error names the value and not a size limit.
+        """
+        if template_format == "mustache":
+            return _text(_populate(dataset, row, output, content, template_format))
+        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
+            _populate(dataset, row, output, content, template_format)
+        return exc.value.placeholders
+
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [("mustache", "hello []"), ("jinja", ["gone"]), (None, ["gone"])],
+    )
+    def test_a_missing_column_name(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello"}
         )
 
-        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
-            _populate(dataset, row, output, "{{notes}} {{gone}}", template_format)
+        assert (
+            self._outcome(dataset, row, output, "{{notes}} [{{gone}}]", template_format)
+            == outcome
+        )
 
-        assert exc.value.placeholders == ["gone"]
-
-    @pytest.mark.parametrize("template_format", ["jinja", None, "mustache"])
-    def test_a_deleted_column_referenced_by_id_is_refused_by_name(
-        self, organization, workspace, user, template_format
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [
+            ("mustache", "hello []"),
+            ("jinja", ["old column"]),
+            (None, ["old column"]),
+        ],
+    )
+    def test_a_deleted_column_referenced_by_id(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello", "old column": "bye"}
@@ -394,24 +418,22 @@ class TestPopulatePlaceholders:
         dataset.column_order = dataset.column_order[:1]
         dataset.save()
 
-        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
-            _populate(
-                dataset, row, output, "{{notes}} {{" + old_id + "}}", template_format
-            )
+        content = "{{notes}} [{{" + old_id + "}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
 
-        assert exc.value.placeholders == ["old column"]
-
-    def test_a_row_without_a_cell_for_a_used_column_is_refused(
-        self, organization, workspace, user
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [("mustache", "hello []"), ("jinja", ["extra"]), (None, ["extra"])],
+    )
+    def test_a_row_without_a_cell_for_a_used_column(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello", "extra": None}
         )
 
-        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
-            _populate(dataset, row, output, "{{notes}} {{extra}}", "jinja")
-
-        assert exc.value.placeholders == ["extra"]
+        content = "{{notes}} [{{extra}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
 
     def test_an_empty_value_is_a_value(self, organization, workspace, user):
         dataset, row, output = _dataset_with_row(
@@ -422,25 +444,105 @@ class TestPopulatePlaceholders:
 
         assert _text(rendered) == "ab"
 
-    def test_a_json_cell_missing_a_used_key_is_refused(
-        self, organization, workspace, user
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [("mustache", "Plan []"), ("jinja", ["plan"]), (None, ["plan"])],
+    )
+    @pytest.mark.parametrize("cell", ['{"name": "Acme"}', ""])
+    def test_a_json_cell_missing_a_used_key(
+        self, organization, workspace, user, template_format, outcome, cell
     ):
         dataset, row, output = _dataset_with_row(
-            organization, workspace, user, {"account": '{"name": "Acme"}'}
+            organization, workspace, user, {"account": cell}
+        )
+
+        content = "Plan [{{account.plan}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
+
+    @pytest.mark.parametrize("template_format", ["jinja", None])
+    def test_a_key_of_a_missing_column_is_refused_by_name(
+        self, organization, workspace, user, template_format
+    ):
+        # Jinja cannot read a key of a missing column. The row's error names the
+        # column, not a size limit.
+        dataset, row, output = _dataset_with_row(
+            organization, workspace, user, {"notes": "hello"}
         )
 
         with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
-            _populate(dataset, row, output, "{{ account.plan }}", "jinja")
+            _populate(dataset, row, output, "{{notes}} {{gone.plan}}", template_format)
 
-        assert exc.value.placeholders == ["plan"]
+        assert exc.value.placeholders == ["gone"]
 
-    def _failing_column(self, dataset, failing_name):
+    @pytest.mark.parametrize(
+        "content", ["[{{tags[1]}}]", "[{{by_id[1]}}]", "[{{account.items[3].name}}]"]
+    )
+    def test_an_index_mustache_cannot_find_is_sent_as_empty_text(
+        self, organization, workspace, user, content
+    ):
+        dataset, row, output = _dataset_with_row(
+            organization,
+            workspace,
+            user,
+            {"tags": '["a"]', "account": '{"items": [{"name": "x"}]}'},
+        )
+        content = content.replace("by_id", dataset.column_order[0])
+
+        rendered = _populate(dataset, row, output, content, "mustache")
+
+        assert _text(rendered) == "[]"
+
+    def _images_row(self, organization, workspace, user, value):
+        dataset, row, output = _dataset_with_row(
+            organization, workspace, user, {"shots": value}
+        )
+        Column.objects.filter(id=dataset.column_order[0]).update(
+            data_type=DataTypeChoices.IMAGES.value
+        )
+        return dataset, row, output
+
+    def test_a_row_with_fewer_images_than_a_mustache_prompt_names_is_sent(
+        self, organization, workspace, user
+    ):
+        urls = ["https://example.com/a.png", "https://example.com/b.png"]
+        dataset, row, output = self._images_row(
+            organization, workspace, user, json.dumps(urls)
+        )
+        name = dataset.column_order[0]
+        content = " ".join("{{" + f"{name}[{index}]" + "}}" for index in range(3))
+
+        with mock.patch.object(
+            run_prompt_module,
+            "convert_image_from_url_to_base64",
+            side_effect=lambda url: f"data:{url}",
+        ):
+            rendered = _populate(dataset, row, output, content, "mustache")
+
+        parts = rendered[0]["content"]
+        assert [
+            part["image_url"]["url"] for part in parts if part["type"] == "image_url"
+        ] == [f"data:{url}" for url in urls]
+        assert "[2]" not in _text(rendered)
+
+    @pytest.mark.parametrize(
+        "template_format,outcome", [("mustache", "Look []"), ("jinja", [])]
+    )
+    def test_a_row_without_images(
+        self, organization, workspace, user, template_format, outcome
+    ):
+        dataset, row, output = self._images_row(organization, workspace, user, "")
+        name = dataset.column_order[0] if template_format == "mustache" else "shots"
+
+        content = "Look [{{" + name + "[0]}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
+
+    def _failing_column(self, dataset, failing_name, error=None):
         real_get = Column.objects.get
 
         def get(*args, **kwargs):
             column = real_get(*args, **kwargs)
             if column.name == failing_name:
-                raise RuntimeError("could not load column")
+                raise error or RuntimeError("could not load column")
             return column
 
         return mock.patch.object(Column.objects, "get", side_effect=get)
@@ -457,18 +559,20 @@ class TestPopulatePlaceholders:
 
         assert _text(rendered) == "hello"
 
-    def test_a_failing_column_the_prompt_uses_is_refused(
+    def test_a_value_the_database_could_not_return_is_not_sent_as_empty_text(
         self, organization, workspace, user
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello", "broken": "x"}
         )
 
-        with self._failing_column(dataset, "broken"):
-            with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
+        with self._failing_column(
+            dataset, "broken", OperationalError("connection details")
+        ):
+            with pytest.raises(PromptPreparationError) as exc:
                 _populate(dataset, row, output, "{{notes}} {{broken}}", "jinja")
 
-        assert exc.value.placeholders == ["broken"]
+        assert "connection details" not in str(exc.value)
 
     def test_unexpected_failure_is_refused_with_a_generic_message(
         self, organization, workspace, user
@@ -528,21 +632,8 @@ class TestPopulatePlaceholders:
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": raw_value}
         )
-        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
-            populate_placeholders(
-                [{"role": "user", "content": "{{notes}} {{missing}}"}],
-                dataset.id,
-                row.id,
-                output.id,
-                "gpt-4o",
-                template_format=TEMPLATE_FORMAT_MUSTACHE,
-                strict=True,
-                escape_mustache=False,
-            )
-        assert exc.value.placeholders == ["missing"]
-
         rendered = populate_placeholders(
-            [{"role": "user", "content": "{{notes}}"}],
+            [{"role": "user", "content": "{{notes}}{{missing}}"}],
             dataset.id,
             row.id,
             output.id,

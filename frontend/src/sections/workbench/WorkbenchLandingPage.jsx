@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback } from "react";
+import React, { useMemo } from "react";
 import { Box, Typography, useTheme } from "@mui/material";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -6,7 +6,7 @@ import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router";
 import LandingPageCard from "src/components/LandingPageCard/LandingPageCard";
 
-import { createDraftPayload } from "./constant";
+import { createDraftPayload, PROMPT_START } from "./constant";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -15,10 +15,17 @@ const WorkbenchLandingPage = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const { role } = useAuthContext();
-  const { mutate: createDraft, isPending: isLoadingCreate } = useMutation({
-    mutationFn: (body) =>
-      axios.post(endpoints.develop.runPrompt.createPromptDraft, body),
-    onSuccess: (data) => {
+  const {
+    mutate: createDraft,
+    isPending: isLoadingCreate,
+    variables: startedWith,
+  } = useMutation({
+    mutationFn: () =>
+      axios.post(
+        endpoints.develop.runPrompt.createPromptDraft,
+        createDraftPayload,
+      ),
+    onSuccess: (data, fromOption) => {
       enqueueSnackbar("Prompt created successfully.", {
         variant: "success",
       });
@@ -28,51 +35,46 @@ const WorkbenchLandingPage = () => {
       });
       navigate(
         `/dashboard/workbench/create/${data?.data?.result?.root_template}`,
+        fromOption ? { state: { fromOption } } : undefined,
       );
     },
   });
 
-  const handleWritePrompt = useCallback(() => {
-    createDraft(createDraftPayload);
-  }, [createDraft]);
-
-  // Generate and Improve are not built in this release: their cards stay
-  // visible with a disabled action that says so, and clicking them does nothing.
+  // Every card creates a draft and opens the editor on it; Generate and
+  // Improve also ask the editor to open their window.
   const prompts = useMemo(() => {
+    const disabled =
+      isLoadingCreate || !RolePermission.PROMPTS[PERMISSIONS.CREATE][role];
+    const card = (fromOption) => ({
+      availableFeature: true,
+      disabled,
+      loading: isLoadingCreate && startedWith === fromOption,
+      onClick: disabled ? undefined : () => createDraft(fromOption),
+    });
     return [
       {
         image: "/assets/prompt/write-prompt.svg",
         title: "Write a prompt from scratch",
         description:
           "Start from scratch to create a clear, goal-oriented prompt tailored to your needs.",
-        onClick: handleWritePrompt,
-        availableFeature: true,
-        disabled:
-          isLoadingCreate || !RolePermission.PROMPTS[PERMISSIONS.CREATE][role],
-        loading: isLoadingCreate,
+        ...card(undefined),
       },
       {
         image: "/assets/prompt/generate-prompt.svg",
         title: "Generate a Prompt",
         description:
           "Start with a ready-made prompt template. Select an option and tailor it to fit your specific needs.",
-        onClick: () => {},
-        availableFeature: false,
-        disabled: true,
-        loading: false,
+        ...card(PROMPT_START.GENERATE),
       },
       {
         image: "/assets/prompt/improve-prompt.svg",
         title: "Improve an Existing Prompt",
         description:
           "Refine what you have to make your output clearer, smarter, and more effective.",
-        onClick: () => {},
-        availableFeature: false,
-        disabled: true,
-        loading: false,
+        ...card(PROMPT_START.IMPROVE),
       },
     ];
-  }, [handleWritePrompt, isLoadingCreate, role]);
+  }, [createDraft, isLoadingCreate, role, startedWith]);
 
   return (
     <Box
@@ -120,7 +122,7 @@ const WorkbenchLandingPage = () => {
               flex={1}
               key={index}
               onClick={item.onClick}
-              sx={{ cursor: item.availableFeature ? "pointer" : "default" }}
+              sx={{ cursor: item.disabled ? "default" : "pointer" }}
             >
               <LandingPageCard
                 title={item.title}

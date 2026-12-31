@@ -71,7 +71,8 @@ describe("several score evaluators count rows together", () => {
     expect(s.rows.worse).toEqual(["r1", "r2", "r3"]);
     expect(s.chipCounts).toEqual({ regressed: 3, improved: 0, changed: 3 });
     expect(s.countScope.isPassFail).toBe(false);
-    expect(s.countScope.label).toBe("Alpha and Beta");
+    // Only beta fell: the count is over rows worse on either of them.
+    expect(s.countScope.label).toBe("Alpha or Beta");
   });
 
   it("rows where evaluators disagree count as changed only", () => {
@@ -84,14 +85,14 @@ describe("several score evaluators count rows together", () => {
     expect(s.rows.changed).toEqual(["r1"]);
   });
 
-  it("three score evaluators are labelled as every score evaluator", () => {
+  it("three score evaluators are labelled as any score evaluator", () => {
     const C3 = def("gamma");
     const m = matrixOf(
       [{ alpha: 0.5, beta: 0.5, gamma: 0.5 }],
       [{ alpha: 0.5, beta: 0.5, gamma: 0.1 }],
     );
     const s = summaryOf(m, [A, B, C3]);
-    expect(s.countScope.label).toBe("every score evaluator");
+    expect(s.countScope.label).toBe("any score evaluator");
     expect(s.chipCounts.regressed).toBe(1);
   });
 

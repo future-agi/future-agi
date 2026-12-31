@@ -1,4 +1,5 @@
 from django.apps import AppConfig
+from django.db.models.signals import pre_migrate
 
 
 class SimulateConfig(AppConfig):
@@ -16,6 +17,14 @@ class SimulateConfig(AppConfig):
             register_log_claimer,
         )
         from simulate import signals  # noqa: F401
+        from simulate.migration_preconditions import scrub_calls_before_0186
+
+        # 0186 alone would leave a ClickHouse mirror without the calls' long values.
+        pre_migrate.connect(
+            scrub_calls_before_0186,
+            sender=self,
+            dispatch_uid="simulate_scrub_calls_before_0186",
+        )
 
         # Metered hosted authoring: its scoped gateway keys join the gateway's bulk key
         # pull, and its usage records leave each gateway log batch before ordinary

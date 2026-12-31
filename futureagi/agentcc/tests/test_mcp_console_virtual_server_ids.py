@@ -117,8 +117,12 @@ def test_a_connector_add_gives_every_virtual_server_an_id(
     response = call("post", MANAGED)
     assert response.status_code == 201, response.content
     added = {k: v["id"] for k, v in _virtual_servers(organization).items()}
-    assert added.keys() == {"old", "kept", "tavily"}
-    assert added["tavily"].startswith("vs_") and added["old"].startswith("vs_")
+    assert added.keys() == {"old", "kept", "tavily", "default"}
+    assert (
+        added["tavily"].startswith("vs_")
+        and added["old"].startswith("vs_")
+        and added["default"].startswith("vs_")
+    )
     assert added["kept"] == STORED_ID
 
     response = _save(auth_client, {"tavily": {"title": "Search"}})

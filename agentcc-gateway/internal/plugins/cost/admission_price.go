@@ -125,7 +125,7 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 		}
 		priced.Written = func(promptTokens, completionTokens int, hour, halfDay bool) float64 {
 			opts := modeldb.CostOptions{WriteTokens: promptTokens, Most: true, HalfDay: halfDay}
-			if hour || halfDay {
+			if (hour || halfDay) && longWritePriced(ahead, hour) {
 				opts.HourWriteTokens = promptTokens
 			}
 			usd, _, _ := p.priceBYOKTokens(ahead, a, promptTokens, completionTokens, opts, card, source)
@@ -137,7 +137,7 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 
 // listedForChat reports whether the price list has a's model as one for chat.
 func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) bool {
-	db := p.listFor(rc, a, p.modelDB())
+	db := p.listFor(rc, a, p.modelDBFor(rc))
 	if db == nil {
 		return false
 	}

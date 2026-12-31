@@ -137,10 +137,18 @@ class _EncryptedKeyMixin:
 # Server-written model discovery keys kept in ``ApiKey.config_json`` next to
 # any JSON credentials. They are never credentials: ``actual_json``
 # leaves them out, and only ``record_discovered_models`` writes them.
-DISCOVERED_MODELS_KEY = "models_list"
-MODELS_CATALOG_AUTHORITATIVE_KEY = "models_catalog_authoritative"
+# v1.68.0 reads the two older names below from the stored, still encrypted
+# JSON and would hide the provider's bundled models, so they are not written:
+# its pods share these rows during a rollout and after a rollback.
+DISCOVERED_MODELS_KEY = "provider_listing"
+MODELS_CATALOG_AUTHORITATIVE_KEY = "provider_listing_authoritative"
 DISCOVERY_CONFIG_KEYS = frozenset(
-    {DISCOVERED_MODELS_KEY, MODELS_CATALOG_AUTHORITATIVE_KEY}
+    {
+        DISCOVERED_MODELS_KEY,
+        MODELS_CATALOG_AUTHORITATIVE_KEY,
+        "models_list",
+        "models_catalog_authoritative",
+    }
 )
 
 
@@ -232,9 +240,9 @@ class ApiKey(_EncryptedKeyMixin, BaseModel):
         """Store a successful, non-empty provider listing as this key's
         authoritative catalog. Written with a single-column update so the key
         itself, its scope and its auth state are left as they are."""
-        full = self._full_actual_json()
+        credentials = self.actual_json
         merged = {
-            **(full if isinstance(full, dict) else {}),
+            **(credentials if isinstance(credentials, dict) else {}),
             DISCOVERED_MODELS_KEY: list(model_ids),
             MODELS_CATALOG_AUTHORITATIVE_KEY: bool(authoritative),
         }

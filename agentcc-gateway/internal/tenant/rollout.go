@@ -86,9 +86,9 @@ func (r *RolloutConfig) InCandidate(orgID, sticky string) bool {
 // Candidate returns the config candidate traffic runs under, or c itself when
 // c has no rollout. It is a shallow copy of c that shares every section the
 // rollout does not replace, so the stored config is never changed:
-//   - Routing is the rollout's routing, with agents, data_policy and presets
-//     taken from stable when the candidate omits them, and no rollout of its
-//     own.
+//   - Routing is the rollout's routing, with agents, data_policy, presets and
+//     provider_rules_all_endpoints taken from stable when the candidate omits
+//     them, and no rollout of its own.
 //   - ManagedModels is the rollout's managed_models when present. The
 //     control plane pushes per-org upstream keys only at the top level (plan
 //     section 6.14), so the overlay keeps stable's unless it names its own.
@@ -186,6 +186,9 @@ func (c *OrgConfig) buildCandidate(ro *RolloutConfig) *OrgConfig {
 	}
 	if routing.DataPolicy == nil {
 		routing.DataPolicy = stable.DataPolicy
+	}
+	if routing.ProviderRulesAllEndpoints == nil {
+		routing.ProviderRulesAllEndpoints = stable.ProviderRulesAllEndpoints
 	}
 	if routing.Presets == nil {
 		routing.Presets = stable.Presets

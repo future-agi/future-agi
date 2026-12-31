@@ -135,17 +135,27 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	rem := g.effectiveRemediation(input)
 	var detections []secretMatch
 	var places []placeMatch
-	unread := false
+	unread, unwritten := false, false
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		escaped := g.escapedMatches(ctx, input.Request.Messages, rem)
+		unwritten = len(escaped) > 0
+		detections = append(detections, escaped...)
 		if !input.MessagesOnly && ctx.Err() == nil {
 			if input.Settled != nil {
 				settled := g.result(detections)
-				settled.Unread = true
+				settled.Unread, settled.Unwritten = true, unwritten
 				input.Settled(settled)
 			}
 			places, unread = g.rewriteDefinitions(ctx, input, rem)
+			sent := slices.ContainsFunc(places, func(p placeMatch) bool { return p.sent })
+			unwritten = unwritten || sent
+			if sent && len(detections) == 0 && input.Action == guardrails.ActionBlock {
+				// block refuses what it refuses without a remediation: what is
+				// rewritten by now is no longer in the request, what is sent is.
+				detections, _ = g.readAll(ctx, input, rem) // an ended ctx is reported below
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return &guardrails.CheckResult{
@@ -156,35 +166,8 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 			}
 		}
 	} else {
-		seenMatch := make(map[string]struct{})
-		search := func(text string) error {
-			if ctx.Err() != nil || text == "" {
-				return ctx.Err()
-			}
-			rawDetections := g.detectSpans(ctx.Done(), text, rem)
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			for _, d := range rawDetections {
-				key := d.SecretType + "\x00" + text[d.Start:d.End]
-				if _, dup := seenMatch[key]; dup {
-					continue
-				}
-				seenMatch[key] = struct{}{}
-				detections = append(detections, d)
-			}
-			return nil
-		}
-		err := search(extractAllText(ctx, input))
-		if size := entryBytes(input); err == nil && size > 0 {
-			reader, done := halfTime(ctx)
-			defer done()
-			// What is found already counts: a rest that could take too long is not begun then.
-			if len(detections) == 0 || reader.fits(size) {
-				err = search(entryText(input))
-			}
-		}
-		if err != nil {
+		var err error
+		if detections, err = g.readAll(ctx, input, rem); err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
@@ -227,8 +210,42 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	if len(places) > 0 {
 		cr.Places = g.placesResult(places)
 	}
-	cr.Unread = unread
+	cr.Unread, cr.Unwritten = unread, unwritten
 	return cr
+}
+
+// readAll finds the secrets in all that a check without a remediation reads of
+// input, each once, and changes nothing. It fails when ctx ends first.
+func (g *SecretsGuardrail) readAll(ctx context.Context, input *guardrails.CheckInput, rem Remediation) (detections []secretMatch, err error) {
+	seenMatch := make(map[string]struct{})
+	search := func(text string) error {
+		if ctx.Err() != nil || text == "" {
+			return ctx.Err()
+		}
+		rawDetections := g.detectSpans(ctx.Done(), text, rem)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for _, d := range rawDetections {
+			key := d.SecretType + "\x00" + text[d.Start:d.End]
+			if _, dup := seenMatch[key]; dup {
+				continue
+			}
+			seenMatch[key] = struct{}{}
+			detections = append(detections, d)
+		}
+		return nil
+	}
+	err = search(extractAllText(ctx, input))
+	if size := entryBytes(input); err == nil && size > 0 {
+		reader, done := halfTime(ctx)
+		defer done()
+		// What is found already counts: a rest that could take too long is not begun then.
+		if len(detections) == 0 || reader.fits(size) {
+			err = search(entryText(input))
+		}
+	}
+	return detections, err
 }
 
 func redact(s string) string {
@@ -342,6 +359,13 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		}
 		appendMessageText(parts, req.Messages[i])
 	}
+	appendRequestFields(parts, req)
+}
+
+// appendRequestFields adds the text of the request's fields other than its
+// messages: tool definitions, stop, the response format's schema and the
+// fields the gateway passes on as they are.
+func appendRequestFields(parts *[]string, req *models.ChatCompletionRequest) {
 	for _, t := range req.Tools {
 		appendFunctionText(parts, t.Function)
 	}

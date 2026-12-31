@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(() => Promise.resolve({ data: {} })) },
@@ -14,6 +15,7 @@ import {
   getHarnessFitProgress,
   useHarnessAdaptationDesign,
   useHarnessReleaseFit,
+  useHarnessRunReport,
 } from "./releases";
 
 const ID = "6f7f0a44-7f5b-4b6d-9d62-1ad9a4a5cf16";
@@ -92,6 +94,111 @@ describe("ready agent preparation", () => {
     expect(axios.post).toHaveBeenCalledTimes(62);
     expect(axios.post.mock.calls[61][1].retry_reading).toBeUndefined();
     unmount();
+  });
+
+  it("asks again with the live socket connected, and still gives up after ten minutes", async () => {
+    // The refusal's own body (HostedHarnessError.as_dict): no update follows when
+    // the agent's tools can never be read.
+    axios.post.mockRejectedValue({
+      error: "agent_tools_unavailable",
+      message: "this agent's tools can't be read from its provider",
+      retryable: false,
+      statusCode: 409,
+    });
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      const { unmount } = setup();
+      await act(() => vi.advanceTimersByTimeAsync(10100));
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(700000));
+      expect(axios.post).toHaveBeenCalledTimes(60);
+      unmount();
+    } finally {
+      socket.mockRestore();
+    }
+  });
+});
+
+describe("a live run's report", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("is read as trials land with the live socket connected, until the run ends", async () => {
+    // simulate/serializers/harness_run_report.py HarnessRunReportSerializer.
+    const report = (trial) => ({
+      run_mode: "canonical",
+      manifest: {
+        digest: `sha256:${"ab".repeat(32)}`,
+        environment: [],
+        suite: {},
+        binding: {},
+        agent: {},
+        selection: {},
+        simulator: {},
+        scorer: {},
+        runtime: {},
+      },
+      comparability: null,
+      coverage: {
+        runnable: 1,
+        suite_scenarios: 1,
+        base_scenarios: 1,
+        unscorable: [],
+        extension_tools: [],
+      },
+      use_cases: [],
+      scenarios: [
+        {
+          scenario_key: "refund",
+          name: "Refund",
+          use_case: "",
+          origin: "base",
+          trials: [trial],
+          pass_1: null,
+          passed_all: false,
+        },
+      ],
+      environment_faults: 0,
+      official_benchmark_score: null,
+    });
+    axios.get
+      .mockResolvedValueOnce({ data: report(null) })
+      .mockResolvedValue({ data: report("failed") });
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    try {
+      const { result, rerender, unmount } = renderHook(
+        ({ live }) => useHarnessRunReport(ID, ID, null, { live }),
+        {
+          initialProps: { live: true },
+          wrapper: ({ children }) => (
+            <QueryClientProvider client={client}>
+              {children}
+            </QueryClientProvider>
+          ),
+        },
+      );
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(result.current.data.scenarios[0].trials).toEqual([null]);
+
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.data.scenarios[0].trials).toEqual(["failed"]);
+
+      rerender({ live: false });
+      await act(() => vi.advanceTimersByTimeAsync(30000));
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      socket.mockRestore();
+    }
   });
 });
 

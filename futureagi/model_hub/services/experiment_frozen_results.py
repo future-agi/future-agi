@@ -133,9 +133,14 @@ def normalize_frozen_rows(
     return normalized
 
 
+def _direction(value: Any) -> str | None:
+    """A stored direction: None when the evaluator declares none, else lower or higher."""
+    return value if value is None or value == "lower" else "higher"
+
+
 def _derive_metrics_from_rows(
     rows: list[dict[str, Any]],
-    direction_hints: Mapping[str, str] | None = None,
+    direction_hints: Mapping[str, str | None] | None = None,
     label_hints: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     buckets: dict[str, list[dict[str, Any]]] = {}
@@ -158,7 +163,7 @@ def _derive_metrics_from_rows(
             "label": str(label),
             "score": mean_score,
             "pass_rate": pass_rate,
-            "direction": "lower" if direction == "lower" else "higher",
+            "direction": _direction(direction),
             "count": len(nums) if nums else len(passes),
         }
     return derived
@@ -168,7 +173,7 @@ def normalize_frozen_metrics(
     metrics: Mapping[str, Any] | Iterable[Mapping[str, Any]] | None,
     rows: list[dict[str, Any]],
     *,
-    direction_hints: Mapping[str, str] | None = None,
+    direction_hints: Mapping[str, str | None] | None = None,
     label_hints: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Deep-copy and normalize per-evaluator aggregate metric summaries."""
@@ -198,8 +203,11 @@ def normalize_frozen_metrics(
         if isinstance(raw, Mapping):
             score = _finite_float(raw.get("score", raw.get("value", raw.get("mean"))))
             pass_rate = _finite_float(raw.get("pass_rate"))
-            raw_dir = raw.get("direction") or (direction_hints or {}).get(key, "higher")
-            direction = "lower" if raw_dir == "lower" else "higher"
+            direction = _direction(
+                raw["direction"]
+                if "direction" in raw
+                else (direction_hints or {}).get(key, "higher")
+            )
             label = (
                 raw.get("label") or raw.get("name") or (label_hints or {}).get(key, key)
             )
@@ -223,7 +231,7 @@ def normalize_frozen_metrics(
                 "label": str(label),
                 "score": round(score, 6) if score is not None else None,
                 "pass_rate": None,
-                "direction": "lower" if direction == "lower" else "higher",
+                "direction": _direction(direction),
                 "count": len(rows),
             }
     return normalized
@@ -272,6 +280,93 @@ def check_experiment_tenant_scope(
     elif str(ds_ws_id) != str(workspace_id):
         raise FrozenResultsError("Experiment not found", status_code=404)
     return True
+
+
+def _pinned_evaluators(
+    runs: Iterable[Any], organization_id: Any
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """{run id: {metric id: {"label", "direction"}}} of the evaluators each run pinned.
+
+    The grid's own reading: the evaluator's name, and the direction its pin
+    declares (None when it declares none). A run whose pins cannot be read has
+    no entry, so its snapshot still opens.
+    """
+    from django.db.models import Q
+
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.services.experiment_run_writes import RunWriteError
+    from model_hub.services.persisted_run_comparison import _bindings
+    from model_hub.services.results_root_causes import pinned_metric_direction
+
+    pins: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        try:
+            pins[str(run.id)] = _bindings(run)
+        except RunWriteError:
+            continue
+    metric_ids = {metric_id for bindings in pins.values() for metric_id in bindings}
+    # The base manager: a run keeps naming an evaluator that was deleted since.
+    names = {}
+    if metric_ids:
+        names = {
+            str(metric_id): name
+            for metric_id, name in UserEvalMetric._base_manager.filter(
+                Q(organization_id=organization_id) | Q(organization_id__isnull=True),
+                id__in=metric_ids,
+            ).values_list("id", "name")
+        }
+    directions = {True: "higher", False: "lower", None: None}
+    return {
+        run_id: {
+            metric_id: {
+                "label": names.get(metric_id) or metric_id,
+                "direction": directions[pinned_metric_direction(pin)],
+            }
+            for metric_id, pin in bindings.items()
+        }
+        for run_id, bindings in pins.items()
+    }
+
+
+def with_evaluator_names(
+    experiment: Any, snapshots: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The snapshots as the page reads them: evaluators by name and direction.
+
+    A snapshot frozen before these were stored labels each evaluator with its
+    id and calls every one "higher is better". Only this copy is filled in, from
+    the pins of the run it froze; the stored snapshot and its digest stay as is.
+    """
+
+    def unnamed(snapshot):
+        metrics = snapshot.get("metrics")
+        return [
+            (key, metric)
+            for key, metric in (metrics.items() if isinstance(metrics, Mapping) else ())
+            if isinstance(metric, dict) and metric.get("label") == key
+        ]
+
+    run_ids = {
+        str(snapshot["run_id"])
+        for snapshot in snapshots
+        if snapshot.get("run_id") and unnamed(snapshot)
+    }
+    if not run_ids:
+        return snapshots
+    from model_hub.models.experiments import ExperimentRun
+
+    # The base manager: a snapshot outlives its run, deleted or not.
+    pinned = _pinned_evaluators(
+        ExperimentRun._base_manager.filter(
+            experiment_id=experiment.id, id__in=run_ids
+        ).only("id", "evaluator_versions"),
+        experiment.dataset.organization_id,
+    )
+    for snapshot in snapshots:
+        known = pinned.get(str(snapshot.get("run_id")), {})
+        for key, metric in unnamed(snapshot):
+            metric.update(known.get(key, {}))
+    return snapshots
 
 
 def extract_run_rows_and_metrics(
@@ -326,7 +421,13 @@ def extract_run_rows_and_metrics(
             }
         entry["scores"] = scores
         rows.append(entry)
-    metrics = _derive_metrics_from_rows(rows)
+    organization_id = run.dataset_version.dataset.organization_id
+    pinned = _pinned_evaluators([run], organization_id).get(str(run.id), {})
+    metrics = _derive_metrics_from_rows(
+        rows,
+        direction_hints={key: entry["direction"] for key, entry in pinned.items()},
+        label_hints={key: entry["label"] for key, entry in pinned.items()},
+    )
     return rows, metrics
 
 
@@ -479,11 +580,14 @@ def get_frozen_snapshot(experiment: Any, snapshot_id: str) -> dict[str, Any] | N
 def _classify_signed_delta(
     delta: float | None,
     *,
-    direction: str,
+    direction: str | None,
     noise_threshold: float,
 ) -> str:
     if delta is None:
         return "within_noise"
+    if direction is None and abs(delta) > noise_threshold:
+        # The evaluator never said which way is better.
+        return "changed"
     signed = delta if direction != "lower" else -delta
     if signed > noise_threshold:
         return "improved"
@@ -528,7 +632,7 @@ def diff_against_frozen_snapshot(
     for metric_key in all_metric_keys:
         b_meta = base_metrics.get(metric_key, {})
         c_meta = cand_metrics.get(metric_key, {})
-        direction = b_meta.get("direction") or c_meta.get("direction") or "higher"
+        direction = (b_meta or c_meta).get("direction", "higher")
         label = b_meta.get("label") or c_meta.get("label") or metric_key
         b_score = _finite_float(b_meta.get("score"))
         c_score = _finite_float(c_meta.get("score"))
@@ -566,6 +670,7 @@ def diff_against_frozen_snapshot(
     counts = {
         "regressed": 0,
         "improved": 0,
+        "changed": 0,
         "unchanged": 0,
         "added": 0,
         "removed": 0,
@@ -614,7 +719,7 @@ def diff_against_frozen_snapshot(
         score_deltas: dict[str, float | None] = {}
         metric_statuses: dict[str, str] = {}
         numeric_deltas: list[float] = []
-        numeric_directions: set[str] = set()
+        numeric_directions: set[str | None] = set()
 
         for metric_key in row_metric_keys:
             b_entry = b_row["scores"].get(metric_key, {})
@@ -652,6 +757,8 @@ def diff_against_frozen_snapshot(
             row_status = "regressed"
         elif "improved" in statuses:
             row_status = "improved"
+        elif "changed" in statuses:
+            row_status = "changed"
         else:
             row_status = "unchanged"
         counts[row_status] += 1
@@ -663,7 +770,8 @@ def diff_against_frozen_snapshot(
         elif numeric_deltas:
             row_delta = round(sum(numeric_deltas) / len(numeric_deltas), 6)
         else:
-            row_delta = 0.0
+            # No score on both sides: nothing was compared.
+            row_delta = None
         row_diffs.append(
             {
                 "example_id": ex_id,
@@ -685,6 +793,7 @@ def diff_against_frozen_snapshot(
         "total_rows": len(row_diffs),
         "regressed_count": counts["regressed"],
         "improved_count": counts["improved"],
+        "changed_count": counts["changed"],
         "unchanged_count": counts["unchanged"],
         "added_count": counts["added"],
         "removed_count": counts["removed"],

@@ -125,6 +125,39 @@ const DevelopDetailView = () => {
 
   const { refreshGrid } = useDevelopDetailContext();
 
+  // The comparison is kept in the history entry (`usr` is what the router hands
+  // back as location.state), so a reload opens it again. Opening one on this
+  // page puts nothing there, and every change of the address (a tab, a row)
+  // drops it, so it is written after each.
+  useEffect(() => {
+    const entry = window.history.state;
+    const comparing =
+      isCompareDataset &&
+      selectedDatasets.length > 1 &&
+      selectedDatasets.includes(dataset);
+    if (!comparing && !entry?.usr?.isCompare) return;
+    const usr = comparing
+      ? {
+          isCompare: true,
+          // The selection comes from here, not from the picker of the page.
+          compareFromOutside: true,
+          selectedDatasets,
+          selectedDatasetsValues: selectedDatasetData,
+          baseColumn,
+          isCommonColumn,
+        }
+      : null;
+    window.history.replaceState({ ...entry, usr }, "");
+  }, [
+    location,
+    dataset,
+    isCompareDataset,
+    selectedDatasets,
+    selectedDatasetData,
+    baseColumn,
+    isCommonColumn,
+  ]);
+
   const compareId = useRef(null);
   const { mutate: deleteCompare } = useDeleteCompare();
 

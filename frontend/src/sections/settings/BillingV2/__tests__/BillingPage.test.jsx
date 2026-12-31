@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -33,8 +39,11 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("src/contexts/OrganizationContext", () => ({
-  useOrganization: () => ({ orgLevel: 15 }),
+// An organization Owner, who may use every control of the page.
+const mockMember = vi.hoisted(() => ({ orgLevel: 15 }));
+vi.mock("src/contexts/OrganizationContext", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrganization: () => mockMember,
 }));
 
 vi.mock("src/utils/format-number", () => ({
@@ -207,6 +216,232 @@ describe("BillingPageV2", () => {
     const period = screen.getByText("2026-03-01 — 2026-03-31");
     expect(period.closest(blocked)).toBeNull();
   });
+
+  it("names an unpaid Stripe invoice Due and links to its payment page, and offers no payment on a settled one", async () => {
+    const invoice = (id, status) => ({
+      id,
+      period_start: "2026-12-01",
+      period_end: "2026-12-31",
+      plan: "team",
+      total: 29,
+      status,
+      hosted_invoice_url: `https://invoice.stripe.com/i/${id}`,
+    });
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url.includes("invoices"))
+        return Promise.resolve({
+          data: {
+            result: {
+              invoices: [
+                invoice("in_open", "open"),
+                invoice("in_uncollectible", "uncollectible"),
+                invoice("in_paid", "paid"),
+                invoice("in_void", "void"),
+                invoice("in_draft", "draft"),
+              ],
+            },
+          },
+        });
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(await screen.findByText("Due")).toBeInTheDocument();
+    expect(screen.getByText("Uncollectible")).toBeInTheDocument();
+    expect(screen.getAllByText("Draft")).toHaveLength(1);
+    const links = screen.getAllByRole("link", { name: "Pay invoice" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "https://invoice.stripe.com/i/in_open",
+      "https://invoice.stripe.com/i/in_uncollectible",
+    ]);
+    // The address stays out of session replay.
+    expect(links[0]).toHaveAttribute("data-sentry-block", "");
+  });
+
+  it("names no plan and no empty history when the overview and the invoices can't be loaded", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ statusCode: 400 });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByText("Current period couldn't be loaded"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Invoices couldn't be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Free plan/i)).toBeNull();
+    expect(screen.queryByText("No invoices yet")).toBeNull();
+  });
+
+  it.each([
+    [
+      "Team plan",
+      "a Team or Business plan",
+      {
+        plan: "team",
+        plan_display_name: "Team",
+        is_pricing_v2: true,
+        is_v2_subscription: true,
+      },
+      " You then move to Developer.",
+    ],
+    [
+      "Boost add-on",
+      "an older plan's add-on",
+      { plan: "boost", plan_display_name: "Boost" },
+      "",
+    ],
+  ])("says the %s is ending for %s", async (what, _label, fields, next) => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve({
+          data: {
+            result: {
+              ...MOCK_BILLING.data.result,
+              ...fields,
+              pending_cancel: true,
+              cancel_at: null,
+            },
+          },
+        });
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByText(
+        `Your ${what} stays active until the end of the paid period and does not renew.${next}`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Team", true, { plan: "team" }],
+    ["Startup Plan", true, { plan: "startup", is_custom_contract: true }],
+    [
+      "another contract",
+      false,
+      { plan: "enterprise", is_custom_contract: true },
+    ],
+    ["an older plan", false, { is_pricing_v2: false }],
+  ])(
+    "tells the budgets whether %s still records the older meters",
+    async (_label, retired, fields) => {
+      mockGet.mockImplementation((url) => {
+        if (url.includes("billing-overview"))
+          return Promise.resolve({
+            data: {
+              result: {
+                ...MOCK_BILLING.data.result,
+                is_pricing_v2: true,
+                is_v2_subscription: true,
+                ...fields,
+              },
+            },
+          });
+        if (url.includes("budgets"))
+          return Promise.resolve({
+            data: {
+              result: {
+                budgets: [
+                  {
+                    id: 1,
+                    name: "Old credits budget",
+                    scope: "ai_credits",
+                    threshold_value: "500",
+                    action: "pause",
+                  },
+                ],
+              },
+            },
+          });
+        if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+        if (url.includes("notifications"))
+          return Promise.resolve({ data: { result: { banners: [] } } });
+        if (url.includes("payment-methods"))
+          return Promise.resolve(MOCK_PAYMENT_METHODS);
+        return Promise.reject({ response: { status: 404 } });
+      });
+
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      expect(await screen.findByText("Old credits budget")).toBeInTheDocument();
+      expect(
+        screen.queryAllByText(/no longer tracks usage on your plan/),
+      ).toHaveLength(retired ? 1 : 0);
+    },
+  );
+
+  it.each([
+    ["a new free organization", false, { plan: "free" }],
+    [
+      "the free plan from before",
+      true,
+      { plan: "free", keeps_old_free_plan: true },
+    ],
+    ["the Startup Plan", true, { plan: "startup", is_custom_contract: true }],
+  ])(
+    "offers budgets on the older meters where they count: %s",
+    async (_label, offered, fields) => {
+      mockGet.mockImplementation((url) => {
+        if (url.includes("billing-overview"))
+          return Promise.resolve({
+            data: {
+              result: {
+                ...MOCK_BILLING.data.result,
+                is_pricing_v2: true,
+                is_v2_subscription: false,
+                ...fields,
+              },
+            },
+          });
+        if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+        if (url.includes("notifications"))
+          return Promise.resolve({ data: { result: { banners: [] } } });
+        if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+        if (url.includes("payment-methods"))
+          return Promise.resolve(MOCK_PAYMENT_METHODS);
+        return Promise.reject({ response: { status: 404 } });
+      });
+
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add Budget" }),
+      );
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getAllByRole("combobox")[0].textContent).toBe(
+        offered ? "AI Credits" : "Gateway Requests",
+      );
+    },
+  );
 
   it("renders payment methods section with card details", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");

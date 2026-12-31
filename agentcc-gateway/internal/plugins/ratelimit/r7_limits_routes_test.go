@@ -291,6 +291,21 @@ func TestR7RoutesEmbeddingsHaveTheNewLimits(t *testing.T) {
 	}
 }
 
+// A limit that is set for users counts an embeddings request under the body's user, and
+// under the user of the header when it has one. The key's owner is no user here.
+func TestR7RoutesEmbeddingsNameTheirUser(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, Defaults: &tenant.RateLimitDefaults{User: &tenant.RateLimitBucket{RPM: 1}}}, 2)
+	send := func(key int, user string, hdr map[string]string) *httptest.ResponseRecorder {
+		return g.post(g.h.CreateEmbedding, "/v1/embeddings", g.keys[key], `{"model":"`+r7Model+`","input":"embed me"`+user+`}`, hdr)
+	}
+	r7OK(t, "u1 via key1", send(0, `,"user":"u1"`, nil))
+	r7Want(t, "u1 via key2", send(1, `,"user":"u1"`, nil), http.StatusTooManyRequests, "per_user_rpm")
+	r7OK(t, "u2 of the header", send(0, `,"user":"u1"`, map[string]string{"x-agentcc-user-id": "u2"}))
+	for range 3 {
+		r7OK(t, "no user", send(0, "", nil))
+	}
+}
+
 // A cached answer is neither counted nor refused: with global_rpm=2, two
 // hits of a cached prompt leave the org's second request free, and a hit is
 // served once the org is over its limit.

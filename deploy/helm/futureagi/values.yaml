@@ -333,11 +333,11 @@ postgres:
       tag: 16.15-trixie
       # -- Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag.
       digest: ""
-    # -- Server settings passed as `-c name=value`.
+    # -- Server settings passed as `-c name=value`; changing one restarts the bundled PostgreSQL. `idle_in_transaction_session_timeout` is 60s without being listed: the bootstrap job sets it on the database, which needs no restart. Set it here to choose your own value (`0`: no limit).
+    # A new default here restarts the database of every install on upgrade.
     parameters:
       max_connections: "300"
       shared_buffers: 256MB
-      idle_in_transaction_session_timeout: 60s
     persistence:
       # -- Size of the data volume. Install-time only (see "Install-time settings" in README.md).
       size: 20Gi
@@ -363,7 +363,7 @@ clickhouse:
   mode: external
   # -- [CH_DATABASE, CH25_DATABASE] database of traces and analytics.
   database: default
-  # -- [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user.
+  # -- [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, `model_hub_dataset`, `model_hub_score` and `simulate_agent_version`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user.
   user: default
   # -- [CH_PASSWORD]. External: may be empty. Bundled: empty generates one.
   password: ""
@@ -513,7 +513,7 @@ objectStorage:
   backend: s3
   # -- [UPLOAD_BUCKET_NAME] bucket for uploads, datasets and exports. Created on the first upload (not on GCS) with a public-read policy.
   bucket: futureagi
-  # -- [PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; external `gcs` requires it.
+  # -- [PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; a first install on external `gcs` requires it.
   privateBucket: ""
   # -- [S3_REGION, AWS_DEFAULT_REGION] bucket region.
   region: us-east-1
@@ -597,14 +597,6 @@ backend:
     accessLog: false
   # -- Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs).
   collectStatic: true
-  # Trajectory store readers and canary report. Rendered on every Python process (API, workers, bootstrap job), so they all read the same way; the defaults render nothing.
-  trajectoryStore:
-    # -- [FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty).
-    readMode: ""
-    # -- [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only.
-    probeCluster: ""
-    # -- [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`.
-    canaryReportProjects: ""
   service:
     # -- Service type of the API.
     type: ClusterIP
@@ -930,29 +922,6 @@ fiCollector:
   grpcMaxRecvMiB: 0
   # -- [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap.
   maxConnections: 0
-  # Trajectory store: content-addressed dedup of multi-turn traces. Everything here is off by default and then renders nothing. This release's collector refuses to start with dedup on (it ships dormant), so the chart refuses any `dedupMode` other than off; the enable steps are in docs/CH25_MIGRATION.md ("Trajectory store rollout"). A collector with dedup on also needs the gate key (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process) before it writes pointer rows. Its /healthz `trajectory` section (only while dedup is on) carries `extracted_spans`, `inline_fallback_spans`, `items_insert_failures`, `seen.redis_ops`, `seen.redis_errors`, `gate`, `go_memory_total_bytes` and `dead_letter_bytes`, which `manage.py trajectory_canary_report` reads (by hand, also as a one-shot operator process: it keeps its last scrape in Redis); its logs carry the events `trajectory_items_fallback_inline`, `trajectory_dedup_inline_due_to_gate`, `trajectory_seen_redis_error` and `trajectory_dedup_gate_open`.
-  trajectory:
-    # -- [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`.
-    dedupMode: "off"
-    # -- [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used).
-    canaryProjects: ""
-    # -- [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing).
-    billDedupedBytes: ""
-    # -- [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h.
-    maxReuseAge: ""
-    # -- With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true.
-    acceptCollectorRedisMetering: false
-    # The seen store's own Redis, apart from the Redis of metering, the usage
-    # stream and the dedup gate key. Rendered only with dedup on.
-    seenRedis:
-      # -- [FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused.
-      address: ""
-      # -- [FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does).
-      tls: false
-      # -- Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`.
-      existingSecret: ""
-      # -- Key of the password in `existingSecret`.
-      passwordKey: password
   # -- Resources of each collector pod.
   resources:
     requests: { cpu: 100m, memory: 128Mi }
@@ -1247,7 +1216,7 @@ serving:
 codeExecutor:
   # -- nsjail sandbox for custom code evals. Uses `privileged: false`, non-root UID/GID 65534 and a read-only root filesystem. Drops ALL capabilities, then adds NET_ADMIN; `allowPrivilegeEscalation: true` permits the fixed init launcher's file capabilities, dropped before the server starts. nsjail uses an unprivileged user namespace. Baseline and Restricted Pod Security are not supported (NET_ADMIN, seccomp/AppArmor). Use a privileged-level namespace label or equivalent exemption; the cluster must allow unprivileged user namespaces.
   enabled: false
-  # -- [CODE_EXECUTOR_LOCAL_FALLBACK] Has no effect: eval code never runs inside the worker pods. With the sandbox off (or unreachable), code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them.
+  # -- [CODE_EXECUTOR_LOCAL_FALLBACK] Leave `false`: eval code never runs inside the worker pods. `true` with the sandbox off is refused, unless `CODE_EXECUTOR_URL` in `config.extraEnv` (or in both `backend.extraEnv` and `worker.extraEnv`) names a sandbox of your own. Without a sandbox, code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them.
   localFallback: false
   image:
     # -- Registry. Empty: `image.registry`.
@@ -1296,10 +1265,12 @@ bootstrap:
   waitTimeoutSeconds: 600
   # -- Deadline of the ClickHouse schema step, in seconds.
   clickhouseTimeoutSeconds: 600
-  # -- Retries of a failed job.
-  backoffLimit: 2
+  # -- Retries of a failed job. During an upgrade a migration can lose a lock to the running release and pass on the next try.
+  backoffLimit: 5
   # -- Deadline of the whole job, in seconds. Keep it below `helm install/upgrade --timeout` (20m in every documented command), so Helm reports how the job ended; raise both together for a long migration.
   activeDeadlineSeconds: 1080
+  # -- After an upgrade, the post-upgrade job encrypts stored API keys and credentials only once no pod of the earlier release is left, which cannot read them encrypted. It waits until 300 seconds before its deadline, then changes nothing and says so. `false`: it starts at once, for example when a workload of the release is scaled to zero.
+  waitForRollout: true
   # -- Seconds a finished job (and its logs) is kept. `0`: deleted as soon as it finishes. Empty: kept until the next install or upgrade replaces it.
   ttlSecondsAfterFinished: 86400
   # -- Resources of the bootstrap job.

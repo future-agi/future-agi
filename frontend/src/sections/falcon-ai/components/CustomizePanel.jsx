@@ -36,6 +36,7 @@ import useFalconStore from "../store/useFalconStore";
 import { skillIcon } from "../helpers/skillIcon";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
+import GatewayServerDetail, { isGatewayServer } from "./GatewayServerDetail";
 import { useConnectorToolPermissions } from "../hooks/useConnectorToolPermissions";
 import { useOAuthPopup } from "../hooks/useOAuthPopup";
 import OAuthSignInNotice from "./OAuthSignInNotice";
@@ -1329,10 +1330,14 @@ function ConnectorDetailPanel({
     name: "",
     server_url: "",
     api_key: "",
+    oauth_client_id: "",
+    oauth_client_secret: "",
   });
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const storedClientId =
+    connector?.oauth_client_id || connector?.oauthClientId || "";
 
   useEffect(() => {
     if (isEditing && connector?.id) {
@@ -1340,18 +1345,22 @@ function ConnectorDetailPanel({
         name: connector.name || "",
         server_url: connector.server_url || connector.serverUrl || "",
         api_key: "",
+        oauth_client_id: storedClientId,
+        oauth_client_secret: "",
       });
-      setShowAdvanced(false);
+      setShowAdvanced(Boolean(storedClientId));
     } else if (isEditing) {
       setForm({
         name: "",
         server_url: "",
         api_key: "",
+        oauth_client_id: "",
+        oauth_client_secret: "",
       });
       setShowAdvanced(false);
     }
     setError(null);
-  }, [isEditing, connector]);
+  }, [isEditing, connector, storedClientId]);
 
   const handleChange = (field) => (e) =>
     setForm((p) => ({ ...p, [field]: e.target.value }));
@@ -1377,6 +1386,18 @@ function ConnectorDetailPanel({
         payload.auth_header_name = "Authorization";
         payload.auth_header_value = token;
       }
+      // An unchanged client ID is left out: after a new address the server
+      // registers its own client. A secret always goes with its client ID.
+      const clientId = form.oauth_client_id.trim();
+      const clientSecret = form.oauth_client_secret.trim();
+      if (clientSecret && !clientId) {
+        setError("Enter the OAuth client ID for this secret.");
+        return;
+      }
+      if (clientId && (clientId !== storedClientId || clientSecret)) {
+        payload.oauth_client_id = clientId;
+      }
+      if (clientSecret) payload.oauth_client_secret = clientSecret;
 
       let result;
       if (connector?.id) {
@@ -1585,14 +1606,33 @@ function ConnectorDetailPanel({
         </ButtonBase>
 
         {showAdvanced && (
-          <TextField
-            fullWidth
-            placeholder="API Key / Bearer Token (optional)"
-            type="password"
-            value={form.api_key}
-            onChange={handleChange("api_key")}
-            sx={inputSx}
-          />
+          <>
+            <TextField
+              fullWidth
+              placeholder="OAuth Client ID (optional)"
+              value={form.oauth_client_id}
+              onChange={handleChange("oauth_client_id")}
+              autoComplete="off"
+              sx={inputSx}
+            />
+            <TextField
+              fullWidth
+              placeholder="OAuth Client Secret (optional)"
+              type="password"
+              value={form.oauth_client_secret}
+              onChange={handleChange("oauth_client_secret")}
+              autoComplete="new-password"
+              sx={inputSx}
+            />
+            <TextField
+              fullWidth
+              placeholder="API Key / Bearer Token (optional)"
+              type="password"
+              value={form.api_key}
+              onChange={handleChange("api_key")}
+              sx={inputSx}
+            />
+          </>
         )}
 
         {/* Trust warning */}
@@ -1628,6 +1668,10 @@ function ConnectorDetailPanel({
         </Box>
       </Box>
     );
+  }
+
+  if (isGatewayServer(connector)) {
+    return <GatewayServerDetail connector={connector} />;
   }
 
   const tools = connector.tools || connector.discovered_tools || [];
@@ -2253,7 +2297,9 @@ export default function CustomizePanel() {
       setToolError(null); // stale error from the previously selected connector
       setDetailError(null);
 
-      if (!item?.id) {
+      // A gateway server has no record in the connector API: its row is all
+      // there is to show here.
+      if (!item?.id || isGatewayServer(item)) {
         abandonDetailRequest();
         return;
       }

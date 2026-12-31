@@ -110,7 +110,11 @@ beforeEach(() => {
   setLaunchOverrideForTest({
     launch: true,
     showUnreleased: true,
-    madeReal: ["list.organize.metadata", "list.organize.folders"],
+    madeReal: [
+      "list.organize.metadata",
+      "list.organize.folders",
+      "list.organize.agents",
+    ],
   });
   setCollabOfferForTest({
     all: false,
@@ -128,6 +132,65 @@ afterEach(() => {
   setRealBackendForTests(null);
   setLaunchOverrideForTest(null);
   setCollabOfferForTest(null);
+});
+
+describe("Metadata as shipped", () => {
+  // The entry CapabilitiesView (tfc/capabilities/views.py) reports.
+  const reported = {
+    features: {
+      dataset_metadata: {
+        kind: "service",
+        display_name: "Dataset metadata",
+        allowed: true,
+        reason_code: null,
+        requires_network: false,
+        oss_baseline: true,
+      },
+    },
+  };
+  beforeEach(() => {
+    setLaunchOverrideForTest({ launch: true });
+    setCollabOfferForTest({ all: false });
+  });
+
+  it("offers every door, in the menu and the palette, and saves", async () => {
+    await setCapability(reported);
+    mount();
+    openMenu();
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Metadata…",
+      "Move to folder…",
+      "Agents…",
+    ]);
+    items.forEach((item) => expect(item).not.toHaveAttribute("aria-disabled"));
+    for (const kind of ["metadata", "folder", "agents"])
+      expect(command(kind).hint).toBeUndefined();
+    await openMetadata();
+    change("Value 1", "changed");
+    await save();
+    expect(put).toHaveBeenCalledWith("/edit/d1/", {
+      metadata: { keep: "changed" },
+    });
+  });
+
+  it("never shows or sends what the server keeps to itself", async () => {
+    await setCapability(reported);
+    const suite = {
+      ...DS,
+      metadata: { kind: "task_suite", nested: { a: 1 }, keep: "original" },
+    };
+    mount(<Host selected={[suite]} />);
+    await openMetadata();
+    expect(screen.getByLabelText("Key 1")).toHaveValue("keep");
+    expect(screen.queryByDisplayValue("kind")).toBeNull();
+    expect(screen.queryByDisplayValue("nested")).toBeNull();
+    change("Value 1", "changed");
+    await save();
+    expect(put).toHaveBeenCalledWith("/edit/d1/", {
+      metadata: { keep: "changed" },
+    });
+  });
 });
 
 describe("claimed Metadata needs explicit real server support", () => {
@@ -252,7 +315,7 @@ describe("real metadata writes and refetched values", () => {
   it("sends typed values and null deletion, then reads the list and reopens saved values", async () => {
     const stored = { ...DS.metadata };
     get.mockImplementation(async (url) =>
-      url === "/datasets/"
+      url === "/model-hub/datasets/query/"
         ? {
             data: {
               result: {
@@ -301,7 +364,7 @@ describe("real metadata writes and refetched values", () => {
   it("sends only edited rows when another editor changes or deletes unedited keys", async () => {
     let stored = { owner: "old", retired: "old", score: 1 };
     get.mockImplementation(async (url) =>
-      url === "/datasets/"
+      url === "/model-hub/datasets/query/"
         ? {
             data: {
               result: {
@@ -356,7 +419,7 @@ describe("real metadata writes and refetched values", () => {
       const note = `first${separator}"quoted"\\path${separator}last`;
       const stored = { note };
       get.mockImplementation(async (url) =>
-        url === "/datasets/"
+        url === "/model-hub/datasets/query/"
           ? {
               data: {
                 result: {

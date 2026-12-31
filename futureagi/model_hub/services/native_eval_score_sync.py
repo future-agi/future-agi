@@ -43,7 +43,9 @@ from model_hub.services.experiment_run_writes import (
     _RUN_KEY,
     LATER_SCORES_KEY,
     RunWriteError,
+    evaluator_reason,
     later_score_metrics,
+    picked_labels,
     sealed_result,
 )
 
@@ -187,6 +189,7 @@ def _build_score_ref(
             "evaluator_version_id": version_id,
             "status": "assessed",
             "value": numeric,
+            **picked_labels(value),
         }
     else:
         ref = {
@@ -196,10 +199,11 @@ def _build_score_ref(
             "reason": "non_numeric_evaluator_output",
         }
     if isinstance(response, Mapping):
-        explanation = response.get("reason", response.get("explanation"))
-        if not explanation and isinstance(response.get("summary"), str):
-            explanation = response["summary"]
-        if isinstance(explanation, str) and explanation:
+        # A composite evaluator's text is its summary.
+        explanation = evaluator_reason(response) or evaluator_reason(
+            {"reason": response.get("summary")}
+        )
+        if explanation:
             ref["explanation"] = explanation
     return ref
 

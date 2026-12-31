@@ -75,11 +75,13 @@ func orgAdmissionEstimator(
 		if maxIn > 0 {
 			unread = min(unread, maxIn)
 		}
+		sized, output := *req, 0
+		sized.CountDense = a.DenseText
 		if a.FullOutput && hasReferencedContent(rc, req) {
 			refTokens := referencedContentFallbackTokens
 			if maxIn > 0 {
 				refTokens = maxIn
-				if inline := billing.EstimateInputTokens(req); inline > 0 {
+				if inline := billing.EstimateInputTokens(&sized); inline > 0 {
 					refTokens = max(maxIn-inline, 0)
 				}
 			}
@@ -87,7 +89,6 @@ func orgAdmissionEstimator(
 				unread = refTokens
 			}
 		}
-		sized, output := *req, 0
 		if !embeds(rc.EndpointType) {
 			if a.FullOutput && maxOut > 0 {
 				output = maxOut
@@ -100,7 +101,7 @@ func orgAdmissionEstimator(
 				}
 				output = billing.DefaultMaxOut(maxOut, reserve)
 			}
-			if !a.FullOutput {
+			if !a.FullOutput && !a.NamedOutput {
 				held := min(billing.OutputCap(req, output), output)
 				sized.MaxTokens, sized.MaxCompletionTokens = &held, nil
 			}

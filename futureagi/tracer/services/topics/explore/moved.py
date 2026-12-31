@@ -95,6 +95,8 @@ NO_PROBLEM = "No problem, or in no topic"
 # showed no feeling.
 NO_FEELING = "Showed no feeling, or in no topic"
 OTHER = "Other"
+# The row key of the shortfalls that fit no topic yet.
+UNSORTED = "__other__"
 # A day's start step when the compare window has no label of its own: the
 # same day a week before, as analytics.compare_window names it. Previous 30
 # days is the 30 days before the window, whatever its length.
@@ -300,11 +302,15 @@ def project_value(project, config, window, unit_ids, measure_id) -> float | None
 
 
 def _row(key, n, value, measured, info, *, row_lens: str, sub: bool) -> dict:
-    if key is None:
-        unsorted = {SHORT: NO_PROBLEM, "feel": NO_FEELING}.get(row_lens)
+    if key in (None, UNSORTED):
+        unsorted = (
+            {SHORT: NO_PROBLEM, "feel": NO_FEELING}.get(row_lens)
+            if key is None
+            else None
+        )
         nothing = None if sub else unsorted
         return {
-            "key": None,
+            "key": key,
             "topic_id": None,
             "name": nothing or OTHER,
             "n": n,
@@ -391,6 +397,20 @@ def _value_reader(
     return value
 
 
+def _measure_subset(
+    project, unit, window, members, measure_id
+) -> tuple[float | None, int]:
+    """Measure value and measured count over an explicit assignment subset."""
+    facts = store.facts(project, unit=unit, window=window)
+    measure = measures.resolve_thumbs(measures.parse_id(measure_id), facts)
+    if measure is None:
+        return None, 0
+    scoped = store.with_fact_scope(members, project, window).filter(fact__unit=unit)
+    held = analytics.holding(scoped, project, measure, window)
+    row = held.order_by().aggregate(**measures.aggregates(measure, "fact__"))
+    return measures.from_aggregates(measure, row), measures.readings(measure, row)
+
+
 def gather_rows(
     project, config, row_lens, window, unit_ids, measure_id, topic_id=None
 ) -> list[dict]:
@@ -446,6 +466,47 @@ def gather_rows(
     value_of = _value_reader(project, unit, window, asg, field, measure_id, groups)
     rows = []
     for key, group in topics.items():
+        if key is None and row_lens == SHORT and not topic_id:
+            # A shortfall that fits no topic yet is a problem all the same:
+            # it is never counted as "No problem found".
+            members = asg.filter(**{f"{field}__isnull": True})
+            broken = members.filter(
+                fact__lens_readings__short__answer__isnull=False
+            ).exclude(measures.no_problem_q("fact__"))
+            unsorted = broken.count()
+            if unsorted:
+                n = group["n"] - unsorted
+                b_val, b_measured = _measure_subset(
+                    project, unit, window, broken, measure_id
+                )
+                rows.append(
+                    _row(
+                        UNSORTED,
+                        unsorted,
+                        None if b_val is None else float(b_val),
+                        b_measured,
+                        None,
+                        row_lens=row_lens,
+                        sub=False,
+                    )
+                )
+                if n > 0:
+                    clean = members.exclude(id__in=broken.values("id"))
+                    c_val, c_measured = _measure_subset(
+                        project, unit, window, clean, measure_id
+                    )
+                    rows.append(
+                        _row(
+                            None,
+                            n,
+                            None if c_val is None else float(c_val),
+                            c_measured,
+                            None,
+                            row_lens=row_lens,
+                            sub=False,
+                        )
+                    )
+                continue
         value, measured = value_of(group["raw"])
         rows.append(
             _row(
@@ -453,7 +514,7 @@ def gather_rows(
                 group["n"],
                 None if value is None else float(value),
                 measured,
-                info.get(key),
+                info.get(key) if key is not None else None,
                 row_lens=row_lens,
                 sub=bool(topic_id),
             )

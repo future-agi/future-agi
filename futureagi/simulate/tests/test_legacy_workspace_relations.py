@@ -22,6 +22,7 @@ from simulate.models import (
 )
 from simulate.models.agent_version import AgentVersion
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
 from simulate.utils.owned_relations import (
     owned_call_scenario_map,
     owned_scenario_graphs,
@@ -393,3 +394,44 @@ class TestCallScenarioOfLegacyRows:
         assert read(workspace.pk) == [graph.pk]
         assert read(None) == [graph.pk]
         assert read(other_workspace.pk) == []
+
+    def test_path_analysis_reads_the_graph_across_the_default_workspace(
+        self, organization, workspace, other_workspace, other_organization
+    ):
+        def graph_of(scenario):
+            return ScenarioGraph.objects.create(
+                name=scenario.name, scenario=scenario, organization=organization
+            )
+
+        def read(run_test, scenario):
+            return BranchDeviationAnalyzer()._get_scenario_graph(
+                _call(run_test, scenario)
+            )
+
+        in_default = _scenario(organization, workspace, "Default path scenario")
+        in_other = _scenario(organization, other_workspace, "Other path scenario")
+        legacy = _clear_workspace(
+            Scenarios, _scenario(organization, workspace, "Legacy path scenario")
+        )
+        default_graph, other_graph, legacy_graph = map(
+            graph_of, (in_default, in_other, legacy)
+        )
+        default_run = _run(organization, workspace)
+        other_run = _run(organization, other_workspace)
+        legacy_run = _clear_workspace(RunTest, _run(organization, workspace))
+        foreign_run = _run(organization, workspace)
+        RunTest.no_workspace_objects.filter(pk=foreign_run.pk).update(
+            organization=other_organization, workspace=None
+        )
+        foreign_run.refresh_from_db()
+
+        assert read(default_run, in_default) == default_graph
+        assert read(default_run, legacy) == legacy_graph
+        assert read(legacy_run, in_default) == default_graph
+        assert read(legacy_run, legacy) == legacy_graph
+        assert read(other_run, in_other) == other_graph
+        assert read(other_run, legacy) is None
+        assert read(other_run, in_default) is None
+        assert read(default_run, in_other) is None
+        assert read(legacy_run, in_other) is None
+        assert read(foreign_run, legacy) is None

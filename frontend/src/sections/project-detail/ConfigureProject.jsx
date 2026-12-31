@@ -242,6 +242,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               margin="normal"
               fullWidth
               helperText={errors.projectName?.message || renameWarning}
+              FormHelperTextProps={{ sx: { overflowWrap: "anywhere" } }}
               isSpinnerField={false}
               fieldType="text"
             />

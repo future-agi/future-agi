@@ -17,6 +17,7 @@ import {
 import { useController, type Control } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import type { HarnessBuildInputFieldApi } from "src/generated/api-contracts/api.schemas";
+import { replayBlockProps } from "src/utils/replay-block";
 import { BUILD_STOPPED_COPY as C } from "./workspace.constants";
 
 interface MissingInputProps {
@@ -246,6 +247,7 @@ export function MissingTextInput({
       onChange={onChange}
       error={Boolean(errorText)}
       helperText={helperParts.join(" · ") || undefined}
+      {...(isSecret || field.kind === "env_var" ? replayBlockProps() : {})}
       inputProps={{
         "data-testid": `missing-input-field-${field.key}`,
         autoComplete: isSecret ? "new-password" : "off",

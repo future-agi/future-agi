@@ -1,4 +1,4 @@
-import type { Response } from '@playwright/test';
+import type { Request, Response } from '@playwright/test';
 import { backdateToExistingCustomer } from '../../lib/existing-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { test as signInTest, expect, signInThroughPage } from '../../lib/page-sign-in';
@@ -206,7 +206,21 @@ test(
       await expect(page).toHaveURL(exactPath(SIMULATIONS), { timeout: UI_READY });
       await page.getByRole('grid').getByText(recorded.runTestName, { exact: true }).click({ timeout: UI_READY });
       await expect(page).toHaveURL(exactPath(`${SIMULATIONS}/${runTestId}/runs`), { timeout: UI_READY });
-      await page.getByRole('grid').locator(`[data-id="${runId}"] [data-field="status"]`).click({ timeout: UI_READY });
+      const cancelRequests: Request[] = [];
+      const recordCancelRequest = (request: Request) => {
+        if (request.method() === 'POST'
+          && new URL(request.url()).pathname === `/simulate/test-executions/${runId}/cancel/`) {
+          cancelRequests.push(request);
+        }
+      };
+      page.on('request', recordCancelRequest);
+      try {
+        // The status cell can contain Stop while evaluating, so click the plain-text start_time cell to open the row.
+        await page.getByRole('grid').locator(`[data-id="${runId}"] [data-field="start_time"]`).click({ timeout: UI_READY });
+        expect(cancelRequests).toHaveLength(0);
+      } finally {
+        page.off('request', recordCancelRequest);
+      }
       await expect(page).toHaveURL(new RegExp(`${SIMULATIONS}/${runTestId}/${runId}\\b`), { timeout: UI_READY });
     }, { timeout: 2 * UI_READY });
 

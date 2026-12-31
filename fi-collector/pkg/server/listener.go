@@ -129,9 +129,9 @@ type frameGuardConn struct {
 	rstLast         time.Time
 	now             func() time.Time // injectable clock for tests; nil uses time.Now
 	err             error
-	closed  *atomic.Int64
-	conns   *sync.Map
-	once    sync.Once
+	closed          *atomic.Int64
+	conns           *sync.Map
+	once            sync.Once
 }
 
 func (c *frameGuardConn) Close() error {

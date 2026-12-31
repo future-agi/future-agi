@@ -4,6 +4,10 @@ from unittest.mock import patch
 
 import pytest
 
+from tfc.tests import usage_refusal_fixtures
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
+
 
 @pytest.mark.django_db
 class TestMarkCellsUsageLimitErrorCreatesMissingCells:
@@ -139,6 +143,52 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
             (c.value_infos or {}).get("error_code") == "ENTITLEMENT_DENIED"
             for c in eval_cells
         )
+
+    @pytest.mark.parametrize(
+        "task", ["process_single_evaluation", "process_experiment_evaluation"]
+    )
+    def test_a_usage_refusal_writes_error_cells_and_is_reported_once(
+        self, organization, workspace, usage_refusals, task
+    ):
+        from types import SimpleNamespace
+
+        from model_hub.models.choices import StatusType
+        from model_hub.tasks import user_evaluation
+
+        uem, eval_col, _reason_col, Cell, CellStatus = self._seed(
+            organization, workspace
+        )
+        uem.template.eval_type = "llm"
+        paused = SimpleNamespace(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            reason="Usage is paused",
+            dimension="ai_credits",
+            current_usage=0,
+            limit=0,
+            upgrade_cta=None,
+        )
+
+        with (
+            patch("model_hub.tasks.user_evaluation.evaluation_tracker") as tracker,
+            patch("model_hub.tasks.user_evaluation.track_mixpanel_event"),
+            patch(
+                "model_hub.tasks.user_evaluation.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("ee.usage.services.metering.check_usage", return_value=paused),
+        ):
+            tracker.is_running.return_value = False
+            tracker.instance_id = "test"
+            with pytest.raises(ValueError, match="Usage is paused"):
+                getattr(user_evaluation, task)(uem)
+
+        uem.refresh_from_db()
+        assert uem.status == StatusType.FAILED.value
+        eval_cells = list(Cell.objects.filter(column_id=eval_col.id, deleted=False))
+        assert [c.status for c in eval_cells] == [CellStatus.ERROR.value] * 2
+        assert {c.value_infos["error_code"] for c in eval_cells} == {"BUDGET_PAUSED"}
+        usage_refusals.assert_one_warning(organization.id)
 
     def test_completed_cells_are_not_overwritten(self, organization, workspace):
         from types import SimpleNamespace

@@ -44,7 +44,11 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AfterValidator, Field
 
 from mcp_server import provider_refresh_grants
-from mcp_server.oauth_utils import is_allowed_redirect_uri
+from mcp_server.oauth_utils import (
+    SCOPE_VERSION,
+    is_allowed_redirect_uri,
+    widen_pre_split_scopes,
+)
 from mcp_server.provider_refresh_grants import (
     GrantUnavailableError,
     StoredRefresh,
@@ -547,6 +551,9 @@ class FutureAGIRefreshToken(RefreshToken):
     grant_id: str | None = None
     # The recorded family of the grant. None while it lives only in the cache.
     refresh_family_id: str | None = None
+    # oauth_utils.SCOPE_VERSION at the sign-in, passed on by every refresh. None
+    # for a sign-in made before the online evaluation writes had a group.
+    scope_version: int | None = None
     # Set when the token was already consumed by rotation or its grant has
     # ended, so /revoke can end the grant but /token refuses it.
     spent: bool = Field(default=False, exclude=True)
@@ -770,6 +777,7 @@ def _rebuild_refresh(token: str, stored: StoredRefresh) -> FutureAGIRefreshToken
         session_hash=payload.get("session_hash"),
         grant_id=grant_id,
         refresh_family_id=stored.family_id,
+        scope_version=payload.get("scope_version"),
     )
 
 
@@ -1536,6 +1544,23 @@ def _without_disallowed_redirect_uris(
     return client.model_copy(update={"redirect_uris": kept})
 
 
+def _with_split_scopes(
+    client: OAuthClientInformationFull,
+) -> OAuthClientInformationFull:
+    """Allow legacy clients to ask for the split online-evaluation scope.
+
+    Before the scope was split, ``observability`` included these writes. The
+    compatibility scope is offered during registration lookup, while consent
+    still decides which groups are granted.
+    """
+    scopes = (client.scope or "").split()
+    if "observability" not in scopes or "observability_eval_writes" in scopes:
+        return client
+    return client.model_copy(
+        update={"scope": " ".join([*scopes, "observability_eval_writes"])}
+    )
+
+
 def _frontend_base_url() -> str:
     """The UI the consent page lives on: settings.FRONTEND_BASE_URL
     (FRONTEND_URL, else APP_BASE_URL), or the dev UI when neither is set."""
@@ -1640,7 +1665,7 @@ class FutureAGIOAuthProvider:
         except Exception:
             logger.exception("oauth_get_client_failed", client_id=client_id)
             return None
-        return _without_disallowed_redirect_uris(client)
+        return _with_split_scopes(_without_disallowed_redirect_uris(client))
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         client_id = client_info.client_id
@@ -1838,6 +1863,7 @@ class FutureAGIOAuthProvider:
             connection_generation=connection_generation,
             api_key_id=api_key_id,
             cache_backed=True,
+            scope_version=SCOPE_VERSION,
         )
 
         refresh_expires_at = refresh_token_expiry()
@@ -1898,6 +1924,7 @@ class FutureAGIOAuthProvider:
                 session_hash=session_hash,
                 grant_id=grant_id,
                 refresh_family_id=family_id,
+                scope_version=SCOPE_VERSION,
             )
             # Recorded before the code is consumed: a failure here leaves the
             # code usable, and a published pair always has its rows.
@@ -2165,7 +2192,11 @@ class FutureAGIOAuthProvider:
             # The token was used before, or its grant has ended already. Either
             # way nothing issued under the grant keeps working.
             await self._end_grant(rt, reason=REUSE)
-        # The account is checked in exchange_refresh_token, not here.
+        # The account is checked in exchange_refresh_token, not here, so that
+        # /revoke can still load and delete the token of an inactive account.
+        # The client may ask for its groups by the old or by the new list.
+        if rt.scope_version is None:
+            return rt.model_copy(update={"scopes": widen_pre_split_scopes(rt.scopes)})
         return rt
 
     async def load_refresh_token_to_revoke(
@@ -2273,6 +2304,15 @@ class FutureAGIOAuthProvider:
                 error_description="refresh token is no longer valid",
             )
         effective_scopes = tool_groups(scopes or refresh_token.scopes)
+        # A sign-in without a version holds the evaluation writes by that alone.
+        # The reply and the new tokens name the groups it was approved for: a
+        # client refuses a reply that names a group it did not ask for.
+        if refresh_token.scope_version is None and "observability" in effective_scopes:
+            effective_scopes = [
+                scope
+                for scope in effective_scopes
+                if scope != "observability_eval_writes"
+            ]
         # A recorded token names its family. A grant of an earlier release is
         # recorded by this renewal, in the family its grant id stands for (tokens
         # without a grant id join the new one).
@@ -2303,6 +2343,7 @@ class FutureAGIOAuthProvider:
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
             cache_backed=True,
+            scope_version=refresh_token.scope_version,
         )
 
         # Generate new refresh token (rotation)
@@ -2317,6 +2358,7 @@ class FutureAGIOAuthProvider:
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
             expires_at=new_refresh_expires_at,
+            scope_version=refresh_token.scope_version,
         )
 
         # Store new access token, paired with the new refresh token
@@ -2353,6 +2395,7 @@ class FutureAGIOAuthProvider:
             session_hash=token_session_hash,
             grant_id=grant_id,
             refresh_family_id=family_id,
+            scope_version=refresh_token.scope_version,
         )
         # Re-check grant revocation before committing the rotated pair in case an
         # older token of the grant was revoked while minting.

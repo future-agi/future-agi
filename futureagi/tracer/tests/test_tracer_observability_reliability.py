@@ -268,7 +268,6 @@ def test_retire_key_treats_gateway_404_as_revoked() -> None:
 
     with (
         patch.object(auth_bridge, "get_gateway_client", return_value=client),
-        patch.object(auth_bridge.transaction, "atomic"),
         patch.object(auth_bridge, "_mark_revoked") as mark_revoked,
     ):
         returned = auth_bridge.retire_key(api_key)

@@ -523,6 +523,7 @@ const ObservePage = React.memo(() => {
         mode={editModalView ? "edit" : "create"}
         initialValues={editModalView}
         projectName={projectDetail?.name}
+        isActiveView={activeTab === `view-${editModalView?.id}`}
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {

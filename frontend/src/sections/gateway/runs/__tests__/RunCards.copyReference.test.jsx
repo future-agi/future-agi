@@ -7,10 +7,6 @@ import { readRun } from "../runModel";
 import { serverRuns } from "../testing/runsApi";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const RUN_ID = "01HZX9-run-with-a-long-id";
 

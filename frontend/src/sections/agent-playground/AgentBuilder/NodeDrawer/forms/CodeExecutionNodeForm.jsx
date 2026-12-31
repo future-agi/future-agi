@@ -25,6 +25,7 @@ import {
 import {
   CODE_EXECUTION_LANGUAGES,
   DEFAULT_CODE_SNIPPETS,
+  PORT_DIRECTION,
 } from "../../../utils/constants";
 import usePartialNodeUpdate from "../../hooks/usePartialNodeUpdate";
 import { useSaveDraftContext } from "../../saveDraftContext";
@@ -103,21 +104,47 @@ export default function CodeExecutionNodeForm({ nodeId }) {
       code: data.code,
       timeout_seconds: Number(data.timeoutSeconds) || 30,
     };
-
-    const draftResult = await ensureDraft();
-    if (draftResult === false) return;
+    const nodeUpdate = { label: data.name, config };
+    const prevData = storeState.nodes.find((n) => n.id === nodeId)?.data;
 
     clearValidationErrorNode(nodeId);
-    updateNodeData(nodeId, { label: data.name, config });
+    // Store the edit first: a new draft is built from the store and gives every
+    // node a new id, so an edit applied afterwards would be lost.
+    updateNodeData(nodeId, nodeUpdate);
+    // Downstream steps reference this node's outputs by name.
+    const outputNames = (prevData?.ports || [])
+      .filter(
+        (port) =>
+          port.direction === PORT_DIRECTION.OUTPUT && port.display_name,
+      )
+      .map((port) => port.display_name);
+    const renameInNextSteps = (from, to) => {
+      if (!from || from === to || outputNames.length === 0) return;
+      const currentStore = useAgentPlaygroundStore.getState();
+      outputNames.forEach((output) => {
+        currentStore.propagateVariableRename(nodeId, from, to, output, output);
+      });
+    };
+    renameInNextSteps(prevData?.label, data.name);
+    const goBack = () => {
+      if (!prevData) return;
+      updateNodeData(nodeId, { ...prevData, config: prevData.config });
+      renameInNextSteps(data.name, prevData.label);
+    };
+
+    const draftResult = await ensureDraft({ skipDirtyCheck: true });
+    if (draftResult === false) {
+      goBack();
+      return;
+    }
 
     try {
-      await partialUpdate(nodeId, {
-        label: data.name,
-        config,
-      });
+      // A draft that was just created already contains the edit.
+      if (draftResult !== "created") await partialUpdate(nodeId, nodeUpdate);
       enqueueSnackbar("Code execution node saved", { variant: "success" });
       clearSelectedNode();
     } catch (error) {
+      goBack();
       enqueueSnackbar(error?.message || "Failed to save node", {
         variant: "error",
       });

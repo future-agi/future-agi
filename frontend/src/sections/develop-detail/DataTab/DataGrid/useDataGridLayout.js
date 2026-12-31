@@ -7,7 +7,7 @@
 import { useMemo } from "react";
 import { endpoints } from "src/utils/axios";
 import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
-import { isPrototypeMode } from "src/utils/prototype";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useQuery } from "@tanstack/react-query";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
 import { useDatasetSplits } from "src/api/develop/dataset-splits";
@@ -19,9 +19,10 @@ import {
   DEFAULT_SYSTEM_COLS,
 } from "./dataGridView";
 import { collabCatalogEntries, datasetHasTags } from "./collabColumns";
-
-// HO D4: the W4 comment and assignment reads are served in prototype mode.
-const COLLAB_COLUMNS_SERVED = isPrototypeMode();
+import {
+  rowAssigningOffered,
+  rowCommentsOffered,
+} from "src/sections/common/Collab/collabOffer";
 
 /** Layout surface of the Data grid; also the saved views' surface. */
 export const DATA_GRID_SURFACE = "grid";
@@ -114,25 +115,32 @@ export default function useDataGridLayout(
   const { data } = useQuery(
     getDatasetQueryOptions(datasetId, 0, [], [], "", { enabled: false }),
   );
+  const splitsShown = isSurfaceShown("dataset.splits");
   const { data: splitData } = useDatasetSplits(datasetId, {
     enabled:
-      Boolean(enabled) && isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
+      Boolean(enabled) &&
+      splitsShown &&
+      isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
   });
   const config = data?.data?.result?.column_config;
-  const hasSplits = (splitData?.splits?.length ?? 0) > 0;
+  // The split list can be in the cache from another reader.
+  const hasSplits = splitsShown && (splitData?.splits?.length ?? 0) > 0;
   const hasTags = datasetHasTags(data?.data?.result?.metadata);
+  const commentsOffered = rowCommentsOffered();
+  const assigningOffered = rowAssigningOffered();
   const columns = useMemo(
     () =>
       enabled
         ? dataGridCatalog(config, {
             hasSplits,
             collab: collabCatalogEntries({
-              served: COLLAB_COLUMNS_SERVED,
+              comments: commentsOffered,
+              assigned: assigningOffered,
               hasTags,
             }),
           })
         : [],
-    [enabled, config, hasSplits, hasTags],
+    [enabled, config, hasSplits, hasTags, commentsOffered, assigningOffered],
   );
   const layout = useColumnLayout({
     surface: DATA_GRID_SURFACE,

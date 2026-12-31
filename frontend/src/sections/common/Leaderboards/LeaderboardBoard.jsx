@@ -65,6 +65,10 @@ import {
   useLeaderboard,
   useUpdateLeaderboard,
 } from "./useLeaderboards";
+import useCanEditLeaderboards, {
+  VIEWER_LEADERBOARD_REASON,
+} from "./useCanEditLeaderboards";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const BOARD_LINK_LABEL = "Copy link";
 
@@ -114,6 +118,7 @@ export default function LeaderboardBoard({ id }) {
     return () => clearTimeout(timer);
   }, [copied]);
   const phone = useIsPhone();
+  const canEdit = useCanEditLeaderboards();
   useDismissToastsOnLeave();
   const remove = useDeleteLeaderboard();
   const update = useUpdateLeaderboard();
@@ -221,9 +226,15 @@ export default function LeaderboardBoard({ id }) {
         <Stack direction="row" gap={1}>
           {!missing && <Button onClick={() => refetch()}>Retry</Button>}
           {exists && !readOnly && (
-            <Button color="error" onClick={() => setConfirmDelete(true)}>
-              Delete
-            </Button>
+            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+              <Button
+                color="error"
+                disabled={!canEdit}
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete
+              </Button>
+            </ViewerLock>
           )}
         </Stack>
         <Link component={RouterLink} to="/dashboard/develop/leaderboards">
@@ -461,25 +472,31 @@ export default function LeaderboardBoard({ id }) {
           </Stack>
         </Box>
         <Stack direction="row" gap={1} flexShrink={0} alignItems="center">
-          {readOnly ? null : phone ? (
-            <IconButton
-              size="small"
-              aria-label="Edit"
-              data-testid="leaderboard-edit"
-              onClick={() => openEdit("name")}
-            >
-              <Iconify icon="solar:pen-linear" width={16} />
-            </IconButton>
-          ) : (
-            <Button
-              size="small"
-              variant="outlined"
-              data-testid="leaderboard-edit"
-              onClick={() => openEdit("name")}
-              startIcon={<Iconify icon="solar:pen-linear" width={14} />}
-            >
-              Edit
-            </Button>
+          {!readOnly && (
+            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+              {phone ? (
+                <IconButton
+                  size="small"
+                  aria-label="Edit"
+                  data-testid="leaderboard-edit"
+                  disabled={!canEdit}
+                  onClick={() => openEdit("name")}
+                >
+                  <Iconify icon="solar:pen-linear" width={16} />
+                </IconButton>
+              ) : (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  data-testid="leaderboard-edit"
+                  disabled={!canEdit}
+                  onClick={() => openEdit("name")}
+                  startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+                >
+                  Edit
+                </Button>
+              )}
+            </ViewerLock>
           )}
           {phone ? (
             <IconButton
@@ -534,18 +551,21 @@ export default function LeaderboardBoard({ id }) {
               <ListItemText>Export CSV</ListItemText>
             </MenuItem>
             {!readOnly && (
-              <MenuItem
-                data-testid="leaderboard-delete"
-                onClick={() => {
-                  setMenuAnchor(null);
-                  setConfirmDelete(true);
-                }}
-              >
-                <ListItemIcon>
-                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
-                </ListItemIcon>
-                <ListItemText>Delete</ListItemText>
-              </MenuItem>
+              <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+                <MenuItem
+                  data-testid="leaderboard-delete"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    setMenuAnchor(null);
+                    setConfirmDelete(true);
+                  }}
+                >
+                  <ListItemIcon>
+                    <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                  </ListItemIcon>
+                  <ListItemText>Delete</ListItemText>
+                </MenuItem>
+              </ViewerLock>
             )}
           </Menu>
         </Stack>
@@ -569,27 +589,32 @@ export default function LeaderboardBoard({ id }) {
               {removeSourcesError}
             </Typography>
           )}
-          {readOnly ? null : (
+          {!readOnly && (
             <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
               {canRemoveSources && (
-                <WrappingActionButton
-                  color="inherit"
-                  size="small"
-                  variant="outlined"
-                  data-testid="leaderboard-remove-sources"
-                  disabled={update.isPending}
-                  onClick={removeSources}
-                >
-                  {update.isPending
-                    ? "Removing…"
-                    : unavailableCopy.removeLabel ??
-                      "Remove from this leaderboard"}
-                </WrappingActionButton>
+                <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+                  <WrappingActionButton
+                    color="inherit"
+                    size="small"
+                    variant="outlined"
+                    data-testid="leaderboard-remove-sources"
+                    disabled={update.isPending || !canEdit}
+                    onClick={removeSources}
+                  >
+                    {update.isPending
+                      ? "Removing…"
+                      : unavailableCopy.removeLabel ??
+                        "Remove from this leaderboard"}
+                  </WrappingActionButton>
+                </ViewerLock>
               )}
-              <EditDatasetsButton
-                data-testid="leaderboard-edit-sources"
-                onClick={() => openEdit("datasets")}
-              />
+              <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+                <EditDatasetsButton
+                  data-testid="leaderboard-edit-sources"
+                  disabled={!canEdit}
+                  onClick={() => openEdit("datasets")}
+                />
+              </ViewerLock>
             </Stack>
           )}
         </Alert>

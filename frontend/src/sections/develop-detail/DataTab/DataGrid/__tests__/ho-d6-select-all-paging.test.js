@@ -39,13 +39,16 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("../useDataGridView", () => ({
   getDataGridFilters: () => [],
   getDataGridSearch: () => "",
+  getDataGridView: () => ({}),
 }));
 
 import {
   BULK_ROW_CAP,
+  MAX_NAMED_ROWS,
   nextPageOf,
   resolveSelectedRows,
 } from "../selectionRows";
+import { describeShownRows } from "../shownRows";
 import { datasetSelectionFilter } from "src/sections/common/Selection/exportSelection";
 
 describe("HO D6 · select all past 500", () => {
@@ -53,9 +56,19 @@ describe("HO D6 · select all past 500", () => {
     pages.length = 0;
   });
 
+  // The grid after its read, as getRows leaves it.
+  const grid = (total, shownKey = describeShownRows("d").key) => ({
+    getGridOption: () => ({
+      totalRowCount: total,
+      filteredRowCount: total,
+      shownKey,
+    }),
+  });
+
   it("reads every page of the filtered table, minus the rows unticked", async () => {
     const rows = await resolveSelectedRows({
       datasetId: "d",
+      api: grid(1203),
       selectAll: true,
       toggledNodes: ["r7", "r1100"],
     });
@@ -63,6 +76,33 @@ describe("HO D6 · select all past 500", () => {
     expect(rows).toHaveLength(1203 - 2);
     expect(rows.some((r) => r.row_id === "r7")).toBe(false);
     expect(rows[rows.length - 1].row_id).toBe("r1202");
+  });
+
+  it("refuses when the table holds another number than the grid counted", async () => {
+    const read = (total) =>
+      resolveSelectedRows({
+        datasetId: "d",
+        api: grid(total),
+        selectAll: true,
+      });
+    await expect(read(12)).rejects.toThrow("The rows changed");
+    await expect(read(5000)).rejects.toThrow("The rows changed");
+    // A few rows may have arrived since: 1%.
+    await expect(read(1200)).resolves.toHaveLength(1203);
+  });
+
+  it("reads nothing when the grid's read was of other rows, or too many", async () => {
+    const read = (api) =>
+      resolveSelectedRows({ datasetId: "d", api, selectAll: true });
+    await expect(read(grid(1203, "other rows"))).rejects.toThrow(
+      "still loading",
+    );
+    await expect(read(grid(1203, null))).rejects.toThrow("still loading");
+    await expect(read(null)).rejects.toThrow("still loading");
+    await expect(read(grid(MAX_NAMED_ROWS + 1))).rejects.toThrow(
+      "This works on up to 250,000 rows at once.",
+    );
+    expect(pages).toEqual([]);
   });
 
   it("follows has_more, else total_pages, else a full page", () => {

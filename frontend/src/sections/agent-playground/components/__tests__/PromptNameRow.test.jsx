@@ -50,6 +50,9 @@ const mockVersions = [
   },
 ];
 
+const mockList = { current: null };
+const mockDetail = { current: null };
+
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useGetPromptVersionsInfinite: () => ({
     data: {
@@ -64,8 +67,9 @@ vi.mock("src/api/agent-playground/agent-playground", () => ({
     fetchNextPage: vi.fn(),
     hasNextPage: false,
     isFetchingNextPage: false,
+    ...mockList.current,
   }),
-  useGetPromptVersionDetail: () => ({ data: null }),
+  useGetPromptVersionDetail: () => mockDetail.current ?? { data: null },
 }));
 
 vi.mock("src/components/FormTextField/FormTextFieldV2", () => ({
@@ -151,6 +155,39 @@ function renderPromptNameRow() {
 describe("PromptNameRow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockList.current = null;
+    mockDetail.current = null;
+  });
+
+  // The server refuses the versions of a deleted prompt with 400 and the
+  // step's own version with 404 (test_deleted_prompt_steps.py).
+  it("says that the prompt of a saved step was deleted", () => {
+    mockList.current = { data: undefined, isError: true };
+    mockDetail.current = {
+      data: undefined,
+      error: { detail: "Not found.", statusCode: 404 },
+    };
+    renderPromptNameRow();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "This prompt was deleted from Prompts. The step keeps the text saved in it, and runs use that text.",
+    );
+    expect(screen.getByLabelText("Prompt Name")).toHaveValue("saved_prompt");
+  });
+
+  it("does not call a failed read a deleted prompt", () => {
+    mockList.current = { data: undefined, isError: true };
+    mockDetail.current = { data: undefined, error: { statusCode: 500 } };
+    renderPromptNameRow();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Couldn't load the versions of this prompt.",
+    );
+  });
+
+  it("says nothing until it knows whether the prompt was deleted", () => {
+    mockList.current = { data: undefined, isError: true };
+    mockDetail.current = { data: undefined, isLoading: true };
+    renderPromptNameRow();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("updates templateFormat when switching saved prompt versions", async () => {

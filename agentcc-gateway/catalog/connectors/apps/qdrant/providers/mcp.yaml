@@ -1,11 +1,11 @@
 # Qdrant Cloud's hosted MCP server with OAuth from its own authorization server, which
-# registers clients dynamically. A connection starts read-only; authorize again for manage access. It reaches cluster infrastructure, not collections or points. The scopes are the ones the
+# registers clients via Client ID Metadata Documents (CIMD). A connection starts read-only; authorize again for manage access. It reaches cluster infrastructure, not collections or points. The scopes are the ones the
 # server advertises. EE reads a pre-registered client from its environment and
 # cannot register one, so it gets none.
 schema: "connector-manifest/v1#provider"
 app: qdrant
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -32,7 +32,7 @@ auth:
       tokenBody: form
       tokenField: token
       clientAuth: body
-    registration: [dcr]
+    registration: [cimd]
     clientGroup: qdrant-mcp
   help: "Authorize again with the manage scope to change clusters."
 tools: { source: upstream_mcp, defaultPosture: ask }
@@ -66,5 +66,5 @@ sources:
     fetchedAt: 2026-11-19
   - fact: auth.oauth2.registration
     url: https://login.cloud.qdrant.io/.well-known/oauth-authorization-server
-    fetchedAt: 2026-11-19
+    fetchedAt: 2026-12-30
 x-omega: { ee: exclude }

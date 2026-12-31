@@ -34,6 +34,7 @@ from simulate.authentication import (
     ExecutionSubmitTokenAuthentication,
     InternalServiceAuthentication,
 )
+from simulate.ee_boundary import predates_pricing_v2
 from simulate.models import CallExecution, RunTest, SimulatorAgent, TestExecution
 from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.serializers.alk_simulate_ingestion import (
@@ -384,6 +385,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
             if refusal is not None:
                 raise _StartRefused(refusal)
 
+        # An organization from before Pricing V2 starts runs on its own runner
+        # whatever its allowance, as it always could; ingest still meters them.
+        limited = not predates_pricing_v2(run_test.organization_id)
+
         try:
             test_execution = create_alk_sim_test_execution(
                 run_test,
@@ -394,7 +399,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 # The caller's own runner records this execution's results.
                 result_sink=SDK_RESULT_SINK,
                 idempotency_key=idempotency_key,
-                admit=admit,
+                admit=admit if limited else None,
             )
         except _StartRefused as refused:
             return refused.response

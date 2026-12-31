@@ -2,6 +2,7 @@
 the finished run it fixes. Its engine calls no model; it checks the submitted tree."""
 
 import uuid
+from decimal import Decimal
 from typing import Any, NamedTuple
 
 import structlog
@@ -73,7 +74,7 @@ def submit_outside_attempt(
     summary: str,
     sent_base_commit: str,
     locked_paths: list[str] | None,
-    budget_credits: int | None,
+    budget_credits: Decimal | int | None,
     user: Any,
     reader: CodingAgentReader | None,
 ) -> AgentFixRun:

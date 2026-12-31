@@ -26,7 +26,10 @@ from tracer.selectors.eval_tasks.row_resolver import (
     TraceFilterWitness,
     resolve_desired_rows,
 )
-from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.config_hash import (
+    resolved_config_hash,
+    with_refreshed_hash,
+)
 from tracer.services.eval_tasks.entries import (
     _resolve_entry_fks,
     materialize_pending,
@@ -338,6 +341,43 @@ class TestMaterializeTracesAndSessions:
             entry.output_metadata["_task_selection"]["filter_witnesses"][0]["span_id"]
             == child.id
         )
+
+    @pytest.mark.parametrize("refreshed", [True, False], ids=["upgrade", "edit"])
+    def test_a_result_an_upgrade_kept_keeps_its_witness(
+        self, project, custom_eval_config, refreshed
+    ):
+        """Under an older hash a finished result is about to be requeued, so
+        its witness is rewritten; not when an upgrade replaced that hash."""
+        [span] = _make_spans(project, 1)
+        trace_id = str(span.trace_id)
+        task = _task(project, row_type=RowType.TRACES, evals=[custom_eval_config])
+        materialize_pending(task, [trace_id])
+        _live(task).update(status=EvalEntryStatus.COMPLETED, config_hash="older")
+        if refreshed:
+            task.evals_details = with_refreshed_hash(
+                {},
+                custom_eval_config.id,
+                new=resolved_config_hash(custom_eval_config),
+                old="older",
+            )
+
+        materialize_pending(
+            task,
+            [trace_id],
+            trace_filter_witnesses=[
+                TraceFilterWitness(
+                    trace_id=trace_id,
+                    filter_ordinal=0,
+                    column_id="final_status",
+                    col_type="SPAN_ATTRIBUTE",
+                    project_id=str(project.id),
+                    span_id=str(span.id),
+                    start_time=timezone.now(),
+                )
+            ],
+        )
+
+        assert (_live(task).get().output_metadata is None) is refreshed
 
     def test_session_entries(self, project, custom_eval_config):
         session = TraceSession.objects.create(project=project, name="sess")

@@ -192,8 +192,8 @@ class TestFindClientCall:
                 self._make_input(sample_our_call_data)
             )
 
-        # Low-score candidates are refused and trigger an alert
-        assert result is None
+        # The best of several low-score candidates is taken, with an alert
+        assert result == "customer-call-low-score"
         mock_slack.assert_called_once()
 
     @pytest.mark.unit
@@ -224,8 +224,8 @@ class TestFindClientCall:
                 min_match_score_threshold=999.0,  # Impossibly high threshold
             )
 
-        # Candidate scoring below the custom threshold is refused
-        assert result is None
+        # A score below the custom threshold triggers the alert
+        assert result == "customer-call-high-score"
         mock_slack.assert_called_once()
 
     @pytest.mark.unit

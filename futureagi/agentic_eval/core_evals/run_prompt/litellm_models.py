@@ -1,4 +1,5 @@
 import os
+import re
 from typing import Any
 
 import structlog
@@ -311,6 +312,19 @@ class LiteLLMModelManager:
         existing_by_name = {
             m.get("model_name"): m for m in self.models if isinstance(m, dict)
         }
+        # A provider lists "tts-1" where the bundled row is "openai/tts-1". That
+        # is one model: it keeps the bundled name and row, which has the voices,
+        # and a saved reference to the bare id still resolves.
+        listed: list[Any] = []
+        for entry in discovered:
+            name = entry.get("model_name")
+            bundled = existing_by_name.get(f"{entry.get('providers')}/{name}")
+            if bundled is not None and name not in existing_by_name:
+                self._hidden_models.append({**bundled, "model_name": name})
+                entry = {**entry, "model_name": bundled["model_name"]}
+            listed.append(entry)
+        discovered = listed
+
         merged: list[Any] = []
         seen: set[str] = set()
 
@@ -353,6 +367,18 @@ class LiteLLMModelManager:
                     enriched["pricing"] = bundled["pricing"]
                 merged.append(enriched)
             else:
+                if entry.get("mode") == "tts":
+                    # A dated id ("tts-1-1106") has the voices of its base model.
+                    base = re.sub(r"-(?:\d{4}|\d{4}-\d{2}-\d{2})$", "", name)
+                    base_row = existing_by_name.get(base) or existing_by_name.get(
+                        f"{entry.get('providers')}/{base}"
+                    )
+                    if base_row is not None:
+                        entry = {
+                            "supported_voices": base_row.get("supported_voices", []),
+                            "supported_formats": base_row.get("supported_formats", []),
+                            **entry,
+                        }
                 merged.append(entry)
 
         self.models = merged

@@ -27,7 +27,8 @@ from tfc.constants.roles import OrganizationRoles
 GATEWAY = "/agentcc/gateways/default/"
 UNAVAILABLE_CODE = "feature_unavailable_733"
 UNAVAILABLE_MESSAGE = (
-    "Unavailable in this release: Batch submission is turned off on this deployment."
+    "Batch jobs can't be submitted from the console yet. Send them to the gateway "
+    "with a gateway API key instead: POST /v1/batches."
 )
 
 

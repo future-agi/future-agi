@@ -46,6 +46,8 @@ type anthropicOutputFormat struct {
 type anthropicMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	from *models.Message // the message of the request, the first one when several were joined
 }
 
 type anthropicContentBlock struct {
@@ -201,8 +203,9 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemStrings []string
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
+	var turn *userTurn // the last message as read for joining, nil until that is needed
 	messages := models.MessagesFor(models.RouteMessages, req)
-	for _, msg := range messages {
+	for i, msg := range messages {
 		if msg.Role == "system" || msg.Role == "developer" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
@@ -228,21 +231,24 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		if err != nil {
 			return nil, fmt.Errorf("translating message: %w", err)
 		}
+		am.from = &messages[i]
 		// Anthropic represents OpenAI tool turns as user messages. Consecutive
 		// tool results must be one user turn, and a tool result immediately
 		// following a user turn belongs in that same turn. Keeping all blocks
 		// together preserves parallel tool calls and avoids adjacent user turns,
 		// which Anthropic rejects.
-		if am.Role == "user" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
-			previous := ar.Messages[len(ar.Messages)-1]
-			if canMergeAnthropicUserMessages(previous, am) {
-				if merged, ok := mergeAnthropicUserMessages(previous, am); ok {
-					ar.Messages[len(ar.Messages)-1] = merged
-					continue
-				}
+		var next *userTurn
+		if last := len(ar.Messages) - 1; am.Role == "user" && last >= 0 && ar.Messages[last].Role == "user" {
+			if turn == nil {
+				turn = readUserTurn(ar.Messages[last].Content)
+			}
+			next = readUserTurn(am.Content)
+			if turn.join(next) {
+				ar.Messages[last].Content = turn.blocks
+				continue
 			}
 		}
-		ar.Messages = append(ar.Messages, am)
+		ar.Messages, turn = append(ar.Messages, am), next
 	}
 
 	if hasSystemCacheControl {
@@ -336,55 +342,47 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	return ar, nil
 }
 
-// mergeAnthropicUserMessages combines two translated user turns when their
-// content is a block array (the normal representation emitted by this file).
-// A quoted legacy string is promoted to a text block so a tool result can still
-// be coalesced without changing its visible content. Unknown content is left as
-// separate messages rather than being discarded.
-func canMergeAnthropicUserMessages(left, right anthropicMessage) bool {
+// userTurn is a translated user message that others can join. Each message is decoded and
+// encoded once, however many join.
+type userTurn struct {
+	blocks          json.RawMessage // the block array, nil when the content is not one
+	marked, results bool            // it has a cache mark, a tool result
+}
+
+func readUserTurn(content json.RawMessage) *userTurn {
+	blocks, ok := anthropicContentBlocks(content)
+	if !ok {
+		return &userTurn{}
+	}
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return &userTurn{}
+	}
+	return &userTurn{
+		blocks:  encoded,
+		marked:  slices.ContainsFunc(blocks, func(b anthropicContentBlock) bool { return len(b.CacheControl) > 0 }),
+		results: slices.ContainsFunc(blocks, func(b anthropicContentBlock) bool { return b.Type == "tool_result" }),
+	}
+}
+
+// join adds the blocks of next to t when both contents are block arrays (the normal
+// representation emitted by this file). A quoted legacy string counts as a text block, so
+// a tool result can still join it without changing its visible content. Unknown content
+// stays a message of its own rather than being discarded.
+func (t *userTurn) join(next *userTurn) bool {
 	// Preserve explicit prompt-cache boundaries between ordinary user turns.
 	// Tool results still merge across those boundaries, and ordinary adjacent
 	// turns without cache markers are coalesced for Anthropic's role contract.
-	if hasAnthropicCacheControl(left) || hasAnthropicCacheControl(right) {
-		return hasAnthropicToolResult(left) || hasAnthropicToolResult(right)
+	if t.blocks == nil || next.blocks == nil || (t.marked || next.marked) && !t.results && !next.results {
+		return false
 	}
+	if len(t.blocks) == len("[]") {
+		t.blocks = next.blocks
+	} else if len(next.blocks) > len("[]") {
+		t.blocks = append(append(t.blocks[:len(t.blocks)-1], ','), next.blocks[1:]...)
+	}
+	t.marked, t.results = t.marked || next.marked, t.results || next.results
 	return true
-}
-
-func hasAnthropicCacheControl(msg anthropicMessage) bool {
-	blocks, ok := anthropicContentBlocks(msg.Content)
-	if !ok {
-		return false
-	}
-	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return len(block.CacheControl) > 0 })
-}
-
-func hasAnthropicToolResult(msg anthropicMessage) bool {
-	blocks, ok := anthropicContentBlocks(msg.Content)
-	if !ok {
-		return false
-	}
-	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return block.Type == "tool_result" })
-}
-
-func mergeAnthropicUserMessages(left, right anthropicMessage) (anthropicMessage, bool) {
-	leftBlocks, ok := anthropicContentBlocks(left.Content)
-	if !ok {
-		return anthropicMessage{}, false
-	}
-	rightBlocks, ok := anthropicContentBlocks(right.Content)
-	if !ok {
-		return anthropicMessage{}, false
-	}
-	blocks := make([]anthropicContentBlock, 0, len(leftBlocks)+len(rightBlocks))
-	blocks = append(blocks, leftBlocks...)
-	blocks = append(blocks, rightBlocks...)
-	content, err := json.Marshal(blocks)
-	if err != nil {
-		return anthropicMessage{}, false
-	}
-	left.Content = content
-	return left, true
 }
 
 func anthropicContentBlocks(raw json.RawMessage) ([]anthropicContentBlock, bool) {

@@ -114,6 +114,23 @@ describe("the re-score confirm shows the server's own sentence", () => {
     );
   });
 
+  it("shows that a re-score waits for the run that is going", async () => {
+    const message = "The rerun starts when it finishes.";
+    state.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: { message, workflow_id: "rerun-experiment-cells-x1-after-9f" },
+      },
+    });
+    const onResult = open();
+    const dialog = await screen.findByRole("dialog", { name: TITLE });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: CONFIRM }));
+
+    await waitFor(() => expect(onResult).toHaveBeenCalled());
+    expect(state.notify.mock.calls.map(([text]) => text)).toEqual([message]);
+  });
+
   it("still says it started when the server only starts the work", async () => {
     state.post.mockResolvedValue({
       data: {

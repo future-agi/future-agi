@@ -70,6 +70,10 @@ from simulate.services.harness_provider import (
     get_harness_provider,
     request_organization,
 )
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessBundleUploadThrottle
 from simulate.views.sandbox_logs import (
@@ -86,7 +90,7 @@ from tfc.utils.api_serializers import (
 )
 
 
-class HarnessJobViewSet(viewsets.ViewSet):
+class HarnessJobViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
     """Provider-neutral control plane for hosted ALK harness jobs.
 
     Validates the v1.6 request contract and delegates execution to the public backend selected by
@@ -523,6 +527,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
             422: RunLimitRefusalSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"])
     def runs(self, request, pk=None):

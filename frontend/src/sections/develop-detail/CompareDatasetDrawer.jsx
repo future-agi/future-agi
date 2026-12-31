@@ -44,8 +44,10 @@ const CompareDatasetDrawer = ({
         }
       } else {
         // If there are already selected datasets, ensure current dataset is included
-        const values = datasetOptions
-          .filter((option) => alreadySelectedDatasets.includes(option.label))
+        // The ids stay in the order of the names, which pair by position.
+        const values = alreadySelectedDatasets
+          .map((name) => datasetOptions.find((option) => option.label === name))
+          .filter(Boolean)
           .map((option) => option.value);
         // Add current dataset if not already included
         if (currentDataset && !values.includes(datasetId)) {

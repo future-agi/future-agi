@@ -90,7 +90,7 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
     () => page.getByRole('menuitem', { name: 'Archived skills' }).click());
   await expect(page.getByRole('heading', { name: 'Archived skills' })).toBeVisible();
   const row = page.getByRole('row', { name: new RegExp(name) });
-  await expect(row.getByText('Production v1')).toBeVisible();
+  await expect(row.getByText('Production v1')).toBeVisible({ timeout: UI_READY });
   await row.getByRole('button', { name: `Restore ${name}` }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: 'Restore skill', exact: true })).toBeDisabled();
@@ -109,7 +109,7 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
   expect(versionsAfter.count).toBe(versionsBefore.count);
   expect(versionsAfter.results.find((version) => version.id === afterProduction?.version_id)?.digest).toBe(productionDigest);
   await page.getByRole('button', { name: 'Open skill' }).click();
-  await expect(page).toHaveURL(new RegExp(`${LIBRARY}/${id}(?:\\?.*)?$`));
+  await expect(page).toHaveURL(new RegExp(`${LIBRARY}/${id}(?:\\?.*)?$`), { timeout: UI_READY });
 
   // 4. A member is refused, and the page offers no way in.
   const denied = await scopeActors.send(member, 'GET', `${SKILLS}archived/`);

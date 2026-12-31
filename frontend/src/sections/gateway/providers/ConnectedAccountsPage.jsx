@@ -10,6 +10,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
 import { GatewayPageFrame } from "../components/frame";
+import { GATEWAY_ACCOUNTS_NOTICE } from "../constants/gatewayAdmin";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import AccountPoolsAnalyticsTab from "./AccountPoolsAnalyticsTab";
 import AccountPoolsPanel from "./AccountPoolsPanel";
@@ -84,7 +85,7 @@ export default function ConnectedAccountsPage() {
 
   return (
     <GatewayPageFrame
-      adminNotice
+      adminNotice={GATEWAY_ACCOUNTS_NOTICE}
       title="Connected accounts"
       description={
         <>

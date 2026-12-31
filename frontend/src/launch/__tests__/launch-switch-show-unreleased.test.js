@@ -20,8 +20,8 @@ describe("show-unreleased switch", () => {
     expect(isSurfaceShown("exp.new")).toBe(true);
     expect(isSurfaceShown("exp.new.kindMenu")).toBe(true);
     expect(isSurfaceShown("evals.agreementTools")).toBe(true);
+    expect(isSurfaceShown("errors.requestId")).toBe(true);
     expect(hiddenSurfaceIds().sort()).toEqual([
-      "errors.requestId",
       "evals.extras",
       "evals.remote",
       "falcon.protoChip",

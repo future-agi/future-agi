@@ -1956,15 +1956,16 @@ def _sign_in_client(
         raise ConnectRefused(refused.code, str(refused), refused.status) from None
     if org_app_result is not None:
         found, client_ref = org_app_result
+        is_org = client_ref.source == connect_clients.ORG
         client = connect_clients.Client(
             client_ref.client_id,
-            connect_clients.ORG,
+            connect_clients.ORG if is_org else connect_clients.PLATFORM,
             connect_clients.auth_method(
                 connect_clients.declared_auth(entry), found.auth_methods
             )
             or connect_clients.POST,
         )
-        return found, client, True, callback_url()
+        return found, client, is_org, callback_url()
     found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
@@ -2698,8 +2699,8 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
     if client.confidential:
         entry = server_entry(org.pk, row.server_id) or {}
         org_only = bool(row.org_only)
-        own_token_type = bool(
-            row.org_only and connector_org_app_oauth.is_org_app_server(entry)
+        own_token_type = connector_org_app_oauth.signed_in_as_declared(
+            entry, row.issuer, row.client_id, org_only=org_only
         )
         try:
             issued, ref = connect_clients.issuing(
@@ -2765,8 +2766,8 @@ def _client_error(response) -> str | None:
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
     """The tokens of a 200 token response (RFC 6749 5.1), sealed; None for
     anything else. Never raises. The token type is Bearer, or with
-    ``any_token_type`` any non-empty one: a server that signs in only with the
-    organization's own OAuth app (``connector_org_app_oauth``) may name its
+    ``any_token_type`` any non-empty one: a server that signs in only with a
+    client registered in advance (``connector_org_app_oauth``) may name its
     own (Slack's user token method answers ``user``), and the gateway presents
     the token as a bearer token either way."""
     try:

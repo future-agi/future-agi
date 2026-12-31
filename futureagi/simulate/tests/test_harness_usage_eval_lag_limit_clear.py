@@ -207,6 +207,10 @@ def test_sandbox_tick_cap_check_clears_stale_limit_reached_at_when_eval_hold_dra
         sim_usd_fn=lambda: Decimal("10.0000"),
         hold_usd_fn=lambda: Decimal("0.0000"),
     )
+    # A tick checks the limit only on a plan that bills sandbox time.
+    monkeypatch.setattr(
+        harness_usage, "_org_uses_v2_pricing", lambda _org_id, **_kwargs: True
+    )
 
     exceeded = harness_usage._enforce_run_credit_cap_after_sandbox_tick(
         job.id, timezone.now()

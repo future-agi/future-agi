@@ -247,7 +247,9 @@ describe("Run from code", () => {
     expect(within(panel).queryByText(/--estimate/)).toBeNull();
     expect(within(panel).queryByText(/estimate cost/i)).toBeNull();
     expect(
-      within(panel).getByText(/workspace maximum of 1300 credits per run applies/),
+      within(panel).getByText(
+        /workspace maximum of \$1,300\.00 per run applies/,
+      ),
     ).toBeVisible();
   });
 
@@ -277,7 +279,7 @@ describe("Run from code", () => {
     expect(
       cliSteps({ envId: "env-1", trials: 2, epochs: false, maxCredits: 500 })[2]
         .body,
-    ).toContain("The workspace maximum of 500 credits per run applies.");
+    ).toContain("The workspace maximum of $500.00 per run applies.");
   });
 
   it("puts the environment ID and the header's repeats into the Python code", async () => {
@@ -618,5 +620,19 @@ describe("Run from code", () => {
     expect(workflow.code).toContain("FI_BASE_URL: https://fi.acme.test");
     expect(workflow.code).toContain('{\\"trials\\": 2,');
     expect(workflow.code).toContain('\\"max_credits\\": 500}');
+    // The limit is in $1.00 credits, which the API reads only when told so.
+    expect(workflow.code).toContain(
+      '-H "Content-Type: application/json" \\\n' +
+        '            -H "X-FI-Credit-Unit: usd_1" \\\n' +
+        '            -d "{',
+    );
+  });
+
+  it("names no credit unit in the CI recipe without a credit limit", () => {
+    const [workflow] = ciBlocks({ envId: "env-1", trials: 2, epochs: false });
+    expect(workflow.code).toContain(
+      '-H "Content-Type: application/json" \\\n            -d "{',
+    );
+    expect(workflow.code).not.toContain("X-FI-Credit-Unit");
   });
 });

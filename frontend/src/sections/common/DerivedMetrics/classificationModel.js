@@ -5,6 +5,9 @@
 /** The react-query key of a dataset's classification reads (one key). */
 export const CLASSIFICATION_KEY = "w5-classification";
 
+/** The most runs one classification read takes (more is a 400). */
+export const MAX_CLASSIFIED_RUNS = 8;
+
 export const pct1 = (v) =>
   Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : "—";
 export const f2 = (v) => (Number.isFinite(v) ? v.toFixed(2) : "—");
