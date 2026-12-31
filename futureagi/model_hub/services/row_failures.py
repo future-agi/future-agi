@@ -34,6 +34,9 @@ MANAGED_CALL_REFUSED = "managed_call_refused"
 # A model configuration, or a saved key a call would be given, refused before
 # any call (ModelConfigurationRefused): its sentence is the refusal's own.
 MODEL_CONFIGURATION_REFUSED = "model_configuration_refused"
+# A provider rejected the credentials or another typed provider condition was
+# raised. The message is always the safe backend-authored copy.
+PROVIDER_REFUSED = "provider_refused"
 # An evaluator's failure is stored on its score and cells, not as a row error.
 EVALUATION_FAILED = "evaluation_failed"
 
@@ -75,6 +78,7 @@ CODES = frozenset(_FIXED) | {
     MODEL_NOT_IN_CATALOG,
     PROVIDER_KEY_MISSING,
     MANAGED_CALL_REFUSED,
+    PROVIDER_REFUSED,
 }
 
 # A model's display name is free text: keep a shown sentence bounded.
@@ -134,6 +138,13 @@ def prompt_failure(exc, **config_scope):
         return MANAGED_CALL_REFUSED, exc.message
     if isinstance(exc, ModelConfigurationRefused):
         return MODEL_CONFIGURATION_REFUSED, INVALID_MODEL_CONFIGURATION
+    from agentic_eval.core_evals.run_prompt.error_handler import find_provider_auth_error
+    from model_hub.utils.run_prompt_errors import classify_safe_provider_error
+
+    auth_error = find_provider_auth_error(exc)
+    safe_message = classify_safe_provider_error(auth_error or exc)
+    if safe_message is not None:
+        return PROVIDER_REFUSED, safe_message
     return ROW_FAILED, ROW_FAILED_MESSAGE
 
 

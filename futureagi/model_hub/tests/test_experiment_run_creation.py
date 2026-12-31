@@ -148,6 +148,44 @@ def test_evaluator_snapshot_resolves_pinned_version_and_survives_default_change(
 
 
 @pytest.mark.django_db
+def test_builtin_definition_fingerprint_can_be_reused_as_selected_version(
+    run_inputs, organization, workspace, user
+):
+    _, version, items, _ = run_inputs
+    template = EvalTemplate.no_workspace_objects.create(
+        name="built-in-code-evaluator",
+        owner="system",
+        organization=None,
+        workspace=None,
+        eval_type="code",
+        config={"eval_type_id": "Equals", "code": "return 1"},
+        output_type_normalized="percentage",
+    )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name="Equals",
+        template=template,
+        dataset=version.dataset,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        config={},
+    )
+
+    first = _create(version, items, user, evaluator_metrics=[metric])
+    fingerprint = first.evaluator_versions[0]["evaluator_version_id"]
+    replayed_with_pin = _create(
+        version,
+        items,
+        user,
+        evaluator_metrics=[metric],
+        evaluator_version_ids={str(metric.id): fingerprint},
+    )
+
+    assert replayed_with_pin.evaluator_versions[0]["evaluator_version_id"] == fingerprint
+    assert replayed_with_pin.evaluator_versions[0]["definition_source"] == "template"
+
+
+@pytest.mark.django_db
 def test_create_rolls_back_header_when_plan_pin_fails(run_inputs):
     _, version, items, user = run_inputs
     run_id = uuid.uuid4()

@@ -152,6 +152,7 @@ from model_hub.services.experiment_waiting_rerun import (
     rerun_waits,
     shown_status,
     shown_status_in,
+    with_failed_recorded_runs,
 )
 from model_hub.services.external_metrics import (
     EXTERNAL_TEMPLATE_REFUSAL,
@@ -8092,20 +8093,22 @@ class ExperimentListV2APIView(generics.ListAPIView):
             self.request, _scoped_experiment_queryset(self.request, listed_only=True)
         )
         return with_full_results(
-            scoped.select_related("dataset")
-            .prefetch_related("user_eval_template_ids")
-            .annotate(
-                rerun_waits=rerun_waits(),
-                models_count=Count(
-                    "experiment_datasets__prompt_config",
-                    filter=Q(experiment_datasets__deleted=False),
-                    distinct=True,
-                ),
-                agents_count=Count(
-                    "experiment_datasets__agent_config",
-                    filter=Q(experiment_datasets__deleted=False),
-                    distinct=True,
-                ),
+            with_failed_recorded_runs(
+                scoped.select_related("dataset")
+                .prefetch_related("user_eval_template_ids")
+                .annotate(
+                    rerun_waits=rerun_waits(),
+                    models_count=Count(
+                        "experiment_datasets__prompt_config",
+                        filter=Q(experiment_datasets__deleted=False),
+                        distinct=True,
+                    ),
+                    agents_count=Count(
+                        "experiment_datasets__agent_config",
+                        filter=Q(experiment_datasets__deleted=False),
+                        distinct=True,
+                    ),
+                )
             )
         )
 

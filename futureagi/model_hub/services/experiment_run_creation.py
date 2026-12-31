@@ -150,11 +150,23 @@ def _evaluator_snapshots(
             raise RunWriteError("evaluator template was not found in this tenant")
         selected = (selected_versions or {}).get(str(metric.id))
         # A built-in evaluator has no saved version: its definition is pinned.
-        pin = (
-            EvalTemplateVersion._base_manager.filter(pk=selected).first()
-            if selected
-            else recorded_version(metric, version.organization_id, version.workspace_id)
-        )
+        if selected:
+            pin = EvalTemplateVersion._base_manager.filter(pk=selected).first()
+            if pin is None:
+                # Built-in evaluators are pinned by an unsaved definition
+                # fingerprint, so there is intentionally no version row to
+                # resolve when that evaluator is sent back to /evaluate/.
+                current = recorded_version(
+                    metric, version.organization_id, version.workspace_id
+                )
+                if is_definition(current) and str(current.id) == str(selected):
+                    pin = current
+                elif is_definition(current):
+                    raise RunWriteError(
+                        "This built-in evaluator changed since the run was recorded"
+                    )
+        else:
+            pin = recorded_version(metric, version.organization_id, version.workspace_id)
         if pin is None or pin.deleted or pin.eval_template_id != template.id:
             raise RunWriteError("evaluator has no valid resolved version")
         if pin.organization_id not in (
