@@ -15,6 +15,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import refuse_support_session
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -322,6 +323,7 @@ class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
         responses={200: DeepAnalysisDispatchApiResponseSerializer, **ERROR_RESPONSES},
     )
     def post(self, request, cluster_id: str):
+        refuse_support_session(request)
         trace_id = request.validated_data["trace_id"]
         force = request.validated_data.get("force", False)
         project_ids, response = _accessible_project_ids_or_response(request, self._gm)
