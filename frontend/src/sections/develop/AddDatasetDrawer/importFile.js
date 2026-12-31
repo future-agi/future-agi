@@ -183,13 +183,15 @@ function preferredCsvDelimiter(text) {
 }
 
 /**
- * True when a separator we do not offer, such as `^`, splits the file into even
- * columns with every quote closed. The hosted reader also tries one it guesses.
+ * True when the header has none of our separators and another one, such as `^`,
+ * splits the file into even columns with every quote closed. The hosted reader
+ * also tries one it guesses.
  */
 function readsWithOtherDelimiter(text) {
   const header = text.split("\n", 1)[0];
+  if (CSV_DELIMITERS.some((delimiter) => header.includes(delimiter)))
+    return false;
   const others = new Set(header.match(/[^\p{L}\p{N}\r"]/gu));
-  CSV_DELIMITERS.forEach((delimiter) => others.delete(delimiter));
   return [...others].some((delimiter) => {
     const { records, openQuoteLine } = scanCsv(text, delimiter);
     const width = records[0]?.cells.length ?? 0;

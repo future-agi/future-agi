@@ -41,6 +41,16 @@ it.each([
   expect(upload(text).problem).toBeNull();
 });
 
+it.each([
+  ["a space", 'full name,city\nJohn Smith,Paris\nAnn Lee,"Rome\n'],
+  ["an underscore", 'user_id;name\nu_1;Ann\nu_2;"Bob\n'],
+  ["a hyphen", 'e-mail\tname\na-b\tAnn\nc-d\t"Bob\n'],
+])("still refuses an open quote when the header has %s", (_case, text) => {
+  expect(upload(text).errors).toEqual([
+    { line: 3, message: "This quote is never closed" },
+  ]);
+});
+
 it("still pastes a cell that opens with a curly quote", () => {
   expect(parsePasted("a,b\n\u201chi,1\nz,2\n")).toEqual({
     columns: ["a", "b"],
