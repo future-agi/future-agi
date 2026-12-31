@@ -7,7 +7,8 @@ transaction commit to purge the organization's stored environment objects,
 including chunked per-execution
 ``harness-bundles/hosted-runner-jobs/<test_execution_id>/`` prefixes,
 per-project ``call-recordings/<project_id>/`` prefixes, and call-scoped
-recording prefixes derived from server-written call and provider call IDs.
+recording prefixes derived from call IDs, and provider call IDs that pass
+the ownership check.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from urllib3.exceptions import HTTPError
 
 from tfc.utils.private_storage import resolve_private_bucket
 from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
+from tracer.models.observability_provider import ProviderChoices
 
 logger = logging.getLogger(__name__)
 
@@ -36,11 +38,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_BATCH_SIZE = 1000
 DEFAULT_MAX_BATCHES = 50
 HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE = 2000
-# Size recording chunks so a chunk of all-empty listings stays around ~500
-# list calls and completes well within the 300-second task time limit.
-PROJECT_RECORDING_ERASE_CHUNK_SIZE = 500
-CALL_RECORDING_ERASE_CHUNK_SIZE = 70
-PROVIDER_CALL_RECORDING_ERASE_CHUNK_SIZE = 500
 _BULK_VALIDATION_CHUNK_SIZE = 1000
 
 # Execution-keyed hosted-runner bundle prefix: objects live under
@@ -49,13 +46,23 @@ HOSTED_RUNNER_JOBS_PREFIX = "harness-bundles/hosted-runner-jobs/"
 ALK_SIM_RECORDINGS_PREFIX = "alk-sim/recordings/"
 CALL_RECORDINGS_PREFIX = "call-recordings/"
 UNKNOWN_PROJECT_RECORDING_SEGMENT = "unknown-project"
-UNKNOWN_PROJECT_RECORDING_PROVIDERS: tuple[str, ...] = (
-    "vapi",
-    "retell",
-    "bland",
-    "livekit",
-    "unknown-provider",
+UNKNOWN_PROJECT_RECORDING_PROVIDERS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        [
+            *(str(choice).lower() for choice in ProviderChoices.values),
+            "unknown-provider",
+        ]
+    )
 )
+# Size recording chunks so a chunk of all-empty listings stays around ~500
+# list calls and completes well within the 300-second task time limit.
+_RECORDING_EMPTY_LIST_BUDGET = 500
+PROJECT_RECORDING_ERASE_CHUNK_SIZE = _RECORDING_EMPTY_LIST_BUDGET
+CALL_RECORDING_ERASE_CHUNK_SIZE = max(
+    1,
+    _RECORDING_EMPTY_LIST_BUDGET // (2 + len(UNKNOWN_PROJECT_RECORDING_PROVIDERS)),
+)
+PROVIDER_CALL_RECORDING_ERASE_CHUNK_SIZE = _RECORDING_EMPTY_LIST_BUDGET
 _SAFE_PROVIDER_CALL_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # Org-keyed object-key roots where simulation environment artifacts are stored
@@ -151,8 +158,9 @@ def _filter_owned_provider_call_ids(
 ) -> list[str]:
     """Validate candidate ``service_provider_call_id`` values in bulk.
 
-    Drops any ID that matches an existing organization, project, call execution,
-    or call snapshot ID, or that is referenced by a call outside ``org_key``.
+    Always use this before deleting by a provider call ID. Drops any ID that
+    matches an existing organization, project, call execution, or call snapshot
+    ID, or that is referenced by a call outside ``org_key``.
     """
     if not candidates:
         return []
@@ -244,7 +252,7 @@ def _collect_call_recording_ids(
     *,
     using: str,
 ) -> tuple[list[str], list[str]]:
-    """Collect server-written call IDs and validated provider call IDs before cascade delete."""
+    """Collect call IDs, and provider call IDs that pass the ownership check, before cascade delete."""
     org_key = _clean_segment(org_id)
     if not org_key:
         return [], []

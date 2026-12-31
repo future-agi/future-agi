@@ -817,7 +817,8 @@ def test_hard_erase_organization_removes_org_project_and_call_scoped_recordings(
     room_b = f"room-b-{uuid.uuid4().hex[:10]}"
     cust_b = f"cust-b-{uuid.uuid4().hex[:10]}"
     # Unreferenced URL, room, customer_call_id, and metadata fields do not
-    # drive deletion: only server-written IDs are collected.
+    # drive deletion: only call IDs and provider call IDs that pass the
+    # ownership check are collected.
     CallExecution._base_manager.create(
         test_execution=exec_a,
         scenario=scenario_a,
@@ -846,6 +847,8 @@ def test_hard_erase_organization_removes_org_project_and_call_scoped_recordings(
         f"call-recordings/{call_a.id}/1700000000_stereo.mp3",
         f"call-recordings/unknown-project/vapi/{call_a.id}/v1-recording.wav",
         f"call-recordings/unknown-project/retell/{call_a.id}/stereo.wav",
+        f"call-recordings/unknown-project/eleven_labs/{call_a.id}/mono.mp3",
+        f"call-recordings/unknown-project/twilio/{call_a.id}/mono.mp3",
         f"call-recordings/{provider_call_a}/track-1.mp3",
         f"call-recordings/{provider_call_a}/track-2.wav",
         f"call-recordings/{snapshot_provider_call_a}/old-track.mp3",
@@ -1222,6 +1225,16 @@ def test_enqueue_chunks_recording_scopes_independently(monkeypatch):
     from simulate.services import erasure
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
+    )
+    from tracer.models.observability_provider import ProviderChoices
+
+    for choice in ProviderChoices.values:
+        assert str(choice).lower() in erasure.UNKNOWN_PROJECT_RECORDING_PROVIDERS
+    assert "unknown-provider" in erasure.UNKNOWN_PROJECT_RECORDING_PROVIDERS
+    assert (
+        erasure.CALL_RECORDING_ERASE_CHUNK_SIZE
+        * (2 + len(erasure.UNKNOWN_PROJECT_RECORDING_PROVIDERS))
+        <= 500
     )
 
     monkeypatch.setattr(erasure, "PROJECT_RECORDING_ERASE_CHUNK_SIZE", 2)
