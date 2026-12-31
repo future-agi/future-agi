@@ -2,8 +2,6 @@ import { OUTSIDE_ATTEMPTS_MAX } from "src/api/simulate-environments/codingAgent"
 import type { AgentFixCodingAgentBriefApi } from "src/generated/api-contracts/api.schemas";
 
 export const FIX_WITH_CODING_AGENT = "Fix with your coding agent";
-export const FIX_WITH_CODING_AGENT_HINT =
-  "Your coding agent (Claude Code, Cursor, Codex) gets a brief, writes the fix in your repo, and sends each attempt back. Future AGI checks every attempt and gives a verdict.";
 
 // Who pays for checking the attempts, and how many the run has left.
 export function attemptsLine(
