@@ -146,6 +146,8 @@ Kind = AgentccMCPCredential.Kind
 Scope = AgentccMCPCredential.Scope
 Status = AgentccMCPCredential.Status
 
+NO_PKCE_VERIFIER = "pkce-disabled"
+
 CONNECT_TTL = timedelta(minutes=10)
 CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CLIENT_METADATA_PATH = "/agentcc/mcp/connect/client.json"
@@ -2134,7 +2136,7 @@ def _begin(
             raise ConnectRefused(
                 "connect_cancelled", "Disconnect cancelled this sign-in", 409
             )
-    verifier = secrets.token_urlsafe(48) if found.pkce else ""
+    verifier = secrets.token_urlsafe(48) if found.pkce else None
     state = secrets.token_urlsafe(32)
     cookie = secrets.token_urlsafe(32)
     if mode != AgentccMCPConnectState.Mode.END_USER:
@@ -2151,11 +2153,13 @@ def _begin(
         # The stored hash authenticates the nonce and start binding together.
         # The browser cannot substitute a server binding or app without it.
         cookie = f"{cookie}.{server_binding}.{app_id}"
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-        .rstrip(b"=")
-        .decode()
-    )
+    challenge = ""
+    if verifier is not None:
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
     now = timezone.now()
     if end_user is None:
         AgentccMCPConnectState.objects.filter(
@@ -2177,7 +2181,9 @@ def _begin(
         cookie_hash=_hash(cookie),
         individual_authenticated=end_user is None,
         cancellation_generation=generation,
-        encrypted_verifier=encrypt_token(verifier),
+        # The encrypted field is deliberately non-null and rejects cleartext;
+        # use an encrypted marker for OAuth providers that do not issue PKCE.
+        encrypted_verifier=encrypt_token(verifier or NO_PKCE_VERIFIER),
         issuer=found.issuer,
         token_endpoint=found.token_endpoint,
         client_id=client.client_id,
@@ -2728,7 +2734,7 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
             "resource": row.resource,
         }
         verifier = decrypt_token(row.encrypted_verifier)
-        if verifier:
+        if verifier and verifier != NO_PKCE_VERIFIER:
             form["code_verifier"] = verifier
         if not row.resource:
             del form["resource"]

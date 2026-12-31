@@ -369,13 +369,9 @@ def pilot_provider(entry) -> bool:
     if not isinstance(record, Mapping):
         return False
     app, provider = record.get("app"), record.get("id")
-    if provider == PROVIDER_ID:
-        return app in PILOT_GROUPS
-    return (
-        isinstance(app, str)
-        and provider is not None
-        and DECLARED_PILOTS.get(app) == provider
-    )
+    if provider == PROVIDER_ID and app in PILOT_GROUPS:
+        return True
+    return provider is not None and DECLARED_PILOTS.get(app) == provider
 
 
 # The pilot apps that may be served with FutureAGI's platform client.

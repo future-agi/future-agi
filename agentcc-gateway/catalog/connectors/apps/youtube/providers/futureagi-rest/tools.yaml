@@ -1,7 +1,7 @@
 schema: connector-gen/rest-overlay/v1
-spec: fixtures/spec/youtube-openapi.json.gz
-server: https://www.googleapis.com
-serverSource: https://developers.google.com/youtube/v3/docs
+spec: fixtures/spec/youtube-v3.discovery.json.gz
+server: https://youtube.googleapis.com
+serverSource: https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest
 tools:
   - name: search_videos
     title: Search YouTube videos
@@ -12,6 +12,7 @@ tools:
         part: Resource parts to return, typically snippet.
         q: Search query text.
         type: Resource type filter.
+        videoPaidProductPlacement: Restrict results to videos with paid product placement.
         maxResults: Maximum number of results, up to 50.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
@@ -26,6 +27,7 @@ tools:
       describe:
         part: Resource parts to return.
         id: Comma-separated video IDs.
+        locale: Language used for localized metadata.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
     scopes: [https://www.googleapis.com/auth/youtube.readonly]

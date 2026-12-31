@@ -49,9 +49,9 @@ pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://www.googleapis.com/youtube/v3/openapi.json"
-    format: "openapi-3"
-    sha256: "d3b9e37e5f26b0adf0245f59dc4d8fa9f437416568924712c3227ab6d4276f61"
+    url: "https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest"
+    format: "google-discovery"
+    sha256: "1cf22950da058572f783be1b32ccc8e5a95ae6da34d7402b0d1e8ef6d78c40d5"
     licence: "Vendor API specification at googleapis.com"
 quality:
   tier: "listed"

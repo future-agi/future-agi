@@ -3,9 +3,8 @@
 # become tools, and how. generate.py turns it and Spotify's own pinned
 # OpenAPI file into tools.generated.json.
 #
-# Every tool is a GET, so each one is read-only. Each tool's scope is the one
-# the spec lists for its operation; the catalog calls need none. Tools reach
-# only Spotify, so none is openWorld.
+# Each tool's method and scope come from Spotify's published operation. Read
+# tools are automatic; pausing playback is an explicitly approved PUT.
 schema: connector-gen/rest-overlay/v1
 spec: fixtures/spec/spotify-web-api.openapi.yaml.gz
 tools:

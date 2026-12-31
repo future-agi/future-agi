@@ -38,6 +38,7 @@ var handCuratedDocsSpecAllowlist = map[string]bool{
 	"confluence/futureagi-rest":   true,
 	"ghost-cms/futureagi-rest":    true,
 	"jira/futureagi-rest":         true,
+	"linkedin/futureagi-rest":  true, // LinkedIn publishes OIDC docs, not a machine-readable REST spec.
 	"metabase/futureagi-rest":     true,
 	"okta/futureagi-rest":         true,
 	"serper/futureagi-rest":       true,
@@ -256,7 +257,7 @@ func checkRestSpecQuality(p *Provider, tools []Tool) []error {
 		}
 	}
 	if p.loadedFromDir {
-		if !p.hasToolsOverlay && !p.hasSpecFixture {
+		if !p.hasToolsOverlay && !p.hasSpecFixture && !IsHandCuratedDocsSpecAllowed(p.App, p.ID) {
 			errs = append(errs, fmt.Errorf("%s: active REST provider has no tools.yaml overlay or fixtures/spec/ spec fixture backing its upstream.spec",
 				p.path))
 		} else if p.Tools.Generated != "" && !p.hasToolsOverlay {
