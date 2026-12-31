@@ -40,6 +40,7 @@ const JOB = "44444444-4444-4444-8444-444444444444";
 const CASE_A = "55555555-5555-4555-8555-555555555555";
 const CASE_B = "66666666-6666-4666-8666-666666666666";
 const ISSUES = "/simulate/api/agent-fix-issues/";
+const TRACES = `/tracer/feed/issues/${CLUSTER}/traces/`;
 
 const pick = (id, reason) => ({
   member_id: `m-${id}`,
@@ -143,6 +144,7 @@ const listed = (job) => [
 let jobs;
 let plans;
 let detail;
+let traces;
 const answer = (url, config) => {
   if (url === ISSUES) return Promise.resolve({ data: { results: jobs } });
   if (url === `${ISSUES}plan/`) {
@@ -150,6 +152,7 @@ const answer = (url, config) => {
     return Promise.resolve({ data: plans[env ?? "none"] });
   }
   if (url === `${ISSUES}${JOB}/`) return detail();
+  if (url === TRACES) return traces();
   if (url === "/simulate/api/harness-environments/") {
     return Promise.resolve({
       data: {
@@ -190,6 +193,19 @@ beforeEach(() => {
   snack.close.mockReset();
   jobs = [];
   detail = () => Promise.resolve({ data: reviewJob });
+  traces = () =>
+    Promise.resolve({
+      data: {
+        result: {
+          traces: [
+            { id: "m-1", input: "Can you refund my last order?" },
+            { id: "m-2", input: "Process the refund for order 4471." },
+            { id: "m-3", input: "I'd like a refund for Tuesday." },
+          ],
+          total: 3,
+        },
+      },
+    });
   plans = {
     none: plan(null),
     [ENV]: plan({ id: ENV, name: "Support line" }),
@@ -311,10 +327,7 @@ describe("RunEpochDrawer: the plan", () => {
     const user = userEvent.setup();
     renderDrawer();
     const rows = await screen.findAllByTestId("epoch-pick");
-    expect(rows.map((r) => r.textContent)).toEqual([
-      expect.stringContaining("Typical of the issue"),
-      expect.stringContaining("Cited in the root cause"),
-    ]);
+    expect(rows).toHaveLength(2);
     expect(
       screen.getByText("One builder turn, billed as authoring credits."),
     ).toBeInTheDocument();
@@ -333,6 +346,89 @@ describe("RunEpochDrawer: the plan", () => {
       member_ids: ["m-3", "m-2"],
     });
     expect(() => SimulateApiAgentFixIssuesCreateBody.parse(body)).not.toThrow();
+  });
+
+  it("lists each trace by the user's message, which opens the trace, with no reason on the row", async () => {
+    plans.none = plans[ENV];
+    renderDrawer();
+    const link = await screen.findByRole("link", {
+      name: "Can you refund my last order?",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      `/dashboard/observe/${PROJECT}/trace/trace-1`,
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.getAllByTestId("epoch-pick").map((r) => r.textContent)).toEqual(
+      ["Can you refund my last order?", "Process the refund for order 4471."],
+    );
+    expect(
+      api.get.mock.calls.filter(([url]) => url === TRACES),
+    ).toEqual([[TRACES, { params: { limit: 100 } }]]);
+  });
+
+  it("says why a trace was picked on hover", async () => {
+    plans.none = plans[ENV];
+    const user = userEvent.setup();
+    renderDrawer();
+    await user.hover(await screen.findByText("Can you refund my last order?"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Picked because it's a typical example of this issue",
+    );
+    await user.hover(screen.getByText("Process the refund for order 4471."));
+    expect(
+      await screen.findByText("Picked because the root cause analysis cites it"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the message of the trace swapped in, and no Swap once none is left", async () => {
+    plans.none = plans[ENV];
+    const user = userEvent.setup();
+    renderDrawer();
+    await screen.findByText("Can you refund my last order?");
+    await user.click(screen.getAllByRole("button", { name: "Swap" })[0]);
+    expect(
+      screen.getByText("I'd like a refund for Tuesday."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Can you refund my last order?")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Swap" })).toBeNull();
+  });
+
+  it("names a trace by its id when it has no message or the messages can't be read", async () => {
+    plans.none = plans[ENV];
+    traces = () =>
+      Promise.resolve({
+        data: { result: { traces: [{ id: "m-1", input: null }], total: 1 } },
+      });
+    renderDrawer();
+    expect(
+      await screen.findByRole("link", { name: "trace-1" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "trace-2" })).toBeInTheDocument();
+    cleanup();
+    traces = () => Promise.reject(new Error("network down"));
+    renderDrawer();
+    expect(
+      await screen.findByRole("link", { name: "trace-1" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("epoch-draft-scenarios")).toBeEnabled();
+  });
+
+  it("marks a trace another epoch reviews on its row", async () => {
+    plans.none = plans[ENV];
+    api.post.mockRejectedValue({
+      statusCode: 409,
+      code: "issue_epoch_picks_in_review",
+      message: "Some traces are in review for another epoch.",
+      details: { member_ids: ["m-2"] },
+      member_ids: ["m-2"],
+    });
+    const user = userEvent.setup();
+    renderDrawer();
+    await screen.findByText("Process the refund for order 4471.");
+    await user.click(screen.getByTestId("epoch-draft-scenarios"));
+    const marked = await screen.findByText("In review for another epoch");
+    expect(screen.getAllByTestId("epoch-pick")[1]).toContainElement(marked);
   });
 
   it("says the environments could not be read, instead of offering to build one", async () => {

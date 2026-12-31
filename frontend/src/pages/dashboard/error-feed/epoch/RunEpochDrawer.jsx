@@ -7,13 +7,16 @@ import {
   Button,
   Checkbox,
   Chip,
+  IconButton,
   InputAdornment,
   Link,
   Radio,
+  Skeleton,
   Stack,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
@@ -35,6 +38,7 @@ import {
   useRunIssueEpoch,
   useStopIssueEpoch,
 } from "src/api/errorFeed/epochFromIssue";
+import { useErrorFeedTraces } from "src/api/errorFeed/error-feed";
 import { fixErrorOf } from "src/api/simulate-environments/fixRuns";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
@@ -79,10 +83,13 @@ const AGENT_SOURCE = {
 const AGENT_TYPE = { voice: "Voice", chat: "Chat" };
 // Why the plan picked a trace, in words.
 const PICK_REASON = {
-  example: "Typical of the issue",
-  cited: "Cited in the root cause",
-  recent: "Recent",
+  example: "Picked because it's a typical example of this issue",
+  cited: "Picked because the root cause analysis cites it",
+  recent: "Picked because it's recent",
 };
+// The issue's newest traces, read once for the picks' messages. A pick that isn't
+// among them is named by its id.
+const MESSAGE_TRACES = { limit: 100 };
 const UNIT_NOUN = { call: "call", session: "session", trace: "trace" };
 // No job on the issue yet: a new plan is for "none".
 const NO_JOB = "none";
@@ -496,55 +503,97 @@ EnvironmentPicker.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-function PickRow({ pick, projectId, taken, onSwap }) {
+// Shown on hover or keyboard focus of the row; always there without a mouse.
+const rowActionSx = {
+  opacity: 0,
+  "[data-testid=epoch-pick]:hover &, [data-testid=epoch-pick]:focus-within &": {
+    opacity: 1,
+  },
+  "@media (hover: none)": { opacity: 1 },
+};
+
+// One picked trace by what the user said in it. The message opens the trace; hovering
+// it says why the plan picked it.
+function PickRow({ pick, message, loading, projectId, taken, onSwap }) {
   return (
     <Stack
       direction="row"
       alignItems="center"
-      spacing={1.5}
+      spacing={1}
       sx={{
         px: 1.25,
-        py: 0.5,
         minHeight: 36,
         borderTop: 1,
         borderColor: "divider",
         "&:first-of-type": { borderTop: 0 },
+        "&:hover, &:focus-within": { bgcolor: "action.hover" },
       }}
       data-testid="epoch-pick"
     >
-      <Link
-        href={observeHref(projectId, pick.unit, pick) ?? undefined}
-        target="_blank"
-        rel="noopener"
-        underline="hover"
-        sx={{ typography: "code_sm", color: "text.primary" }}
-      >
-        {String(pick.source_id ?? "").slice(0, 12)}
-      </Link>
-      <Typography
-        sx={{
-          typography: "s3",
-          color: taken ? "text.primary" : "text.tertiary",
-          flex: 1,
-        }}
-      >
-        {taken ? "In review for another epoch" : PICK_REASON[pick.reason] || ""}
-      </Typography>
-      {onSwap ? (
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={onSwap}
-          sx={{ color: "text.secondary", minWidth: 0 }}
+      <Tooltip title={PICK_REASON[pick.reason] || ""} placement="top-start" arrow>
+        <Link
+          href={observeHref(projectId, pick.unit, pick) ?? undefined}
+          target="_blank"
+          rel="noopener"
+          underline="hover"
+          color="text.primary"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flex: 1,
+            minWidth: 0,
+            minHeight: 36,
+          }}
         >
-          Swap
-        </Button>
+          {loading ? (
+            <Skeleton width="60%" data-testid="epoch-pick-loading" />
+          ) : (
+            <Typography
+              component="span"
+              noWrap
+              sx={{ typography: message ? "s1" : "code_sm", minWidth: 0 }}
+            >
+              {message || String(pick.source_id ?? "").slice(0, 12)}
+            </Typography>
+          )}
+          <Iconify
+            icon="solar:arrow-right-up-linear"
+            width={14}
+            sx={{
+              ml: "auto",
+              flexShrink: 0,
+              color: "text.secondary",
+              ...rowActionSx,
+            }}
+          />
+        </Link>
+      </Tooltip>
+      {taken ? (
+        <Typography sx={{ typography: "s3", flexShrink: 0 }}>
+          In review for another epoch
+        </Typography>
+      ) : null}
+      {onSwap ? (
+        <Tooltip title="Swap for another trace" arrow>
+          <IconButton
+            size="small"
+            aria-label="Swap"
+            onClick={onSwap}
+            // A trace another epoch reviews has to be swapped: always offered.
+            sx={{ color: "text.secondary", ...(taken ? {} : rowActionSx) }}
+          >
+            <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+          </IconButton>
+        </Tooltip>
       ) : null}
     </Stack>
   );
 }
 PickRow.propTypes = {
   pick: PropTypes.object.isRequired,
+  message: PropTypes.string,
+  loading: PropTypes.bool,
   projectId: PropTypes.string,
   taken: PropTypes.bool,
   onSwap: PropTypes.func,
@@ -632,6 +681,12 @@ function PlanForm({
   const { environment, blocked, sample } = plan;
   const [picks, setPicks] = useState(sample.picks);
   const [spares, setSpares] = useState(sample.alternates);
+  const traces = useErrorFeedTraces(clusterId, MESSAGE_TRACES, {
+    enabled: sample.picks.length > 0,
+  });
+  const messages = new Map(
+    (traces.data?.traces ?? []).map((t) => [t.id, (t.input || "").trim()]),
+  );
   // The fix the issue's root-cause analysis proposed starts the suggested change: open
   // (for an agent Epoch can edit) and sent as the diagnosis override unless the person
   // edits or hides it.
@@ -813,6 +868,8 @@ function PlanForm({
                   <PickRow
                     key={pick.member_id}
                     pick={pick}
+                    message={messages.get(pick.member_id)}
+                    loading={traces.isLoading}
                     projectId={projectId}
                     taken={taken.has(pick.member_id)}
                     onSwap={spares.length ? () => swap(i) : undefined}
