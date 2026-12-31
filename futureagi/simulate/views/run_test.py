@@ -59,6 +59,7 @@ from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
 from model_hub.services.error_localizer_service import error_localizer_enabled
+from model_hub.services.gateway_provider_keys import gateway_provider_connected
 from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
@@ -6123,7 +6124,7 @@ class GetEvalConfigStructureView(APIView):
             # path where it could be re-executed.
             api_key_available = ApiKey.objects.filter(
                 organization=organization, provider="openai"
-            ).exists()
+            ).exists() or gateway_provider_connected(organization.id, "openai")
 
             # Build final_config with defaults from eval_config
             final_config = template.config.get("config", {})

@@ -20,6 +20,7 @@ import APIKeyReadOnlyView from "src/components/custom-model-dropdown/APIKeyReadO
 import Actions from "./Actions";
 import { LOGO_WITH_BLACK_BACKGROUND } from "src/components/custom-model-dropdown/common";
 import ProviderConfigurationNotice from "src/components/custom-model-dropdown/ProviderConfigurationNotice";
+import GatewayConnectedNotice from "src/components/custom-model-dropdown/GatewayConnectedNotice";
 import { decisionModelsQueryKey } from "src/api/evaluations/decision-models";
 
 // Only bundled provider artwork is eligible; unknown identities show an initial.
@@ -419,6 +420,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
           </Box>
 
           <ProviderConfigurationNotice message={configurationError} />
+          <GatewayConnectedNotice provider={data} />
 
           <APIKeyReadOnlyView
             isJsonKey={true}
@@ -490,6 +492,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
             </Box>
 
             <ProviderConfigurationNotice message={configurationError} />
+            <GatewayConnectedNotice provider={data} />
 
             <Box sx={inputRowStyles}>
               <Box sx={{ flexGrow: 1 }}>

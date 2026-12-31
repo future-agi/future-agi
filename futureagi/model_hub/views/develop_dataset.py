@@ -311,6 +311,11 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.gateway_provider_keys import (
+    gateway_provider_connected,
+    get_gateway_provider_summaries,
+    lookup_gateway_vendor_key,
+)
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
 from model_hub.services.knowledge_base_scope import (
     shown_knowledge_base_status,
@@ -424,6 +429,7 @@ from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
     no_workspace_q,
+    workspace_read_allowed,
 )
 from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
@@ -9324,6 +9330,7 @@ class GetEvalConfigView(APIView):
                         request,
                         organization=organization,
                     ).exists()
+                    or "openai" in _request_gateway_providers(request, organization)
                     if organization is not None and request is not None
                     else False
                 ),
@@ -9489,11 +9496,12 @@ class GetEvalStructureView(APIView):
             "error_localizer": template.error_localizer_enabled,
             "choices": template.choices,
             "api_key_available": (
-                True
-                if ApiKey.objects.filter(
+                ApiKey.objects.filter(
                     organization=organization, provider="openai"
                 ).exists()
-                else False
+                or gateway_provider_connected(
+                    getattr(organization, "id", None), "openai"
+                )
             ),
         }
 
@@ -11496,6 +11504,23 @@ class PreviewRunEvalView(APIView):
             )
 
 
+def _request_gateway_providers(request, organization) -> set[str]:
+    """Providers with an AI Gateway key that a run in the request's scope finds.
+    Names only, and none for a caller who may not read this scope's keys."""
+    if organization is None or not workspace_read_allowed(request, organization):
+        return set()
+    workspace = getattr(request, "workspace", None)
+    return set(
+        get_gateway_provider_summaries(organization.id, getattr(workspace, "id", None))
+    )
+
+
+def _provider_key_source(has_key: bool, gateway_connected: bool) -> str:
+    if has_key:
+        return "both" if gateway_connected else "settings"
+    return "gateway" if gateway_connected else "none"
+
+
 class GetProviderStatusView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -11536,6 +11561,11 @@ class GetProviderStatusView(APIView):
                 )
             }
 
+            # Keys connected in AI Gateway > Providers, which runs fall back to.
+            # Reported beside has_key and id, which stay the Settings key's own:
+            # the card's edit and delete act on that key only.
+            gateway_providers = _request_gateway_providers(request, organization)
+
             # Format response with provider status
             provider_status = []
             for provider_id, display_name in providers:
@@ -11545,11 +11575,13 @@ class GetProviderStatusView(APIView):
                 ):
                     continue
                 key_info = existing_keys_dict.get(provider_id, {})
+                has_key = provider_id in existing_keys_dict
+                gateway_connected = provider_id in gateway_providers
                 provider_status.append(
                     {
                         "provider": provider_id,
                         "display_name": display_name,
-                        "has_key": provider_id in existing_keys_dict,
+                        "has_key": has_key,
                         "masked_key": key_info.get("masked_key"),
                         "logo_url": ProviderLogoUrls.get_url_by_provider(provider_id),
                         "type": (
@@ -11562,6 +11594,8 @@ class GetProviderStatusView(APIView):
                         ),
                         "id": key_info.get("id"),
                         "auth_failed_at": key_info.get("auth_failed_at"),
+                        "gateway_connected": gateway_connected,
+                        "key_source": _provider_key_source(has_key, gateway_connected),
                     }
                 )
 
@@ -13367,17 +13401,22 @@ class AddVectorDBColumnView(APIView):
     organization_id = None
 
     def _get_api_key_for_provider(self, organization_id, workspace_id, provider):
-        """Get API key for a provider, filtering by workspace"""
+        """The workspace's saved key for a provider, else its AI Gateway key."""
         api_key_entry = ApiKey.objects.filter(
             organization_id=organization_id,
             workspace_id=workspace_id,
             provider=provider,
         ).first()
-        if not api_key_entry:
+        if api_key_entry:
+            return api_key_entry.actual_key
+        gateway_key = lookup_gateway_vendor_key(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if not gateway_key:
             raise ValueError(
                 f"API key not configured for {provider}. Please add your API key in settings."
             )
-        return api_key_entry.actual_key
+        return gateway_key
 
     @staticmethod
     def _secret_key(secret_id, dataset):

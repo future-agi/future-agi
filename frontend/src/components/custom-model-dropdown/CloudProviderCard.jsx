@@ -12,6 +12,7 @@ import Actions from "src/sections/develop-detail/Common/ConfigureKeys/Actions";
 import { ShowComponent } from "../show";
 import { LOGO_WITH_BLACK_BACKGROUND } from "./common";
 import ProviderConfigurationNotice from "./ProviderConfigurationNotice";
+import GatewayConnectedNotice from "./GatewayConnectedNotice";
 
 const CloudProviderCardComponent = ({
   provider,
@@ -194,6 +195,7 @@ const CloudProviderCardComponent = ({
         </Box>
 
         <ProviderConfigurationNotice message={provider.configurationError} />
+        <GatewayConnectedNotice provider={provider} />
 
         {/* API Key Form (if key exists) */}
         <APIKeyReadOnlyView
