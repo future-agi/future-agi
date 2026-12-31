@@ -301,6 +301,7 @@ def test_publish_skill_allowlist_is_the_tools_own_non_file_fields():
         "expected_release_revision",
         "expected_head_version",
         "expected_head_digest",
+        "evidence_run_id",
     }
 
 
@@ -320,6 +321,7 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
         "expected_release_revision": 0,
         "expected_head_version": None,
         "expected_head_digest": digest,
+        "evidence_run_id": "00000000-0000-4000-8000-000000000001",
     }
     record_usage(
         mcp_session,
@@ -329,8 +331,6 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
             **kept,
             "files": [{"path": "SKILL.md", "content": marker}],
             "file": marker,
-            # The REST field that the tool does not offer.
-            "evidence_run_id": marker,
             "documents": [{"path": "SKILL.md", "content": marker}],
         },
         "success",
@@ -341,7 +341,8 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
         mcp_session,
         "publish_skill",
         "skills",
-        {"bundle": {"SKILL.md": marker}},
+        # Text in the place of an ID is not an ID: the name stays, the text goes.
+        {"bundle": {"SKILL.md": marker}, "evidence_run_id": marker},
         "success",
         "",
         10,
@@ -353,10 +354,12 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
     # Unknown names are only counted, never stored.
     assert "file" not in stored
     assert "documents" not in stored
-    assert "evidence_run_id" not in stored
-    assert stored[FILTERED_NAMES_KEY] == 3
+    assert stored[FILTERED_NAMES_KEY] == 2
     assert stored["files"][0]["path"] == "SKILL.md"
-    assert without_files.request_params == {FILTERED_NAMES_KEY: 1}
+    assert without_files.request_params == {
+        FILTERED_NAMES_KEY: 1,
+        "evidence_run_id": "[Filtered]",
+    }
     for record in (with_files, without_files):
         assert marker not in json.dumps(record.request_params)
 
