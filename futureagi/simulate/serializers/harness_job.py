@@ -11,6 +11,7 @@ from django.conf import settings
 from drf_yasg import openapi
 from rest_framework import serializers
 
+from simulate.constants.harness_environment import environment_name_error
 from simulate.constants.url_gym import (
     MAX_URL_GYM_EXTRA_ORIGINS,
     MAX_URL_GYM_MAX_STATES,
@@ -1300,6 +1301,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             validate_surface_metadata,
         )
 
+        for key in ("name", "agent_name"):
+            raw_name = value.get(key)
+            if isinstance(raw_name, str):
+                name_error = environment_name_error(raw_name)
+                if name_error is not None:
+                    raise serializers.ValidationError({key: name_error})
         try:
             validate_surface_metadata(value)
         except SurfaceValidationError as exc:

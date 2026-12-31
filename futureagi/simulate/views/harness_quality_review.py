@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.serializers.harness_quality_review import (
     HarnessScenarioQualityReviewBulkResultSerializer,
     HarnessScenarioQualityReviewBulkSerializer,
@@ -17,7 +18,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
 
-class _HarnessQualityReviewBaseView(APIView):
+class _HarnessQualityReviewBaseView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     def _not_found(self) -> Response:

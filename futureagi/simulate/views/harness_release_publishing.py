@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.serializers.harness_release import HarnessReleaseSerializer
 from simulate.services.harness_provider import request_organization, request_workspace
 from simulate.services.harness_release_publishing import (
@@ -100,7 +101,7 @@ def _invalid(serializer) -> Response:
     )
 
 
-class HarnessReleasePublishingViewSet(viewsets.ViewSet):
+class HarnessReleasePublishingViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     """Publish a private environment version to the organization, list an environment's
     versions, and install one exact version into the current workspace."""
 

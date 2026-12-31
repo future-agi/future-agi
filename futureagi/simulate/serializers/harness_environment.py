@@ -36,6 +36,7 @@ from simulate.constants.harness_environment import (
     BulkArchiveSkipCode,
     HistoryKindChoice,
     ScenarioRunOutcomeChoice,
+    environment_name_error,
 )
 from simulate.constants.live_view import ReadinessLineStatus
 from simulate.constants.remote_browser import (
@@ -322,6 +323,12 @@ class HarnessEnvironmentRenameSerializer(StrictInputSerializer):
             "Public hostnames allowed for outbound network access during agent runs."
         ),
     )
+
+    def validate_name(self, value: str) -> str:
+        error = environment_name_error(value)
+        if error is not None:
+            raise serializers.ValidationError(error)
+        return value
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         editable_fields = (

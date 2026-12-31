@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.serializers.rl_ui import (
     RlUiAttemptDetailSerializer,
     RlUiAttemptListSerializer,
@@ -41,7 +42,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.errors import format_validation_error
 
 
-class _RlUiView(APIView):
+class _RlUiView(RefusesSupportWritesMixin, APIView):
     """Signed-in user or user API key; trainer keys refused by default authentication."""
 
     permission_classes = [IsAuthenticated]

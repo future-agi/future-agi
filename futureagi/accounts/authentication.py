@@ -295,6 +295,40 @@ def workspace_write_denied(request, user=None, workspace=None) -> PermissionDeni
     return PermissionDenied(WORKSPACE_WRITE_DENIED)
 
 
+def require_workspace_write(request) -> None:
+    """Refuse a read-only workspace caller on GET routes that start or extend state."""
+    if request is None:
+        return
+    user = getattr(request, "user", None)
+    organization = getattr(request, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if (
+        user is None
+        or not getattr(user, "is_authenticated", False)
+        or organization is None
+    ):
+        return
+    cached = getattr(request, "_workspace_write_access", None)
+    if cached is not None:
+        org_level, can_write = cached
+    elif getattr(request, "org_api_key", None) is not None:
+        org_level, can_write = APIKeyAuthentication._key_workspace_permissions(
+            user, organization, workspace
+        )
+    elif workspace is None:
+        org_level = user.get_membership_level(organization)
+        can_write = org_level is not None and org_level >= Level.ADMIN
+    else:
+        org_level = user.get_membership_level(organization)
+        can_write = bool(user.can_write_to_workspace(workspace))
+    if not can_write:
+        if workspace is None and org_level is not None and org_level >= Level.MEMBER:
+            raise PermissionDenied(
+                "Ask an admin to add you to a workspace before making changes."
+            )
+        raise workspace_write_denied(request, user, workspace)
+
+
 def _handler_text(handler, name):
     value = getattr(handler, name, None)
     return value if isinstance(value, str) else None
@@ -783,10 +817,11 @@ class APIKeyAuthentication(BaseAuthentication):
             )
         )
         if require_active_membership:
-            org_level, can_write = self._key_workspace_permissions(
+            org_level, key_can_write = self._key_workspace_permissions(
                 user, organization, workspace
             )
-            can_write = can_write or bool(removes_own_queue_membership)
+            request._workspace_write_access = (org_level, key_can_write)
+            can_write = key_can_write or bool(removes_own_queue_membership)
         elif workspace is None:
             can_write = not is_write or org_level >= Level.ADMIN
         else:

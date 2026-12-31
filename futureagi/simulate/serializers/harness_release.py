@@ -7,6 +7,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     FIT_PROGRESS_ID_PATTERN,
+    environment_name_error,
 )
 from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_image_world import (
@@ -32,6 +33,14 @@ from simulate.services.harness_catalogue import (
     SUPPORT_LABELS,
     TASK_TYPE_LABELS,
 )
+
+
+class _ValidatedEnvironmentNameMixin:
+    def validate_name(self, value: str) -> str:
+        error = environment_name_error(value)
+        if error is not None:
+            raise serializers.ValidationError(error)
+        return value
 
 
 class HarnessReleaseParentSerializer(serializers.Serializer):
@@ -177,7 +186,9 @@ def _parallelism_field() -> serializers.IntegerField:
     )
 
 
-class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
+class HarnessReleaseAgentRequestSerializer(
+    _ValidatedEnvironmentNameMixin, serializers.Serializer
+):
     """Which agent version is bound, and how its hosted agent is reached (as in a hosted job)."""
 
     suite_id = serializers.UUIDField(
@@ -238,7 +249,9 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
+class HarnessReleaseCustomizeRequestSerializer(
+    _ValidatedEnvironmentNameMixin, serializers.Serializer
+):
     """A private copy of a ready environment with the person's change (contract §7.5's
     design, started from the ready world). No agent: the copy is the organization's own release,
     used with any agent once it is sealed."""
@@ -277,7 +290,9 @@ class _HostedAgentModelField(serializers.ChoiceField):
         self.fail("invalid_choice", input=data)
 
 
-class HarnessHostedAgentRequestSerializer(serializers.Serializer):
+class HarnessHostedAgentRequestSerializer(
+    _ValidatedEnvironmentNameMixin, serializers.Serializer
+):
     """Our own agent on a release suite (contract §6.4): its spec and the suite it runs on."""
 
     suite_id = serializers.UUIDField()
@@ -293,7 +308,9 @@ class HarnessHostedAgentResponseSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField()
 
 
-class HarnessDesignRequestSerializer(serializers.Serializer):
+class HarnessDesignRequestSerializer(
+    _ValidatedEnvironmentNameMixin, serializers.Serializer
+):
     """A design (contract §7.9): requirements, and optionally a root template and documents."""
 
     name = serializers.CharField(max_length=255)

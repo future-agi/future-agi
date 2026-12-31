@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.serializers.harness_image_world import (
     HarnessImageWorldBuildRequestSerializer,
     HarnessImageWorldInspectRequestSerializer,
@@ -44,7 +45,7 @@ def _no_organization() -> Response:
     )
 
 
-class HarnessImageWorldViewSet(viewsets.ViewSet):
+class HarnessImageWorldViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     def initial(self, request, *args, **kwargs):

@@ -22,6 +22,7 @@ from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
 from simulate.models.harness_versioning import TaskSplit
@@ -697,7 +698,7 @@ class SessionsView(_TrainerView):
 # --- the RL access screen (a signed-in user, not a trainer key) --------------------------------
 
 
-class _RlAccessScreenView(APIView):
+class _RlAccessScreenView(RefusesSupportWritesMixin, APIView):
     """A read for the RL access screen, for a signed-in person or their own API key; a trainer
     key is refused by the default authentication. Its refusals use the API's error body, as the
     trainer routes do."""
