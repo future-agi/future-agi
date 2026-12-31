@@ -15660,11 +15660,11 @@ class MergeDatasetView(APIView):
                     # Add new columns in the same order as source dataset
                     for source_col in source_columns:
                         if str(source_col.id) in column_mapping:
-                            new_col_id = column_mapping[str(source_col.id)]
+                            target_col_id = column_mapping[str(source_col.id)]
                             # Only add to column_order if it's a new column
-                            if new_col_id not in column_order:
-                                column_order.append(new_col_id)
-                                column_config[new_col_id] = {
+                            if target_col_id not in column_order:
+                                column_order.append(target_col_id)
+                                column_config[target_col_id] = {
                                     "is_visible": True,
                                     "is_frozen": None,
                                 }

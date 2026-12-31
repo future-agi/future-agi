@@ -406,6 +406,31 @@ def test_waiting_duplicate_leaves_out_a_row_deleted_meanwhile(
     assert (result["source_rows"], result["total_new_rows"]) == (1, 1)
 
 
+@pytest.mark.django_db(transaction=True)
+def test_waiting_duplicate_of_all_rows_leaves_out_a_row_archived_meanwhile(
+    auth_client, user, workspace, monkeypatch
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Archived dup")
+    rows = _add_rows_with_prompts(dataset, ["first", "archived"])
+
+    result = _post_while_an_append_is_open(
+        auth_client,
+        dataset,
+        f"/model-hub/datasets/{dataset.pk}/duplicate-rows/",
+        {"selected_all_rows": True, "num_copies": 1},
+        lambda: Row.objects.filter(pk=rows[1].pk).update(
+            metadata={"status": "archived"}
+        ),
+    )
+
+    assert _prompts_by_order(dataset) == [
+        (0, "first"),
+        (1, "archived"),
+        (2, "first"),
+    ]
+    assert (result["source_rows"], result["total_new_rows"]) == (1, 1)
+
+
 def test_a_row_deleted_after_its_cells_are_read_is_left_out(
     user, workspace, monkeypatch
 ):
