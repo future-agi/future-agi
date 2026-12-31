@@ -53,6 +53,10 @@ const getColumnsError = (columns, cols) => {
   return "";
 };
 
+/** The typed row count, or NaN while the browser cannot read it, such as "-". */
+const readRows = ({ value, validity }) =>
+  validity.badInput ? NaN : Math.min(100, Number(value) || 0);
+
 /**
  * Start with a blank grid (DL#6, DL#7, DL#30): name (validated live
  * against the loaded datasets), columns pre-seeded `input` +
@@ -273,10 +277,8 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
             <TextField
               size="small"
               type="number"
-              value={rows}
-              onChange={(e) =>
-                setRows(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
-              }
+              value={Number.isNaN(rows) ? "" : rows}
+              onChange={(e) => setRows(readRows(e.target))}
               inputProps={{
                 min: 0,
                 max: 100,

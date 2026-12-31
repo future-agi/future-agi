@@ -105,7 +105,7 @@ describe("Blank rows in the blank-grid dialog", () => {
     expectRowsAccepted();
   });
 
-  it.each(["2.5", "0.5", "99.5"])(
+  it.each(["2.5", "0.5", "99.5", "-3", "-0.5"])(
     "explains on the field and the button why %s is refused",
     async (value) => {
       renderDialog();
@@ -120,6 +120,24 @@ describe("Blank rows in the blank-grid dialog", () => {
       expect(await hoverCreate()).toHaveTextContent(ROWS_ERROR);
     },
   );
+
+  it("keeps a lone minus sign and refuses it until a number follows", () => {
+    renderDialog();
+    const input = rowsInput();
+    Object.defineProperty(input, "validity", {
+      configurable: true,
+      value: { badInput: true },
+    });
+    typeRows("");
+
+    expect(input).toHaveValue(null);
+    expect(input).toHaveAccessibleDescription(ROWS_ERROR);
+    expect(createButton()).toBeDisabled();
+
+    delete input.validity;
+    typeRows("3");
+    expectRowsAccepted();
+  });
 
   it("sends nothing when Enter is pressed with 2.5", async () => {
     renderDialog();
@@ -157,7 +175,6 @@ describe("Blank rows in the blank-grid dialog", () => {
     ["accepts 0", "0", 0],
     ["accepts 100", "100", 100],
     ["reads an emptied field as 0", "", 0],
-    ["raises a negative number to 0", "-3", 0],
     ["lowers a number over 100 to 100", "250", 100],
   ])("%s", async (_, typed, rows) => {
     renderDialog();
