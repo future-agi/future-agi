@@ -90,5 +90,6 @@ describe("census-(B) opt-in split positives", () => {
     );
     expect(out.dropped).toEqual([]);
     expect(new URLSearchParams(out.search).get("split")).toBe("smoke");
+    expect(wizardSettingShown("splits")).toBe(true);
   });
 });

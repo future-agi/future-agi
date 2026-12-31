@@ -50,6 +50,7 @@ import {
   OUTCOMES,
   OWN_CALLS_ONLY,
   RANGES,
+  SCOPES,
   billingLabel,
   callOutcomeOf,
   formatMicros,
@@ -158,12 +159,9 @@ OutcomeCell.propTypes = { value: PropTypes.string, data: PropTypes.object };
 
 function RunCell({ value }) {
   if (!value) return "—";
+  // No run page to open: the id stays off the screen, as elsewhere.
   if (isGatewayPageHidden("runs")) {
-    return (
-      <Box component="span" typography="s2">
-        {value}
-      </Box>
-    );
+    return <CopyReference value={value} noun="run" compact />;
   }
   return (
     <PageLink
@@ -503,6 +501,7 @@ function EnabledToolCallsTab({ gatewayId, download }) {
     "apiKeyId",
     "userId",
     "connectorId",
+    "scope",
     "billingMode",
     "minLatency",
   ].filter((key) => filters[key]).length;
@@ -681,6 +680,14 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                   sx={{ flex: { xs: "1 1 140px", sm: "0 1 160px" } }}
                 />
               ))}
+              <FilterSelect
+                label="Connection scope"
+                value={filters.scope}
+                onChange={setFilter("scope")}
+                options={SCOPES}
+                allLabel="All scopes"
+                minWidth={140}
+              />
               <FilterSelect
                 label="Billing mode"
                 value={filters.billingMode}

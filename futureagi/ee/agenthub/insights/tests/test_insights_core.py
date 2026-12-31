@@ -9,7 +9,7 @@ import re
 import numpy as np
 import pytest
 
-from ee.agenthub.insights import clustering, llm, pipeline, summary
+from ee.agenthub.insights import clustering, facets, llm, pipeline, summary
 from ee.agenthub.insights.facets import clean_attributes, included, normalise
 from ee.agenthub.insights.pipeline import sample_evenly, sampling_method
 from ee.agenthub.insights.stats import benjamini_hochberg, measure, wilson
@@ -172,6 +172,42 @@ class TestFacets:
         assert included(
             {"lens_answer": "x", "attributes": {"refund": True}}, "usage", attrs
         )
+
+    @pytest.mark.parametrize("said", ["'none'", '"None."', "NONE", " none. ", "`none`"])
+    def test_none_means_no_failure_however_it_is_written(self, said):
+        reading = {"lens_answer": said, "failure_present": True, "attributes": {}}
+        assert not included(reading, "failures", [])
+        assert facets.normalise({"failure_mode": said}, [])["failure_mode"] == "none"
+
+    def test_a_quoted_not_applicable_is_no_answer(self):
+        reading = {"lens_answer": "'Not applicable'.", "attributes": {}}
+        assert not included(reading, "custom", [])
+        assert included({**reading, "lens_answer": "'No'."}, "custom", [])
+
+    def test_the_reader_is_told_which_text_this_analysis_shortened(self, monkeypatch):
+        """By the very note a cut leaves in the text."""
+        from ee.agenthub.insights import units
+
+        told = {}
+
+        def fake(system, prompt, **_):
+            told.update(system=system, prompt=prompt)
+            return {}
+
+        monkeypatch.setattr(facets, "chat_json", fake)
+        answer = units._message("word " * 1000, 900)
+        facets.extract(
+            "sessions",
+            f"[Turn 1] User: Hi\nAssistant: {answer}",
+            lens_key="failures",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+        )
+        assert units.CUT_NOTE.search(told["prompt"])
+        assert units._cut_note(850) in told["system"]
+        assert "a note never means that the agent stopped" in told["system"]
 
     def test_the_failures_lens_takes_only_backed_failures(self):
         mistake = "Agent promised a refund timeline no tool returned."
@@ -1185,6 +1221,53 @@ class TestModelCalls:
         monkeypatch.setattr(llm.time, "sleep", lambda *_: None)
         assert llm.chat_json("s", "u", tier=llm.FAST, max_tokens=700) == {"ok": True}
         assert budgets == [700, 1400]
+
+    def test_every_call_leaves_room_to_think_before_the_reply(self, monkeypatch):
+        """A model that thinks spends the cap on both: one sized for the reply
+        alone cut complete replies short, and each was paid for. The room is
+        given once a call, at the first try."""
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import draft, report
+
+        rooms = []
+
+        def complete(messages, model, max_tokens, temperature):
+            rooms.append(max_tokens)
+            return '{"ok": true}', 0.0, 0, 0
+
+        monkeypatch.setattr(llm, "_complete", complete)
+        monkeypatch.setattr(draft, "load_units", lambda *_args: {})
+        spend = llm.Spend()
+        result = {"totals": {"count": 1, "users": 1}, "categories": []}
+        node = clustering.Node(id="s", name="S", description="", level=2)
+        run = SimpleNamespace(
+            unit="sessions",
+            settings={"engine": {"kind": "builtin", "version": "builtin/v1"}},
+        )
+
+        clustering.name_cluster(["a"], ["b"], context="", spend=spend)
+        clustering.organise([node], "", spend)
+        summary.write_summary(
+            question="q",
+            unit="sessions",
+            agent_description="",
+            result=result,
+            units_by_category={},
+            spend=spend,
+        )
+        draft.draft_config(
+            project_id="p",
+            unit="sessions",
+            lens_key="usage",
+            goal="",
+            agent_description="",
+            sample_ids=[],
+        )
+        report.answer(run, result, [], {}, "Why?", [], spend)
+
+        replies = [300, 1500, 2200, 900, 1600]
+        assert rooms == [reply + llm.THINKING_TOKENS for reply in replies]
 
     def test_persistent_failure_raises_a_safe_retryable_error(self, monkeypatch):
         def boom(*_):

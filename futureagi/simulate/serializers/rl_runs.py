@@ -127,7 +127,8 @@ class RlRunRequestSerializer(serializers.Serializer):
         allow_null=True,
         help_text=(
             "Per-run credit limit at list rates. Omitting it uses the workspace maximum "
-            "if one is configured; a value above the workspace maximum is refused."
+            "if one is configured; a value above the workspace maximum is refused. "
+            "Here 1 credit is always $1.00."
         ),
     )
 

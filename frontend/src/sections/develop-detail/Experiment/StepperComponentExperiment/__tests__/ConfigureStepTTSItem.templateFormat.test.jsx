@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
-// A TTS / Image prompt card picks how {{...}} is filled: Mustache by default
-// (as in Run Prompt), or Jinja. The pick is saved on the card's configuration
-// and switches the editor to Jinja highlighting.
+// A TTS / Image prompt card picks how {{...}} is filled: Jinja until one is
+// picked (as the server reads a card without a format), or Mustache. The pick
+// is saved on the card's configuration and sets the editor's highlighting.
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,25 +65,25 @@ afterEach(() => {
 });
 
 describe("ConfigureStepTTSItem template format", () => {
-  it("defaults to Mustache without writing a format to the card", () => {
+  it("shows Jinja without writing a format to the card", () => {
     render(<Harness configuration={{ toolChoice: "auto", tools: [] }} />);
-    expect(screen.getByText("Mustache")).toBeTruthy();
-    expect(screen.getByTestId("prompt-input").dataset.jinja).toBe("false");
+    expect(screen.getByText("Jinja")).toBeTruthy();
+    expect(screen.getByTestId("prompt-input").dataset.jinja).toBe("true");
     expect(
       latestValues("promptConfig.0.configuration.template_format"),
     ).toBeUndefined();
   });
 
-  it("saves a Jinja pick on the card and turns on Jinja mode", () => {
+  it("saves a Mustache pick on the card and turns off Jinja mode", () => {
     render(<Harness configuration={{ toolChoice: "auto", tools: [] }} />);
-    fireEvent.click(screen.getByRole("button", { name: /Mustache/ }));
-    fireEvent.click(screen.getByText("Jinja"));
+    fireEvent.click(screen.getByRole("button", { name: /Jinja/ }));
+    fireEvent.click(screen.getByText("Mustache"));
     expect(latestValues("promptConfig.0.configuration")).toEqual({
       toolChoice: "auto",
       tools: [],
-      template_format: "jinja",
+      template_format: "mustache",
     });
-    expect(screen.getByTestId("prompt-input").dataset.jinja).toBe("true");
+    expect(screen.getByTestId("prompt-input").dataset.jinja).toBe("false");
   });
 
   it("shows the format a saved card already has", () => {

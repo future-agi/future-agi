@@ -261,8 +261,7 @@ func TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure(t *testing.T) {
 				if want := tc.wantReauth && route.notesAccount; view.ReauthRequired != want {
 					t.Errorf("reauth_required = %v, want %v", view.ReauthRequired, want)
 				}
-				account := &accountpool.Account{ID: ids[0], DailyTokenCap: poolOutcomeCap}
-				if _, free := srv.accountPoolMgr.Quota().Reserve(account, poolOutcomeCap-view.Quota.DailyTokensUsed, 0); !free {
+				if srv.accountPoolMgr.Quota().OpenReservations(ids[0]) != 0 {
 					t.Error("the request's reservation was not released")
 				}
 			})

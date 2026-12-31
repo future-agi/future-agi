@@ -129,7 +129,8 @@ export function notScoredReason({ run, row, def, score }) {
     exp &&
     typeof exp === "object" &&
     Object.values(exp).some((v) => v != null && String(v).trim() !== "");
-  if (def?.needs_expected !== false && !hasExpected) return "no expected value";
+  // Only for an evaluator known to need one: the read does not say which do.
+  if (def?.needs_expected === true && !hasExpected) return "no expected value";
   return "the eval returned no score";
 }
 
@@ -154,6 +155,11 @@ export const isUnexpectedFailure = (explanation) =>
   typeof explanation === "string" &&
   UNEXPECTED_FAILURE.test(explanation.trim());
 const MAX_PLAIN_REASON = 160;
+// The server's text of a refused score (error_codes.py RATE_LIMIT_REACHED). It
+// is stored with the score and names a plan, which a self-hosted install does
+// not have.
+const RATE_LIMIT_REACHED =
+  /^Rate limit reached\. Please try again later or upgrade your plan\.?$/i;
 
 /**
  * One plain sentence for a failed evaluation's stored
@@ -169,6 +175,8 @@ export function failedEvalSentence(explanation) {
     return "The code sandbox could not be reached; ask your administrator.";
   const text = explanation.trim();
   if (GENERIC_FAILURE.test(text) || UNEXPECTED_FAILURE.test(text)) return null;
+  if (RATE_LIMIT_REACHED.test(text))
+    return "The evaluation failed: Rate limit reached. Try again later.";
   const raw =
     text.length > MAX_PLAIN_REASON ||
     /[\r\n]/.test(text) ||

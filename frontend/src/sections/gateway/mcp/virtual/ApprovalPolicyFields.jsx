@@ -110,7 +110,8 @@ export default function ApprovalPolicyFields({
           Selected tools
         </MenuItem>
         <MenuItem value="write" disabled={!offered("write")}>
-          Write and destructive tools, and every tool on an unreviewed server
+          Every tool that is not read-only, and every tool on an unreviewed
+          server
         </MenuItem>
         <MenuItem value="destructive" disabled={!offered("destructive")}>
           Destructive tools, and every tool on an unreviewed server

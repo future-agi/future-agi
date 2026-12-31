@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -178,64 +177,11 @@ func TestIngestReservationSentAgain(t *testing.T) {
 	}
 }
 
-// A duplicate of a counted request adds no bytes and leaves no reservation.
-func TestIngestReservationOfDuplicateClaim(t *testing.T) {
-	const orgID = "org-reserve-duplicate"
-	_, rdb, m := reservationRig(t, orgID)
-	claim := &BilledClaim{KeyPrefix: "test-claim:", TTL: time.Minute}
+// redisAnswer is an error that Redis itself answered.
+type redisAnswer string
 
-	unbuffered := NewUsageEmitter(rdb, nil, slog.Default(), 0)
-	buffered := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
-	for _, u := range []*UsageEmitter{unbuffered, unbuffered, buffered} {
-		owner := UsageOwner{OrgID: orgID, Reservation: mustReserve(t, m, orgID, 4096)}
-		u.EmitIngestionClaimedFor(owner, 1, 2, 4096, "same-chunk", claim)
-	}
-	buffered.Close()
-
-	if n := countedBytes(t, rdb, orgID); n != 4096 {
-		t.Fatalf("counted %d bytes, want 4096 once", n)
-	}
-	if n := reservedCount(t, rdb, orgID); n != 0 {
-		t.Fatalf("%d reservations left", n)
-	}
-}
-
-// A drain's storage records count the billed amount, which can be less than
-// what was reserved, and end every reservation of a written or empty record.
-func TestIngestReservationSettledByStorageBatch(t *testing.T) {
-	const orgID = "org-reserve-storage"
-	_, rdb, m := reservationRig(t, orgID)
-	u := NewUsageEmitter(rdb, nil, slog.Default(), 0)
-	record := func(key string, stored int64) StorageUsageRecord {
-		return StorageUsageRecord{
-			OrgID:       orgID,
-			DedupKey:    key,
-			AcceptedAt:  time.Now(),
-			Properties:  StorageUsageProperties{BillingBasis: BasisDedupedStorage, RawBytes: 1000, StoredBytes: stored},
-			Claim:       &BilledClaim{KeyPrefix: "test-claim:", TTL: time.Minute},
-			Reservation: mustReserve(t, m, orgID, 1000),
-		}
-	}
-
-	for i, res := range u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
-		record("first", 300), record("first", 300), record("nothing-new", 0),
-	}) {
-		if res.Err != nil {
-			t.Fatalf("record %d: %v", i, res.Err)
-		}
-	}
-	if n := countedBytes(t, rdb, orgID); n != 300 {
-		t.Fatalf("counted %d bytes, want 300", n)
-	}
-	if n := reservedCount(t, rdb, orgID); n != 0 {
-		t.Fatalf("%d reservations left", n)
-	}
-
-	u.EmitStorageBatch(context.Background(), []StorageUsageRecord{record("nothing-at-all", 0)})
-	if n := reservedCount(t, rdb, orgID); n != 0 {
-		t.Fatalf("%d reservations left by a batch that writes no event", n)
-	}
-}
+func (e redisAnswer) Error() string { return string(e) }
+func (redisAnswer) RedisError()     {}
 
 // refusedAmount answers as a Redis does that refuses the events of one amount
 // and executes the rest of their batch.
@@ -277,9 +223,11 @@ func (h *refusedAmount) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 func TestRefusedEventInMixedBatchIsNotCounted(t *testing.T) {
 	for _, takenLater := range []bool{false, true} {
 		t.Run("taken later="+strconv.FormatBool(takenLater), func(t *testing.T) {
-			var logs bytes.Buffer
-			u, rdb, _, release := blockedBufferedEmitter(t, &logs)
-			m := NewMetering(rdb, nil, slog.Default())
+			_, rdb, m := reservationRig(t, goldenOrg)
+			u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
+			started, release := make(chan struct{}), make(chan struct{})
+			u.submit(func() map[string]any { close(started); <-release; return nil })
+			<-started
 			redisRefuses := &refusedAmount{amount: "1000"}
 			rdb.AddHook(redisRefuses)
 			owner := func(amount int64) UsageOwner {
@@ -289,8 +237,8 @@ func TestRefusedEventInMixedBatchIsNotCounted(t *testing.T) {
 			// The worker is inside its first entry, so all three join one batch.
 			refused := owner(1_000)
 			u.EmitIngestionFor(refused, 1, 1, 1_000, "refused")
-			u.EmitIngestionClaimedFor(owner(2_000), 1, 1, 2_000, "claimed", testClaim())
-			u.EmitIngestionFor(owner(4_000), 1, 1, 4_000, "plain")
+			u.EmitIngestionFor(owner(2_000), 1, 1, 2_000, "second")
+			u.EmitIngestionFor(owner(4_000), 1, 1, 4_000, "third")
 			close(release)
 			waitFor(t, func() bool { return u.UsageSnapshot().Kept == 1 })
 
@@ -350,14 +298,11 @@ func TestSettlementWithUnknownOutcomeCountsOnce(t *testing.T) {
 	for name, c := range map[string]struct {
 		executed, reserved bool
 		lost               int32
-		claim              *BilledClaim
 	}{
 		"executed":                      {executed: true, reserved: true, lost: 1},
 		"executed, both answers lost":   {executed: true, reserved: true, lost: 2},
 		"executed, without reservation": {executed: true, lost: 1},
 		"not executed":                  {reserved: true, lost: 1},
-		"claimed, executed":             {executed: true, reserved: true, lost: 1, claim: testClaim()},
-		"claimed, not executed":         {reserved: true, lost: 1, claim: testClaim()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, rdb, m := reservationRig(t, orgID)
@@ -370,7 +315,7 @@ func TestSettlementWithUnknownOutcomeCountsOnce(t *testing.T) {
 			lost.left.Store(c.lost)
 			rdb.AddHook(lost)
 
-			u.EmitIngestionClaimedFor(owner, 1, 1, size, "unknown", c.claim)
+			u.EmitIngestionFor(owner, 1, 1, size, "unknown")
 
 			if left := lost.left.Load(); left > 0 {
 				t.Fatalf("fixture: %d settlements were still to be lost", left)
@@ -404,48 +349,25 @@ func TestIngestReservationSettledInTheMonthOfAdmission(t *testing.T) {
 	const december, january = "obsbytes:org-reserve-month:2026-12", "obsbytes:org-reserve-month:2027-01"
 	admittedAt := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 	settledAt := time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
-	claim := &BilledClaim{KeyPrefix: "test-claim:", TTL: time.Minute}
+	mr, rdb, m := reservationRig(t, orgID)
+	m.now = func() time.Time { return admittedAt }
+	u := NewUsageEmitter(rdb, nil, slog.Default(), 0)
+	u.now = func() time.Time { return settledAt }
 
-	for name, emit := range map[string]func(*UsageEmitter, *IngestReservation){
-		"request time": func(u *UsageEmitter, held *IngestReservation) {
-			u.EmitIngestionFor(UsageOwner{OrgID: orgID, Reservation: held}, 1, 1, size, "month")
-		},
-		"request time, claimed": func(u *UsageEmitter, held *IngestReservation) {
-			u.EmitIngestionClaimedFor(UsageOwner{OrgID: orgID, Reservation: held}, 1, 1, size, "month", claim)
-		},
-		"after a drain": func(u *UsageEmitter, held *IngestReservation) {
-			u.EmitStorageBatch(context.Background(), []StorageUsageRecord{{
-				OrgID:       orgID,
-				DedupKey:    "month",
-				AcceptedAt:  settledAt,
-				Properties:  StorageUsageProperties{BillingBasis: BasisRaw, RawBytes: size},
-				Claim:       claim,
-				Reservation: held,
-			}})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mr, rdb, m := reservationRig(t, orgID)
-			m.now = func() time.Time { return admittedAt }
-			u := NewUsageEmitter(rdb, nil, slog.Default(), 0)
-			u.now = func() time.Time { return settledAt }
+	held := mustReserve(t, m, orgID, size)
+	if !mr.Exists(ingestReservationsKey(december)) {
+		t.Fatal("the bytes are not reserved in the month of admission")
+	}
+	u.EmitIngestionFor(UsageOwner{OrgID: orgID, Reservation: held}, 1, 1, size, "month")
 
-			held := mustReserve(t, m, orgID, size)
-			if !mr.Exists(ingestReservationsKey(december)) {
-				t.Fatal("the bytes are not reserved in the month of admission")
-			}
-			emit(u, held)
-
-			if got, err := mr.Get(december); err != nil || got != strconv.Itoa(size) {
-				t.Fatalf("December counter %q (%v), want %d", got, err, size)
-			}
-			if mr.Exists(ingestReservationsKey(december)) {
-				t.Fatal("the reservation is left after the bytes were counted")
-			}
-			if mr.Exists(january) || mr.Exists(ingestReservationsKey(january)) {
-				t.Fatal("the bytes were counted or reserved in January")
-			}
-		})
+	if got, err := mr.Get(december); err != nil || got != strconv.Itoa(size) {
+		t.Fatalf("December counter %q (%v), want %d", got, err, size)
+	}
+	if mr.Exists(ingestReservationsKey(december)) {
+		t.Fatal("the reservation is left after the bytes were counted")
+	}
+	if mr.Exists(january) || mr.Exists(ingestReservationsKey(january)) {
+		t.Fatal("the bytes were counted or reserved in January")
 	}
 }
 
@@ -467,6 +389,7 @@ func TestIngestReservationOnlyAgainstOwnCounter(t *testing.T) {
 	})
 	t.Run("lifetime counter", func(t *testing.T) {
 		mr, rdb, m := reservationRig(t, orgID)
+		_ = mr.Set("existing_org:"+orgID, "0")
 		_ = mr.Set(LifetimeUsageKey(orgID, "observe_ingest_gb"), "100")
 		if check, held := m.ReserveIngestBytes(ctx, orgID, 100); !check.Allowed || held != nil {
 			t.Fatalf("got %+v, reservation %v", check, held)

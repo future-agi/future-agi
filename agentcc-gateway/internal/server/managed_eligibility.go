@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -34,6 +35,18 @@ func (s *Server) authorizeManagedEligibility(w http.ResponseWriter, r *http.Requ
 		return allowed
 	}
 	return s.checkAdminAuth(w, r)
+}
+
+// handleInternalManagedEligibility is handleManagedEligibility on the main
+// router of a gateway whose admin routes have their own listener. It serves
+// only the trusted service credential, which exists on the internal listener
+// alone; to any other caller, admin token included, the route is unknown.
+func (s *Server) handleInternalManagedEligibility(w http.ResponseWriter, r *http.Request) {
+	if !middleware.IsInternalService(r.Context()) {
+		models.WriteError(w, models.ErrNotFound("not_found", s.router.unknownEndpointMessage(r.Method, r.URL.Path)))
+		return
+	}
+	s.handleManagedEligibility(w, r)
 }
 
 // handleManagedEligibility reports org-level managed availability, not credit

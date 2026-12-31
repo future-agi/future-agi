@@ -9,6 +9,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import * as epoch from "src/hooks/useEpochSocket";
 import { topicWaits } from "src/sections/simulate/environments/workspace/__tests__/topicWaits";
 import { readReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
@@ -34,6 +35,7 @@ const versionsPage = {
   isFetching: false,
   fetchNextPage: vi.fn(),
   refetch: vi.fn(),
+  options: null,
   asked: null,
 };
 
@@ -49,6 +51,7 @@ vi.mock("notistack", async (importOriginal) => ({
 
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   useAgentDefinitionVersions: (options) => {
+    versionsPage.options = options;
     versionsPage.asked = options;
     return {
       data: {
@@ -179,6 +182,8 @@ beforeEach(() => {
   versionsPage.isFetching = false;
   versionsPage.fetchNextPage = vi.fn();
   versionsPage.refetch = vi.fn();
+  versionsPage.options = null;
+  versionsPage.asked = null;
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
   auth.role = "Owner";
@@ -221,6 +226,40 @@ describe("BuildEnvironmentDialog", () => {
       screen.queryByRole("button", { name: "Copy as command" }),
     ).toBeNull();
     expect(screen.queryByTestId("build-env-reason")).toBeNull();
+  });
+
+  it("reads the versions again while another environment reads one, with the live socket connected", () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      renderDialog();
+      // The update sent when that reading ends names the environment, not this
+      // agent, so none brings the version back here.
+      const every = (reading_environment) =>
+        versionsPage.options.refetchInterval({
+          state: {
+            data: {
+              pages: [
+                {
+                  results: [{ ...defaultVersions[0], reading_environment }],
+                },
+              ],
+            },
+          },
+        });
+      expect(every({ id: "env-1", name: "Checkout read" })).toBe(5000);
+      expect(every(null)).toBe(false);
+    } finally {
+      socket.mockRestore();
+    }
   });
 
   it("does not double the environment suffix when the agent name already ends with environment", () => {

@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SchemaDrawer from "../SchemaDrawer";
@@ -67,6 +68,11 @@ const STORED = {
     schema: { declared: DEFINITION, enforce: "off", preset: "inferred" },
   },
 };
+// The only row misses its required value, so enabling the preview asks first.
+const MISMATCHED = {
+  ...STORED,
+  table: [{ row_id: "sample-row", question: { cell_value: "" } }],
+};
 const UNAVAILABLE = "Dataset schema could not be loaded. Refresh to try again.";
 const STALE =
   "Refresh failed. Showing the last loaded sample. Refresh before saving.";
@@ -83,7 +89,11 @@ beforeEach(() => {
       mutations: { retry: false },
     },
   });
-  putSchema.mockResolvedValue({ data: { status: true } });
+  // DatasetSchemaView.put (model_hub/views/dataset_schema.py) answers what it
+  // stored.
+  putSchema.mockImplementation(async (_url, body) => ({
+    data: { status: true, result: body },
+  }));
 });
 
 afterEach(() => {
@@ -191,9 +201,9 @@ describe("SchemaDrawer read states", () => {
 
   it("retains a draft after refresh failure and blocks stale saves including an open confirmation", async () => {
     readDataset
-      .mockResolvedValueOnce(STORED)
+      .mockResolvedValueOnce(MISMATCHED)
       .mockRejectedValueOnce(new Error("Refresh unavailable"))
-      .mockResolvedValue(STORED);
+      .mockResolvedValue(MISMATCHED);
     openDrawer();
     const editor = await screen.findByRole("textbox", {
       name: "Declared schema",
@@ -206,10 +216,7 @@ describe("SchemaDrawer read states", () => {
       screen.getByRole("button", { name: "Refresh", exact: true }),
     );
     fireEvent.click(
-      screen.getByRole("button", {
-        name: "Reject edits and imports that don't match",
-        exact: true,
-      }),
+      screen.getByRole("button", { name: "Preview mismatches", exact: true }),
     );
     expect(
       await screen.findByRole("alert", { hidden: true }),
@@ -220,7 +227,7 @@ describe("SchemaDrawer read states", () => {
       "Declare",
       "Save",
       "Preview mismatches",
-      "Reject from now on",
+      "Enable preview",
     ]) {
       const button = screen.getByRole("button", {
         name,
@@ -254,5 +261,139 @@ describe("SchemaDrawer read states", () => {
       },
     );
     await waitFor(() => expect(refreshGrid).toHaveBeenCalledTimes(1));
+  });
+});
+
+// services/dataset_schema.py refuses what does not match on added rows, file
+// imports and cell edits once `enforce` is stored as "reject".
+describe("SchemaDrawer mismatch choices", () => {
+  const REJECT = "Reject edits and imports that don't match";
+  const choices = async () =>
+    within(
+      await screen.findByRole("group", { name: "Schema enforcement" }),
+    ).getAllByRole("button");
+
+  it("offers Off, Preview mismatches and Reject", async () => {
+    readDataset.mockResolvedValue(STORED);
+    openDrawer();
+    expect((await choices()).map((choice) => choice.textContent)).toEqual([
+      "Off",
+      "Preview mismatches",
+      REJECT,
+    ]);
+    expect(screen.getByRole("button", { name: "Off" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("stores Reject only after saying how many rows do not match", async () => {
+    readDataset.mockResolvedValue(MISMATCHED);
+    openDrawer();
+    await choices();
+    fireEvent.click(screen.getByRole("button", { name: REJECT }));
+    expect(screen.getByTestId("schema-reject-check")).toHaveTextContent(
+      "Checked 1 rows · 1 don't match (Row 1)",
+    );
+    expect(putSchema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reject from now on" }));
+    await waitFor(() =>
+      expect(putSchema).toHaveBeenCalledExactlyOnceWith(
+        `/model-hub/datasets/${DATASET_ID}/schema/`,
+        { ...STORED.dataset_config.schema, enforce: "reject" },
+      ),
+    );
+  });
+
+  it("judges no row by a column a run fills, as the server does", async () => {
+    readDataset.mockResolvedValue({
+      ...STORED,
+      column_config: [
+        ...STORED.column_config,
+        {
+          id: "answer",
+          name: "answer",
+          data_type: "text",
+          origin_type: "run_prompt",
+          role: null,
+        },
+      ],
+      dataset_config: {
+        schema: {
+          declared: { ...DEFINITION, required: ["question", "answer"] },
+          enforce: "check",
+          preset: "inferred",
+        },
+      },
+    });
+    openDrawer();
+    expect(
+      await screen.findByText("Every sampled row passes the schema"),
+    ).toBeVisible();
+  });
+
+  it("opens a dataset stored as reject with that choice and turns it off", async () => {
+    const stored = { ...STORED.dataset_config.schema, enforce: "reject" };
+    readDataset.mockResolvedValue({
+      ...STORED,
+      dataset_config: { schema: stored },
+    });
+    openDrawer();
+    expect(
+      (await choices()).map((button) => button.getAttribute("aria-pressed")),
+    ).toEqual(["false", "false", "true"]);
+    expect(putSchema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    await waitFor(() =>
+      expect(putSchema).toHaveBeenCalledExactlyOnceWith(
+        `/model-hub/datasets/${DATASET_ID}/schema/`,
+        { ...stored, enforce: "off" },
+      ),
+    );
+  });
+
+  it("removes the schema after a confirmation and is back to none", async () => {
+    readDataset.mockResolvedValue({
+      ...STORED,
+      dataset_config: {
+        schema: {
+          ...STORED.dataset_config.schema,
+          enforce: "reject",
+          transforms: [{ column: "question", kind: "trim_whitespace" }],
+        },
+      },
+    });
+    // The server drops the whole `schema` key (test_dataset_schema_reject.py).
+    putSchema.mockImplementation(async () => {
+      readDataset.mockResolvedValue({ ...STORED, dataset_config: {} });
+      return {
+        data: {
+          status: true,
+          result: { declared: {}, enforce: "off", preset: "" },
+        },
+      };
+    });
+    openDrawer();
+    await choices();
+    fireEvent.click(screen.getByRole("button", { name: "Remove schema" }));
+    expect(screen.getByTestId("schema-remove-check")).toHaveTextContent(
+      "The transformations set on it are removed too.",
+    );
+    expect(putSchema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove schema" }));
+    await waitFor(() =>
+      expect(putSchema).toHaveBeenCalledExactlyOnceWith(
+        `/model-hub/datasets/${DATASET_ID}/schema/`,
+        { declared: {}, enforce: "off", preset: "" },
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "No schema yet. Pick a starting point and press Declare.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Declared schema" }),
+    ).not.toBeInTheDocument();
   });
 });

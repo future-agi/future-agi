@@ -109,7 +109,10 @@ class TestRetentionOps:
             return_value=None,
         ):
             result = retention.purge_expired_request_records(now=now)
+            again = retention.purge_expired_request_records(now=now)
         assert result[str(organization.pk)]["logs"] == 1
+        assert again[str(organization.pk)]["logs"] == 0
+        # Rolled up into the spend ledger and removed.
         assert not AgentccRequestLog._base_manager.filter(pk=old_log.pk).exists()
         assert AgentccRequestLog._base_manager.filter(pk=fresh_log.pk).exists()
 

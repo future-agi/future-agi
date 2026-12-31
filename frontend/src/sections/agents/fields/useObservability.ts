@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useWatch, type Control, type UseFormSetValue } from "react-hook-form";
 import { useCapabilities } from "src/hooks/useCapabilities";
 import type { AgentFormValues } from "../agentDefinitionSchema";
@@ -45,12 +45,26 @@ export function useObservability({
   const isUnavailable = !isSourceAgent && !isLoading && !canImport;
   const hasKeys = Boolean(apiKey && assistantId);
 
+  // True while the form itself keeps import off because the API key or the
+  // assistant id was emptied.
+  const offForEmptyField = useRef(false);
+
   useEffect(() => {
-    if (isSourceAgent || !isOn) return;
+    if (isSourceAgent) return;
     const savedOn =
       keepsSaved && control._defaultValues.observabilityEnabled === true;
-    if (!hasKeys || (isUnavailable && !savedOn)) {
-      setValue("observabilityEnabled", false);
+    const fieldEmpty = !hasKeys;
+    if (isOn) {
+      offForEmptyField.current = fieldEmpty;
+      if (fieldEmpty || (isUnavailable && !savedOn)) {
+        setValue("observabilityEnabled", false);
+      }
+      return;
+    }
+    // Where import can't be turned on, the checkbox is disabled: replacing
+    // the key must give a saved import back, or the save would end it.
+    if (offForEmptyField.current && !fieldEmpty && savedOn && isUnavailable) {
+      setValue("observabilityEnabled", true);
     }
   }, [
     control,

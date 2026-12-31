@@ -182,9 +182,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Resolve provider. When previous_response_id is present, pin to the
-	// provider that created that response instead of letting load balancing
-	// pick another target.
+	// Resolve provider. A request with previous_response_id is resolved as any
+	// other, which also decides the model it is sent, and goes to the provider
+	// that created that response when load balancing picked another target.
 	var provider providers.Provider
 	var orgModelResolved bool
 	sentModel := req.Model
@@ -194,26 +194,24 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, prevErr)
 		return
 	}
+	var pinned providers.Provider
+	var pinnedID string
+	// Defer continuation refusal until after pre-plugins (auth, guardrails,
+	// quota) run so policy refusals such as 403 input_guardrail_unsupported
+	// take precedence over 404/503 continuation target errors.
 	var deferredPinErr *models.APIError
 	if previousID != "" {
-		pinned, pinErr := h.resolveContinuationTarget(ctx, rc, orgID, orgCfg, ownerOrgID, previousID)
-		if pinErr != nil {
-			// Defer continuation refusal until after pre-plugins (auth,
-			// guardrails, quota) run so policy refusals such as 403
-			// input_guardrail_unsupported take precedence over 404/503
-			// continuation target errors.
-			deferredPinErr = pinErr
-		} else if pinned != nil {
-			provider = pinned
-			orgModelResolved = true
-		}
+		pinned, pinnedID, deferredPinErr = h.resolveContinuationTarget(ctx, orgID, orgCfg, ownerOrgID, previousID)
 	}
+	askedBody := body
 
-	if !orgModelResolved && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
-		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		// the map was read. An internal key whose own list leaves that provider
+		// out goes on to the gateway's providers, as on chat.
+		if orgProvider, providerID, _, host := h.orgRouteForKey(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" &&
+			(h.orgProvidersOnly(ctx, rc) || providerAllowedByCSV(rc.Metadata[metaKeyAllowedProviders], providerID)) {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -228,9 +226,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		var upstreamModel string
 		var resting *models.APIError
 		var accountSelected bool
-		if orgID != "" {
+		if orgID != "" && !h.ownMapServes(rc, orgID, orgCfg, req.Model) {
 			var poolErr error
-			if provider, upstreamModel, accountSelected, poolErr = h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, req.Model); poolErr != nil {
+			if provider, upstreamModel, accountSelected, poolErr = h.resolveResponsesAccount(ctx, rc, orgID, req.Model, previousID, ownerOrgID); poolErr != nil {
 				errors.As(poolErr, &resting)
 				var mayFallBack *accountsRestingError
 				if !errors.As(poolErr, &mayFallBack) {
@@ -291,6 +289,26 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Apply per-org provider override.
 	if shouldApplyOrgProviderOverride(rc) {
 		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
+	}
+	if pinned != nil || deferredPinErr != nil {
+		rc.ProviderLocked = true // no other target can continue the response
+		created, storeErr := h.createdResponse(ctx, provider, previousID, ownerOrgID)
+		switch {
+		case storeErr != nil:
+			deferredPinErr = storeUnavailableAPIError("responses", storeErr)
+		case created:
+			deferredPinErr = nil
+		case pinned != nil:
+			if sent, ok := h.moveToCreator(ctx, rc, orgID, orgCfg, pinned, pinnedID); ok {
+				provider, sentModel, body = pinned, sent, askedBody
+				if sent != req.Model {
+					if body, err = rewriteRequestModel(askedBody, sent); err != nil {
+						models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
+						return
+					}
+				}
+			}
+		}
 	}
 	// Resolve ownership from the final instance, including early org-model
 	// matches and org overrides.
@@ -422,6 +440,16 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
 	}
+}
+
+// ownMapServes reports whether the org's model_map sends model, under this name, to
+// one of the org's own providers that the key and the org's rules allow. Such a
+// provider takes a Responses request before a connected account does, as one that
+// lists the model.
+func (h *Handlers) ownMapServes(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) bool {
+	own, providerID, upstream, listed, _, _, _ := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, rc.Metadata[metaKeyAllowedProviders])
+	return own != nil && listed == "" && upstream == model &&
+		h.ownKeyPolicyRefusal(rc, orgCfg, providerID, upstream, own) == nil
 }
 
 // responsesBackgroundUnsupported reports whether a provider is known to answer
@@ -1093,7 +1121,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	defer errs.ended()
 	flushes := streaming.NewFlusher(errs, inLine(streamCallCtx, rc, held))
 	w, flusher = errs, flushes
-	events := streaming.NewEventReader(flushes.Before(stream))
+	events := streaming.NewEventReader(flushes.Before(stream)).CutShort()
 	var terminal *streaming.Event   // the terminal event the metadata waits on
 	terminalFailed := false         // it is response.failed
 	var afterTerminal waitingEvents // what the upstream sent after it

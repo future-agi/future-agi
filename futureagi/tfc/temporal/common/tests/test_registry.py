@@ -252,6 +252,33 @@ def test_scoring_sweeper_schedule_registered():
     assert _ACTIVITY_WRAPPERS["sweep_stuck_scoring"] in activities
 
 
+def test_the_experiment_schedules_run_every_minute_on_a_registered_worker():
+    from model_hub.tasks.experiment_schedules import dispatch_experiment_schedules
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import ALL_SCHEDULES, get_all_schedules
+    from tfc.temporal.schedules.manager import _build_schedule_for_config
+
+    # ALL_SCHEDULES is what a self-hosted install registers at each start,
+    # get_all_schedules what Cloud's registration job does.
+    for schedules in (ALL_SCHEDULES, get_all_schedules()):
+        [schedule] = [
+            item
+            for item in schedules
+            if item.schedule_id == "dispatch-experiment-schedules"
+        ]
+    assert schedule.activity_name == dispatch_experiment_schedules._activity_name
+    assert schedule.interval_seconds == 60
+    assert schedule.queue == "tasks_s"
+    assert schedule.paused is False
+    assert schedule.overlap_policy.name == "SKIP"
+    run_input = _build_schedule_for_config(schedule).action.args[0]
+    # The next tick is the retry: two passes must not run side by side.
+    assert (run_input.time_limit, run_input.max_retries) == (300, 0)
+    assert "model_hub.tasks.experiment_schedules" in registry.TEMPORAL_ACTIVITY_MODULES
+    activities = registry.get_activities_for_queue("tasks_s")
+    assert _ACTIVITY_WRAPPERS["dispatch_experiment_schedules"] in activities
+
+
 def test_password_reset_mail_is_registered_on_the_default_queue():
     from tfc.temporal.drop_in import get_activity_by_name
 
@@ -352,3 +379,35 @@ def test_scheduled_export_and_tracer_background_tasks_are_registered_with_the_wo
     )
     assert _ACTIVITY_WRAPPERS[process_bulk_export._activity_name] in long_queue
     assert _ACTIVITY_WRAPPERS[compute_embedding_projection._activity_name] in long_queue
+
+
+def test_the_export_schedules_run_every_minute_on_a_registered_worker():
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import get_all_schedules
+    from tfc.temporal.schedules.manager import _build_schedule_for_config
+    from tracer.tasks.bulk_export import process_bulk_export
+    from tracer.tasks.export_schedule import dispatch_export_schedules
+
+    [schedule] = [
+        item
+        for item in get_all_schedules()
+        if item.schedule_id == "dispatch-export-schedules"
+    ]
+    assert schedule.activity_name == dispatch_export_schedules.name
+    assert schedule.interval_seconds == 60
+    assert schedule.queue == "tasks_s"
+    assert schedule.paused is False
+    run_input = _build_schedule_for_config(schedule).action.args[0]
+    # The next tick is the retry: two passes must not run side by side.
+    assert (run_input.time_limit, run_input.max_retries) == (300, 0)
+
+    assert {
+        "tracer.tasks.bulk_export",
+        "tracer.tasks.export_schedule",
+    } <= set(registry.TEMPORAL_ACTIVITY_MODULES)
+    # The worker's wrappers are built when a queue's activities are first
+    # asked for, so ask before looking them up.
+    short_queue = registry.get_activities_for_queue("tasks_s")
+    long_queue = registry.get_activities_for_queue("tasks_l")
+    assert _ACTIVITY_WRAPPERS[dispatch_export_schedules.name] in short_queue
+    assert _ACTIVITY_WRAPPERS[process_bulk_export.name] in long_queue

@@ -284,6 +284,39 @@ describe("CreateLabelDrawer", () => {
     });
   });
 
+  it.each([{}, null])(
+    "saves a label stored without settings (%j) with its type's defaults",
+    async (settings) => {
+      const user = userEvent.setup();
+      const editLabel = {
+        id: "label-123",
+        name: "Old Name",
+        type: "text",
+        description: "",
+        settings,
+      };
+      render(
+        <CreateLabelDrawer
+          open={true}
+          onClose={onClose}
+          editLabel={editLabel}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: /save$/i }));
+
+      await waitFor(() => {
+        expect(mockUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: "label-123",
+            settings: { placeholder: "", max_length: 500, min_length: 0 },
+          }),
+          expect.any(Object),
+        );
+      });
+    },
+  );
+
   it("pre-fills form with editLabel data", () => {
     const editLabel = {
       id: "1",

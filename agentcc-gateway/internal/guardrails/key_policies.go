@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +15,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -63,7 +67,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			_, code, reason = inspectionCapability(rc, stage, true)
 			return code, reason
 		})
-		for _, c := range entry.checks {
+		for _, c := range valuesFirst(entry.checks) {
 			if selectedCheckStage(rc, c.g) != stage {
 				continue
 			}
@@ -137,6 +141,15 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			var err error
 			if failed, blockIdx, err = p.writeKeyPolicyRewrites(ctx, rc, rewriters, checks, outcomes, input, &trail, timeout, failOpen); err != nil {
 				return p.refuseKeyPolicyRewrite(rc, pol, failed, err)
+			}
+		}
+		if !monitor && blockIdx < 0 && input.InspectionOnly && !writesWire {
+			// The checks read a copy, and nothing writes their rewrite into
+			// what is sent.
+			for i, c := range checks {
+				if needsRewrite(c.g, c.action) && outcomes[i] != nil && outcomes[i].InputRewritten {
+					return p.refuseKeyPolicyRewrite(rc, pol, c, errors.New("the request is sent to the provider as it came"))
+				}
 			}
 		}
 		result := &PipelineResult{}
@@ -334,7 +347,7 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 		return outcomes
 	}
 	for i, c := range checks {
-		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) {
+		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) || readsFirst(checks, i) {
 			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}
 	}
@@ -342,7 +355,7 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 	// remediated snapshot (runOrgCheckForRule clones before running).
 	var wg sync.WaitGroup
 	for i, c := range checks {
-		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) {
+		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) || readsFirst(checks, i) {
 			continue
 		}
 		wg.Add(1)
@@ -377,8 +390,9 @@ func writtenToWire(c orgCheck) bool {
 }
 
 // followsFailOpen says whether c, a check that rewrites the request, follows
-// its threshold and fail_open, as the action redact does. pii-detection's own
-// remediation does not: it always applies, or the request is refused (isolate).
+// its threshold, and fail_open unless its action is redact (needsRewrite).
+// pii-detection's own remediation does not: it always applies, or the request
+// is refused (isolate).
 func followsFailOpen(c orgCheck) bool {
 	return writtenToWire(c) && !rewritesRequest(c.g)
 }
@@ -395,7 +409,7 @@ type wireRewriter struct {
 // whatever fail_open says.
 func (p *GuardrailPlugin) runWireRewriter(ctx context.Context, c orgCheck, in *CheckInput, timeout time.Duration, failOpen bool) (cr *CheckResult, unapplied string) {
 	if followsFailOpen(c) {
-		return p.runOrgCheckForRule(ctx, c, in, timeout, failOpen), ""
+		return p.runCheckToEnforce(ctx, c, in, timeout, failOpen), ""
 	}
 	return p.runRequestRewriter(ctx, c.g, in, timeout, false)
 }
@@ -437,10 +451,11 @@ func (p *GuardrailPlugin) enforcedKeyChecks(ctx context.Context, rc *models.Requ
 // read, a check did not finish, or the rewrite cannot be written.
 // The caller then refuses the request rather than send it unrewritten.
 //
-// blockIdx is the place of a check that follows fail_open and whose failure
-// blocks the request, else -1. The outcome of such a check becomes the one of
-// its run on the body, so the record says what was sent. That run also reads,
-// and never changes, the fields that only the projection holds.
+// blockIdx is the place of a check that is not pii-detection's own remediation
+// (followsFailOpen) and whose failure blocks the request, else -1. The outcome
+// of such a check becomes the one of its run on the body, so the record says
+// what was sent. That run also reads, and never changes, the fields that only
+// the projection holds.
 func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models.RequestContext, rewriters []wireRewriter, checks []orgCheck, outcomes []*CheckResult, input *CheckInput, trail *rewriteTrail, timeout time.Duration, failOpen bool) (failed orgCheck, blockIdx int, err error) {
 	req, reason := rc.PassThrough.ChatRequest(ctx)
 	if reason != "" {
@@ -453,6 +468,7 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 	wire := &CheckInput{Request: req, InspectionRequest: input.Request, SentFields: input.SentFields, Metadata: input.Metadata, CallerMetadataKeys: input.CallerMetadataKeys}
 	var ran, toConfirm []wireRewriter
 	var describedOnly []*CheckResult // of the checks that rewrote no message
+	var described []orgCheck         // the checks that redacted a tool's description
 	for _, c := range rewriters {
 		confirm := true
 		if followsFailOpen(c.orgCheck) {
@@ -472,6 +488,9 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 		if cr.InputRewritten {
 			if before, after := rewrittenTexts(messages, req.Messages); slices.Equal(before, after) {
 				describedOnly = append(describedOnly, cr)
+			}
+			if cr.Places != nil && cr.Places.InputRewritten && needsRewrite(c.g, orgCheckAction(c.check, c.g)) {
+				described = append(described, c.orgCheck)
 			}
 		}
 		if outcomes[c.at] != nil {
@@ -502,6 +521,9 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 		return ran[0].orgCheck, -1, err
 	}
 	if len(unwrittenDescriptions(rc)) > 0 {
+		if len(described) > 0 {
+			return described[0], -1, errUnwrittenDescription
+		}
 		recordUnwrittenDescriptions(rc)
 		for _, cr := range describedOnly {
 			cr.InputRewritten = false // the body has none of its rewrite
@@ -518,12 +540,123 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 	}); ok {
 		trail.described, trail.describedNow = changedDescriptions(view.WrittenDescriptions())
 	}
-	c, cr, err := p.unwrittenProjectionRewrite(ctx, toConfirm, outcomes, input, trail, withBody.Body(), timeout, failOpen)
+	c, cr, err := p.unwrittenProjectionRewrite(ctx, toConfirm, outcomes, input, trail, withBody.Body(), sentFields(rc), timeout, failOpen)
 	if cr != nil {
 		outcomes[c.at] = cr
 		return orgCheck{}, c.at, nil
 	}
 	return c.orgCheck, -1, err
+}
+
+// errUnwrittenDescription says why a request with a tool's description that a
+// check redacted, and that ApplyChecks could not write, is refused.
+var errUnwrittenDescription = errors.New("the redacted description of a tool cannot be written into it")
+
+// requestRedactions is what confirmRequestRedactions needs to know from before
+// the checks on the request ran.
+type requestRedactions struct {
+	checks []wireRewriter   // the config file's rules and the organization's checks whose action is redact
+	body   []byte           // the body as the client sent it
+	read   []models.Message // the messages that the checks read of it
+}
+
+// requestRedactionsFor is taken before the checks run, for a request passed
+// through to the provider. It has no checks when none redacts, and the body is
+// not read then.
+func (p *GuardrailPlugin) requestRedactionsFor(ctx context.Context, rc *models.RequestContext, keyPolicy *policy.Policy, reqPolicy policy.RequestPolicy) (r requestRedactions) {
+	if rc.PassThrough == nil {
+		return r
+	}
+	var checks, org []orgCheck
+	if p.engine != nil && reqPolicy != policy.RequestPolicyDisabled {
+		for _, rule := range valueRulesFirst(p.engine.preGuardrails, keyPolicy, reqPolicy) {
+			if !ruleRedacts(rule, keyPolicy, reqPolicy) {
+				continue
+			}
+			_, threshold, _ := effectiveRule(rule, keyPolicy, reqPolicy)
+			checks = append(checks, orgCheck{name: rule.guardrail.Name(), g: rule.guardrail, action: ActionRedact,
+				check: &tenant.GuardrailCheck{Enabled: true, Action: actionString(ActionRedact), ConfidenceThreshold: threshold}})
+		}
+	}
+	p.eachOrgCheck(rc, StagePre, func(name string, check *tenant.GuardrailCheck, g Guardrail) bool {
+		if action := orgCheckAction(check, g); needsRewrite(g, action) {
+			org = append(org, orgCheck{name: name, check: check, g: g, action: action})
+		}
+		return true
+	})
+	for i, c := range append(checks, valuesFirst(org)...) {
+		r.checks = append(r.checks, wireRewriter{orgCheck: c, at: i})
+	}
+	if len(r.checks) == 0 {
+		return r
+	}
+	if withBody, ok := rc.PassThrough.(interface{ Body() []byte }); ok && rc.SelectedGuardrailRequest() != nil {
+		r.body = withBody.Body()
+		if req := requestForChecks(ctx, rc); req != nil {
+			r.read = append(r.read, req.Messages...)
+		}
+	}
+	return r
+}
+
+// confirmRequestRedactions says, once the checks' rewrites are in the body
+// passed through to the provider, which check redacts something that is still
+// in it, and why the request is then refused: a tool's description that could
+// not be written, or a text of the request's projection
+// (rc.SelectedGuardrailRequest) that the checks did not read in the body, which
+// it looks for as a key policy's rewrite is confirmed.
+func (p *GuardrailPlugin) confirmRequestRedactions(ctx context.Context, rc *models.RequestContext, r requestRedactions) (check string, err error) {
+	if len(r.checks) == 0 {
+		return "", nil
+	}
+	if len(unwrittenDescriptions(rc)) > 0 {
+		for _, c := range r.checks {
+			if c.name == "secret-detection" { // the one check that rewrites descriptions
+				return c.name, errUnwrittenDescription
+			}
+		}
+	}
+	timeout := p.defaultTimeout
+	if orgID := rc.Metadata["org_id"]; orgID != "" && p.tenantStore != nil {
+		if cfg := p.orgSnapshotFor(rc, orgID).guardrailConfig(); cfg != nil && cfg.TimeoutMs > 0 {
+			timeout = time.Duration(cfg.TimeoutMs) * time.Millisecond
+		}
+	}
+	outcomes := make([]*CheckResult, len(r.checks))
+	for i := range outcomes {
+		outcomes[i] = &CheckResult{Pass: true}
+	}
+	withBody, ok := rc.PassThrough.(interface{ Body() []byte })
+	sf := sentFields(rc)
+	selectedReq := rc.SelectedGuardrailRequest()
+	if !ok || r.body == nil || selectedReq == nil || textNotIn(selectedReq.Messages, r.read) == "" {
+		// Even when all projected text matched r.read (e.g. an identical secret
+		// present in both a rewritten pass-through field and an unread field),
+		// verify unwritten SentFields directly so the unread copy cannot
+		// pass through unredacted.
+		var proj []models.Message
+		if selectedReq != nil {
+			proj = selectedReq.Messages
+		}
+		if c, failed, err := p.unwrittenSentFieldRewrite(ctx, r.checks, outcomes, sf, proj, timeout, false); failed != nil || err != nil {
+			if failed != nil {
+				err = errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
+			}
+			return c.name, err
+		}
+		return "", nil // the checks read all of it in the body
+	}
+	trail := &rewriteTrail{body: r.body}
+	if view, ok := rc.PassThrough.(interface {
+		WrittenDescriptions() (before, after []models.ToolFunction)
+	}); ok {
+		trail.described, trail.describedNow = changedDescriptions(view.WrittenDescriptions())
+	}
+	c, failed, err := p.unwrittenProjectionRewrite(ctx, r.checks, outcomes, &CheckInput{Request: selectedReq}, trail, withBody.Body(), sf, timeout, false)
+	if failed != nil {
+		err = errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
+	}
+	return c.name, err
 }
 
 // rewriteTrail is what the rewrites of all the key's policies are measured by:
@@ -538,13 +671,14 @@ type rewriteTrail struct {
 // unwrittenProjectionRewrite checks that what the rewriters change in the
 // policy's projection (input, which may read text the body's chat view does
 // not, such as a Responses MCP approval's reason) is no longer in the body
-// sent: they run again on a copy of the projection, and what they took out of
-// it must be absent from the body. Otherwise the body still holds content they
-// rewrite and the request is refused. Without a projection or a body to read,
-// the body's chat view is all there is. It returns the check and why, or its
-// result when it failed and that blocks. A failure that fail_open lets go on
-// leaves the body as rewritten.
-func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewriters []wireRewriter, outcomes []*CheckResult, input *CheckInput, trail *rewriteTrail, sent []byte, timeout time.Duration, failOpen bool) (wireRewriter, *CheckResult, error) {
+// sent: they run again on a copy of the projection (alongside any unwritten
+// SentFields in the same single run so per-policy check count stays bounded),
+// and what they took out must be absent from the body. Otherwise the body
+// still holds content they rewrite and the request is refused. Without a
+// projection or a body to read, the body's chat view is all there is. It
+// returns the check and why, or its result when it failed and that blocks. A
+// failure that fail_open lets go on leaves the body as rewritten.
+func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewriters []wireRewriter, outcomes []*CheckResult, input *CheckInput, trail *rewriteTrail, sent []byte, sf models.SentFields, timeout time.Duration, failOpen bool) (wireRewriter, *CheckResult, error) {
 	unwritten := errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
 	owned, err := cloneCheckInput(&CheckInput{Request: input.Request})
 	if err != nil || owned.Request == nil {
@@ -554,15 +688,58 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 	if trail.first == nil {
 		trail.first, trail.now = owned.Request.Messages, owned.Request.Messages
 	}
-	// unconfirmed is the result of c, which follows fail_open, when err kept it
-	// from confirming its rewrite and that blocks.
+	redacts := func(c wireRewriter) bool { return needsRewrite(c.g, orgCheckAction(c.check, c.g)) }
+	// unconfirmed is the result of c when err kept it from confirming its
+	// rewrite and that blocks.
 	unconfirmed := func(c wireRewriter, err error) *CheckResult {
-		cr := &CheckResult{FailureAdmitted: failOpen && !errors.Is(err, ErrMisconfigured), Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
+		cr := &CheckResult{
+			FailureAdmitted: failOpen && !redacts(c) && !errors.Is(err, ErrMisconfigured),
+			Score:           1,
+			Message:         failureMessage(c.name, err),
+			Err:             err,
+		}
 		if orgCheckBlocks(c.orgCheck, cr) {
 			return cr
 		}
 		outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
 		return nil
+	}
+	var allSentMsgs, projSentMsgs []models.Message
+	hasSent := len(sf.Others) > 0 || len(sf.Stop) > 0 || len(sf.ResponseSchemas) > 0
+	if hasSent {
+		needAll, needProj := false, false
+		for _, c := range rewriters {
+			if !redacts(c) {
+				continue
+			}
+			if c.name == "secret-detection" {
+				needAll = true
+			} else {
+				needProj = true
+			}
+		}
+		if needAll || needProj {
+			extractCtx, cancelExtract := context.WithTimeout(ctx, timeout)
+			var errAll, errProj error
+			if needAll {
+				allSentMsgs, errAll = sentFieldMessages(extractCtx, sf, nil)
+			}
+			if needProj {
+				projSentMsgs, errProj = sentFieldMessages(extractCtx, sf, projectionExactTexts(trail.first))
+			}
+			cancelExtract()
+			if err := errors.Join(errAll, errProj); err != nil {
+				for _, c := range rewriters {
+					if redacts(c) {
+						if cr := unconfirmed(c, err); cr != nil {
+							return c, cr, nil
+						}
+						break
+					}
+				}
+				allSentMsgs, projSentMsgs = nil, nil
+			}
+		}
 	}
 	taken := map[string]wireRewriter{} // each word that a check took out
 	var last wireRewriter
@@ -570,14 +747,42 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 		// The run and the search after it share the check's time limit.
 		runCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		owned.Request.Messages = append([]models.Message(nil), trail.now...)
+		projLen := len(trail.now)
+		var checkSent []models.Message
+		if redacts(c) {
+			if c.name == "secret-detection" {
+				checkSent = allSentMsgs
+			} else {
+				checkSent = projSentMsgs
+			}
+		}
+		withSent := len(checkSent) > 0
+		if withSent {
+			combined := make([]models.Message, 0, projLen+len(checkSent))
+			combined = append(combined, trail.now...)
+			combined = append(combined, checkSent...)
+			owned.Request.Messages = combined
+		} else {
+			owned.Request.Messages = append([]models.Message(nil), trail.now...)
+		}
 		cr, unapplied := p.runWireRewriter(runCtx, c.orgCheck, owned, timeout, failOpen)
 		if unapplied != "" {
 			return c, nil, errors.New(unapplied)
 		}
-		before, after := rewrittenTexts(trail.now, owned.Request.Messages)
-		trail.now = owned.Request.Messages
-		if !followsFailOpen(c.orgCheck) {
+		afterProj := owned.Request.Messages
+		if withSent && len(owned.Request.Messages) == projLen+len(checkSent) {
+			afterProj = owned.Request.Messages[:projLen]
+			afterSent := owned.Request.Messages[projLen:]
+			if cr.Err == nil {
+				sentBefore, sentAfter := rewrittenTexts(checkSent, afterSent)
+				if !slices.Equal(sentBefore, sentAfter) {
+					return c, nil, unwritten
+				}
+			}
+		}
+		before, after := rewrittenTexts(trail.now, afterProj)
+		trail.now = afterProj
+		if !followsFailOpen(c.orgCheck) && !redacts(c) {
 			if remains, err := removedTextRemains(runCtx, sent, before, after); err != nil {
 				return c, nil, errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
 			} else if remains {
@@ -620,6 +825,188 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 	return wireRewriter{}, nil, nil
 }
 
+// unwrittenSentFieldRewrite runs every ActionRedact rewriter directly on the
+// raw fields that PassThrough.ChatRequest left unwritten (models.SentFields).
+// Only secret-detection inspects all SentFields (metadata, stop, schemas);
+// other redactors inspect only the SentFields.Others content that the guardrail
+// projection holds as a message or lines of one (such as an unread Responses
+// mcp_list_tools.error), so checks that read messages alone never reject
+// metadata/user/stop/schema fields.
+func (p *GuardrailPlugin) unwrittenSentFieldRewrite(ctx context.Context, rewriters []wireRewriter, outcomes []*CheckResult, sent models.SentFields, proj []models.Message, timeout time.Duration, failOpen bool) (wireRewriter, *CheckResult, error) {
+	if len(sent.Others) == 0 && len(sent.Stop) == 0 && len(sent.ResponseSchemas) == 0 {
+		return wireRewriter{}, nil, nil
+	}
+	var redactors []wireRewriter
+	for _, c := range rewriters {
+		if needsRewrite(c.g, orgCheckAction(c.check, c.g)) {
+			redactors = append(redactors, c)
+		}
+	}
+	if len(redactors) == 0 {
+		return wireRewriter{}, nil, nil
+	}
+	unwritten := errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
+	var allMsgs, projMsgs []models.Message
+	needAll, needProj := false, false
+	for _, c := range redactors {
+		if c.name == "secret-detection" {
+			needAll = true
+		} else {
+			needProj = true
+		}
+	}
+	extractCtx, cancelExtract := context.WithTimeout(ctx, timeout)
+	var errAll, errProj error
+	if needAll {
+		allMsgs, errAll = sentFieldMessages(extractCtx, sent, nil)
+	}
+	if needProj && len(proj) > 0 {
+		projMsgs, errProj = sentFieldMessages(extractCtx, sent, projectionExactTexts(proj))
+	}
+	cancelExtract()
+	if err := errors.Join(errAll, errProj); err != nil {
+		c := redactors[0]
+		cr := &CheckResult{Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
+		if orgCheckBlocks(c.orgCheck, cr) {
+			return c, cr, nil
+		}
+		outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
+		return wireRewriter{}, nil, nil
+	}
+	for _, c := range redactors {
+		msgs := projMsgs
+		if c.name == "secret-detection" {
+			msgs = allMsgs
+		}
+		if len(msgs) == 0 {
+			continue
+		}
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		probe := &CheckInput{
+			Request:      &models.ChatCompletionRequest{Messages: append([]models.Message(nil), msgs...)},
+			MessagesOnly: true,
+		}
+		before := append([]models.Message(nil), probe.Request.Messages...)
+		cr, unapplied := p.runWireRewriter(runCtx, c.orgCheck, probe, timeout, failOpen)
+		if unapplied != "" {
+			return c, nil, errors.New(unapplied)
+		}
+		if cr.Err != nil {
+			crFail := &CheckResult{Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: cr.Err}
+			if orgCheckBlocks(c.orgCheck, crFail) {
+				return c, crFail, nil
+			}
+			outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
+			continue
+		}
+		was, now := rewrittenTexts(before, probe.Request.Messages)
+		if cr.InputRewritten || !slices.Equal(was, now) {
+			return c, nil, unwritten
+		}
+	}
+	return wireRewriter{}, nil, nil
+}
+
+// projectionExactTexts collects every message text and trimmed non-empty line
+// in msgs so non-secret-detection redactors inspect only SentFields content
+// that belongs to the guardrail projection (never metadata/user/stop/schemas).
+// It is never nil: a projection with no text holds no field.
+func projectionExactTexts(msgs []models.Message) map[string]struct{} {
+	set := map[string]struct{}{}
+	for _, m := range msgs {
+		for _, text := range messageTexts(m) {
+			if t := strings.TrimSpace(text); t != "" {
+				set[t] = struct{}{}
+			}
+			for _, line := range strings.Split(text, "\n") {
+				if t := strings.TrimSpace(line); t != "" {
+					set[t] = struct{}{}
+				}
+			}
+		}
+	}
+	return set
+}
+
+// sentFieldMessages converts raw JSON fields left outside PassThrough messages
+// (Others, Stop, ResponseSchemas) into synthetic user messages so ActionRedact
+// checks inspect their exact text (including base64-encoded inline text). Each
+// string is a message of its own, once, behind an empty message, so no match
+// runs from one string into the next: a check may read the start of a message
+// as the answer to the end of the one before it. When projExact is non-nil,
+// only the content in SentFields.Others that projExact holds is included, and
+// no setting of the request (requestview.IsSetting): every string of a field
+// that is held whole or by one of its lines, and else each string that is.
+func sentFieldMessages(ctx context.Context, sent models.SentFields, projExact map[string]struct{}) ([]models.Message, error) {
+	var msgs []models.Message
+	seen := map[string]struct{}{}
+	add := func(s string) {
+		if strings.TrimSpace(s) == "" {
+			return
+		}
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		msgs = append(msgs, models.Message{Role: "user", Content: json.RawMessage(`""`)},
+			models.Message{Role: "user", Content: marshalText(s)})
+	}
+	held := func(s string) bool {
+		_, ok := projExact[strings.TrimSpace(s)]
+		return ok
+	}
+	// The projection may join a text with others, a line for each.
+	heldByLine := func(s string) bool {
+		return held(s) || slices.ContainsFunc(strings.Split(s, "\n"), held)
+	}
+	addRaw := func(raw json.RawMessage) error {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			return nil
+		}
+		text, all := string(trimmed), projExact == nil
+		if trimmed[0] == '"' {
+			if json.Unmarshal(trimmed, &text) != nil {
+				return nil
+			}
+			all = all || heldByLine(text)
+		} else {
+			// The projection has JSON as a whole message or string by string;
+			// a line of it, such as a bracket, tells nothing.
+			all = all || held(text)
+		}
+		return eachString(ctx, text, false, func(s string) {
+			if all || heldByLine(s) {
+				add(s)
+			}
+			if decoded := base64Text(s); all || heldByLine(decoded) {
+				add(decoded)
+			}
+		})
+	}
+	for _, raw := range sent.Others {
+		if projExact != nil && requestview.IsSetting(raw) {
+			continue
+		}
+		if err := addRaw(raw); err != nil {
+			return nil, err
+		}
+	}
+	if projExact != nil {
+		return msgs, nil
+	}
+	if err := addRaw(sent.Stop); err != nil {
+		return nil, err
+	}
+	for _, raw := range sent.ResponseSchemas {
+		if err := addRaw(raw); err != nil {
+			return nil, err
+		}
+	}
+	return msgs, nil
+}
+
 // rewrittenTexts is the texts of the messages before a rewrite, and each as
 // the rewrite left it.
 func rewrittenTexts(before, after []models.Message) (texts, rewritten []string) {
@@ -656,6 +1043,32 @@ func eachWord(ctx context.Context, text string, f func(word string)) error {
 	})
 }
 
+// eachBodyWord is eachWord for a body, and also calls f with each word of a
+// string that is a text in base64, as a text file sent inline is: the provider
+// decodes it.
+func eachBodyWord(ctx context.Context, body []byte, f func(word string)) error {
+	return eachString(ctx, string(body), false, func(s string) {
+		for word := range strings.FieldsFuncSeq(s, betweenWords) {
+			f(word)
+		}
+		for word := range strings.FieldsFuncSeq(base64Text(s), betweenWords) {
+			f(word)
+		}
+	})
+}
+
+// urlAlphabet turns base64 in either alphabet into the one for URLs.
+var urlAlphabet = strings.NewReplacer("+", "-", "/", "_")
+
+// base64Text is the text that s holds in base64, in either alphabet, or "".
+func base64Text(s string) string {
+	file, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(urlAlphabet.Replace(strings.TrimSpace(s)), "="))
+	if err != nil || !utf8.Valid(file) {
+		return ""
+	}
+	return string(file)
+}
+
 // removedWords is how much more often each word is in the texts before a
 // rewrite than after it. It returns the error of ctx when that ends first.
 func removedWords(ctx context.Context, before, after []string) (map[string]int, error) {
@@ -685,8 +1098,8 @@ func remainingWord(ctx context.Context, original, sent []byte, before, after []s
 			left[word] = n < 0
 		}
 	}
-	err = errors.Join(err, eachWord(ctx, string(original), func(word string) { count(word, 1) }),
-		eachWord(ctx, string(sent), func(word string) { count(word, -1) }))
+	err = errors.Join(err, eachBodyWord(ctx, original, func(word string) { count(word, 1) }),
+		eachBodyWord(ctx, sent, func(word string) { count(word, -1) }))
 	if err != nil {
 		return "", err
 	}

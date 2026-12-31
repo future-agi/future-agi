@@ -1,11 +1,15 @@
 export const errorStatus = (error) =>
   error?.statusCode ?? error?.response?.status ?? error?.status;
 
+// The person's role is refused: asking again gives the same answer.
 export const isPermissionError = (error) => errorStatus(error) === 403;
 
 // The server refused a create because the resource already has an active
 // link (e.g. a duplicate of a create whose response was lost).
 export const isActiveLinkConflict = (error) => errorStatus(error) === 409;
+
+export const NEEDS_EDIT_ACCESS =
+  "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.";
 
 // Map a transport error to safe, fixed copy. Server-supplied text is never
 // rendered: it can carry HTML, stack traces, tokens or URLs.
@@ -18,7 +22,7 @@ export function describeLinkError(error, action) {
     return "Your session has expired. Sign in again to share this item.";
   }
   if (status === 403) {
-    return "You don't have permission to share this link.";
+    return NEEDS_EDIT_ACCESS;
   }
   if (status === 404) {
     return "This item can't be shared from here.";

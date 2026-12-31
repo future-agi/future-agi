@@ -11,11 +11,9 @@ import (
 	"os"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 )
 
@@ -38,13 +36,12 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
 
 // Why a line went to the remainder file.
 const (
-	reasonMalformed     = "malformed"
-	reasonUnknownTable  = "unknown_table"
-	reasonInvalidSpan   = "invalid_identity_or_time"
-	reasonTooOld        = "older_than_retention"
-	reasonInsertFailed  = "insert_failed"
-	reasonSchemaRefused = "schema_refused"
-	reasonTraceDeleted  = "trace_deleted"
+	reasonMalformed    = "malformed"
+	reasonUnknownTable = "unknown_table"
+	reasonInvalidSpan  = "invalid_identity_or_time"
+	reasonTooOld       = "older_than_retention"
+	reasonInsertFailed = "insert_failed"
+	reasonTraceDeleted = "trace_deleted"
 )
 
 type summary struct {
@@ -70,7 +67,6 @@ type item struct {
 	line
 	row     map[string]any
 	table   string // "spans" or a curated table
-	pointer bool
 	project string
 	key     spanKey
 	at      string
@@ -259,12 +255,8 @@ func (r *replayer) handle(ctx context.Context, batch []line) error {
 		case it.table != "spans":
 			groups[it.table] = append(groups[it.table], it)
 		case spans[it.no]:
-			name := "spans"
-			if it.pointer {
-				name = "spans_pointer"
-			}
 			it.row["_version"] = arrival
-			groups[name] = append(groups[name], it)
+			groups["spans"] = append(groups["spans"], it)
 		}
 	}
 	names := make([]string, 0, len(groups))
@@ -318,12 +310,6 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 			return it, reasonInvalidSpan
 		}
 		it.project, it.key, it.at = project, spanKey{trace, id}, t.UTC().Format("2006-01-02 15:04:05.000000")
-		for _, c := range trajectory.SpansPointerColumns {
-			if _, ok := it.row[c.Name]; ok {
-				it.pointer = true
-				break
-			}
-		}
 	}
 	if !r.opts.includeOld && (err != nil || t.Before(cutoff)) {
 		// No readable time counts as old: retention may have deleted the row.
@@ -426,22 +412,21 @@ func dedupe(ids []string) []string {
 	return out
 }
 
-// insert sends one group (spans, spans_pointer or a curated table), as several
-// inserts when its rows touch more partitions than one may hold (more than 100
-// start_time days for spans). In a preview it only counts.
+// insert sends one group (spans or a curated table), as several inserts when
+// its rows touch more partitions than one may hold (more than 100 start_time
+// days for spans). In a preview it only counts.
 func (r *replayer) insert(ctx context.Context, name string, items []item) error {
 	if !r.opts.apply {
 		r.sum.Inserted[name] += int64(len(items))
 		return nil
 	}
-	table, strict := strings.TrimSuffix(name, "_pointer"), name == "spans_pointer"
 	rows := make([]map[string]any, len(items))
 	for i, it := range items {
 		rows[i] = it.row
 	}
-	blocks := chwriter.InsertBlocks(table, rows)
+	blocks := chwriter.InsertBlocks(name, rows)
 	if blocks == nil {
-		return r.insertBlock(ctx, name, table, strict, items, rows)
+		return r.insertBlock(ctx, name, items, rows)
 	}
 	for _, block := range blocks {
 		blockItems := make([]item, len(block))
@@ -449,7 +434,7 @@ func (r *replayer) insert(ctx context.Context, name string, items []item) error 
 		for i, at := range block {
 			blockItems[i], blockRows[i] = items[at], rows[at]
 		}
-		if err := r.insertBlock(ctx, name, table, strict, blockItems, blockRows); err != nil {
+		if err := r.insertBlock(ctx, name, blockItems, blockRows); err != nil {
 			return err
 		}
 	}
@@ -458,8 +443,8 @@ func (r *replayer) insert(ctx context.Context, name string, items []item) error 
 
 // insertBlock sends rows, those of items, as one insert. If it fails, the
 // lines of items go to the remainder.
-func (r *replayer) insertBlock(ctx context.Context, name, table string, strict bool, items []item, rows []map[string]any) error {
-	err := r.ch.insert(ctx, table, rows, strict)
+func (r *replayer) insertBlock(ctx context.Context, name string, items []item, rows []map[string]any) error {
+	err := r.ch.insert(ctx, name, rows)
 	if err == nil {
 		r.sum.Inserted[name] += int64(len(items))
 		return nil
@@ -467,15 +452,9 @@ func (r *replayer) insertBlock(ctx context.Context, name, table string, strict b
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	reason := reasonInsertFailed
-	if strict && chwriter.IsSchemaMismatch(err) {
-		// ClickHouse lacks the pointer columns: never retry such rows on the
-		// lenient URL, which would store the preview as the whole payload.
-		reason = reasonSchemaRefused
-	}
 	fmt.Fprintf(r.out, "%s insert of %d rows failed (%s); rows kept in the remainder\n", name, len(items), describeInsertError(err))
 	for _, it := range items {
-		if err := r.toRemainder(reason, it.line); err != nil {
+		if err := r.toRemainder(reasonInsertFailed, it.line); err != nil {
 			return err
 		}
 	}

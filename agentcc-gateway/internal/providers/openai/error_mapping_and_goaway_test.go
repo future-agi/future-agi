@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -197,37 +198,91 @@ func TestOpenAIProvider_RetriesOnceOnPreResponseConnectionDrop(t *testing.T) {
 	}
 }
 
-func TestOpenAIProvider_DoesNotSilentlyRetryFreshConnectionAfterWrite(t *testing.T) {
-	var attempts atomic.Int32
+// A call whose connection the upstream closes before it answers is sent once more, also
+// on a fresh connection and after the upstream had the request for some time. Two such
+// calls in a row are an error.
+func TestOpenAIProvider_RepeatsOnceWhenTheConnectionClosesWithoutAnAnswer(t *testing.T) {
+	var attempts, drops atomic.Int32
+	var wait atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
-		if hj, ok := w.(http.Hijacker); ok {
-			conn, _, err := hj.Hijack()
-			if err == nil {
-				_ = conn.Close()
-				return
-			}
+		if drops.Add(-1) >= 0 {
+			_, _ = io.Copy(io.Discard, r.Body)
+			time.Sleep(time.Duration(wait.Load()))
+			panic(http.ErrAbortHandler)
+		}
+		switch {
+		case r.URL.Path == "/v1/embeddings":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5]}],"model":"m","usage":{"prompt_tokens":1,"total_tokens":1}}`))
+		case r.Header.Get("Accept") == "text/event-stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"id\":\"s1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+		default:
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`))
 		}
 	}))
 	defer srv.Close()
-
-	p, err := New("openrouter", config.ProviderConfig{BaseURL: srv.URL, APIKey: "k"})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
 
 	req := &models.ChatCompletionRequest{
 		Model:    "gpt-4o",
 		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"ping"`)}},
 	}
-	if _, err := p.ChatCompletion(context.Background(), req); err == nil {
-		t.Fatal("expected error when upstream closes fresh connection after reading request")
+	chat := func(p *Provider) error {
+		_, err := p.ChatCompletion(context.Background(), req)
+		return err
 	}
-	if got := attempts.Load(); got != 1 {
-		t.Fatalf("attempts on fresh connection drop = %d, want 1 (no silent uncounted repeat)", got)
+	for _, c := range []struct {
+		name   string
+		warm   bool
+		wait   time.Duration
+		drops  int32
+		call   func(*Provider) error
+		wantOK bool
+	}{
+		{name: "chat, fresh connection", drops: 1, call: chat, wantOK: true},
+		{name: "chat, used connection, late", warm: true, wait: 1100 * time.Millisecond, drops: 1, call: chat, wantOK: true},
+		{name: "chat stream", drops: 1, wantOK: true, call: func(p *Provider) error {
+			chunks, errs := p.StreamChatCompletion(context.Background(), req)
+			for range chunks {
+			}
+			return <-errs
+		}},
+		{name: "embeddings", drops: 1, wantOK: true, call: func(p *Provider) error {
+			_, err := p.CreateEmbedding(context.Background(), &models.EmbeddingRequest{Model: "m", Input: json.RawMessage(`"ping"`)})
+			return err
+		}},
+		{name: "two in a row", drops: 2, call: chat},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := New("openrouter", config.ProviderConfig{BaseURL: srv.URL, APIKey: "k"})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer p.Close()
+			drops.Store(0)
+			if c.warm {
+				if err := chat(p); err != nil {
+					t.Fatalf("warmup: %v", err)
+				}
+			}
+			attempts.Store(0)
+			wait.Store(int64(c.wait))
+			drops.Store(c.drops)
+			if err := c.call(p); (err == nil) != c.wantOK {
+				t.Fatalf("error = %v, want an answer: %t", err, c.wantOK)
+			}
+			if got := attempts.Load(); got != 2 {
+				t.Fatalf("the upstream got %d calls, want 2", got)
+			}
+		})
 	}
 
-	// Caller cancellation never repeats either.
+	// A call that its caller has cancelled is not sent.
+	p, err := New("openrouter", config.ProviderConfig{BaseURL: srv.URL, APIKey: "k"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	attempts.Store(0)

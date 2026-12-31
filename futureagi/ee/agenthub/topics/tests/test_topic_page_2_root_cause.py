@@ -73,7 +73,8 @@ def test_the_prompt_holds_the_numbered_summaries(monkeypatch):
     [call] = model.calls
     assert call["system"] == root_cause.SYSTEM
     assert call["tier"] == llm.THINKING
-    assert call["max_tokens"] == 900
+    # Room for the model's thinking on top of the answer's.
+    assert call["max_tokens"] == 900 + llm.THINKING_TOKENS
     assert call["temperature"] == 0.2
     lines = call["user"].split("\n")
     assert lines[0] == "Topic: Refund status"

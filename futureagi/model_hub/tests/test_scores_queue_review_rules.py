@@ -451,15 +451,13 @@ class TestScoreEdits:
             response, status.HTTP_403_FORBIDDEN, "Only queue annotators or managers"
         )
 
-    def test_a_paused_queue_is_refused(self, env, anna, route):
+    def test_a_paused_queue_still_allows_edits(self, env, anna, route):
         score = _answer(env, anna)
         _set(env.queue, status=AnnotationQueueStatusChoices.PAUSED.value)
 
         response = _save(_client(env, anna), env, route, score=score)
 
-        _assert_refused(
-            response, status.HTTP_400_BAD_REQUEST, "when the queue is active"
-        )
+        _assert_saved(response, score)
 
     def test_a_score_without_an_item_can_be_edited(self, env, anna, route):
         score = _answer(env, anna)

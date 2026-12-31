@@ -17,7 +17,10 @@ from ai_tools.registry import registry
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tests.fixtures import make_project, make_trace
 from ai_tools.tools.tracing._scope import project_scope_q
-from ai_tools.tools.tracing.explore_trace import ExploreTraceTool
+from ai_tools.tools.tracing.explore_trace import (
+    EXPLORE_TRACE_MAX_SPANS,
+    ExploreTraceTool,
+)
 from ai_tools.tools.web import trace_explorer as explorer
 from model_hub.tests.test_eval_playground_call_recording_gate import (
     evidence_execute_for,
@@ -146,13 +149,20 @@ def _make_ch_span(project: Project, trace_id: str, span_id: str, label: str) -> 
 def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
     reader = MagicMock()
 
-    def list_by_trace(trace_id, project_ids=None):
-        allowed = set(project_ids or ())
+    def newest_trace_project(trace_id, project_ids):
+        held = [
+            span.project_id
+            for span in spans_by_id.values()
+            if span.trace_id == trace_id
+        ]
+        return next((pid for pid in held if pid in project_ids), None)
+
+    def list_by_trace(trace_id, *, project_id, limit):
         return [
             span
             for span in spans_by_id.values()
-            if span.trace_id == trace_id and span.project_id in allowed
-        ]
+            if span.trace_id == trace_id and span.project_id == project_id
+        ][:limit]
 
     def get_span(span_id, project_ids=None):
         allowed = set(project_ids or ())
@@ -161,6 +171,7 @@ def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
             return span
         return None
 
+    reader.newest_trace_project.side_effect = newest_trace_project
     reader.list_by_trace.side_effect = list_by_trace
     reader.get.side_effect = get_span
     cm = MagicMock()
@@ -319,9 +330,17 @@ def test_tracing_read_tools_allow_admin_and_owner_across_org_without_workspace(
         result = run_tool(tool_name, params, context)
 
     assert not result.is_error, result.content
-    reader.list_by_trace.assert_called_once_with(
-        trace_id, project_id=str(target.project_id)
-    )
+    if tool_name == "read_trace_span":
+        reader.get.assert_called_once_with(
+            "shared-span", project_id=str(target.project_id), trace_id=trace_id
+        )
+        reader.list_by_trace.assert_not_called()
+    else:
+        reader.list_by_trace.assert_called_once_with(
+            trace_id,
+            project_id=str(target.project_id),
+            limit=EXPLORE_TRACE_MAX_SPANS + 1,
+        )
 
 
 @pytest.mark.parametrize("role", BELOW_ADMIN_ROLES)

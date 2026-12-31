@@ -499,10 +499,15 @@ def process_prompts_single(prompt):
     try:
         prompt_obj = RunPrompter.objects.get(id=prompt_id)
 
-        # Idempotency check - verify status is still RUNNING
-        if prompt_obj.status != StatusType.RUNNING.value or (
-            prompt.get("revision") is not None
-            and prompt_obj.updated_at != parse_datetime(prompt["revision"])
+        # Idempotency check - verify status is still RUNNING. The job of an edit can
+        # start before the edit commits: process_editing_prompt makes this check
+        # under the prompt's lock, which waits for that.
+        if prompt_type != "editing" and (
+            prompt_obj.status != StatusType.RUNNING.value
+            or (
+                prompt.get("revision") is not None
+                and prompt_obj.updated_at != parse_datetime(prompt["revision"])
+            )
         ):
             logger.warning(
                 "process_prompts_single_skip_not_running",

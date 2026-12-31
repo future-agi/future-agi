@@ -22,9 +22,10 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 				DefaultPeriod: "monthly",
 				Keys: map[string]*tenant.BudgetLevelConfig{
 					"key-1": {
-						Limit:    0,
-						Action:   tenant.BudgetActionBlock,
-						PerModel: map[string]float64{"gpt-4o": 0.00001},
+						Limit:         0,
+						Action:        tenant.BudgetActionBlock,
+						PerModel:      map[string]float64{"gpt-4o": 0.00001},
+						PerModelAlone: true,
 					},
 				},
 			},
@@ -37,9 +38,10 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 				DefaultPeriod: "monthly",
 				Teams: map[string]*tenant.BudgetLevelConfig{
 					"eng": {
-						Limit:    0,
-						Action:   tenant.BudgetActionBlock,
-						PerModel: map[string]float64{"gpt-4o": 0.00001},
+						Limit:         0,
+						Action:        tenant.BudgetActionBlock,
+						PerModel:      map[string]float64{"gpt-4o": 0.00001},
+						PerModelAlone: true,
 					},
 				},
 			},
@@ -52,9 +54,10 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 				DefaultPeriod: "monthly",
 				Users: map[string]*tenant.BudgetLevelConfig{
 					"alice": {
-						Limit:    0,
-						Action:   tenant.BudgetActionBlock,
-						PerModel: map[string]float64{"gpt-4o": 0.00001},
+						Limit:         0,
+						Action:        tenant.BudgetActionBlock,
+						PerModel:      map[string]float64{"gpt-4o": 0.00001},
+						PerModelAlone: true,
 					},
 				},
 			},
@@ -67,9 +70,10 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 				DefaultPeriod: "monthly",
 				Tags: map[string]*tenant.BudgetLevelConfig{
 					"env:prod": {
-						Limit:    0,
-						Action:   tenant.BudgetActionBlock,
-						PerModel: map[string]float64{"gpt-4o": 0.00001},
+						Limit:         0,
+						Action:        tenant.BudgetActionBlock,
+						PerModel:      map[string]float64{"gpt-4o": 0.00001},
+						PerModelAlone: true,
 					},
 				},
 			},

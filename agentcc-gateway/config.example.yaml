@@ -663,7 +663,9 @@ routing:
   #   failover:
   #     enabled: true                    # Auto-failover to next provider on error (default: true)
   #     max_attempts: 3                  # Max providers to try (default: 3)
-  #     on_status_codes: [401, 402, 403, 404, 429, 500, 502, 503, 504]  # HTTP codes that trigger failover
+  #     on_status_codes: [401, 402, 403, 404, 429, 500, 502, 503, 504]  # HTTP codes that trigger failover (default: these).
+  #                                      # Leave it out for the default. A list that names 403 also covers a
+  #                                      # provider's refusal for content moderation, which the default does not.
   #     on_timeout: true                 # Failover on timeout errors (default: true)
   circuit_breaker:
     enabled: false # Turn on explicitly to use breakers
@@ -811,9 +813,8 @@ routing:
 # (a key without org_id), bypasses both tiers with x-agentcc-cache:
 # skip_org_disabled, so with no org configs nothing is cached. Their
 # default_ttl applies to both tiers unless a request overrides it. A semantic
-# backend is configured only by the self-hosted operator. An org uses it once
-# it turns on its own cache.semantic.enabled; the rest of that subsection is
-# not applied.
+# backend is configured only by the self-hosted operator; an org's
+# cache.semantic can only turn that tier off for the org (enabled: false).
 # cache:
 #   enabled: true
 #   default_ttl: 5m                        # Default cache entry TTL
@@ -984,7 +985,7 @@ guardrails:
 #   enabled: true
 #   default_period: "monthly"       # daily | weekly | monthly | total
 #   warn_threshold: 0.8              # notify at 80% of limit
-#   default_hold_usd: 0.10           # for an org's budgets, also with enabled: false: what a call holds while it runs when its cost cannot be estimated (a transcription, OCR, a text call to OpenRouter, Perplexity or xAI for a model with no price); 0 holds nothing
+#   default_hold_usd: 0.10           # for an org's budgets, also with enabled: false: what a call holds while it runs when its cost cannot be estimated (a transcription, OCR, a text call to OpenRouter, Perplexity or xAI for a model with no price). On a route other than chat the dearest call that the budget has recorded since the start counts instead when that is less. 0 holds nothing
 #   org:
 #     limit: 10000.0                 # USD
 #     hard: true                     # hard=true rejects once limit hit

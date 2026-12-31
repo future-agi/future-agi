@@ -65,6 +65,7 @@ RUN if ldd /usr/local/bin/nsjail | grep -q 'not found'; then \
     fi \
     && node --version >/dev/null \
     && PYTHONDONTWRITEBYTECODE=1 python -c "import numpy, pandas, PIL.Image, scipy.spatial.distance, sklearn.metrics, requests, httpx, nltk.translate.bleu_score, rouge_score.rouge_scorer, Levenshtein, jinja2, falcon, gunicorn" \
+    && PYTHONDONTWRITEBYTECODE=1 python -c "import jsonschema, yaml, pydantic, bs4, lxml.etree, json_repair, orjson, tenacity, sqlparse, sqlglot, openai, anthropic, tiktoken" \
     && mkdir -p /sandbox/tmp /sandbox/python-libs /sandbox/config \
     && chmod 755 /sandbox/tmp
 

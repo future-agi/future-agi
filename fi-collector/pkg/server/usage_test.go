@@ -2,11 +2,15 @@ package server
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -191,5 +195,75 @@ func TestConvertLeavesTheBilledPayloadUnchanged(t *testing.T) {
 	}
 	if got := countDistinctTraces(traces); got != 2 {
 		t.Errorf("trace count after conversion = %d, want 2", got)
+	}
+}
+
+func TestOrgScopedBillingKey(t *testing.T) {
+	if got := orgScopedBillingKey("org-a", ""); got != "" {
+		t.Fatalf("empty traceKey = %q, want empty", got)
+	}
+	if got := orgScopedBillingKey("", "trace-1"); got != "trace-1" {
+		t.Fatalf("empty orgID = %q, want trace-1", got)
+	}
+	a := orgScopedBillingKey("org-a", "trace-1")
+	b := orgScopedBillingKey("org-b", "trace-1")
+	if a == b || a != "org-a:trace-1" || b != "org-b:trace-1" {
+		t.Fatalf("org-scoped keys = (%q, %q), want distinct org-prefixed keys", a, b)
+	}
+}
+
+// TestUsageEventIDsIsolatedByOrgSameTraceID verifies that two organizations
+// sending the same client-chosen trace id receive distinct usage event_ids,
+// while a re-export from the same organization repeats its event_id.
+func TestUsageEventIDsIsolatedByOrgSameTraceID(t *testing.T) {
+	const (
+		orgA = "00000000-0000-4000-8000-0000000000a1"
+		orgB = "00000000-0000-4000-8000-0000000000b2"
+		pidA = "11111111-1111-4111-8111-1111111111a1"
+		pidB = "11111111-1111-4111-8111-1111111111b2"
+	)
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	usage := auth.NewUsageEmitter(rdb, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), 100)
+	_, writer := newCHBodies(t)
+	srv := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{})
+
+	sharedTrace := func(projectID string, spanByte byte) []byte {
+		traces := makeTraces("shared-trace", projectID)
+		rs := traces.ResourceSpans().At(0)
+		rs.Resource().Attributes().PutStr("project_name", "agent-proj")
+		sp := rs.ScopeSpans().At(0).Spans().At(0)
+		sp.SetTraceID(pcommon.TraceID([16]byte{0xaa, 0x01}))
+		sp.SetSpanID(pcommon.SpanID([8]byte{spanByte}))
+		return protoBody(t, traces)
+	}
+
+	postTestOTLP(t, srv, orgA, pidA, sharedTrace(pidA, 0x01))
+	postTestOTLP(t, srv, orgB, pidB, sharedTrace(pidB, 0x02))
+	postTestOTLP(t, srv, orgA, pidA, sharedTrace(pidA, 0x01))
+
+	events, err := rdb.XRange(context.Background(), "usage:events", "-", "+").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("usage events = %d, want 3", len(events))
+	}
+	idA1, _ := events[0].Values["event_id"].(string)
+	idB, _ := events[1].Values["event_id"].(string)
+	idA2, _ := events[2].Values["event_id"].(string)
+	if idA1 == "" || idB == "" {
+		t.Fatalf("missing event_id in usage events: %v", events)
+	}
+	if idA1 == idB {
+		t.Fatalf("two organizations with the same trace_id shared event_id %q", idA1)
+	}
+	if idA1 != idA2 {
+		t.Fatalf("same organization re-export changed event_id: %q vs %q", idA1, idA2)
+	}
+	if events[0].Values["org_id"] != orgA || events[1].Values["org_id"] != orgB {
+		t.Fatalf("org_ids = (%v, %v), want (%s, %s)", events[0].Values["org_id"], events[1].Values["org_id"], orgA, orgB)
 	}
 }

@@ -1,7 +1,7 @@
 // HO D4 (W4 §9 + W5 C1 integration): the Data grid's optional Row info
 // columns Comments, Assigned to and Tags. Off by default; View › Columns
-// shows them. Comments and Assigned to are offered where the W4 reads are
-// served; Tags only when some row carries tags (W5 C1). Every value comes
+// shows them. Comments and Assigned to follow collabOffer.js (row comments,
+// row assignments); Tags only when some row carries tags (W5 C1). Every value comes
 // from a read: the dataset's comment summary, its open assignments and the
 // row's own `metadata.tags`. Pure.
 
@@ -12,7 +12,11 @@ export const COLLAB_COLUMN = Object.freeze({
 });
 
 /** Catalog entries (useDataGridLayout) for the columns offered. */
-export function collabCatalogEntries({ served = false, hasTags = false } = {}) {
+export function collabCatalogEntries({
+  comments = false,
+  assigned = false,
+  hasTags = false,
+} = {}) {
   const entry = (id, label) => ({
     id,
     label,
@@ -21,12 +25,8 @@ export function collabCatalogEntries({ served = false, hasTags = false } = {}) {
     pinnable: false,
   });
   return [
-    ...(served
-      ? [
-          entry(COLLAB_COLUMN.comments, "Comments"),
-          entry(COLLAB_COLUMN.assigned, "Assigned to"),
-        ]
-      : []),
+    ...(comments ? [entry(COLLAB_COLUMN.comments, "Comments")] : []),
+    ...(assigned ? [entry(COLLAB_COLUMN.assigned, "Assigned to")] : []),
     ...(hasTags ? [entry(COLLAB_COLUMN.tags, "Tags")] : []),
   ];
 }

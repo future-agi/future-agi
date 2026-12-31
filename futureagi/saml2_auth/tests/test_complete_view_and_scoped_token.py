@@ -89,7 +89,8 @@ def _stage_saml_completion(
     binder = secrets.token_urlsafe(32)
     expires_at = timezone.now() + timedelta(minutes=5)
     attempt = SamlLoginAttempt.objects.create(
-        relay_key=secrets.token_urlsafe(16),
+        # Started by the current sign-in page, which redeems a one-time code.
+        relay_key=saml_services.CODE_RELAY_PREFIX + secrets.token_urlsafe(16),
         request_id=f"req-{secrets.token_hex(8)}",
         idp=idp,
         organization=org,

@@ -38,6 +38,7 @@ from simulate.services.call_evidence import (
     in_workspace,
     read_call_evidence,
 )
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 
 logger = structlog.get_logger(__name__)
 
@@ -681,6 +682,7 @@ def _check_by_use(organization: Any, model: str) -> None:
         )
     check = _usage_check(organization, model)
     if check is not None and not getattr(check, "allowed", True):
+        record_usage_limit_denial(organization.id, check)
         raise LaunchRefused(
             "usage_limit",
             "Your organization has reached its usage limit for this eval's model.",
@@ -797,11 +799,17 @@ def _check_credits(organization: Any, answers: int) -> None:
         from tracer.views.instant_eval_scale import CREDIT_MESSAGES
 
         code = getattr(refused, "error_code", None) or "INSTANT_EVAL_CREDITS"
+        # In the $1 credits the run page shows; ``credits`` are cents.
+        needed = (
+            "more credits"
+            if credits is None
+            else f"about {credits / 100:g} credits, more"
+        )
         raise LaunchRefused(
             code,
             CREDIT_MESSAGES.get(code)
-            or getattr(refused, "reason", None)
-            or f"This ask needs about {credits:g} credits, more than your "
-            "organization has left this month.",
+            # The free tier's own reason names cents as credits.
+            or (code != "FREE_TIER_LIMIT" and getattr(refused, "reason", None))
+            or f"This ask needs {needed} than your organization has left this month.",
             credits_estimate=credits,
         )

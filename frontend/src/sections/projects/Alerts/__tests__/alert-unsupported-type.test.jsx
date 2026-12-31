@@ -45,7 +45,7 @@ const renderSettingsForm = () =>
     </QueryClientProvider>,
   );
 
-describe("Unsupported annotation_score alert type visibility", () => {
+describe("Feedback score alert type visibility", () => {
   beforeEach(() => {
     resetAlertStoreState();
     resetAlertSheetStoreState();
@@ -57,16 +57,16 @@ describe("Unsupported annotation_score alert type visibility", () => {
     vi.restoreAllMocks();
   });
 
-  it("hides Feedback score from the new-alert type selector", () => {
+  it("shows Feedback score in the new-alert type selector", () => {
     render(<AlertTypeSelector selectedAlert="" onChange={vi.fn()} />);
 
     expect(
       document.querySelector('[data-alert-type-option="annotation_score"]'),
-    ).toBeNull();
-    expect(screen.queryByText("Feedback score")).toBeNull();
+    ).not.toBeNull();
+    expect(screen.getByText("Feedback score")).toBeInTheDocument();
   });
 
-  it("does not offer Feedback score in AlertSettingsForm create mode", async () => {
+  it("offers Feedback score in AlertSettingsForm create mode", async () => {
     useAlertStore.setState({
       openCreateAlerts: true,
       openSheetView: null,
@@ -85,7 +85,7 @@ describe("Unsupported annotation_score alert type visibility", () => {
     await waitFor(() => {
       expect(screen.getByText("Evaluation Metrics")).toBeInTheDocument();
     });
-    expect(screen.queryByText("Feedback score")).toBeNull();
+    expect(screen.getByText("Feedback score")).toBeInTheDocument();
   });
 
   it("keeps Feedback score visible when editing an existing annotation_score alert", async () => {

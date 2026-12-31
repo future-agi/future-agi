@@ -14,7 +14,6 @@ import React, {
 import { useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { getRandomId } from "src/utils/utils";
-import CustomTooltip from "src/components/tooltip";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import AgentPromptRenderer from "./AgentPromptRenderer";
 import RunTargetPicker from "../RunTargetPicker";
@@ -26,7 +25,7 @@ import HttpRunForm from "../HttpRunForm";
 import A2aRunForm from "../A2aRunForm";
 import McpToolRunForm from "../McpToolRunForm";
 import VoiceRunForm from "../VoiceRunForm";
-import { MAX_RUNS_PER_EXPERIMENT, PROMPT_CONFIG_TYPE } from "../constants";
+import { PROMPT_CONFIG_TYPE } from "../constants";
 import { useExperimentForm } from "../ExperimentFormContext";
 import { flattenRuns, lettersByConfig, targetTypeOf } from "../runPlan";
 import {
@@ -73,7 +72,7 @@ const agentCard = (a) => ({
  * Runs of a text experiment (PRODUCT-SPEC §3.8 step 1, R2-SPEC §5.3.1).
  * `+ Add run` is the only place a target is chosen; its menu is grouped
  * `Run in Future AGI` / `Run on your side` (task suites put the harness
- * first). Up to 12 runs; each shows the letter it will run as. `Start from`
+ * first). Any number of runs; each shows the letter it will run as. `Start from`
  * (top) copies the run cards of an earlier experiment.
  */
 
@@ -155,7 +154,6 @@ const EnhancedConfigureStepLLM = ({
   }, [failedNext]);
   const runs = flattenRuns(promptConfig);
   const letters = lettersByConfig(promptConfig);
-  const full = runs.length >= MAX_RUNS_PER_EXPERIMENT;
 
   // Every door adds its card here. On Edit, a new prompt or agent run starts
   // with the per-row limits the experiment holds (one policy for every run),
@@ -412,36 +410,23 @@ const EnhancedConfigureStepLLM = ({
         Runs
       </Typography>
       <Typography typography="s2" color="text.secondary">
-        {runs.length
-          ? `${runs.length} of ${MAX_RUNS_PER_EXPERIMENT}`
-          : "· none yet"}
+        {runs.length ? String(runs.length) : "· none yet"}
       </Typography>
       <Box sx={{ flex: 1 }} />
       {promptConfig.length ? (
-        <CustomTooltip
-          show={full}
-          title={`${MAX_RUNS_PER_EXPERIMENT} is the limit per experiment. Split into two experiments and compare them.`}
-          placement="top"
+        <Button
           size="small"
-          type="black"
+          variant="outlined"
+          color="primary"
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          onClick={() => {
+            setEditIndex(null);
+            setPickerOpen((v) => !v);
+          }}
+          aria-expanded={pickerOpen}
         >
-          <span>
-            <Button
-              size="small"
-              variant="outlined"
-              color="primary"
-              disabled={full}
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
-              onClick={() => {
-                setEditIndex(null);
-                setPickerOpen((v) => !v);
-              }}
-              aria-expanded={pickerOpen}
-            >
-              {pickerOpen ? "Close" : "Add run"}
-            </Button>
-          </span>
-        </CustomTooltip>
+          {pickerOpen ? "Close" : "Add run"}
+        </Button>
       ) : null}
     </Box>
   );

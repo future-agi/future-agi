@@ -96,7 +96,7 @@ func (h *Handlers) executeOrgFailover(
 		if modelOverride != "" {
 			model = modelOverride
 		}
-		if !h.requestedKeyProviderAllowed(rc, of.recorded(targetID)) || h.orgTargetRefused(rc, of, targetID, model) {
+		if !h.requestedKeyProviderAllowed(rc, of.recorded(targetID)) || h.orgTargetRefused(callCtx, rc, of, targetID, model) {
 			kind := models.AttemptPrimary
 			if dispatched {
 				kind = models.AttemptFailover
@@ -163,13 +163,14 @@ func (h *Handlers) executeOrgFailover(
 
 // orgTargetRefused reports whether the org's provider lock or data policy
 // refuses model on the org failover's target. A target whose instance cannot
-// be built passes: its attempt fails with that error.
-func (h *Handlers) orgTargetRefused(rc *models.RequestContext, of *orgFailover, targetID, model string) bool {
-	if !of.cfg.RestrictsProviders() {
+// be built passes: its attempt fails with that error. So does the provider of a
+// platform run (platformRunServedBy).
+func (h *Handlers) orgTargetRefused(ctx context.Context, rc *models.RequestContext, of *orgFailover, targetID, model string) bool {
+	if !of.cfg.RestrictsProviders() || !orgRulesHoldOnFailover(ctx, of.cfg) {
 		return false
 	}
 	p, providerID, err := of.target(h, targetID, model)
-	return err == nil && h.orgPolicyRefusal(rc, of.cfg, providerID, model, p) != nil
+	return err == nil && !h.platformRunServedBy(rc, of.cfg, providerID) && h.orgPolicyRefusal(rc, of.cfg, providerID, model, p) != nil
 }
 
 // adminOrgRateLimitUsage serves GET /-/orgs/{org_id}/ratelimits/usage.

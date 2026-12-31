@@ -299,6 +299,12 @@ describe("OrgTwoFactorPolicySection", () => {
       await screen.findByText(/new-api-key-value/),
     ).toBeInTheDocument();
     expect(screen.getByText(/new-secret-key-value/)).toBeInTheDocument();
+    // Session replay keeps only an empty box for the new key pair.
+    for (const value of [/new-api-key-value/, /new-secret-key-value/]) {
+      expect(
+        screen.getByText(value).closest("[data-sentry-block].ph-no-capture"),
+      ).not.toBeNull();
+    }
     await waitFor(() => {
       expect(screen.queryByText("system_org_key")).not.toBeInTheDocument();
     });

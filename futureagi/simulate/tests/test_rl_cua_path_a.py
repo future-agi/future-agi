@@ -149,6 +149,9 @@ def test_build_visual_evidence_projects_rlds_without_fabricating_counts() -> Non
             }
         },
         scenario=None,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id="org-1")
+        ),
     )
     with patch(
         "simulate.services.hosted_harness_ingestion.artifact_read_url",

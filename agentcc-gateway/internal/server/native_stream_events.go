@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"hash/maphash"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	anthropicprov "github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	geminiprov "github.com/futureagi/agentcc-gateway/internal/providers/gemini"
@@ -20,6 +22,9 @@ import (
 type nativeEvents interface {
 	// read reports whether data is JSON in the form of these events.
 	read(data []byte) bool
+	// unread takes what the client gets and read could not read: a line that is not of an
+	// event stream, or the data of an event.
+	unread(line []byte)
 	// end is called once, when the stream has ended, however it ended.
 	end()
 }
@@ -32,6 +37,9 @@ type nativeAnswer struct {
 	out   *streamCapture
 	calls int
 }
+
+// unread does nothing here. genaiEvents has its own.
+func (a *nativeAnswer) unread([]byte) {}
 
 func (a *nativeAnswer) text(choice int, text string) {
 	if text != "" {
@@ -140,24 +148,79 @@ func (e *anthropicEvents) read(data []byte) bool {
 
 // genaiEvents reads each candidate's text and calls, at the candidate's own index, and
 // its finish reason. Thought summaries are kept out of the text, as a chat answer keeps
-// them out of its content.
+// them out of its content. A server can also send its answer as one JSON array, or
+// another JSON text, in place of events. That is read as a whole at the end.
 type genaiEvents struct {
 	nativeAnswer
-	open map[int]*genaiCall // the call of each candidate whose arguments still come
-	made map[int]bool       // the candidates that made a call
+	open     map[int]*genaiCall // the call of each candidate whose arguments still come
+	made     map[int]bool       // the candidates that made a call
+	rest     []byte             // what came in no event that could be read
+	finished bool               // a finish reason came
 }
 
 func newGenAIEvents(out *streamCapture) nativeEvents {
 	return &genaiEvents{nativeAnswer: nativeAnswer{out: out}, open: map[int]*genaiCall{}, made: map[int]bool{}}
 }
 
+func (e *genaiEvents) unread(line []byte) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || string(line) == "[DONE]" || e.out.truncated {
+		return
+	}
+	if len(e.rest)+len(line) > maxHeldStreamBytes {
+		e.out.truncated, e.rest = true, nil
+		return
+	}
+	e.rest = append(append(e.rest, line...), '\n')
+}
+
 func (e *genaiEvents) end() {
+	// Beside an answer that finished in its events, the rest is nothing that a client
+	// reads.
+	if finished := e.finished; !e.readRest() && !finished {
+		e.out.truncated = true
+	}
 	for choice := range e.open {
 		e.closeCall(choice)
 	}
 }
 
+// readRest reports whether the rest is JSON in the form of the events, or of lists of
+// them.
+func (e *genaiEvents) readRest() bool {
+	if answer.Check(e.rest) != nil {
+		return false
+	}
+	values := json.NewDecoder(bytes.NewReader(e.rest))
+	for {
+		var value json.RawMessage
+		if err := values.Decode(&value); err != nil {
+			return err == io.EOF
+		}
+		if !e.read(value) {
+			return false
+		}
+	}
+}
+
+// read takes a chunk, or a list of chunks.
 func (e *genaiEvents) read(data []byte) bool {
+	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		return e.readChunk(data)
+	}
+	var chunks []json.RawMessage
+	if json.Unmarshal(data, &chunks) != nil {
+		return false
+	}
+	for _, chunk := range chunks {
+		if !e.readChunk(chunk) {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *genaiEvents) readChunk(data []byte) bool {
 	var ev struct {
 		Candidates []struct {
 			Index   *int `json:"index"`
@@ -191,6 +254,7 @@ func (e *genaiEvents) read(data []byte) bool {
 		}
 		e.text(choice, text.String())
 		if candidate.FinishReason != "" {
+			e.finished = true
 			e.closeCall(choice)
 			reason := geminiprov.FinishReason(candidate.FinishReason)
 			if reason == "stop" && e.made[choice] {

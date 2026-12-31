@@ -4,10 +4,19 @@ import PropTypes from "prop-types";
 import React from "react";
 import { useAuthContext } from "src/auth/hooks";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  PERMISSIONS,
+  RolePermission,
+  viewerCant,
+} from "src/utils/rolePermissionMapping";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const HelpKnowledgeBase = ({ helpIcon = false, onCreateKnowledge }) => {
   const { role } = useAuthContext();
+  // A role not known yet holds nothing back: the server has the last word.
+  const canCreate = role
+    ? Boolean(RolePermission.KNOWLEDGE_BASE[PERMISSIONS.CREATE][role])
+    : true;
 
   return (
     <Box
@@ -121,24 +130,25 @@ const HelpKnowledgeBase = ({ helpIcon = false, onCreateKnowledge }) => {
             gap: "12px",
           }}
         >
-          <Button
-            variant="contained"
-            color="primary"
-            sx={{
-              width: helpIcon ? "max-content" : "100%",
-              minWidth: "90px",
-            }}
-            disabled={!RolePermission.KNOWLEDGE_BASE[PERMISSIONS.CREATE][role]}
-            onClick={() => {
-              if (RolePermission.KNOWLEDGE_BASE[PERMISSIONS.CREATE][role]) {
-                onCreateKnowledge();
-              }
-            }}
+          <ViewerLock
+            locked={!canCreate}
+            title={viewerCant("create knowledge bases")}
           >
-            <Typography variant="m3" fontWeight={"fontWeightSemiBold"}>
-              Create Knowledge Base
-            </Typography>
-          </Button>
+            <Button
+              variant="contained"
+              color="primary"
+              sx={{
+                width: helpIcon ? "max-content" : "100%",
+                minWidth: "90px",
+              }}
+              disabled={!canCreate}
+              onClick={() => onCreateKnowledge()}
+            >
+              <Typography variant="m3" fontWeight={"fontWeightSemiBold"}>
+                Create Knowledge Base
+              </Typography>
+            </Button>
+          </ViewerLock>
 
           <Typography
             // @ts-ignore

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -35,6 +36,15 @@ UNSUPPORTED_FILTER = {
         "filter_type": "annotator",
         "filter_op": "equals",
         "filter_value": "not-a-valid-uuid",
+    },
+}
+
+NO_EVAL_FILTER = {
+    "column_id": "has_eval",
+    "filter_config": {
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": False,
     },
 }
 
@@ -175,6 +185,31 @@ class TestAutomationRuleStrictDispatch:
             )
 
         ch_read.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "resolver",
+        [resolve_filtered_trace_ids, resolve_filtered_span_ids],
+        ids=["trace", "span"],
+    )
+    def test_no_eval_filter_passes_strict_mode_and_is_read(
+        self, organization, workspace, resolver
+    ):
+        project = self._project(organization, workspace)
+        with patch(
+            "model_hub.services.bulk_selection._read_bounded_bulk_page",
+            return_value=SimpleNamespace(rows=[], has_more=False),
+        ) as ch_read:
+            result = resolver(
+                project_id=project.id,
+                filters=[NO_EVAL_FILTER],
+                organization=organization,
+                workspace=workspace,
+                strict_filters=True,
+            )
+
+        ch_read.assert_called_once()
+        assert NO_EVAL_FILTER in ch_read.call_args.kwargs["filters"]
+        assert result.total_matching == 0
 
     @pytest.mark.parametrize(
         "source_type",

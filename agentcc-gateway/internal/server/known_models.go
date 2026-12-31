@@ -50,23 +50,27 @@ func (h *Handlers) resolveRegistryModelExcluding(model string, excluded map[stri
 }
 
 // resolveAllowedRegistryModel is resolveRegistryModelPreferred, with rc's
-// sticky provider, among the providers of model that the org's rules allow.
-// The refused ones leave before the routing strategy runs, so the others keep
-// their turns and their weights. When the rules refuse every provider, or the
-// one the caller named ("<provider>/<model>"), or when no allowed one serves
-// model, nothing leaves: the caller's own check then refuses the call with the
-// rule as the reason.
+// sticky provider, among the providers of model that the org's rules and the
+// key's own provider list allow. The refused ones leave before the routing
+// strategy runs, so the others keep their turns and their weights. When every
+// provider is refused, or the one the caller named ("<provider>/<model>"), or
+// when no allowed one serves model, nothing leaves: the caller's own check then
+// refuses the call with the rule as the reason.
 func (h *Handlers) resolveAllowedRegistryModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (*providers.ResolveResult, error) {
 	sticky := h.stickyPromptCacheProvider(rc, model)
-	if !orgCfg.RestrictsProviders() {
+	if rc.Metadata[metaKeyAllowedProviders] == "" && !orgCfg.RestrictsProviders() {
 		return h.resolveRegistryModelPreferred(model, sticky)
 	}
 	refused, allowed := map[string]bool{}, false
 	judge := func(id string) error {
-		if p, ok := h.registry.GetProvider(id); ok && passedOver(h.orgPolicyRefusal(rc, orgCfg, id, model, p), model, id) {
+		p, ok := h.registry.GetProvider(id)
+		if !ok {
+			return nil
+		}
+		if passedOver(h.choiceRefusal(rc, orgCfg, id, model, p), model, id) {
 			refused[id] = true
 		} else {
-			allowed = allowed || ok
+			allowed = true
 		}
 		return nil
 	}
@@ -88,6 +92,19 @@ func (h *Handlers) resolveAllowedRegistryModel(rc *models.RequestContext, orgCfg
 		return h.resolveRegistryModelPreferred(model, sticky)
 	}
 	return result, err
+}
+
+// choiceRefusal is what keeps the gateway's provider id out of the choice of a
+// provider for model (passedOver): the org's rules, then the key's own provider
+// list.
+func (h *Handlers) choiceRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, id, model string, p providers.Provider) *models.APIError {
+	if refusal := h.orgPolicyRefusal(rc, orgCfg, id, model, p); refusal != nil {
+		return refusal
+	}
+	if !providerAllowedByCSV(rc.Metadata[metaKeyAllowedProviders], id) {
+		return errKeyProviderDenied(id)
+	}
+	return nil
 }
 
 // resolveRegistryProvider is resolveRegistryModel's provider.

@@ -111,6 +111,24 @@ describe("SelectAllBanner", () => {
     ).toBeInTheDocument();
   });
 
+  // Traces, Spans, Sessions: the header checkbox selects every matching row,
+  // and Move to dataset or the annotation queue act on all of them.
+  it("says that every page is selected and offers no second select-all", () => {
+    render(
+      <SelectAllBanner
+        {...defaultProps}
+        everyPageSelected
+        totalMatching={67}
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "All matching traces are selected, on every page, except rows you untick.",
+    );
+    expect(screen.queryByText(/on this page selected/)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("labels a lower bound without presenting it as the exact total", () => {
     render(
       <SelectAllBanner

@@ -23,7 +23,9 @@ export function approvalForm(policy) {
     alsoTools: (alsoTools(policy) || []).join("\n"),
     alsoStored: Boolean(alsoTools(policy)?.length),
     validity: policy?.validity || "once",
-    ttl: String(policy?.ttl_seconds ?? 300),
+    // The gateway's own expiry for a policy saved without one
+    // (agentcc-gateway internal/tenant/config_mcp.go).
+    ttl: String(policy?.ttl_seconds ?? 900),
   };
 }
 

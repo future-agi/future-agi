@@ -286,3 +286,81 @@ func TestAStreamWithoutEventsCountsNothing(t *testing.T) {
 		e.Close()
 	}
 }
+
+// A stream reads up to one byte below a large event and waits there. An event that ends at
+// that size takes a part only until the next one has ended, and a smaller one takes none.
+func TestAStreamWaitsAtTheEdgeOfALargeEvent(t *testing.T) {
+	for size, takes := range map[int]bool{1000: false, nearlyLarge - 1: false, nearlyLarge: false, SmallText: true, SmallText + 1: true, mib: true} {
+		m := NewMemory(1)
+		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+		e, p := NewEvents(ctx, sse, noPause), make([]byte, 128<<10)
+		took := false
+		read := func(text string) {
+			for len(text) > 0 {
+				if err := e.Next(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if now := e.text != nil || e.share != nil; now != took {
+					if took = now; e.open != nearlyLarge && now {
+						t.Errorf("%d bytes: a part after %d", size, e.open)
+					}
+					if now && e.text.Held() != 4*SmallText {
+						t.Errorf("%d bytes: a part of %d first, want %d", size, e.text.Held(), 4*SmallText)
+					}
+				}
+				n := copy(e.UpTo(p), text)
+				if n == 0 || !took && e.open+n > nearlyLarge {
+					t.Fatalf("%d bytes: reads %d after %d", size, n, e.open)
+				}
+				if err := e.Arrived(ctx, []byte(text[:n])); err != nil {
+					t.Fatal(err)
+				}
+				text = text[n:]
+			}
+		}
+		read(sseEvent(size))
+		if took != takes {
+			t.Errorf("%d bytes: took a part %v, want %v", size, took, takes)
+		}
+		read(sseEvent(100))
+		read(sseEvent(100))
+		if took {
+			t.Errorf("%d bytes: still holds its part after two small events", size)
+		}
+		e.Close()
+		done()
+		allFree(t, m)
+	}
+}
+
+// A large event that follows another large one without a small one between keeps the part of
+// that one as long as it is enough. It does not wait, and it takes no more.
+func TestALargeEventStartsInThePartOfTheOneBefore(t *testing.T) {
+	m := NewMemory(1)
+	ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+	defer done()
+	e, p := NewEvents(ctx, sse, noPause), make([]byte, 128<<10)
+	defer e.Close()
+	read := func(text string) (most int64) {
+		for len(text) > 0 {
+			if err := e.Next(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if e.share != nil {
+				most = max(most, e.share.Held())
+			}
+			n := copy(e.UpTo(p), text)
+			if err := e.Arrived(ctx, []byte(text[:n])); err != nil {
+				t.Fatal(err)
+			}
+			text = text[n:]
+		}
+		return most
+	}
+	const size = 70_000
+	read(sseEvent(size))
+	part := e.share.Held()
+	if most := read(sseEvent(size)); part != e.weight.Work*size || most != part || e.share.Held() != part {
+		t.Errorf("the second event holds %d at most, then %d; the first one %d", most, e.share.Held(), part)
+	}
+}

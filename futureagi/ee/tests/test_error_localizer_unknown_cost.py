@@ -112,12 +112,11 @@ def test_a_known_token_price_adds_to_the_cost():
     assert not cost_is_unknown(el.cost)
 
 
-HELD = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
-IN_2027 = datetime(2027, 1, 2, tzinfo=UTC)
-
-
 @pytest.mark.parametrize("gateway_cost", [0, 3.0], ids=["tokens", "gateway"])
-@pytest.mark.parametrize("held, expected", [(HELD, 1.5), (None, 3.0)])
+@pytest.mark.parametrize(
+    "held, expected",
+    [(datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC), 1.5), (None, 3.0)],
+)
 def test_the_agent_loop_costs_what_the_held_prices_say(
     settings, monkeypatch, gateway_cost, held, expected
 ):
@@ -126,7 +125,9 @@ def test_the_agent_loop_costs_what_the_held_prices_say(
     from agentic_eval.core_evals.run_prompt import model_pricing
 
     settings.PLATFORM_AI_PRICES_AT = held
-    monkeypatch.setattr(model_pricing, "_utcnow", lambda: IN_2027)
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
     el = _localizer()
     el._llm.model_name = "vertex_ai/gemini-3.7-flash"
     with (
@@ -148,16 +149,12 @@ def test_the_claude_agent_class_keeps_the_pricing_helpers_cost_as_it_is(
     monkeypatch, settings, pricing
 ):
     """Pin: this class sets its cost from the pricing helper in a ``finally``,
-    so a missing total and the unknown source survive. It asks for the price
-    PLATFORM_AI_PRICES_AT holds."""
-    from agentic_eval.core_evals.run_prompt import model_pricing
+    so a missing total and the unknown source survive. It asks for the
+    platform's own price, the one PLATFORM_AI_PRICES_AT keeps."""
+    asked = []
 
-    settings.PLATFORM_AI_PRICES_AT = HELD
-    monkeypatch.setattr(model_pricing, "_utcnow", lambda: IN_2027)
-    priced_at = []
-
-    def price(model, usage, at=None):
-        priced_at.append(at)
+    def price(model, usage, *, platform=False):
+        asked.append(platform)
         return dict(pricing)
 
     claude_agent_sdk = pytest.importorskip("claude_agent_sdk")
@@ -200,6 +197,7 @@ def test_the_claude_agent_class_keeps_the_pricing_helpers_cost_as_it_is(
         asyncio.run(
             el._run(GatewayConfig("http://unused.invalid", "fake", timeout=0.05))
         )
+    assert asked == [True]
     assert el.cost["total_cost"] == pricing["total_cost"]
     assert cost_is_unknown(el.cost) is cost_is_unknown(pricing)
-    assert priced_at == [HELD]
+    assert asked == [True]

@@ -19,7 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import V1PreviewLine from "./V1PreviewLine";
+import V1PreviewLine from "src/sections/develop/AddDatasetDrawer/V1PreviewLine";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
@@ -49,13 +49,13 @@ const START_FROM = [
   {
     id: "sessions",
     label: "Production sessions (as tasks)",
-    help: "Pick sessions in Observe; each becomes a task with drafted checks",
+    help: "Pick Observe sessions; each becomes a task with its first message as title and instruction",
     icon: "solar:chat-round-line-linear",
   },
   {
     id: "file",
     label: "A file",
-    help: "CSV or JSONL with the standard columns",
+    help: "CSV, JSON or JSONL; name its columns like the standard columns",
     icon: "solar:document-text-linear",
   },
 ];
@@ -397,8 +397,8 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
         {startFrom !== "empty" && !reason ? (
           <Typography typography="s3" color="text.secondary">
             {startFrom === "file"
-              ? "Then the file's tasks are added as pending changes, saved as v2."
-              : "Then the sessions you pick are added as pending changes, saved as v2."}
+              ? "Then choose the file; its rows are added to the suite."
+              : "Then pick the sessions; each one is added to the suite as a task."}
           </Typography>
         ) : null}
       </Stack>

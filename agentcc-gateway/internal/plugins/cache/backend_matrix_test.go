@@ -399,6 +399,7 @@ func TestBackendMatrix_OnlyTheSameTextHits(t *testing.T) {
 				"check STATUS for invoice inv-1001 and order ord_123",
 				"Check  status for  invoice INV-1001 and order ORD_123",
 				stored + ".",
+				stored + "?",
 			} {
 				if hit := sem.Search(scope, text, "gpt-4o"); hit == nil || hit.ID != "stored" {
 					t.Errorf("%q missed: %+v", text, hit)
@@ -408,7 +409,7 @@ func TestBackendMatrix_OnlyTheSameTextHits(t *testing.T) {
 				"Check status for invoice INV-1002 and order ORD_123",
 				"Check status for order ORD_123 and invoice INV-1001",
 				"Check status for invoice INV-1001 and order ORD_123 please",
-				stored + "?",
+				stored + "??",
 			} {
 				if hit := sem.Search(scope, text, "gpt-4o"); hit != nil {
 					t.Errorf("%q was served the answer to %q", text, stored)

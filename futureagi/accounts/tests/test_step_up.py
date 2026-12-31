@@ -598,10 +598,13 @@ def test_callback_query_is_left_out_of_request_logs():
 
 def test_embed_reauth_stepup_paths_match_served_urls():
     """Embed STEPUP_* constants in reauth-stepup.js resolve to active Django views."""
-    embed_js = (
+    embed_path = (
         Path(__file__).resolve().parents[3]
         / "frontend/src/sections/omega/embed/reauth-stepup.js"
-    ).read_text(encoding="utf-8")
+    )
+    if not embed_path.is_file():
+        pytest.skip("the frontend sources are not part of this checkout")
+    embed_js = embed_path.read_text(encoding="utf-8")
     constants = dict(
         re.findall(
             r'export\s+const\s+(STEPUP_[A-Z_]+)\s*=\s*(?:(?:apiPath|uncontractedApiPath)\(\s*)?"([^"]+)"',

@@ -22,8 +22,10 @@ import SVGColor from "src/components/svg-color";
 import { getRandomId } from "src/utils/utils";
 import GeneratePromptDrawer from "src/components/GeneratePromptDrawer";
 import ImprovePromptDrawer from "src/components/ImprovePromptDrawer";
+import { withPromptText } from "src/components/ImprovePromptDrawer/common";
 import { PromptRoles } from "src/utils/constants";
-import { extractVariables } from "./common";
+import { PROMPT_START } from "../../constant";
+import { extractVariables, isContentNotEmpty } from "./common";
 import VariableValuesInline from "./VariableValuesInline";
 import PropTypes from "prop-types";
 import { useLocation, useParams } from "react-router";
@@ -193,13 +195,21 @@ const PromptSection = ({
     templateFormat,
   } = usePromptWorkbenchContext();
 
+  // The Prompts start page asks for a window in the navigation state: open it
+  // on the user message (index 1), with the right the message's own buttons
+  // need. It is read at mount only, and the state is gone as soon as the
+  // editor writes the open version into the address: a reload, Back or a
+  // switch of tabs does not open the window again.
+  const startOption = RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]
+    ? location.state?.fromOption
+    : null;
   const [openGeneratePromptDrawer, setOpenGeneratePromptDrawer] = useState({
-    state: location.state?.fromOption === "gen_ai",
-    index: location.state?.fromOption === "gen_ai" ? 1 : null,
+    state: startOption === PROMPT_START.GENERATE,
+    index: startOption === PROMPT_START.GENERATE ? 1 : null,
   });
   const [openImprovePromptDrawer, setOpenImprovePromptDrawer] = useState({
-    state: false,
-    index: null,
+    state: startOption === PROMPT_START.IMPROVE,
+    index: startOption === PROMPT_START.IMPROVE ? 1 : null,
   });
 
   const { socket, sendMessage: sendSocketMessage } = useSocket();
@@ -248,12 +258,7 @@ const PromptSection = ({
     copy[promptIndex] = {
       ...copy[promptIndex],
       id: getRandomId(),
-      content: [
-        {
-          type: "text",
-          text: prompt,
-        },
-      ],
+      content: withPromptText(copy[promptIndex]?.content, prompt),
     };
 
     setPrompts({ prompts: copy, id: getRandomId() });
@@ -572,6 +577,13 @@ const PromptSection = ({
             }}
             variables={validVariables}
             existingPrompt={prompts[openImprovePromptDrawer.index]?.content}
+            // Opened from the start page on an empty message; a message with
+            // only an image is left alone.
+            askForPrompt={
+              !isContentNotEmpty(
+                prompts[openImprovePromptDrawer.index]?.content,
+              )
+            }
             onApplyPrompt={handleApplyPrompt}
             promptFor={openImprovePromptDrawer.index}
           />

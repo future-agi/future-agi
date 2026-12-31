@@ -74,6 +74,20 @@ const renderList = () =>
     </QueryClientProvider>,
   );
 
+// Every reader saw "You" on every persona that is not built in, whoever made
+// it. The persona answer has no creator, only is_default.
+it.each([
+  [false, "Team"],
+  [true, "System"],
+])("says who a persona belongs to (built in: %s)", (isDefault, name) => {
+  auth.role = "Viewer";
+  renderList();
+  const createdBy = captured.props.columns.find((c) => c.id === "createdBy");
+  render(createdBy.cell({ row: { original: { isDefault } } }));
+  expect(screen.queryByText("You")).toBeNull();
+  expect(screen.getByText(name)).toBeInTheDocument();
+});
+
 describe("Personas table at 1024 and 1280 px", () => {
   it("fits every column, Last updated whole, in a 1280 px window", () => {
     renderList();

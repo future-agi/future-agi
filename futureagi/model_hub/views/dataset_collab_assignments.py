@@ -28,6 +28,7 @@ from model_hub.serializers.dataset_collab_assignments import (
     AssignmentQuerySerializer,
     AssignmentSerializer,
 )
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.results_catalog import live_runs
 from model_hub.utils.json_parser import BoundedJSONParser
 from model_hub.views.develop_dataset import (
@@ -172,8 +173,9 @@ class DatasetAssignmentsView(AssignmentScopeView):
         query = request.validated_query_data
         assignments = self.assignments(request)
         run_id = None
+        # Each number here opens the grid on those rows; it hides archived rows.
         population = (
-            _request_row_queryset(request, self.dataset)
+            shown_rows(_request_row_queryset(request, self.dataset))
             .order_by("order", "pk")
             .values_list("pk", flat=True)
         )
@@ -209,7 +211,9 @@ class DatasetAssignmentsView(AssignmentScopeView):
         opened = [a for a in scoped if a.status == "open"]
         all_open = [a for a in all_assignments if a.status == "open"]
         taken = {identity_of(a) for a in all_open}
-        unassigned = [str(pk) for pk in population if pk not in taken]
+        # Every read shows this number: the database counts, no row is walked.
+        # The taken ones were filtered to this population above.
+        unassigned = population.count() - len(taken)
         people_by_id: dict[str, dict[str, Any]] = {}
         for assignment in all_open:
             entry = people_by_id.setdefault(
@@ -229,7 +233,10 @@ class DatasetAssignmentsView(AssignmentScopeView):
         selected = [a for a in scoped if selected_status in ("all", a.status)]
         row_ids = list(dict.fromkeys(str(identity_of(a)) for a in selected))
         if who == "nobody":
-            selected, row_ids = [], unassigned
+            # As many as one assignment takes; the count says how many there are.
+            first = population[: MAX_ROWS + len(taken)]
+            selected = []
+            row_ids = [str(pk) for pk in first if pk not in taken][:MAX_ROWS]
         zone = ZoneInfo(query["timezone"])
         today = timezone.localdate(timezone.now(), zone)
         return success(
@@ -244,12 +251,13 @@ class DatasetAssignmentsView(AssignmentScopeView):
                         for a in opened
                     ),
                     "done": sum(a.status == "done" for a in scoped),
-                    "unassigned": len(unassigned),
+                    "unassigned": unassigned,
                 },
                 "open_rows": len({identity_of(a) for a in opened}),
                 "people": sorted(people, key=lambda p: (-p["open"], p["name"])),
                 "limits": {"max_rows": MAX_ROWS},
-                "members": self.members(),
+                # Rows are assigned to people who can open this workspace.
+                "members": [m for m in self.members() if m["can_view"]],
                 "me": {
                     **person(request.user),
                     "perms": {

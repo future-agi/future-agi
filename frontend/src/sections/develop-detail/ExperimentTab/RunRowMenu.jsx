@@ -423,6 +423,9 @@ function experimentItems({
   context,
   close,
 }) {
+  // Runs without an experiment (uploaded results) share one group row, which
+  // has nothing to edit, duplicate or delete.
+  if (!experimentId) return [];
   const go = (fn) => () => {
     close();
     fn();

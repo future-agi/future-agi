@@ -890,6 +890,91 @@ def test_a_call_that_cannot_be_redacted_counts_as_export_failed(
     } in cap
 
 
+def test_a_page_waits_as_long_as_a_recording_lookup_fails(fake_table, monkeypatch):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12, 0, 0)
+    row = _FakeRow(id=pid, poll_state={})
+    fake_table[pid] = row
+    monkeypatch.setattr(
+        op.ObservabilityService, "fetch_retell_page", lambda *a, **k: _page(_calls(2))
+    )
+    stored = []
+    lookup_works = False
+
+    def store(logs, *args, **kwargs):
+        [call] = logs
+        if call["call_id"] == "call_0" and not lookup_works:
+            raise op.RecordingLookupUnavailable("recording lookup unavailable")
+        stored.append(call["call_id"])
+        return op.StoreOutcome(1, 0, 0)
+
+    monkeypatch.setattr(op, "process_and_store_logs", store)
+
+    # More failing polls than a page with other problems is given.
+    polls = op.RETELL_MAX_FAILED_RUNS + 1
+    for attempt in range(1, polls + 1):
+        _freeze_now(monkeypatch, now)
+        with capture_logs() as cap:
+            assert op._poll_retell_provider(_retell_provider(row)) is None
+        assert stored == ["call_1"] * attempt  # the call after it is still stored
+        assert {
+            "event": "provider_recording_lookup_failed",
+            "log_level": "warning",
+            "provider_id": str(pid),
+        } in cap
+        assert "retell_page_abandoned" not in [e["event"] for e in cap]
+        state = fake_table[pid].poll_state["retell"]
+        assert "bootstrapped" not in state
+        assert "failed_runs" not in state
+        now = op._parse(state["backoff_until"])
+
+    lookup_works = True
+    _freeze_now(monkeypatch, now)
+    outcome = op._poll_retell_provider(_retell_provider(row))
+
+    assert outcome == op.StoreOutcome(2, 0, 0)
+    assert "call_0" in stored
+    assert fake_table[pid].poll_state["retell"] == {"bootstrapped": True}
+
+
+def test_a_run_that_ends_mid_page_keeps_a_call_whose_lookup_failed(
+    fake_table, monkeypatch
+):
+    # The deadline lands on the call whose lookup failed. The next run starts
+    # the page again instead of going on after that call.
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12, 0, 0)
+    row = _windowed_row(pid, now)
+    fake_table[pid] = row
+    clock = {"t": now}
+    monkeypatch.setattr(op.timezone, "now", lambda: clock["t"])
+    resumed_from = []
+
+    def fetch(*args, **kwargs):
+        resumed_from.append(kwargs["resume_from"])
+        return _page(_calls(3))
+
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", fetch)
+    stored = []
+
+    def store(logs, *args, **kwargs):
+        if len(resumed_from) == 1:
+            clock["t"] = now + op.RETELL_RUN_BUDGET
+            raise op.RecordingLookupUnavailable("recording lookup unavailable")
+        stored.extend(call["call_id"] for call in logs)
+        return op.StoreOutcome(1, 0, 0)
+
+    monkeypatch.setattr(op, "process_and_store_logs", store)
+
+    assert op._poll_retell_provider(_retell_provider(row)) is None
+    clock["t"] = op._parse(fake_table[pid].poll_state["retell"]["backoff_until"])
+    outcome = op._poll_retell_provider(_retell_provider(row))
+
+    assert resumed_from[:2] == [0, 0]
+    assert stored == ["call_0", "call_1", "call_2"]
+    assert outcome == op.StoreOutcome(3, 0, 0)
+
+
 # --------------------------------------------------------------------------
 # Bootstrap paging / checkpointing (amendment v1.14: B1-B3)
 # --------------------------------------------------------------------------

@@ -20,8 +20,9 @@ const ids = () => offeredImportOptions().map((o) => o.id);
 describe("New dataset doors", () => {
   afterEach(() => setLaunchOverrideForTest(null));
 
-  // The DSX J09 feature-age ruling restores
-  // the pre-existing HF (disabled) and manual-grid doors only.
+  // The DSX J09 feature-age ruling restores the pre-existing HF (disabled) and
+  // manual-grid doors. From production traces opens the sheet the dashboard
+  // layout mounts, so it needs no claim.
   it("a launch build offers the HF, manual-grid and from-production doors", () => {
     setLaunchOverrideForTest({
       showUnreleased: false,
@@ -43,6 +44,12 @@ describe("New dataset doors", () => {
     expect(createDoorShown("taskSuite")).toBe(true);
     expect(createDoorShown("fromProduction")).toBe(true);
     expect(createDoorShown("manuallyCreateDataset")).toBe(true);
+  });
+
+  it("the release as shipped offers from-production", () => {
+    setLaunchOverrideForTest({ launch: true });
+    expect(createDoorShown("fromProduction")).toBe(true);
+    expect(ids()).toContain("fromProduction");
   });
 
   it("experimentsBasic ON changes nothing here", () => {

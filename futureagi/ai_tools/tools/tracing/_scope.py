@@ -86,6 +86,47 @@ def write_refusal(context: ToolContext) -> ToolResult | None:
     return None
 
 
+def find_trace_project(
+    reader: Any, trace_id: str, project_ids: list[str]
+) -> tuple[str | None, bool]:
+    """``(project_id, rooted)``: the project among ``project_ids`` that holds a
+    ClickHouse trace, ``None`` where none does, and whether its root span
+    decided it.
+
+    A trace with no stored root (its root is still running, or its first span
+    continues a caller that is not traced) is placed by its newest live span,
+    as the trace page places it.
+    """
+    roots = reader.root_ids_by_trace_ids([trace_id], project_ids=project_ids)
+    root = roots.get(trace_id)
+    if root and root[1]:
+        return str(root[1]), True
+    return reader.newest_trace_project(trace_id, project_ids), False
+
+
+def trace_is_in_another_project(
+    reader: Any,
+    trace_id: str,
+    project_id: str,
+    project_ids: list[str],
+    *,
+    rooted: bool,
+) -> bool:
+    """Whether another of ``project_ids`` holds the trace as ``project_id``
+    does (``find_trace_project``), so that its project is ambiguous.
+
+    A trace whose root is in one project and whose other spans are in another,
+    as two services of one request store it, belongs to its root's project.
+    """
+    others = [pid for pid in project_ids if pid != project_id]
+    if not others:
+        return False
+    if not rooted:
+        return reader.newest_trace_project(trace_id, others) in others
+    root = reader.root_ids_by_trace_ids([trace_id], project_ids=others).get(trace_id)
+    return bool(root) and root[1] in others
+
+
 def resolve_ch_trace_project(
     trace_id: object,
     context: ToolContext,
@@ -122,42 +163,34 @@ def resolve_ch_trace_project(
 
     reader_cm = nullcontext(reader) if reader is not None else get_reader()
     with reader_cm as ch_reader:
-        root = None
-        pinned = False
+        project_id: str | None = None
+        rooted = False
         if preferred_project_id and str(preferred_project_id) in scoped_project_ids:
-            roots = ch_reader.root_ids_by_trace_ids(
-                [trace_id_str], project_ids=[str(preferred_project_id)]
+            project_id, rooted = find_trace_project(
+                ch_reader, trace_id_str, [str(preferred_project_id)]
             )
-            root = roots.get(trace_id_str)
-            pinned = root is not None
-        if root is None:
-            roots = ch_reader.root_ids_by_trace_ids(
-                [trace_id_str], project_ids=scoped_project_ids
+        pinned = project_id is not None
+        if not pinned:
+            project_id, rooted = find_trace_project(
+                ch_reader, trace_id_str, scoped_project_ids
             )
-            root = roots.get(trace_id_str)
-        project_id = root[1] if root else None
         if not project_id:
             return None, None
         project = scoped_projects.filter(id=project_id).first()
         if project is None:
             return None, None
-        if not pinned:
-            resolved_project_id = str(project.id)
-            other_project_ids = [
-                pid for pid in scoped_project_ids if pid != resolved_project_id
-            ]
-            if other_project_ids:
-                extra_roots = ch_reader.root_ids_by_trace_ids(
-                    [trace_id_str], project_ids=other_project_ids
-                )
-                extra_root = extra_roots.get(trace_id_str)
-                extra_project_id = extra_root[1] if extra_root else None
-                if extra_project_id and extra_project_id in other_project_ids:
-                    return (
-                        None,
-                        (
-                            f"Trace `{trace_id_str}` exists in more than one project "
-                            "in this workspace, so its project cannot be resolved."
-                        ),
-                    )
+        if not pinned and trace_is_in_another_project(
+            ch_reader,
+            trace_id_str,
+            str(project.id),
+            scoped_project_ids,
+            rooted=rooted,
+        ):
+            return (
+                None,
+                (
+                    f"Trace `{trace_id_str}` exists in more than one project "
+                    "in this workspace, so its project cannot be resolved."
+                ),
+            )
         return project, None

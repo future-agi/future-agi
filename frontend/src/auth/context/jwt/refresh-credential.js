@@ -9,6 +9,10 @@
 
 export const TOKEN_TRANSPORT_HEADER = "X-FI-Token-Transport";
 export const TOKEN_TRANSPORT_COOKIE = "cookie";
+// Sent when a provider sign-in starts: this page redeems a one-time code, so
+// the API never puts the session token in the address it redirects to
+// (futureagi/saml2_auth/oauth_state.py).
+export const TOKEN_TRANSPORT_CODE = "code";
 
 // Not a secret: it only records that the API set the cookie for this session.
 const REFRESH_COOKIE_MARKER_KEY = "fai_refresh_cookie";

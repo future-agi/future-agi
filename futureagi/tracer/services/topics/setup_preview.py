@@ -290,9 +290,13 @@ def same_environment(entry: dict, config) -> bool:
     return kept == saved
 
 
-def scope_key(scope, unit: str) -> str:
-    """What makes two setup previews the same: their scope and unit."""
-    text = json.dumps({"scope": scope or [], "unit": unit}, sort_keys=True, default=str)
+def scope_key(scope, unit: str, reading=None) -> str:
+    """What makes two setup previews the same: their scope and unit and, when
+    a model reads them, how it does (``reading``)."""
+    same = {"scope": scope or [], "unit": unit}
+    if reading:
+        same["reading"] = reading
+    text = json.dumps(same, sort_keys=True, default=str)
     return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
@@ -665,7 +669,7 @@ def credits_for(units, organization, reading_model: str) -> float | None:
     try:
         if not billing.applies(organization):
             return None
-        price = billing.price_per_1k(reading_model)
+        price = billing.price_per_1k(reading_model, organization.pk)
     except Exception:
         logger.exception("topics_price_unread")
         return None

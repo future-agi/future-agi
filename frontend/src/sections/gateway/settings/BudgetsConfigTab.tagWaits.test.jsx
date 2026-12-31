@@ -23,11 +23,12 @@ const BUDGETS = {
 const WAITS =
   "Blocks only requests with the metadata tag:season. The others with this tag are counted since the update, and not blocked until it is changed and saved.";
 
-async function openTags() {
+async function openTags(tags = BUDGETS.tags) {
   const user = userEvent.setup();
-  let current = BUDGETS;
+  const saved = { ...BUDGETS, tags };
+  let current = saved;
   function Tab() {
-    const [budgets, setBudgets] = React.useState(BUDGETS);
+    const [budgets, setBudgets] = React.useState(saved);
     current = budgets;
     return (
       <BudgetsConfigTab
@@ -43,7 +44,7 @@ async function openTags() {
   await user.click(screen.getByRole("button", { name: "Tag budgets" }));
   // What a save sends for the tags.
   const sent = () =>
-    buildConfigPatch({ budgets: BUDGETS }, { budgets: current }, ["budgets"])
+    buildConfigPatch({ budgets: saved }, { budgets: current }, ["budgets"])
       .budgets?.tags;
   return { user, sent };
 }
@@ -76,6 +77,28 @@ describe("Org config, Budgets: tag budgets from before the update", () => {
     // Put back as it was: a save of something else does not start it.
     fireEvent.change(limit, { target: { value: "5" } });
     expect(sent()).toEqual({ "team:support": { limit: 0 } });
+  });
+
+  it("says that model limits without a limit above them do not apply yet", async () => {
+    const onlyModels = { limit: 0, per_model: { "gpt-4o": 5 } };
+    const { user, sent } = await openTags({
+      "season:winter": onlyModels,
+      "season:summer": onlyModels,
+    });
+    // Only of the waiting one, and in place of what it blocks.
+    expect(
+      screen.getAllByText(/^These model limits do not apply yet/),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/^Blocks only requests/)).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Let the model limits of season:winter apply",
+      }),
+    );
+
+    expect(screen.queryByText(/do not apply yet/)).toBeNull();
+    expect(sent()).toEqual({ "season:winter": { request_tags: true } });
   });
 
   it("says how a request carries a tag", async () => {

@@ -200,63 +200,56 @@ func TestInsertKeepsBatchesWithinTheDayLimitWhole(t *testing.T) {
 }
 
 // Rows sent grouped by day are still reported by their position in the batch:
-// confirmed, held, and the position in the error of a row left out as
-// unencodable. Of 150 rows on 120 days, rows 100-119 hold the last 20 days
-// and are the second insert, which is refused; rows 120-149 are on the first
-// 30 days again and go out before them.
+// confirmed, and the position in the error of a row left out as unencodable.
+// Of 150 rows on 120 days, rows 100-119 hold the last 20 days and are the
+// second insert, which is refused; rows 120-149 are on the first 30 days again
+// and go out before them.
 func TestInsertReportsPositionsOfRowsGroupedByDay(t *testing.T) {
 	const bad = 125
 	for _, concurrent := range []int{1, 3} {
-		for _, hold := range []bool{false, true} {
-			t.Run(fmt.Sprintf("concurrent=%d/hold=%v", concurrent, hold), func(t *testing.T) {
-				w, _ := newStubWriter(t, func(w http.ResponseWriter, r *http.Request) {
-					body, _ := io.ReadAll(r.Body)
-					if bytes.Contains(body, []byte(`"pointer"`)) {
-						http.Error(w, "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: pointer", http.StatusBadRequest)
-					}
-				}, "")
-				w.SetMaxConcurrentInserts(concurrent)
-				rows := make([]map[string]any, 150)
-				for i := range rows {
-					rows[i] = dayRow(i, i%120, "p")
+		t.Run(fmt.Sprintf("concurrent=%d", concurrent), func(t *testing.T) {
+			w, _ := newStubWriter(t, func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if bytes.Contains(body, []byte(`"unknown"`)) {
+					http.Error(w, "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: unknown", http.StatusBadRequest)
 				}
-				rows[bad]["cost"] = math.NaN()
-				rows[110]["pointer"] = true
+			}, "")
+			w.SetMaxConcurrentInserts(concurrent)
+			rows := make([]map[string]any, 150)
+			for i := range rows {
+				rows[i] = dayRow(i, i%120, "p")
+			}
+			rows[bad]["cost"] = math.NaN()
+			rows[110]["unknown"] = true
 
-				confirmed, held, err := w.InsertConfirmedWith(context.Background(), rows, InsertOptions{HoldSchemaRefusals: hold})
-				if !IsSchemaMismatch(err) || !strings.Contains(err.Error(), fmt.Sprintf("row %d (columns cost)", bad)) {
-					t.Errorf("err %v, want the refusal and row %d named", err, bad)
+			confirmed, err := w.InsertConfirmed(context.Background(), rows)
+			var se *StatusError
+			if !errors.As(err, &se) || se.Status != http.StatusBadRequest || !strings.Contains(err.Error(), fmt.Sprintf("row %d (columns cost)", bad)) {
+				t.Errorf("err %v, want the refusal and row %d named", err, bad)
+			}
+			dead := map[int]int{}
+			for _, l := range deadLetterLines(t, w.cfg.DeadLetterFile) {
+				id, _ := l["id"].(float64)
+				dead[int(id)]++
+			}
+			for i := range rows {
+				refused := i >= 100 && i < 120
+				if want := !refused && i != bad; confirmed[i] != want {
+					t.Errorf("confirmed[%d] = %v, want %v", i, confirmed[i], want)
 				}
-				dead := map[int]int{}
-				for _, l := range deadLetterLines(t, w.cfg.DeadLetterFile) {
-					id, _ := l["id"].(float64)
-					dead[int(id)]++
+				wantDead := 0
+				if i == bad || refused {
+					wantDead = 1
 				}
-				for i := range rows {
-					refused := i >= 100 && i < 120
-					if want := !refused && i != bad; confirmed[i] != want {
-						t.Errorf("confirmed[%d] = %v, want %v", i, confirmed[i], want)
-					}
-					if hold && held[i] != refused {
-						t.Errorf("held[%d] = %v, want %v", i, held[i], refused)
-					}
-					wantDead := 0
-					if i == bad || (refused && !hold) {
-						wantDead = 1
-					}
-					if dead[i] != wantDead {
-						t.Errorf("row %d dead-lettered %d times, want %d", i, dead[i], wantDead)
-					}
+				if dead[i] != wantDead {
+					t.Errorf("row %d dead-lettered %d times, want %d", i, dead[i], wantDead)
 				}
-				want := Stats{BatchesInserted: 1, RowsInserted: 129, RowsUnencodable: 1, RowsDeadLettered: 1}
-				if !hold {
-					want.BatchesFailed, want.RowsDeadLettered = 1, 21
-				}
-				if got := w.Snapshot(); got != want {
-					t.Errorf("stats %+v, want %+v", got, want)
-				}
-			})
-		}
+			}
+			want := Stats{BatchesInserted: 1, RowsInserted: 129, RowsUnencodable: 1, BatchesFailed: 1, RowsDeadLettered: 21}
+			if got := w.Snapshot(); got != want {
+				t.Errorf("stats %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

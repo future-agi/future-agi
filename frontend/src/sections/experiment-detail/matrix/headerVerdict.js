@@ -28,7 +28,13 @@ export function headerShipTone({
   if (candRun && getRunStatus(candRun).key === "Failed") return null;
   let compare = null;
   try {
-    compare = compareRuns({ matrix, baselineId, candidateId: candId, noun });
+    compare = compareRuns({
+      matrix,
+      baselineId,
+      candidateId: candId,
+      noun,
+      candidateEnded: Boolean(candRun) && getRunStatus(candRun).terminal,
+    });
   } catch {
     return null;
   }

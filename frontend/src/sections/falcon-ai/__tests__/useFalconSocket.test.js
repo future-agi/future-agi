@@ -5,6 +5,8 @@ import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 let lastWsInstance = null;
 
 class MockWebSocket {
+  static OPEN = 1;
+
   constructor(url) {
     this.url = url;
     this.readyState = 1; // OPEN
@@ -36,6 +38,9 @@ vi.mock("src/config-global", () => ({
   HOST_API: "http://localhost:8000",
   CURRENT_ENVIRONMENT: "local",
 }));
+
+const { getConversation } = vi.hoisted(() => ({ getConversation: vi.fn() }));
+vi.mock("../hooks/useFalconAPI", () => ({ getConversation }));
 
 describe("useFalconSocket event routing", () => {
   let useFalconStore;
@@ -534,6 +539,104 @@ describe("useFalconSocket event routing", () => {
     const state = useFalconStore.getState();
     expect(state.isStreaming).toBe(false);
     expect(state.messages[0].error).toBe("Agent error occurred");
+  });
+
+  // The "done" frame as consumers._run_agent sends it.
+  const doneFrame = (conversationId, messageId) => ({
+    data: JSON.stringify({
+      type: "done",
+      seq: 9,
+      data: {
+        message_id: messageId,
+        model_used: "m",
+        mode: "",
+        input_tokens: 1,
+        output_tokens: 1,
+        conversation_id: conversationId,
+      },
+    }),
+  });
+
+  it("shows a finished reply in a chat that was opened again while it was written", async () => {
+    getConversation.mockResolvedValue({
+      status: true,
+      result: {
+        id: "conv-again",
+        messages: [
+          { id: "u1", role: "user", content: "Why?" },
+          { id: "a1", role: "assistant", content: "Because.", tool_calls: [] },
+        ],
+      },
+    });
+    renderHook(() => useFalconSocket());
+    await flushTicket();
+    // What the chat list leaves behind: the question, and a locked box that
+    // belongs to no message.
+    useFalconStore.getState().setCurrentConversation("conv-again");
+    useFalconStore
+      .getState()
+      .setMessages([{ id: "u1", role: "user", content: "Why?" }]);
+    useFalconStore.getState().setStreaming(true, null);
+
+    lastWsInstance.onmessage(doneFrame("conv-again", "a1"));
+    await flushTicket();
+
+    const { isStreaming, messages } = useFalconStore.getState();
+    expect(isStreaming).toBe(false);
+    expect(messages.map((m) => m.content)).toEqual(["Why?", "Because."]);
+    expect(messages[1].blocks).toEqual([
+      { type: "text", id: "text-main", content: "Because." },
+    ]);
+  });
+
+  it("does not load the chat again when its reply is on the page", async () => {
+    renderHook(() => useFalconSocket());
+    await flushTicket();
+    useFalconStore.getState().setCurrentConversation("conv-here");
+    useFalconStore
+      .getState()
+      .setMessages([{ id: "assistant-1", role: "assistant", content: "Hi" }]);
+    useFalconStore.getState().setStreaming(true, "assistant-1");
+
+    lastWsInstance.onmessage(doneFrame("conv-here", "a2"));
+    await flushTicket();
+
+    expect(getConversation).not.toHaveBeenCalled();
+    expect(useFalconStore.getState().messages[0].id).toBe("a2");
+  });
+
+  it("leaves the newly opened chat alone when the old chat's reload arrives late", async () => {
+    let answer;
+    getConversation.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderHook(() => useFalconSocket());
+    await flushTicket();
+    useFalconStore.getState().setCurrentConversation("conv-a");
+    useFalconStore.getState().setStreaming(true, null);
+    lastWsInstance.onmessage(doneFrame("conv-a", "a1"));
+
+    useFalconStore.getState().setCurrentConversation("conv-b");
+    answer({ result: { messages: [{ id: "a1", role: "assistant" }] } });
+    await flushTicket();
+
+    expect(useFalconStore.getState().messages).toEqual([]);
+  });
+
+  it("sends an empty vote, never null, when a thumb is taken back", async () => {
+    const { result } = renderHook(() => useFalconSocket());
+    await flushTicket();
+    lastWsInstance.send.mockClear();
+
+    result.current.sendFeedback("a1", "up");
+    result.current.sendFeedback("a1", null);
+
+    expect(lastWsInstance.send.mock.calls.map(([p]) => JSON.parse(p))).toEqual([
+      { type: "feedback", message_id: "a1", feedback: "up" },
+      { type: "feedback", message_id: "a1", feedback: "" },
+    ]);
   });
 });
 

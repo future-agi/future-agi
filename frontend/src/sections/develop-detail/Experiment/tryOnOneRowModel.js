@@ -333,8 +333,10 @@ export function claimsAction(text) {
  */
 export function unbackedClaim(attempt, { hasTools = true } = {}) {
   if (!attempt || !hasTools) return null;
-  const calls = Number(attempt.trace_summary?.tool_calls ?? 0);
-  if (calls > 0 || !claimsAction(attempt.output)) return null;
+  // The results read counts no tool calls: an unknown count is not "none".
+  const calls = attempt.trace_summary?.tool_calls;
+  if (calls == null || Number(calls) > 0 || !claimsAction(attempt.output))
+    return null;
   return {
     label: "Says it acted, but made no tool call",
     detail:
