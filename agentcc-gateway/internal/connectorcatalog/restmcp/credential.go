@@ -22,6 +22,7 @@ type credentialSpec struct {
 	app                   string
 	noAuth                bool       // auth.kind == none: public zero-auth REST endpoint
 	bearer                bool       // oauth2 / managed_vendor: Authorization: Bearer <token>
+	oauth2                bool       // auth.kind == oauth2: the bearer is a person's own token
 	managedBearerFallback bool       // sibling or standalone managed_vendor: Bearer maps to single secret part
 	scopes                []string   // oauth2 scopes, named in the challenge
 	parts                 []credPart // api_key: each part the caller must send
@@ -103,7 +104,7 @@ func compileCredential(app string, domains []string, auth manifest.Auth) (*crede
 		spec.noAuth = true
 		return spec, nil
 	case manifest.AuthOAuth2:
-		spec.bearer = true
+		spec.bearer, spec.oauth2 = true, true
 		if auth.OAuth2 != nil {
 			spec.scopes = auth.OAuth2.Scopes
 		}
