@@ -25,6 +25,7 @@ import {
   fmtPts,
 } from "src/sections/common/format/fmt";
 import {
+  SUCCESS_NEEDS_PASS_FAIL,
   bothRanWords,
   diffRange95,
   extraCostPerSolved,
@@ -402,14 +403,32 @@ export function shipLine(
       rowId: null,
       rowText: null,
     };
+  // Rows that ran, and none with a Pass/fail result in both runs: nothing is
+  // compared, so nothing "got worse" or did not.
+  const unrated = (compare.rows ?? []).some((r) => r.unrated);
+  if (unrated && !both.length)
+    return {
+      text: `No ${noun} has a Pass/fail result in both runs.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
   if (partial)
     return {
-      text: `No ${noun} got worse on the ${both.length} it ran: run it on all ${total ?? compare.rows.length} before you ship.`,
+      text: `No ${noun} got worse on the ${both.length} ${unrated ? "with a Pass/fail result in both runs" : "it ran"}: run it on all ${total ?? compare.rows.length} before you ship.`,
       tone: "tie",
       rowId: null,
       rowText: null,
     };
   if ((compare.deltaPts ?? 0) < 0) return null;
+  // A row left out ran and has no result: say what the line covers.
+  if (unrated)
+    return {
+      text: `No ${noun} got worse on the ${both.length} with a Pass/fail result in both runs.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
   return {
     text: `No ${noun} got worse.`,
     tone: "better",
@@ -869,6 +888,23 @@ export function answerLines({
       : null;
   // Rows that wait for a score, and none scored in both runs: there is
   // nothing to compare, so neither run passes more, fewer or `about as many`.
+  // The same when a run has no success rate for any other reason: no
+  // evaluation with a Pass/fail result, or no row both runs have one on.
+  const noRate =
+    !isNum(compare.candidate.rate) || !isNum(compare.baseline.rate);
+  const noRateParts = !noRate
+    ? null
+    : compare.noPassFail
+      ? [{ t: "text", text: SUCCESS_NEEDS_PASS_FAIL }]
+      : [
+          { t: "run", text: short(cand) },
+          { t: "text", text: " and " },
+          { t: "run", text: short(base) },
+          {
+            t: "text",
+            text: ` can't be compared${compare.partial ? " yet" : ""}: no ${noun} has a Pass/fail result in both runs${notRun ? ` (${notRun})` : ""}.`,
+          },
+        ];
   const nothingParts =
     !both && unscoredText(compare)
       ? [
@@ -882,6 +918,7 @@ export function answerLines({
         ]
       : null;
   const parts = nothingParts ??
+    noRateParts ??
     partialParts ??
     levelParts ??
     newParts ?? [
@@ -959,14 +996,16 @@ export function answerLines({
         ? "a gap this size could shrink with more tasks"
         : "a gap this size could be chance";
   return {
-    tone,
+    tone: noRate ? "tie" : tone,
     parts,
     tradeoff,
-    confidence: conf
-      ? {
-          level: conf.level,
-          extra: `${plainCount(both, noun)}${tries}; ${shrink}.`,
-        }
-      : null,
+    // Nothing compared: there is no gap to be confident about.
+    confidence:
+      conf && !noRate
+        ? {
+            level: conf.level,
+            extra: `${plainCount(both, noun)}${tries}; ${shrink}.`,
+          }
+        : null,
   };
 }

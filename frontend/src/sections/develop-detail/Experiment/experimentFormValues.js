@@ -41,6 +41,67 @@ import {
   stable,
 } from "src/sections/common/Runs/runIdentity";
 
+// Evaluators that run code and call no judge (the backend's own list,
+// model_hub migration 0077_add_eval_type).
+const CODE_EVAL_TYPE_IDS = new Set([
+  "CustomCodeEval",
+  "Regex",
+  "Contains",
+  "ContainsAll",
+  "ContainsAny",
+  "ContainsNone",
+  "Equals",
+  "StartsWith",
+  "EndsWith",
+  "IsJson",
+  "IsEmail",
+  "ContainsLink",
+  "ContainsValidLink",
+  "NoInvalidLinks",
+  "ContainsJson",
+  "ContainsEmail",
+  "LengthLessThan",
+  "LengthGreaterThan",
+  "LengthBetween",
+  "OneLineLessThan",
+  "JsonSchema",
+  "JsonValidation",
+  "ApiCall",
+  "SafeForWorkText",
+  "NotGibberishText",
+  "OpenaiContentModeration",
+  "PiiDetection",
+  "PromptInjection",
+  "ProfanityFree",
+  "RougeScore",
+  "BleuScore",
+  "FidScore",
+  "ClipScore",
+  "RecallScore",
+  "RecallAtK",
+  "PrecisionAtK",
+  "NdcgAtK",
+  "Mrr",
+  "HitRate",
+  "LevenshteinSimilarity",
+  "NumericSimilarity",
+  "EmbeddingSimilarity",
+  "SemanticListContains",
+]);
+
+/**
+ * The type (llm | agent | code …) of an eval the server sent, or null when it
+ * does not say. An experiment's detail read names no type, only the
+ * template's config, whose `eval_type_id` tells the evals that run code.
+ */
+const evalTypeOfItem = (item) =>
+  item?.eval_type ??
+  item?.evalType ??
+  item?.template_details?.eval_type ??
+  (CODE_EVAL_TYPE_IDS.has(item?.template_details?.config?.eval_type_id)
+    ? "code"
+    : null);
+
 export const DEFAULT_HTTP = {
   url: "",
   method: "POST",
@@ -1013,6 +1074,8 @@ export function valuesFromExperiment(detail, { mode = "edit" } = {}) {
     .map(([key, value]) => ({ key, value: String(value ?? "") }));
   const evals = (detail?.user_eval_metrics ?? []).map((item) => ({
     ...item,
+    // Its type, so a code eval is priced and shown without a judge.
+    ...(evalTypeOfItem(item) && { evalType: evalTypeOfItem(item) }),
     ...(keepIds && { actualEvalCreatedId: item.id }),
     evalId: item.template_id ?? item.id,
     templateId: item.template_id ?? item.template_details?.id,
@@ -1239,6 +1302,7 @@ export function evalFromDatasetDefault(item, columns = []) {
     evalTemplateName: item.template_name ?? item.name,
     mapping,
     model: item.model ?? item.run_config?.model,
+    ...(evalTypeOfItem(item) && { evalType: evalTypeOfItem(item) }),
     config: {
       ...(item.config ?? {}),
       mapping,

@@ -29,6 +29,7 @@ import {
   notRunText,
   rowLabelOf,
   rowRangesText,
+  unscoredText,
 } from "src/sections/common/Runs/runNumbers";
 import { runKindOf, sameOutput } from "src/sections/common/Runs/runKind";
 import { runSpokenName } from "src/sections/common/Runs/runLabel";
@@ -563,7 +564,7 @@ export default function LeaderboardAnswer({
   // version, or fewer tasks) — the first sentence says so.
   const partialRun = useMemo(() => {
     if (!compare || compare.partial || !cand || !base) return null;
-    // A row that ran and waits for a score was run.
+    // A row that ran and has no Pass/fail result was run.
     const skipped = notRunBy(compare, "candidate");
     if (!skipped.length) return null;
     const cov = coverageOf(cand, base);
@@ -649,10 +650,17 @@ export default function LeaderboardAnswer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compare, cand, base, noun, roles, datasetKind, names, partialRun]);
 
+  // Without a success rate on both sides the answer line says why nothing is
+  // compared; a ship line would only repeat it. Rows still to score keep
+  // their count.
+  const nothingCompared =
+    Boolean(compare) &&
+    (compare.candidate.rate == null || compare.baseline.rate == null) &&
+    !unscoredText(compare);
   // IT-R3 G2 P1 / S6: the ship line is part of the verdict.
   const ship = useMemo(
     () =>
-      compare
+      compare && !nothingCompared
         ? shipLine(compare, {
             // IT-R4 finalize (rule 27): the same `Name (#2G)` form as the
             // too-close-to-call line above and the Matrix / Summary ship line.
@@ -669,7 +677,17 @@ export default function LeaderboardAnswer({
             total: partialRun?.total ?? null,
           })
         : null,
-    [compare, cand, base, names, datasetKind, noun, partialRun, rowLabels],
+    [
+      compare,
+      nothingCompared,
+      cand,
+      base,
+      names,
+      datasetKind,
+      noun,
+      partialRun,
+      rowLabels,
+    ],
   );
   const waiting = useMemo(() => waitingNote(allRuns ?? runs), [allRuns, runs]);
 

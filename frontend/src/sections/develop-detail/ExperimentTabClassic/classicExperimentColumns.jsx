@@ -35,17 +35,37 @@ const STATUS_META = {
   Completed: { icon: "/assets/icons/ic_completed.svg" },
   Cancelled: { icon: "/assets/icons/ic_close.svg" },
   Failed: { icon: "/assets/icons/ic_failed.svg" },
+  Error: { icon: "/assets/icons/ic_failed.svg", role: "danger" },
+  // The words the run chips use (common/Runs/runStatus): never Completed.
+  PartialCompleted: {
+    icon: "/assets/icons/ic_warning.svg",
+    label: "Finished with errors",
+    role: "warning",
+  },
+  PartialRun: {
+    icon: "/assets/icons/ic_warning.svg",
+    label: "Finished with errors",
+    role: "warning",
+  },
+  ExperimentEvaluation: {
+    icon: "/assets/icons/ic_queued_header.svg",
+    label: "Scoring",
+    role: "info",
+  },
   Editing: { icon: "/assets/icons/ic_edit_pencil.svg" },
 };
+// Any other status: its own text in neutral grey, never a green Completed.
+const UNKNOWN_STATUS_META = { icon: null, role: "neutral" };
 
-const StatusChip = ({ status }) => {
-  const key = STATUS_META[status] ? status : "Completed";
-  const s = STATUS_META[key];
+export const StatusChip = ({ status }) => {
+  const s = Object.hasOwn(STATUS_META, status ?? "")
+    ? STATUS_META[status]
+    : UNKNOWN_STATUS_META;
   return (
     <StatusBadge
       status={status}
-      label={s.label || status}
-      role={EXECUTION_STATUS_ROLE[key]}
+      label={s.label || status || "Unknown"}
+      role={s.role ?? EXECUTION_STATUS_ROLE[status]}
       icon={
         s.icon ? (
           <SvgColor
