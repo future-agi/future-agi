@@ -15,6 +15,7 @@ import {
 import Iconify from "src/components/iconify";
 import { useItemAnnotations } from "src/api/annotation-queues/annotation-queues";
 import { fDateTime, fToNowStrict } from "src/utils/format-time";
+import { swapSides } from "./blindSides";
 
 const SOURCE_META = {
   human: { color: "primary.main", label: "Human" },
@@ -318,9 +319,11 @@ ValueHistory.propTypes = {
 AnnotationHistory.propTypes = {
   queueId: PropTypes.string.isRequired,
   itemId: PropTypes.string,
+  swapped: PropTypes.bool,
 };
 
-export default function AnnotationHistory({ queueId, itemId }) {
+/** `swapped`: the item shows A and B exchanged (blindSides.js). */
+export default function AnnotationHistory({ queueId, itemId, swapped }) {
   const [open, setOpen] = useState(false);
   const [rawAnchor, setRawAnchor] = useState(null);
   const [rawValue, setRawValue] = useState(null);
@@ -329,7 +332,10 @@ export default function AnnotationHistory({ queueId, itemId }) {
     enabled: !!queueId && !!itemId,
   });
 
-  const groups = useMemo(() => groupByAnnotator(annotations), [annotations]);
+  const groups = useMemo(
+    () => groupByAnnotator(swapped ? swapSides(annotations) : annotations),
+    [annotations, swapped],
+  );
 
   if (!itemId) return null;
 

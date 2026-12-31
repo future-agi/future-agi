@@ -24,6 +24,12 @@ class _BoundedRows:
         self.ids = ids
         self.requested_slice = None
 
+    def alias(self, **_annotations):
+        return self
+
+    def exclude(self, **_lookups):
+        return self
+
     def order_by(self, *fields):
         assert fields == ("order", "id")
         return self

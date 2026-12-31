@@ -17,6 +17,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const {
+  countDatasetRows,
   datasetFile,
   datasetRecords,
   defaultMessageRoles,
@@ -254,7 +255,7 @@ describe("W3-6 B2 · dataset export model", () => {
     expect(file.data).toBe(
       [
         "Reply,delta,Tone,phone,Tone-reason,Old-reason",
-        "'- first point,-0.5,Failed,+4915123456,rude,kept",
+        "- first point,-0.5,Failed,+4915123456,rude,kept",
         "",
       ].join("\r\n"),
     );
@@ -274,6 +275,24 @@ describe("W3-6 B2 · dataset export model", () => {
       "Needs an Input column",
     );
     expect(formatBlocker("csv", {})).toBeNull();
+  });
+
+  it("writes every CSV value as it is; the guard for spreadsheets is a choice", () => {
+    const flat = [
+      { key: "a", label: "Answer" },
+      { key: "s", label: "Score" },
+    ];
+    const flatRows = [
+      { a: "- Paris (France)", s: "-5" },
+      { a: "=1+1", s: "" },
+    ];
+    const csv = (opts) =>
+      datasetFile({ format: "csv", flat, flatRows, nameParts: ["x"], ...opts })
+        .data;
+    expect(csv()).toBe("Answer,Score\r\n- Paris (France),-5\r\n=1+1,\r\n");
+    expect(csv({ safeForSpreadsheets: true })).toBe(
+      "Answer,Score\r\n'- Paris (France),-5\r\n'=1+1,\r\n",
+    );
   });
 
   it("writes fine-tune lines from the cells (rows without an expected value left out)", () => {
@@ -337,6 +356,84 @@ describe("W3-6 B2 · dataset export model", () => {
         },
       },
     ]);
+  });
+
+  it("a row selection returns only its rows, archived ones too", async () => {
+    // get-dataset-table's answer (model_hub/services/dataset_grid_rows.py): it
+    // applies row ids, and shows archived rows only when a filter names them.
+    const total = 1200;
+    const all = Array.from({ length: total }, (_, order) => ({
+      row_id: `r${order}`,
+      order,
+    }));
+    const archived = "r700";
+    mocks.get.mockImplementation(async (_url, { params }) => {
+      const sent = JSON.parse(params.filters);
+      const valueOf = (key) =>
+        sent.find((f) => f.column_id === key)?.filter_config.filter_value;
+      const ids = valueOf("system:row_ids");
+      const rows = ids
+        ? all.filter((r) => ids.includes(r.row_id))
+        : all.filter(
+            (r) =>
+              r.row_id !== archived ||
+              valueOf("system:status")?.includes("archived"),
+          );
+      const page = params.current_page_index;
+      const size = params.page_size;
+      const more = (page + 1) * size < rows.length;
+      return {
+        data: {
+          result: {
+            metadata: {
+              dataset_name: "GS",
+              total_rows: rows.length,
+              total_pages: Math.ceil(rows.length / size),
+              page_size: size,
+              current_page_index: page,
+              has_more: more,
+              next_page_index: more ? page + 1 : null,
+            },
+            column_config: COLUMNS,
+            table: rows.slice(page * size, (page + 1) * size),
+          },
+        },
+      };
+    });
+    const { datasetSelectionFilter } = await import(
+      "src/sections/common/Selection/exportSelection"
+    );
+    const { filters } = datasetSelectionFilter(["r3", archived]);
+    const got = await fetchDatasetRows({ datasetId: "DS", filters });
+    expect(got.rows.map((r) => r.row_id)).toEqual(["r3", archived]);
+    expect(got.total).toBe(2);
+    expect(mocks.get).toHaveBeenCalledOnce();
+    // The strict filter contract has no `label`.
+    expect(JSON.parse(mocks.get.mock.calls[0][1].params.filters)).toEqual([
+      {
+        column_id: "system:row_ids",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r3", archived],
+        },
+      },
+    ]);
+
+    // Too many ids for a URL: the pages are read and only the picked rows kept.
+    const many = [...all.slice(0, 160).map((r) => r.row_id), archived];
+    mocks.get.mockClear();
+    const big = await fetchDatasetRows({
+      datasetId: "DS",
+      filters: datasetSelectionFilter(many).filters,
+    });
+    expect(big.rows.map((r) => r.row_id)).toEqual(many);
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    mocks.get.mockClear();
+    await expect(
+      countDatasetRows({ datasetId: "DS", isLatest: true, filters }),
+    ).resolves.toBe(2);
+    expect(mocks.get).not.toHaveBeenCalled();
   });
 
   it("an older version reads N3 and takes the column roles from the dataset", async () => {

@@ -17,9 +17,16 @@ import { rescoreOnVersionTargets } from "./rescoreOnVersionModel";
  * scores on vN (planRescore); otherwise, or when no run needs it, `{}` and
  * no door (a door whose every confirm would refuse is never shown).
  */
-export default function useRescoreOnVersion(datasetId) {
+export default function useRescoreOnVersion(
+  datasetId,
+  { enabled = true } = {},
+) {
   const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
-  const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, { enabled: runCatalogOffered });
+  // Without this read there is only no re-score door: no error message.
+  const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, {
+    enabled: enabled && runCatalogOffered,
+    meta: { errorHandled: true },
+  });
   const rescore = useRescore({ datasetId });
   const { request } = rescore;
   const [door, setDoor] = useState(null);

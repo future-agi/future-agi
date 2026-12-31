@@ -6,7 +6,9 @@ from statistics import median
 from django.db.models import Q
 
 from accounts.models.user import User
+from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.experiments import ExperimentRunItem
+from model_hub.serializers.dataset_versions import dataset_version_order
 from model_hub.services.results_catalog import bounded_list, known_number, live_runs
 from model_hub.services.run_metadata_public import (
     RUN_WRITE_METADATA_KEY,
@@ -63,7 +65,22 @@ def enrich(dataset, runs):
         ):
             if known_number(value) is not None:
                 groups.setdefault((str(item.run_id), key), []).append(value)
+    # The number the dataset's version list shows; the run list sends only the id.
+    numbers = {
+        str(pk): number
+        for pk, number in DatasetVersion.all_objects.filter(
+            dataset=dataset,
+            id__in={r["dataset_version_id"] for r in runs if "dataset_version_id" in r},
+        )
+        .annotate(number=dataset_version_order()["number"])
+        .values_list("id", "number")
+    }
     for run in runs:
+        if run.get("dataset_version_id") in numbers:
+            run["dataset_version"] = {
+                **(run.get("dataset_version") or {}),
+                "number": numbers[run["dataset_version_id"]],
+            }
         run["metadata"] = metadata.get(run["run_id"], run.get("metadata", {}))
         run["dataset_metadata"] = dataset.metadata
         if run["run_id"] in authors:
@@ -158,9 +175,12 @@ def filter_fields(run, definitions):
     created = fields["created_at"]
     if hasattr(created, "isoformat"):
         fields["created_at"] = created.isoformat().replace("+00:00", "Z")
+    # A stored run says "graph" for an agent and "external" for an endpoint.
+    kind = run.get("task_kind", run.get("kind"))
+    kind = "http" if run.get("source") == "http" else {"graph": "agent"}.get(kind, kind)
     fields.update(
         experiment=run.get("experiment_name"),
-        kind=run.get("target_type", run.get("task_kind", run.get("kind"))),
+        kind=run.get("target_type", kind),
         model=target.get("model", target.get("model_name", run.get("model"))),
         dataset_version=(run.get("dataset_version") or {}).get("number"),
         is_baseline=bool(run.get("is_dataset_baseline")),

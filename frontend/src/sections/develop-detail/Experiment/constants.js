@@ -90,7 +90,6 @@ export const R2_RUN_TYPES = [
   PROMPT_CONFIG_TYPE.MCP_TOOL,
 ];
 
-export const MAX_RUNS_PER_EXPERIMENT = 12;
 export const TRIALS_RANGE = { min: 1, max: 10 };
 export const CONCURRENCY_RANGE = { min: 1, max: 50 };
 export const DEFAULT_CONCURRENCY = 10;

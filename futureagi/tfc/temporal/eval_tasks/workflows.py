@@ -263,23 +263,11 @@ _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # the same reason as ``_MAX_IDLE_FINALIZE_WAITS``.
 _HISTORICAL_CLAIM_OUTCOME_UNKNOWN_PATCH = "historical-eval-claim-outcome-unknown-v1"
 _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
-# Row selection that could not read span content for now (replica lag, the
-# read kill switch, a failed items query or schema probe) ends the reconcile
-# activity with this retryable type (``activities.SELECTION_DEFERRED_TYPE``)
-# once its own retries are spent. A continuous task defers it to its next poll
-# like exhausted read pressure, behind its own marker
-# (``_CONTINUOUS_SELECTION_DEFERRAL_PATCH``): a history that recorded the
-# read-budget marker before this type existed failed the task on it, and
-# replays that way. A historical task waits and selects again, for as long as
-# the task stays active, instead of failing: the first wait is
-# ``_SELECTION_DEFER_INITIAL_SECONDS``, each later one twice the last, up to
-# ``_SELECTION_DEFER_MAX_SECONDS``. Histories without the marker keep failing.
-#
-# A selection that can never be read exactly pauses the task with its reason
-# and returns an ``inactive_status`` from an unchecked reconcile, which no
-# reconcile did before. Each workflow then stops without claiming, behind its
-# own marker, so a history recorded by a worker that went on to claim replays
-# unchanged. The historical marker covers both the wait and the stop.
+# Retained solely for deterministic replay of previously recorded workflow
+# histories. Current reconcile activities no longer raise
+# ``_SELECTION_DEFERRED_TYPE`` or pause tasks for unreadable selections; the
+# error type, patch markers, and backoff bounds stay so recorded histories
+# continue to replay unchanged.
 _SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
 _HISTORICAL_UNREADABLE_SELECTION_PATCH = "historical-eval-unreadable-selection-v1"
 _CONTINUOUS_SELECTION_DEFERRAL_PATCH = "continuous-eval-selection-deferral-v1"

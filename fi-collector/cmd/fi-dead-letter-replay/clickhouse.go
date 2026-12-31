@@ -52,21 +52,16 @@ func newClickHouse(o options, remainderPath string, log *slog.Logger) (*clickHou
 		}}, nil
 }
 
-// insertSettings are the README's replay settings; strict keeps unknown
-// columns an error, for rows that carry trajectory pointer columns. A path
-// repeated in a JSON column keeps its first value, as in the collector's
-// inserts, instead of failing the batch.
-func insertSettings(strict bool) url.Values {
-	skip := "1"
-	if strict {
-		skip = "0"
-	}
-	return url.Values{"input_format_skip_unknown_fields": {skip}, "input_format_null_as_default": {"1"},
+// insertSettings are the README's replay settings. A path repeated in a JSON
+// column keeps its first value, as in the collector's inserts, instead of
+// failing the batch.
+func insertSettings() url.Values {
+	return url.Values{"input_format_skip_unknown_fields": {"1"}, "input_format_null_as_default": {"1"},
 		"type_json_skip_duplicated_paths": {"1"}}
 }
 
-func (c *clickHouse) insert(ctx context.Context, table string, rows []map[string]any, strict bool) error {
-	opts := chwriter.TableInsertOptions{Settings: insertSettings(strict)}
+func (c *clickHouse) insert(ctx context.Context, table string, rows []map[string]any) error {
+	opts := chwriter.TableInsertOptions{Settings: insertSettings()}
 	if table == "spans" {
 		// One attempt: a retry after a stored but unconfirmed insert would
 		// double-count the rollups. A failed batch goes to the remainder,
@@ -90,12 +85,19 @@ func (c *clickHouse) existing(ctx context.Context, project, lo, hi string, ids [
 	return c.selectKeys(ctx, sql, url.Values{"param_project": {project}, "param_lo": {lo}, "param_hi": {hi}, "param_ids": {arrayParam(ids)}})
 }
 
-// deletedTraces returns the traces of project, among traces, with a
-// tombstoned span: the user deleted them, and their spans that ClickHouse
-// never stored have no tombstone of their own. Keys carry the trace only.
+// deletedTraces returns the traces of project, among traces, that ClickHouse
+// knows only as tombstoned spans (no live span identity remains): the user
+// deleted them, and their spans that ClickHouse never stored have no tombstone
+// of their own. A moved span leaves a tombstone at its old identity while the
+// trace lives on, and a deleted trace sent again has a live span, so the newest
+// version of every span identity decides (matching chwriter's goneTracesSQL,
+// without its ten-minute in-flight window). Keys carry the trace only.
 func (c *clickHouse) deletedTraces(ctx context.Context, project string, traces []string) (map[spanKey]bool, error) {
-	const sql = "SELECT DISTINCT trace_id FROM spans WHERE project_id = {project:UUID}" +
-		" AND has({traces:Array(String)}, trace_id) AND is_deleted = 1 FORMAT JSONEachRow"
+	const sql = "SELECT trace_id FROM (" +
+		"SELECT trace_id, argMax(is_deleted, _version) AS gone FROM spans" +
+		" WHERE project_id = {project:UUID} AND trace_id IN {traces:Array(String)}" +
+		" GROUP BY project_id, observation_type, service_name, start_time, trace_id, id" +
+		") GROUP BY trace_id HAVING min(gone) = 1 FORMAT JSONEachRow"
 	return c.selectKeys(ctx, sql, url.Values{"param_project": {project}, "param_traces": {arrayParam(traces)}})
 }
 

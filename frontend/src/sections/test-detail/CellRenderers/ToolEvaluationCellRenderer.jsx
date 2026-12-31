@@ -16,6 +16,8 @@ const getScorePercentage = (s, decimalPlaces = 0) => {
 
 const ToolEvaluationCellRenderer = ({ value: evalData }) => {
   const getBgColor = () => {
+    // A tool call that was not checked has no result, so it gets no colour.
+    if (evalData?.status === ToolEvalStatus.SKIPPED) return "";
     if (evalData?.type === "score") {
       return _.isNumber(evalData?.value)
         ? interpolateColorBasedOnScore(evalData?.value, 1)

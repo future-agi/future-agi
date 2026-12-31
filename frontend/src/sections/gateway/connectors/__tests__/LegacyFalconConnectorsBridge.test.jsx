@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -39,7 +39,6 @@ vi.mock("src/utils/axios", () => ({
     gateway: {
       connectorCatalog: "/agentcc/connectors/catalog/",
       orgConfig: { active: "/agentcc/org-config/active/" },
-      mcpStatus: (id) => `/agentcc/gateways/${id}/mcp-status/`,
     },
     falconAI: {
       connectors: "/falcon-ai/mcp-connectors/",
@@ -159,28 +158,26 @@ function mockLegacyConnectorsPresent() {
   });
 }
 
-const MCP_STATUS = "/agentcc/gateways/default/mcp-status/";
-const MCP_OFF = {
-  enabled: false,
-  reason: "gateway_mcp_disabled",
-  deployment_profile: "self-hosted",
-};
-
-function mockNoConnectors(mcpStatus) {
+// Chat has no connector yet. With MCP off, the gateway answers neither its
+// catalog nor its settings; with MCP on, it has an app connected.
+function mockNoChatConnectors({ mcpOn }) {
   mockGet.mockImplementation((url) => {
-    if (url === MCP_STATUS) {
-      return Promise.resolve({ data: { result: mcpStatus } });
-    }
     if (url === "/falcon-ai/mcp-connectors/") {
       return Promise.resolve({ data: { results: [] } });
     }
-    // The catalog and the MCP config are refused while MCP is off.
-    return Promise.reject(new Error(`Unavailable ${url}`));
+    if (mcpOn && url === "/agentcc/connectors/catalog/") {
+      return Promise.resolve({
+        data: { results: [{ id: "slack", name: "Slack", connected: true }] },
+      });
+    }
+    if (mcpOn && url === "/agentcc/org-config/active/") {
+      return Promise.resolve({
+        data: { result: { config: { mcp: { enabled: true, servers: {} } } } },
+      });
+    }
+    return Promise.reject(new Error(`Unexpected GET ${url}`));
   });
 }
-
-const statusReads = () =>
-  mockGet.mock.calls.filter(([url]) => url === MCP_STATUS);
 
 describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () => {
   beforeEach(() => {
@@ -208,12 +205,14 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
     ).toBeInTheDocument();
     const bridge = await screen.findByTestId("legacy-falcon-connectors-bridge");
     expect(bridge).toBeInTheDocument();
-    expect(bridge).toHaveTextContent("1 legacy Falcon connector found");
+    // A connector added here a moment ago gets this notice too.
+    expect(bridge).toHaveTextContent("1 Chat connector");
+    expect(bridge).not.toHaveTextContent("legacy Falcon");
     expect(bridge).toHaveTextContent("Legacy Jira MCP");
     expect(bridge).not.toHaveTextContent("Slack");
 
     await userEvent.click(
-      screen.getByRole("button", { name: /Manage legacy connectors/i }),
+      screen.getByRole("button", { name: /Manage Chat connectors/i }),
     );
     expect(
       await screen.findByTestId("legacy-connector-settings-page"),
@@ -269,60 +268,75 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
     ).not.toBeInTheDocument();
   });
 
-  it("lets an admin add the first Chat connector while the gateway runs with MCP off", async () => {
-    mockNoConnectors(MCP_OFF);
-
-    renderWithRouter("/dashboard/settings/connectors");
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Add a Chat connector" }),
-    );
-    expect(
-      await screen.findByTestId("legacy-connector-settings-page"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("legacy-falcon-connectors-bridge"),
-    ).not.toHaveTextContent("legacy Falcon");
-  });
-
   it.each([
-    ["MCP is on", { enabled: true }],
-    [
-      "the gateway could not be read",
-      {
-        enabled: false,
-        reason: "gateway_unreachable",
-        gateway_mcp_enabled: false,
-        deployment_profile: "hosted",
-      },
-    ],
-  ])("offers no first connector here when %s", async (_state, mcpStatus) => {
-    mockNoConnectors(mcpStatus);
+    ["Owner", "off", false],
+    ["Admin", "off", false],
+    ["Admin", "on", true],
+  ])(
+    "lets an %s add the first Chat connector with MCP %s in the gateway",
+    async (role, _state, mcpOn) => {
+      mockUseAuthContext.mockReturnValue({
+        user: { organization_role: role },
+        role: undefined,
+      });
+      mockNoChatConnectors({ mcpOn });
+
+      renderWithRouter("/dashboard/settings/connectors");
+
+      const add = await screen.findByRole("button", {
+        name: "Add a Chat connector",
+      });
+      const bridge = screen.getByTestId("legacy-falcon-connectors-bridge");
+      expect(bridge).toHaveTextContent("Connect an MCP server to Chat");
+      expect(bridge).not.toHaveTextContent("legacy Falcon");
+
+      await userEvent.click(add);
+
+      expect(
+        await screen.findByTestId("legacy-connector-settings-page"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Hide Chat connectors" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  // Without a licence for Chat the server refuses its list and a new connector.
+  it("offers no first connector when the server refuses Chat's own list", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/falcon-ai/mcp-connectors/") {
+        return Promise.reject({ statusCode: 402, upgrade_required: true });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
 
     renderWithRouter("/dashboard/gateway/connectors");
 
-    await waitFor(() => expect(statusReads()).toHaveLength(1));
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenCalledWith("/falcon-ai/mcp-connectors/"),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(
       screen.queryByTestId("legacy-falcon-connectors-bridge"),
     ).not.toBeInTheDocument();
   });
 
-  it("does not offer a first connector to a member, who may not add one", async () => {
+  it("offers no first connector to a member, who may not add one", async () => {
     mockUseAuthContext.mockReturnValue({
       user: { organization_role: "Member" },
       role: "workspace_admin",
     });
-    mockNoConnectors(MCP_OFF);
+    mockNoChatConnectors({ mcpOn: false });
 
     renderWithRouter("/dashboard/gateway/connectors");
 
-    await waitFor(() => {
-      expect(mockGet).toHaveBeenCalledWith("/falcon-ai/mcp-connectors/");
-    });
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenCalledWith("/falcon-ai/mcp-connectors/"),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(
       screen.queryByTestId("legacy-falcon-connectors-bridge"),
     ).not.toBeInTheDocument();
-    expect(statusReads()).toHaveLength(0);
   });
 
   it("hides LegacyFalconConnectorsBridge and does not invoke fetchConnectors for an org Viewer visiting /dashboard/gateway/connectors", async () => {
@@ -500,7 +514,7 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
       ).toBeInTheDocument();
 
       await userEvent.click(
-        screen.getByRole("button", { name: /Manage legacy connectors/i }),
+        screen.getByRole("button", { name: /Manage Chat connectors/i }),
       );
       expect(
         await screen.findByTestId("legacy-connector-settings-page"),

@@ -61,7 +61,7 @@ const QUIET = { errorHandled: true };
 export function useRunAsks(executionId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = !!executionId && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
@@ -87,11 +87,9 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: asksPollInterval(query.state.data) !== false,
-        baseMs: RUNNING_POLL_MS,
-      }),
+    // Polled with the socket up too: an answer that lands sends no event, only
+    // the ask's start, finish and stop do.
+    refetchInterval: (query) => asksPollInterval(query.state.data),
     meta: QUIET,
   });
 }
@@ -100,7 +98,7 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
 export function useRunAsk(executionId, askId) {
   const queryClient = useQueryClient();
   const isEnabled = !!executionId && !!askId;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
@@ -122,11 +120,8 @@ export function useRunAsk(executionId, askId) {
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: askPollInterval(query.state.data) !== false,
-        baseMs: RUNNING_POLL_MS,
-      }),
+    // As the list: answers, also those that land after a stop, send no event.
+    refetchInterval: (query) => askPollInterval(query.state.data),
     meta: QUIET,
   });
 }

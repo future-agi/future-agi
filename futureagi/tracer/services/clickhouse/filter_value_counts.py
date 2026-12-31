@@ -56,7 +56,8 @@ MAX_COUNTED_VALUES = 500
 CACHE_SECONDS = 600
 # Counts are skipped when the request has less than this left.
 MIN_REMAINING_MS = 1500
-COUNT_TIMEOUT_MS = 5000
+# The values wait for their counts, so a count may not hold a list back longer.
+COUNT_TIMEOUT_MS = 1000
 NIL_UUID = "00000000-0000-0000-0000-000000000000"
 
 

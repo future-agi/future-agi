@@ -181,8 +181,20 @@ class BetaWorkflowTests(release._StepHarness):
                 self.assertEqual(tags, ["docker.io/futureagi/synthetic:" + version + suffix])
         for job in release.load(release.RELEASE_IMAGES)["jobs"].values():
             if job.get("uses") == "./.github/workflows/build-image-multiarch.yml":
-                self.assertEqual(job["with"]["push-latest"], "${{ needs.guard.outputs.channel == 'stable' }}")
+                self.assertEqual(job["with"]["push-latest"],
+                                 "${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}")
                 self.assertIn("github.run_attempt == 1", job["with"]["enabled"])
+
+    def test_a_release_leaves_latest_where_the_v1_68_compose_files_need_it(self):
+        # The fake `git ls-remote` lists v1.60.0 as the newest release.
+        for version in ("v1.60.0", "v1.60.0-rc.1"):
+            with self.subTest(version=version):
+                result = self.guard(release.RELEASE_IMAGES, version)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                values = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+                self.assertEqual(values["move_latest"], "false")
+        guard = release.load(release.RELEASE_IMAGES)["jobs"]["guard"]
+        self.assertEqual(guard["outputs"]["move_latest"], "${{ steps.v.outputs.move_latest }}")
 
     def test_stable_and_beta_manifest_channels_cannot_be_relabelled(self):
         for version, channel in (("v1.60.0-beta.1", "stable"), ("v1.60.0-rc.1", "stable")):

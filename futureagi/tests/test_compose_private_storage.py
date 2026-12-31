@@ -2,8 +2,8 @@
 
 A non-empty Compose default such as ``${PRIVATE_STORAGE_BUCKET:-futureagi-private}``
 applies to every storage backend, overriding external S3/GCS installs (which then
-attempt ``s3:CreateBucket`` on a globally scoped bucket name or bypass GCS
-fail-closed validation). Using ``${PRIVATE_STORAGE_BUCKET:-}`` leaves it unset
+attempt ``s3:CreateBucket`` on a globally scoped bucket name, or on GCS use a
+bucket nobody created). Using ``${PRIVATE_STORAGE_BUCKET:-}`` leaves it unset
 when unconfigured (so bundled MinIO still defaults to ``futureagi-private`` in
 ``tfc.utils.private_storage`` while external S3/GCS keep their own rules) and
 still forwards an operator's root ``.env`` value into services without

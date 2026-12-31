@@ -244,13 +244,31 @@ def test_pass_fail_stats_includes_error_and_unknown_counts_and_rates(
     assert output["fail_count"] == 1
     assert output["error_count"] == 1
     assert output["unknown_count"] == 1
-    assert float(output["pass"]) == 25.0
-    assert float(output["fail"]) == 25.0
+    # Pass and fail are shares of the two scored cells, as in v1.68.0; error and
+    # unknown are shares of all four.
+    assert float(output["pass"]) == 50.0
+    assert float(output["fail"]) == 50.0
     assert float(output["error"]) == 25.0
     assert float(output["unknown"]) == 25.0
+    assert float(stats["total_pass_rate"]) == 50.0
+    assert float(stats["total_fail_rate"]) == 50.0
+    assert float(stats["total_error_rate"]) == 25.0
     assert stats["total_error_count"] == 1
     assert stats["total_unknown_count"] == 1
     assert stats["status"] == "error"
+
+    # With no scored cell there is no pass rate, rather than 0%.
+    Cell.objects.filter(column=col).update(value="", status=CellStatus.ERROR.value)
+    stats = get_pass_fail_stats(
+        template,
+        str(dataset.id),
+        organization_id=organization.id,
+    )
+    assert stats["total_pass_rate"] is None
+    assert stats["total_fail_rate"] is None
+    assert stats["result"][0]["output"]["pass"] is None
+    assert float(stats["total_error_rate"]) == 100.0
+    assert stats["total_error_count"] == 4
 
 
 @pytest.mark.django_db
@@ -464,8 +482,8 @@ def test_dataset_eval_stats_view_incomplete_error_and_unknown_exposes_summary_fi
 
     error_item = by_id[str(error_template.id)]
     assert error_item["status"] == "error"
-    assert float(error_item["total_pass_rate"]) == 25.0
-    assert float(error_item["total_fail_rate"]) == 25.0
+    assert float(error_item["total_pass_rate"]) == 50.0
+    assert float(error_item["total_fail_rate"]) == 50.0
     assert float(error_item["total_error_rate"]) == 25.0
     assert float(error_item["total_unknown_rate"]) == 25.0
     assert error_item["total_error_count"] == 1
@@ -479,7 +497,7 @@ def test_dataset_eval_stats_view_incomplete_error_and_unknown_exposes_summary_fi
 
     unknown_item = by_id[str(unknown_template.id)]
     assert unknown_item["status"] == "unknown"
-    assert float(unknown_item["total_pass_rate"]) == 50.0
+    assert float(unknown_item["total_pass_rate"]) == 100.0
     assert float(unknown_item["total_fail_rate"]) == 0.0
     assert float(unknown_item["total_error_rate"]) == 0.0
     assert float(unknown_item["total_unknown_rate"]) == 50.0
@@ -497,7 +515,7 @@ def test_dataset_eval_stats_view_incomplete_error_and_unknown_exposes_summary_fi
     error_serializer = DatasetEvalStatsItemSerializer(data=error_item)
     assert error_serializer.is_valid(), error_serializer.errors
     assert error_serializer.validated_data["status"] == "error"
-    assert error_serializer.validated_data["total_fail_rate"] == 25.0
+    assert error_serializer.validated_data["total_fail_rate"] == 50.0
     assert error_serializer.validated_data["total_error_rate"] == 25.0
     assert error_serializer.validated_data["total_unknown_rate"] == 25.0
     assert error_serializer.validated_data["total_error_count"] == 1

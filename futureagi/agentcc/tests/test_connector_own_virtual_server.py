@@ -15,6 +15,7 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import connector_k2
 from agentcc.services import connector_oauth_discovery as discovery
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.mcp_default_server import DEFAULT_DESCRIPTION, DEFAULT_TITLE
 from agentcc.tests.test_managed_connector_integration import (
     _configure_test_catalog,
     write_catalog,
@@ -143,7 +144,22 @@ def test_adding_a_connector_changes_nothing_else(call, gateway, user, start):  #
     before = _seed(user, start)
     response = call("post", OWN_KEY)
     assert response.status_code == 201, response.content
-    assert _rest(_pushed(gateway)) == _rest(before)
+    pushed = copy.deepcopy(_pushed(gateway))
+    if start in {"own servers, no virtual server", "no server"}:
+        default_vs = pushed["virtual_servers"].pop("default")
+        expected_members = (
+            ["a", "b", "tavily"]
+            if start == "own servers, no virtual server"
+            else ["tavily"]
+        )
+        assert default_vs["id"].startswith("vs_")
+        assert default_vs["title"] == DEFAULT_TITLE
+        assert default_vs["description"] == DEFAULT_DESCRIPTION
+        assert default_vs["members"] == expected_members
+        assert default_vs["access"]["default_for_org"] is True
+        if start == "no server":
+            assert pushed.pop("access") == {"default": "allow"}
+    assert _rest(pushed) == _rest(before)
 
 
 @pytest.mark.django_db
@@ -153,7 +169,9 @@ def test_removing_it_gives_back_what_was_there(call, gateway, user, start):  # n
     assert call("post", OWN_KEY).status_code == 201
     response = call("delete")
     assert response.status_code == 200, response.content
-    after = _pushed(gateway)
+    after = copy.deepcopy(_pushed(gateway))
+    if start == "no server":
+        assert after.pop("access") == {"default": "allow"}
     assert _rest(after) == _rest(before)
     assert "tavily" not in after.get("servers", {})
     assert "tavily" not in after.get("virtual_servers", {})
@@ -574,10 +592,22 @@ def test_the_gateway_tests_run_the_config_an_add_pushes(
             format="json",
         )
     assert response.status_code == 201, response.json()
-    mcp = _pushed(gateway)
+    mcp = copy.deepcopy(_pushed(gateway))
     own = mcp["virtual_servers"]["board"]
     assert own["id"].startswith("vs_")
     own["id"] = "vs_01M4ZEB9E0J3AADR85Z4T4429X"
+    default_vs = mcp["virtual_servers"].pop("default")
+    assert default_vs["id"].startswith("vs_")
+    assert default_vs["title"] == DEFAULT_TITLE
+    assert default_vs["description"] == DEFAULT_DESCRIPTION
+    assert default_vs["members"] == ["board"]
+    assert default_vs["tools"] == own["tools"]
+    assert default_vs["approval"] == own["approval"]
+    assert default_vs["access"] == {
+        "default_for_org": True,
+        "rules": own["access"]["rules"],
+    }
+    assert mcp.pop("access") == {"default": "allow"}
     mcp["servers"]["board"]["credential"]["credential_id"] = "synthetic-id"
     assert json.loads(GATEWAY_COPY.read_text()) == {"mcp": mcp}
 

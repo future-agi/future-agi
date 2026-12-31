@@ -57,6 +57,8 @@ describe("splitColors", () => {
             0.12,
             t.palette.background.paper,
           );
+          // The ratio leaves transparency out, so the text must be solid.
+          expect(c.fg).not.toMatch(/^rgba|^hsla/);
           expect(getContrastRatio(c.fg, bg)).toBeGreaterThanOrEqual(
             MIN_CHIP_CONTRAST,
           );

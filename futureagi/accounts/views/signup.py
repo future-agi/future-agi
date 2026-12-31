@@ -1343,15 +1343,16 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    email = request.validated_data.get("email")
-    if not email:
+    # The entered spelling tells apart accounts that differ only in letter case.
+    raw_email = request.validated_data.get("email")
+    if not raw_email:
         return _gm.bad_request("Email is required.")
-    email = email.lower()
+    email = raw_email.lower()
     address = "this address"
     if is_oss():
         if oss_reset_link_in_response():
             # The self-hosted opt-in needs the actual link in this response.
-            issued = issue_password_reset(email)
+            issued = issue_password_reset(raw_email)
             if issued is None:
                 return _gm.bad_request(f"No account found for {email}.")
             return _gm.success_response(
@@ -1385,7 +1386,7 @@ def initiate_password_reset(request):
 
     # Do not look up the account here. The worker decides whether to send.
     try:
-        enqueue_password_reset(email)
+        enqueue_password_reset(raw_email)
     except PasswordResetUnavailable:
         return _gm.custom_error_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1679,13 +1680,16 @@ def change_password(request):
         with transaction.atomic():
             user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
 
-            if (
-                not user.is_active
-                or _signs_in_with_sso(user)
-                or not user.has_usable_password()
-            ):
+            if not user.is_active or _signs_in_with_sso(user):
                 return _gm.forbidden_response(
                     "Password cannot be changed for this account."
+                )
+            if not user.has_usable_password():
+                # A session alone never sets a first password: the emailed
+                # link proves the address, as for a forgotten one.
+                return _gm.forbidden_response(
+                    "This account has no password yet. Use Reset Password to get "
+                    "an email with a link that sets one."
                 )
 
             if not check_password(current_password, user.password):
@@ -1732,6 +1736,11 @@ def change_password(request):
 
             # The current password was checked above.
             tokens = issue_tokens(user, accept_invites=False, interactive=True)
+
+            # Close the retired sessions' open sockets once this commits.
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user.pk)
 
             transaction.on_commit(
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
@@ -2318,13 +2327,14 @@ def _delete_organization_user(
     if error:
         return error, []
 
-    # Lock and revoke all active gateway keys owned by target before
+    # Lock and revoke active AI Gateway keys owned by target before
     # target.delete() clears AgentccAPIKey.user via SET_NULL, and report the
-    # keys revoked in this organization in the response.
+    # keys target created in this organization in the response.
     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
         None,
         target.pk,
         report_organization=organization,
+        actor=actor,
     )
     revoke_member_mcp_oauth_grants(target.pk)
 
@@ -2617,6 +2627,10 @@ def get_user_profile_details(request):
                 "name": user.name,
                 "email": user.email,
                 "org_name": org_name,
+                # The two facts change_password decides by, so the Profile page
+                # offers only what the server will do.
+                "has_password": user.has_usable_password(),
+                "signs_in_with_sso": _signs_in_with_sso(user),
             },
             status=status.HTTP_200_OK,
         )

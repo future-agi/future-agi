@@ -141,3 +141,32 @@ func TestLogStarting_MasksClickHousePassword(t *testing.T) {
 		t.Fatalf("a URL without credentials must be logged as is: %s", buf.String())
 	}
 }
+
+func TestDeletedTraceFilterEnabled(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"", true},
+		{"true", true},
+		{"1", true},
+		{"yes", true},
+		{"false", false},
+		{"FALSE", false},
+		{"0", false},
+		{"no", false},
+		{"off", false},
+		{"  off  ", false},
+	}
+	for _, tc := range cases {
+		got := deletedTraceFilterEnabled(func(k string) string {
+			if k == "FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED" {
+				return tc.raw
+			}
+			return ""
+		})
+		if got != tc.want {
+			t.Errorf("deletedTraceFilterEnabled(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}

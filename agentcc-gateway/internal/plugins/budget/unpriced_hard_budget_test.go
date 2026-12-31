@@ -60,24 +60,6 @@ func TestOME1479_UnpricedBYOKCallsCloseAHardBudgetAndAreMarked(t *testing.T) {
 	}
 }
 
-func TestOME1479_ModelDBPricesNewFrontierModels(t *testing.T) {
-	db := modeldb.New(modeldb.BundledModels, nil)
-	required := []string{
-		"qwen4-max",
-		"qwen4-35b-a3b",
-		"glm-5.4",
-		"minimax-m4",
-		"muse-ember",
-		"dashscope/qwen3.8-flash",
-	}
-	for _, id := range required {
-		info, ok := db.Get(id)
-		if !ok || !info.Pricing.HasPricing() {
-			t.Fatalf("modeldb missing pricing for %q (ok=%v info=%+v)", id, ok, info)
-		}
-	}
-}
-
 // The table has no Azure price for gpt-6.2-sol. An own-key call to it counts
 // the list price of the tokens it used, toward a budget that blocks (not the
 // worst case held before the call) and toward one that only warns (not zero).
@@ -108,5 +90,23 @@ func TestOwnKeyCallWithoutAProviderPriceCountsTheTokensItUsed(t *testing.T) {
 				t.Fatalf("budget counted $%v for three calls, want $%v", got, 3*want)
 			}
 		})
+	}
+}
+
+func TestOME1479_ModelDBPricesNewFrontierModels(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	required := []string{
+		"qwen4-max",
+		"qwen4-35b-a3b",
+		"glm-5.4",
+		"minimax-m4",
+		"muse-ember",
+		"dashscope/qwen3.8-flash",
+	}
+	for _, id := range required {
+		info, ok := db.Get(id)
+		if !ok || !info.Pricing.HasPricing() {
+			t.Fatalf("modeldb missing pricing for %q (ok=%v info=%+v)", id, ok, info)
+		}
 	}
 }

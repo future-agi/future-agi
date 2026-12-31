@@ -46,6 +46,7 @@ from simulate.services.harness_verify import pick_held_back, preview_held_back
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
+from simulate.services.run_limit_unit import shown_credit_places
 from simulate.services.run_reliability_v3 import majority_passed
 
 OUTSIDE_CANDIDATE_Q = Q(request__outside_candidate__number__isnull=False)
@@ -89,8 +90,8 @@ def verify_mode_runs(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
 
 
 def usd_to_credits(amount: Decimal) -> float:
-    """Convert a USD Decimal amount to platform credits (100 credits per USD)."""
-    return round(float(amount), 2)
+    """US dollars as the credits an answer shows, rounded for its caller's unit."""
+    return round(float(amount), shown_credit_places())
 
 
 def verify_chain(fix_run: AgentFixRun) -> list[AgentFixRun]:

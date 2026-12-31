@@ -1,9 +1,10 @@
 /* eslint-disable react/prop-types */
 // L3: what dev's Data page shows in the launch build. Real and kept:
 // Display. Hidden (post-launch items): Summary tab, Edit (wizard), Add
-// Evaluations, Configure Eval, Edit Column Name, the column Re run dialog, the
-// eval detail's Add Feedback, and Download (dev's CSV has none of a V2
-// experiment's outputs or scores). Show Diff is dev's code, unchanged, and is
+// Evaluations, Configure Eval, Edit Column Name, the column Re run dialog (the
+// shipped Data tab, ClassicExperimentDataView, has it), the eval detail's Add
+// Feedback, and Download (dev's CSV has none of a V2 experiment's outputs or
+// scores). Show Diff is dev's code, unchanged, and is
 // not a launch option: it reads camelCase fields the V2 detail sends in
 // snake_case, so on the real stack it never shows (as on dev).
 import React from "react";
@@ -94,12 +95,18 @@ describe("L3 classic Data page actions", () => {
     expect(screen.getByRole("tab", { name: /Summary/ })).toBeVisible();
   });
 
-  it("an experiment column header has no Re run button", () => {
+  // The view that mounts the confirm offers it (ExperimentData/__tests__/
+  // columnRerun.test.jsx); this page mounts none, so no button does nothing.
+  it("an experiment column header has no Re run button on this page", () => {
     render(
       <CustomExperimentColumnHeader
         displayName="gpt-4o"
         showColumnMenu={vi.fn()}
-        col={{ originType: "experiment", sourceId: "s1", status: "Completed" }}
+        col={{
+          origin_type: "experiment",
+          source_id: "s1",
+          status: "Completed",
+        }}
         hideMenu
       />,
     );

@@ -19,6 +19,7 @@ import {
 
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { GATEWAY_GENERAL_NOTICE } from "../constants/gatewayAdmin";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
 import {
@@ -179,7 +180,7 @@ export default function GatewaySettingsSection() {
 
   return (
     <GatewayPageFrame
-      adminNotice
+      adminNotice={current === "" ? GATEWAY_GENERAL_NOTICE : true}
       title="Gateway settings"
       description="The gateway's endpoint, health and settings, your organization's gateway config as it is pushed to the gateway, its deny rules and run guard limit, and batch jobs."
       actions={

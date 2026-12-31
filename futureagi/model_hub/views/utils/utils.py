@@ -3,6 +3,7 @@ from typing import Literal, Union
 
 import structlog
 
+from model_hub.services.dataset_job_writes import save_from_job
 from model_hub.utils.eval_mapping import non_path_mapping_keys
 from tfc.ee_stub import _ee_stub
 from tfc.utils.ssrf_guard import is_valid_url, safe_fetch
@@ -295,8 +296,13 @@ def get_recommendations(new_dataset):
         if "Deterministic Evals" not in recommend_evals
         else recommend_evals
     )
-    new_dataset.dataset_config.update({"eval_recommendations": recommend_evals})
-    new_dataset.save(update_fields=["dataset_config"])
+    # Asking for recommendations takes a while, and a duplicate asks for its source,
+    # which people use meanwhile: only this setting changes.
+    stored = save_from_job(
+        new_dataset.id, {"eval_recommendations": recommend_evals}, touch=False
+    )
+    if stored is not None:
+        new_dataset.dataset_config = stored.dataset_config
 
     return recommendations
 

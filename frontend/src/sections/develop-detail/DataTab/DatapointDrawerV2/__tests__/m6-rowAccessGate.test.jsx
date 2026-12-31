@@ -60,7 +60,12 @@ describe("activityBadge", () => {
   it("adds the row's comment threads to N8's events and runs", () => {
     expect(activityBadge({ activity: 10, runs: 7 }, [{}])).toBe(18);
     expect(activityBadge({ activity: 10, runs: 7 }, undefined)).toBe(17);
-    expect(activityBadge({}, [{}])).toBe(0);
+  });
+
+  // get-row-data's row_meta has no `counts` (attach_row_meta).
+  it("shows the comment threads when the row read has no counts", () => {
+    expect(activityBadge({}, [{}, {}])).toBe(2);
+    expect(activityBadge(undefined, undefined)).toBe(0);
   });
 });
 

@@ -52,7 +52,13 @@ describe("L1 organise verbs follow the list's organise capability", () => {
       madeReal: [],
     });
     const { result } = renderHook(() =>
-      useDatasetOrganize({ selected: [DS], active: DS, canEdit: true }),
+      useDatasetOrganize({
+        selected: [DS],
+        active: DS,
+        canEdit: true,
+        // What /api/capabilities/ answers for dataset_metadata.
+        metadataCapability: { allowed: true },
+      }),
     );
     expect(
       useCommandStore.getState().sources["datasets.organize"],
@@ -62,28 +68,11 @@ describe("L1 organise verbs follow the list's organise capability", () => {
       "Move to folder…",
       "Attach to agents…",
     ]);
-    // The folder door opens its dialog.
-    act(() => result.current.openFor("folder"));
-    expect(result.current.dialogs).not.toBeNull();
-  });
-
-  it("the folder command and dialog work alongside the other two", () => {
-    setRealBackendForTests(true);
-    setLaunchOverrideForTest({
-      showUnreleased: false,
-      launch: true,
-      madeReal: ["list.organize.folders"],
-    });
-    const { result } = renderHook(() =>
-      useDatasetOrganize({ selected: [DS], canEdit: true }),
-    );
-    expect(organizeVerbs().map((command) => command.label)).toEqual([
-      "Set metadata…",
-      "Move to folder…",
-      "Attach to agents…",
-    ]);
-    act(() => result.current.openFor("folder"));
-    expect(result.current.dialogs).not.toBeNull();
+    // Each door opens its dialog.
+    for (const kind of ["metadata", "agents", "folder"]) {
+      act(() => result.current.openFor(kind));
+      expect(result.current.dialogs).not.toBeNull();
+    }
   });
 
   it("the prototype set still offers all three on the active row", () => {

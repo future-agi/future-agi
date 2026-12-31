@@ -36,7 +36,11 @@ from sdk.utils.helpers import (
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.evaluation_denials import (
+    EvaluationDenied,
+    raise_if_rate_limited,
+    record_usage_limit_denial,
+)
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.utils.inline_evals import trigger_inline_eval
 
@@ -228,6 +232,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         if not usage_check.allowed:
             from ee.usage.exceptions import UsageLimitExceeded
 
+            record_usage_limit_denial(organization.id, usage_check)
             raise UsageLimitExceeded(usage_check)
 
     if model:
@@ -282,6 +287,7 @@ def _log_and_deduct_cost_for_standalone_eval(
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 if hasattr(api_call_log_row, "save"):
                     api_call_log_row.save(update_fields=["status"])
+                record_usage_limit_denial(organization.id, usage_check)
                 raise UsageLimitExceeded(usage_check)
 
     # NOTE: No pre-eval UsageEvent emission. The cost isn't known until the
@@ -1032,8 +1038,9 @@ def run_billed_eval(
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
                     else None,
-                    # Every plan counts a call as one run.
                     "unit": "check" if event_type == "code_evaluator" else "run",
+                    # One run on every plan. Plans sold before Pricing V2 pay
+                    # one credit for it, whatever the model cost.
                     "count_is_runs": True,
                     **token_usage_properties(token_usage),
                 }
@@ -1675,6 +1682,8 @@ def _run_protect(
                         "source": "standalone_v2",
                         "source_id": str(eval_template.id),
                         "unit": "check",
+                        # One check on every plan. Plans sold before Pricing V2
+                        # pay one credit for it, whatever the model cost.
                         "count_is_runs": True,
                         **token_usage_properties(token_usage),
                     }

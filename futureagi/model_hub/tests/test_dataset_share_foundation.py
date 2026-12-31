@@ -2,6 +2,7 @@
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.http import Http404
@@ -160,6 +161,41 @@ def test_access_view_gives_the_workspace_admin_manage(user, dataset, workspace):
     )
 
 
+@pytest.mark.parametrize("display_name", ["Renamed", ""], ids=["renamed", "old-row"])
+def test_sharing_names_the_workspace_as_people_see_it(
+    user,
+    member,
+    dataset,
+    workspace,
+    display_name,
+    django_capture_on_commit_callbacks,
+):
+    """A rename changes only display_name; an old row can have none."""
+    Workspace.no_workspace_objects.filter(pk=workspace.pk).update(
+        display_name=display_name
+    )
+    workspace.refresh_from_db()
+    dataset = Dataset.no_workspace_objects.get(pk=dataset.pk)
+    shown = display_name or workspace.name
+
+    view = dataset_share.access_view(_request(user), dataset)
+    assert view["workspace"]["name"] == shown
+    policy = dataset_share.policy_view(_request(user), workspace)
+    assert policy["workspace_name"] == shown
+    with pytest.raises(dataset_share.SharingRefusal) as refused:
+        dataset_share.update_access(
+            _request(user), dataset, {"workspace_level": "none"}
+        )
+    assert f"Everyone in {shown} has access" in refused.value.detail["error"]
+    DatasetAccessRecord.objects.create(dataset=dataset, workspace_level="view")
+    with (
+        patch("tfc.utils.email.email_helper") as mail,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        dataset_share.request_access(_request(member), dataset, "edit")
+    assert mail.call_args.args[2]["workspace"] == shown
+
+
 def test_update_access_refuses_a_grant_to_another_organizations_user(
     user, dataset, other_org
 ):
@@ -175,23 +211,32 @@ def test_update_access_refuses_a_grant_to_another_organizations_user(
     assert not AuditLog.no_workspace_objects.filter(target_id=dataset.pk).exists()
 
 
-def test_update_access_grants_a_member_and_audits_in_the_datasets_organization(
+def test_update_access_opens_a_dataset_and_audits_in_the_datasets_organization(
     user, member, dataset, organization
 ):
+    DatasetAccessRecord.objects.create(
+        dataset=dataset,
+        workspace_level="view",
+        grants=[
+            {
+                "user_id": str(member.pk),
+                "level": "none",
+                "granted_by": dataset_share.person(user),
+                "granted_at": "2026-12-01T00:00:00+00:00",
+            }
+        ],
+    )
     after = dataset_share.update_access(
         _request(user),
         dataset,
         {
-            "workspace_level": "view",
-            "grants": [{"user_id": member.pk, "level": "edit"}],
+            "workspace_level": "edit_run",
+            "grants": [{"user_id": member.pk, "level": None}],
         },
     )
-    assert after["workspace_level"] == "view"
-    assert [g["user"]["id"] for g in after["grants"]] == [str(member.pk)]
+    assert (after["workspace_level"], after["grants"]) == ("edit_run", [])
     record = DatasetAccessRecord.objects.get(dataset=dataset)
-    assert [(g["user_id"], g["level"]) for g in record.grants] == [
-        (str(member.pk), "edit")
-    ]
+    assert (record.workspace_level, record.grants) == ("edit_run", [])
     log = AuditLog.no_workspace_objects.get(target_id=dataset.pk)
     assert log.action == AuditAction.DATASET_ACCESS_CHANGED
     assert log.scope == AuditScope.WORKSPACE
@@ -209,9 +254,9 @@ def test_a_member_without_manage_cannot_change_access(member, dataset):
 
 
 def test_request_access_records_one_open_request_and_audits_it(
-    user, member, dataset, organization
+    member, dataset, organization
 ):
-    dataset_share.update_access(_request(user), dataset, {"workspace_level": "view"})
+    DatasetAccessRecord.objects.create(dataset=dataset, workspace_level="view")
     body, status = dataset_share.request_access(_request(member), dataset, "edit")
     assert status == 201 and body["requested"] is True
     again, again_status = dataset_share.request_access(

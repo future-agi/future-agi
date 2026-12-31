@@ -3,11 +3,14 @@
 A voice simulation on the self-hosted stack binds its call recording as an
 object URL on the storage endpoint. The evaluator reads that object with the
 storage client for the evaluator's organization; another organization's
-evaluator reports the input as not accessible. Keys and bytes are synthetic;
-no connection is opened.
+evaluator reports the input as not accessible. Media stored under a key that
+names no organization is downloaded by its link on hosted storage and read by
+key on the self-hosted stack. Keys and bytes are synthetic; no connection is
+opened.
 """
 
 import base64
+import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -15,7 +18,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
-from ee.evals.llm.agent_evaluator.evaluator import _build_openai_media_blocks
+from ee.evals.llm.agent_evaluator.evaluator import (
+    AgentEvaluator,
+    _build_openai_media_blocks,
+)
+from tfc.utils.ssrf_guard import SsrfResponse
 from tfc.utils.storage import OwnStorageAudioRefused
 
 BUCKET = "fi-content-dev"
@@ -59,6 +66,10 @@ def storage(monkeypatch):
             side_effect={PROJECT: ORG, OTHER_PROJECT: OTHER_ORG}.get,
         ),
         patch("tfc.utils.storage._organization_of_call", side_effect={}.get),
+        patch(
+            "tfc.utils.storage._organization_exists",
+            side_effect={ORG, OTHER_ORG}.__contains__,
+        ),
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
         # Stand-ins for the FFmpeg conversion and the silence padding, which
         # need audio tools: each marks the bytes it returns.
@@ -218,6 +229,111 @@ def test_another_or_no_org_gets_the_input_reported_as_not_accessible(
 
     storage.client.get_object.assert_not_called()
     storage.open_pool.assert_not_called()
+
+
+# Media on hosted storage whose key names no organization: speech and an image
+# that a prompt column generated, two images of one list cell.
+HOSTED_BUCKET = f"https://{BUCKET}.s3.us-east-1.amazonaws.com"
+DATASET = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"
+SPEECH = f"{HOSTED_BUCKET}/tempcust/{CALL}.mp3"
+PICTURE = f"{HOSTED_BUCKET}/tempcust/{CALL}.png"
+LISTED = [f"{HOSTED_BUCKET}/images/{DATASET}/{image}" for image in (CALL, PROJECT)]
+# An older call recording, filed under the voice provider's own call id, and
+# one filed under another organization's id.
+PROVIDER_RECORDING = f"{HOSTED_BUCKET}/call-recordings/{CALL}/{DATASET}.mp3"
+OTHER_ORG_RECORDING = f"{HOSTED_BUCKET}/call-recordings/{OTHER_ORG}/{DATASET}.mp3"
+PNG = b"\x89PNG\r\n\x1a\n"
+PNG_BLOCK = {
+    "type": "image_url",
+    "image_url": {"url": f"data:image/png;base64,{base64.b64encode(PNG).decode()}"},
+}
+SPEECH_BLOCK = {
+    "type": "input_audio",
+    "input_audio": {"data": base64.b64encode(AUDIO).decode(), "format": "mp3"},
+}
+
+
+@pytest.fixture
+def bucket_links(storage):
+    """Our hosted bucket answers its links, with the type of each object."""
+    objects = {
+        **dict.fromkeys(
+            (SPEECH, PROVIDER_RECORDING, OTHER_ORG_RECORDING), ("audio/mpeg", AUDIO)
+        ),
+        **dict.fromkeys((PICTURE, *LISTED), ("image/png", PNG)),
+    }
+
+    def guarded_fetch(url, **kwargs):
+        content_type, body = objects[url]
+        return SsrfResponse(200, {"Content-Type": content_type}, body, url)
+
+    with patch("agentic_eval.core.utils.functions.safe_fetch", guarded_fetch):
+        yield storage
+
+
+def _judge_blocks(inputs):
+    """The media the judge is sent for ``inputs``, found and read as in a run."""
+    kept = {}
+    urls, url_types, url_to_key = AgentEvaluator.detect_eval_media(
+        inputs, raise_on_unfetchable=True, kept_media=kept
+    )
+    return _build_openai_media_blocks(
+        urls, url_types, url_to_key, kept_media=kept, organization_id=ORG
+    )
+
+
+def test_the_judge_gets_speech_and_images_a_prompt_column_generated(bucket_links):
+    blocks = _judge_blocks({"speech": SPEECH, "picture": PICTURE})
+
+    assert blocks == [SPEECH_BLOCK, PNG_BLOCK]
+    bucket_links.client.get_object.assert_not_called()
+
+
+def test_the_judge_gets_a_provider_recording_by_its_link(bucket_links):
+    assert _judge_blocks({"call": PROVIDER_RECORDING}) == [SPEECH_BLOCK]
+    # Filed under another organization's id, it is not read, though its link
+    # would answer.
+    with pytest.raises(MediaNotAccessibleError):
+        _judge_blocks({"call": OTHER_ORG_RECORDING})
+    bucket_links.client.get_object.assert_not_called()
+
+
+def test_the_judge_gets_generated_media_on_the_self_hosted_stack(storage, monkeypatch):
+    """Its links are on the storage endpoint, which the URL guard refuses, so
+    the media is read with the storage client."""
+    monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "minio")
+    link = f"http://localhost:9005/{BUCKET}/tempcust/{CALL}"
+    storage.client.get_object.return_value.read.side_effect = [AUDIO, b"", PNG, b""]
+
+    blocks = _judge_blocks({"speech": f"{link}.mp3", "picture": f"{link}.png"})
+
+    assert blocks == [SPEECH_BLOCK, PNG_BLOCK]
+    storage.open_pool.assert_not_called()
+
+
+# A list cell reaches the evaluator as a list or as its stored JSON text.
+@pytest.mark.parametrize("value", [LISTED, json.dumps(LISTED)])
+def test_the_judge_gets_every_image_of_a_list_cell(bucket_links, value):
+    assert _judge_blocks({"pictures": value}) == [PNG_BLOCK, PNG_BLOCK]
+    bucket_links.client.get_object.assert_not_called()
+
+
+def test_the_error_localizer_gets_a_single_dataset_image(bucket_links):
+    """It builds its blocks from the known types, so no sniff kept the image."""
+    _, blocks = AgentEvaluator.build_eval_input_blocks(
+        "",
+        {"picture": LISTED[0]},
+        input_types={"picture": "image"},
+        tag_keys=True,
+        organization_id=ORG,
+    )
+
+    assert blocks == [
+        {"type": "text", "text": "<picture>"},
+        PNG_BLOCK,
+        {"type": "text", "text": "</picture>"},
+    ]
+    bucket_links.client.get_object.assert_not_called()
 
 
 @pytest.mark.django_db

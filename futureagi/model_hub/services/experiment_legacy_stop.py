@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from model_hub.models.choices import StatusType
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.services.experiment_run_control import selected_runs
+from model_hub.services.experiment_waiting_rerun import end_waiting, shown_status
 
 logger = structlog.get_logger(__name__)
 
@@ -80,6 +81,19 @@ def _has_unfinished_runs(experiment):
     ).exists()
 
 
+def _refuses_reruns(experiment):
+    """An unfinished run keeps edits and reruns refused. On a finished
+    experiment that run was left behind: during a rolling upgrade a v1.68
+    worker fills the cells and never ends the recorded run."""
+    from model_hub.services.experiment_submit import ensure_native_idle
+
+    try:
+        ensure_native_idle(experiment)
+    except ValueError:
+        return True
+    return False
+
+
 def legacy_stop_response(request, experiment_id):
     if "run_ids" in request.validated_data:
         return None
@@ -108,7 +122,8 @@ def legacy_stop_response(request, experiment_id):
     paused = experiment.status == StatusType.CANCELLED.value and any(
         run["binding"] is not None and run["binding"].phase == "STOPPED" for run in runs
     )
-    if paused or experiment.status in (
+    # Between two runs an accepted rerun waits: it is stopped like a running one.
+    if paused or shown_status(experiment) in (
         StatusType.RUNNING.value,
         StatusType.QUEUED.value,
     ):
@@ -137,9 +152,12 @@ def legacy_stop_response(request, experiment_id):
         write_cancelled()
         cancelled = cancel_all_experiment_workflows(experiment_id)
         write_cancelled()
+        end_waiting(experiment_id)
         if _cancel_confirmed(cancelled):
             _end_runs_now(experiment_id)
-    elif experiment.status != StatusType.CANCELLED.value:
+    elif experiment.status != StatusType.CANCELLED.value and not _refuses_reruns(
+        experiment
+    ):
         raise ValidationError(
             f"Experiment is not running. Current status: {experiment.status}"
         )
@@ -150,7 +168,8 @@ def legacy_stop_response(request, experiment_id):
         # A repeat Stop repairs a stop that could not end its runs (it could
         # not confirm every workflow stopped, and the cancelled workflow's own
         # cleanup failed too): edits and reruns stay refused until they end.
-        # It asks again and, under the same rule, ends them.
+        # It asks again and, under the same rule, ends them. So does a Stop of
+        # a finished experiment that a run left behind keeps refusing them.
         from tfc.temporal.experiments import cancel_all_experiment_workflows
 
         cancelled = cancel_all_experiment_workflows(experiment_id)

@@ -29,7 +29,9 @@ from tracer.services.bulk_export import (
 )
 from tracer.services.clickhouse.list_cursor import encode_list_cursor
 from tracer.services.export_schedule import (
+    INTERVALS,
     RETRY_DELAY,
+    SETTLE_DELAY,
     SPLIT_FACTOR,
     complete_scheduled_export,
     dispatch_due_exports,
@@ -241,10 +243,10 @@ def test_a_window_that_timed_out_is_read_in_parts(schedule):
     now = timezone.now()
     lower = schedule.last_run_at
     first = _dispatch(now)
-    assert _window(first) == (lower, now)
+    assert _window(first) == (lower, now - SETTLE_DELAY)
 
     _fail(first, EXPORT_TIMED_OUT_MESSAGE, now)
-    part = (now - lower) / SPLIT_FACTOR
+    part = (now - SETTLE_DELAY - lower) / SPLIT_FACTOR
     second = _dispatch(now)
     assert _window(second) == (lower, lower + part)
 
@@ -270,7 +272,7 @@ def test_after_the_backlog_a_window_is_whole_again(schedule):
 
     later = now + timedelta(hours=3)
 
-    assert _window(_dispatch(later)) == (first.window_end, later)
+    assert _window(_dispatch(later)) == (first.window_end, later - SETTLE_DELAY)
 
 
 def test_a_failed_attempt_waits_before_it_is_repeated(schedule):
@@ -279,6 +281,66 @@ def test_a_failed_attempt_waits_before_it_is_repeated(schedule):
 
     assert _dispatch(failed_at + RETRY_DELAY - timedelta(minutes=1)) is None
     assert _dispatch(failed_at + RETRY_DELAY) is not None
+
+
+def test_every_further_failure_doubles_the_wait(schedule):
+    """A wrong bucket key must not read the same rows every 15 minutes."""
+    failed_at = timezone.now()
+    job = _dispatch(failed_at)
+    hour = INTERVALS["hourly"]
+    for wait in (RETRY_DELAY, 2 * RETRY_DELAY, hour, 2 * hour):
+        _fail(job, OTHER_FAILURE, failed_at)
+        assert _dispatch(failed_at + wait - timedelta(minutes=1)) is None
+        failed_at += wait
+        job = _dispatch(failed_at)
+        assert job is not None
+
+    # A window that is exported starts the count again.
+    BulkExportJob.objects.filter(pk=job.pk).update(status="running")
+    complete_scheduled_export(job, location="file", row_count=1)
+    saved_at = failed_at + timedelta(minutes=1)
+    ExportSchedule.objects.filter(pk=schedule.pk).update(updated_at=saved_at)
+    failed_at = job.window_end + hour + SETTLE_DELAY
+    _fail(_dispatch(failed_at), OTHER_FAILURE, failed_at)
+    assert _dispatch(failed_at + RETRY_DELAY) is not None
+
+
+@pytest.mark.parametrize(
+    ("interval", "lookback", "longest"),
+    [
+        pytest.param("hourly", None, timedelta(days=1), id="no-date-range"),
+        pytest.param("hourly", timedelta(days=7), timedelta(days=1), id="week"),
+        # A longer wait would let rows fall out of the next window.
+        pytest.param("hourly", timedelta(days=1), timedelta(hours=12), id="day"),
+        pytest.param("hourly", timedelta(minutes=30), timedelta(hours=1), id="short"),
+        pytest.param("daily", timedelta(minutes=30), timedelta(days=1), id="daily"),
+    ],
+)
+def test_the_wait_grows_to_a_day_or_half_of_the_lookback(
+    schedule, interval, lookback, longest
+):
+    filters = {"filters": []}
+    if lookback is not None:
+        filters["relative_window"] = {"lookback_seconds": int(lookback.total_seconds())}
+    ExportSchedule.objects.filter(pk=schedule.pk).update(
+        interval=interval, filters=filters
+    )
+    failed_at = timezone.now()
+    BulkExportJob.objects.bulk_create(
+        BulkExportJob(
+            project=schedule.project,
+            schedule=schedule,
+            row_type="traces",
+            status="failed",
+            error=OTHER_FAILURE,
+            started_at=failed_at,
+            finished_at=failed_at,
+        )
+        for _ in range(12)
+    )
+
+    assert _dispatch(failed_at + longest - timedelta(minutes=1)) is None
+    assert _dispatch(failed_at + longest) is not None
 
 
 def test_an_attempt_that_never_ran_is_repeated_at_once(schedule):

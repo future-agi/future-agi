@@ -59,4 +59,18 @@ describe("ErrorState icon", () => {
     ).toBeInTheDocument();
     setLaunchVisibilityProvider(null);
   });
+
+  it("offers the answer's request id in a release build, and no other id", () => {
+    const { rerender } = render(
+      <ErrorState
+        thing="agents"
+        error={{ responseHeaders: { "x-request-id": "req-789" } }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Copy request id" }),
+    ).toBeInTheDocument();
+    rerender(<ErrorState thing="agents" error={{ requestId: "err-456" }} />);
+    expect(screen.queryByText(/Request id/i)).toBeNull();
+  });
 });

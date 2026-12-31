@@ -444,11 +444,11 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 				if org.Guardrails.FailOpen != nil {
 					orgFailOpen = *org.Guardrails.FailOpen
 				}
-				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (!bindsRealtime(action) || orgFailOpen) {
+				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (!bindsRealtime(action) || orgFailOpen && !needsRewrite(g, action)) {
 					// A check whose first build failed: as on chat, the org's
-					// fail_open admits it and a non-blocking check only logs, so
-					// it is not bound. A blocking one is bound and refused
-					// before the dial by its RealtimeReady.
+					// fail_open admits it, unless it would redact, and a check
+					// that only logs or warns is not bound either. A blocking one
+					// is bound and refused before the dial by its RealtimeReady.
 					continue
 				}
 				if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
@@ -481,8 +481,7 @@ func bindsRealtime(action Action) bool { return action == ActionBlock || action 
 // redactsRealtime says whether rule would have to rewrite what the client
 // sends for its action. The relay checks text and cannot rewrite it.
 func redactsRealtime(rule resolvedRule, stage Stage) bool {
-	return stage == StagePre && rule.action == ActionRedact &&
-		willMutateInput(rule.guardrail, rule.action) && !rewritesRequest(rule.guardrail)
+	return stage == StagePre && rule.action == ActionRedact && willMutateInput(rule.guardrail, rule.action)
 }
 
 // bindRealtimeKeyPolicies adds the checks (bindsRealtime) of the key's Enforce

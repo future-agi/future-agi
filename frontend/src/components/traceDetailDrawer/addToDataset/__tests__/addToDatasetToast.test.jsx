@@ -163,6 +163,22 @@ describe("AddExistingDataset toast", () => {
     expect(container).not.toHaveTextContent(EXISTING_PROCESSING_COPY);
   });
 
+  it("says that a dataset which rejects mismatches leaves rows out", () => {
+    const LEFT_OUT = "Rows that don't match the dataset's schema are left out.";
+    renderExisting();
+    runOnSuccess(respond({ dataset_id: "ds-1", status: "processing" }));
+    expect(renderToast().container).not.toHaveTextContent(LEFT_OUT);
+    mockEnqueueSnackbar.mockClear();
+    runOnSuccess(
+      respond({
+        dataset_id: "ds-1",
+        status: "processing",
+        schema_enforced: true,
+      }),
+    );
+    expect(renderToast().container).toHaveTextContent(LEFT_OUT);
+  });
+
   it("still closes the drawer and calls onSuccess", () => {
     const handleclose = vi.fn();
     const onSuccess = vi.fn();

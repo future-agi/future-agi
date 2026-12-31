@@ -13,6 +13,7 @@ from urllib.parse import urlencode, urlsplit
 
 from rest_framework.exceptions import ValidationError
 
+from model_hub.utils.remote_address import is_shortened_address
 from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, SsrfBlocked, classify_ip
 from tfc.utils.ssrf_post import resolve_all, safe_post
 from webhooks.transport import watchdog
@@ -170,9 +171,16 @@ def destination(url, budget=5):
     return parsed, host, port, addresses
 
 
+def entered_destination(url):
+    """Check an address as typed: the shortened form readers see is not one."""
+    if is_shortened_address(url):
+        raise ValidationError("Enter the full address; this one is shortened.")
+    destination(url)
+
+
 def prepare_definition(raw, old=None, credentials=None, *, new=False):
     remote = copy.deepcopy(raw)
-    destination(remote["url"])
+    entered_destination(remote["url"])
     if len(remote.get("mapping", {})) > 50:
         raise ValidationError("At most 50 input mappings are allowed.")
     if remote.get("retries") and not remote.get("retry_on"):
@@ -211,7 +219,7 @@ def prepare_definition(raw, old=None, credentials=None, *, new=False):
         if not isinstance(oauth, dict):
             raise ValidationError("OAuth configuration must be an object.")
         token_url = oauth.get("token_url", "")
-        destination(token_url)
+        entered_destination(token_url)
         if not oauth.get("client_id") or not isinstance(oauth["client_id"], str):
             raise ValidationError("Enter the OAuth client ID.")
         prior_oauth = previous_auth.get("oauth", {})

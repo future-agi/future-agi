@@ -37,6 +37,7 @@ from model_hub.services.skills_hub.v12.limits import (
 )
 from model_hub.services.skills_hub.v12.types import ContextCredentialPrincipal
 from tfc.constants.levels import Level
+from tfc.utils.compose_secrets import FORMER_COMPOSE_SECRET_KEY
 
 
 def _json_scalar(value: object) -> str:
@@ -271,9 +272,9 @@ def issue_credential(
     }
 
 
-def _hash_secret(token: str) -> str:
+def _hash_secret(token: str, *, secret_key: str | None = None) -> str:
     return salted_hmac(
-        "skills-context-credential-v1", token, algorithm="sha256"
+        "skills-context-credential-v1", token, secret=secret_key, algorithm="sha256"
     ).hexdigest()
 
 
@@ -354,7 +355,12 @@ def authenticate_credential(*, token: str) -> ContextCredentialPrincipal:
     )
     # Always calculate/compare a keyed digest; errors never echo the token.
     expected = credential.secret_hash if credential else "0" * 64
-    valid = constant_time_compare(expected, _hash_secret(token))
+    current = constant_time_compare(expected, _hash_secret(token))
+    # Issued by a Distributed install that set no SECRET_KEY up to v1.68.
+    former = constant_time_compare(
+        expected, _hash_secret(token, secret_key=FORMER_COMPOSE_SECRET_KEY)
+    )
+    valid = current or former
     if not valid or credential is None or len(parts) != 2 or len(parts[1]) < 43:
         raise SkillsHubError(
             "context_credential_invalid", "Invalid Context credential.", status=401

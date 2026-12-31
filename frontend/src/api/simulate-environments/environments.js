@@ -118,7 +118,7 @@ export function useMyEnvironments({
   enabled = true,
 } = {}) {
   const queryClient = useQueryClient();
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled,
     dedupeKey: myEnvironmentsListKey(),
     matches: (event) =>
@@ -145,6 +145,9 @@ export function useMyEnvironments({
     refetchIntervalInBackground: false,
     refetchInterval: (query) => {
       const baseMs = listRefetchInterval(query.state.data);
+      // With the socket up too: a design proposed or approved in its chat changes
+      // the row's status, and no job update says so.
+      if (connected && baseMs !== false) return baseMs;
       return fallbackRefetchInterval(query, {
         active: baseMs !== false,
         baseMs: baseMs || LIST_REFETCH_MS,

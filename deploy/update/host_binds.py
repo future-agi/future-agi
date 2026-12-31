@@ -1,11 +1,12 @@
 """Keep the UI and the LLM gateway listening where they did before an update.
 
 Releases up to v1.68.0 published the UI (:3000) and the LLM gateway (:8090) on
-every interface (IPv4 and IPv6). The compose files now publish them on
-FI_UI_BIND and FI_GATEWAY_BIND (`${VAR-127.0.0.1}`), which default to 127.0.0.1
-when unset, so an update alone would cut off the browsers and SDK clients of an
-install reached from other machines. The update preserves the existing wide
-bind for a variable when all of these hold:
+every interface (IPv4 and IPv6). The compose files publish them on FI_UI_BIND and
+FI_GATEWAY_BIND, every interface when unset, so the update writes nothing for
+them. An operator's override file or another release can still resolve an unset
+bind to 127.0.0.1, which would cut off the browsers and SDK clients of an install
+reached from other machines. The update then preserves the existing wide bind for
+a variable, when all of these hold:
 
 - it is unset in the env file and not exported in the shell;
 - a container of the install publishes that port on every interface today;

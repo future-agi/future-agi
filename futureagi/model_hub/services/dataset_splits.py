@@ -11,6 +11,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
 from model_hub.models.dataset_views import DatasetSavedView
 from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.utils.workspace_scope import legacy_dataset_filter
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
@@ -72,20 +73,28 @@ def memberships(dataset):
     )
 
 
+def _shown_memberships(dataset):
+    """The members a split's count, filter, export and runs cover."""
+    shown = shown_rows(live_rows(dataset)).order_by()
+    return memberships(dataset).filter(row_id__in=shown.values("id"))
+
+
 def split_result(split):
     return {
         "id": str(split.id),
         "name": split.name,
         "color": split.color,
         "description": split.description,
-        "row_count": memberships(split.dataset).filter(split=split).count(),
+        "row_count": _shown_memberships(split.dataset).filter(split=split).count(),
     }
 
 
 def list_splits(dataset):
     counts = {
         str(item["split_id"]): item["count"]
-        for item in memberships(dataset).values("split_id").annotate(count=Count("id"))
+        for item in _shown_memberships(dataset)
+        .values("split_id")
+        .annotate(count=Count("id"))
     }
     splits = [
         {
@@ -99,7 +108,7 @@ def list_splits(dataset):
     ]
     return {
         "splits": splits,
-        "no_split_count": live_rows(dataset)
+        "no_split_count": shown_rows(live_rows(dataset))
         .exclude(id__in=memberships(dataset).values("row_id"))
         .count(),
     }
@@ -159,12 +168,10 @@ def validate_request_split_filters(request, dataset_id):
             validate_split_filter(item.get("filter_config") or {}, dataset)
 
 
-def filter_split_rows(rows, config):
-    validate_split_filter(config)
+def filter_split_rows(rows, config, dataset):
+    validate_split_filter(config, dataset)
     values = config["filter_value"]
-    own = DatasetSplitMembership.objects.filter(
-        row_id__in=rows.values("id"), split__dataset_id__in=rows.values("dataset_id")
-    )
+    own = memberships(dataset)
     matching = Q(
         id__in=own.filter(split_id__in=[v for v in values if v != NO_SPLIT]).values(
             "row_id"
@@ -231,9 +238,16 @@ def project_split_membership(rows, dataset, request, checkpoint):
             raise PermissionDenied(
                 "Dataset split scope does not match the active workspace."
             )
-    by_row: dict[str, list[str]] = {}
-    # The parent has already authorized the dataset; bind both sides of each link.
     checkpoint(before_statement=True)
+    attach_split_ids(rows, dataset, checkpoint)
+
+
+def attach_split_ids(rows, dataset, checkpoint=lambda: None):
+    """Set ``row_meta.split_ids`` on a page of rows, in one query.
+
+    The caller has already authorized the dataset; bind both sides of each link.
+    """
+    by_row: dict[str, list[str]] = {}
     pairs = (
         memberships(dataset)
         .filter(row_id__in=[r["row_id"] for r in rows])

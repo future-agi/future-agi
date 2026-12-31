@@ -71,7 +71,7 @@ class ResultColumnsRequestSerializer(StrictQuerySerializer):
 
 
 class ResultColumnsValuesQuerySerializer(DatasetResultsQuerySerializer):
-    shape = measure = page = page_size = example_id = full = ids_only = None
+    shape = measure = page = page_size = example_id = full = ids_only = reasons = None
 
     def validate(self, attrs):
         return attrs

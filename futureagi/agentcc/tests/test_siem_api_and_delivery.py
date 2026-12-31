@@ -26,7 +26,11 @@ from agentcc.models import (
     AgentccToolCall,
 )
 from agentcc.services import siem_delivery, siem_destinations
-from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
+from agentcc.services.credential_manager import (
+    ENCRYPTED_PREFIX,
+    decrypt_token,
+    encrypt_token,
+)
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -381,6 +385,215 @@ class TestSIEMApiSecurityAndTenancy:
         )
         assert discarded.status_code == 200
         assert discarded.json()["result"]["status"] == "discarded"
+
+    @override_settings(AGENTCC_SIEM_EXPORT_ENABLED=True)
+    @patch("agentcc.services.siem_destinations.siem_transport.check_destination_url")
+    def test_members_and_viewers_read_only_the_host_of_a_destination(self, _mock_check):
+        org, ws, admin, admin_client = _make_org_and_client("url-admin")
+        url = "https://collector.example.com:8443/receiver/v1/room-1234"
+        destination, _ = siem_destinations.create(
+            org,
+            admin,
+            {
+                "name": "Collector",
+                "kind": "webhook",
+                "url": url,
+                "streams": ["audit_events"],
+            },
+        )
+        path = f"/agentcc/siem/destinations/{destination.id}/"
+
+        def shown_to(client):
+            listed = client.get("/agentcc/siem/destinations/")
+            detail = client.get(path)
+            assert (listed.status_code, detail.status_code) == (200, 200)
+            return [
+                listed.json()["result"]["destinations"][0]["url"],
+                detail.json()["result"]["url"],
+            ]
+
+        for slug, role, level in (
+            ("url-viewer", OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER),
+            ("url-member", OrganizationRoles.MEMBER, Level.MEMBER),
+        ):
+            reader = User.objects.create_user(
+                email=f"siem-{slug}@example.com", password="test-password-123!"
+            )
+            OrganizationMembership.objects.create(
+                organization=org, user=reader, role=role, level=level
+            )
+            WorkspaceMembership.objects.create(
+                workspace=ws,
+                user=reader,
+                role=OrganizationRoles.WORKSPACE_VIEWER,
+                level=Level.WORKSPACE_VIEWER,
+            )
+            client = WorkspaceAwareAPIClient()
+            client.force_authenticate(user=reader)
+            client.set_workspace(ws)
+
+            host_only = "https://collector.example.com:8443"
+            assert shown_to(client) == [host_only, host_only]
+            refused = client.patch(path, {"url": host_only}, format="json")
+            assert refused.status_code == 403
+
+        # An Owner or Admin reads the whole URL, so the edit form sends it back.
+        assert shown_to(admin_client) == [url, url]
+        saved = admin_client.patch(path, {"name": "Renamed", "url": url}, format="json")
+        assert saved.status_code == 200
+        assert saved.json()["result"]["url"] == url
+        destination.refresh_from_db()
+        assert (destination.name, destination.url) == ("Renamed", url)
+
+    @pytest.mark.parametrize("kind", ["hec", "otlp_http"])
+    @override_settings(AGENTCC_SIEM_EXPORT_ENABLED=True)
+    @patch("agentcc.services.siem_destinations.siem_transport.check_destination_url")
+    def test_a_new_url_needs_the_secret_again(self, _mock_check, kind):
+        org, _, user, client = _make_org_and_client(f"new-url-{kind}")
+        created, resent, secret_field = {
+            "hec": (
+                {
+                    "url": PUBLIC_HEC_URL,
+                    "streams": ["audit_events"],
+                    "token": "hec-token-0001",
+                },
+                {},
+                "token",
+            ),
+            "otlp_http": (
+                {
+                    "url": PUBLIC_OTLP_URL,
+                    "streams": ["spans"],
+                    "auth_header": "X-Api-Key",
+                    "auth_value": "otlp-value-0001",
+                },
+                # The edit form sends the header name with every save.
+                {"auth_header": "X-Api-Key"},
+                "auth_value",
+            ),
+        }[kind]
+        destination, _ = siem_destinations.create(
+            org, user, {"name": "Collector", "kind": kind, **created}
+        )
+        saved_secret = destination.encrypted_secret
+        path = f"/agentcc/siem/destinations/{destination.id}/"
+        same_host = created["url"] + "/other"
+
+        for new_url in ("https://collector.example.net/events", same_host):
+            refused = client.patch(
+                path,
+                {"name": "Moved", "url": new_url, "enabled": True, **resent},
+                format="json",
+            )
+            assert refused.status_code == 400, refused.content
+            assert refused.json()["code"] == "secret_required"
+            assert "saved one is only sent" in refused.json()["result"]
+            destination.refresh_from_db()
+            assert destination.name == "Collector"
+            assert destination.url == created["url"]
+            assert destination.enabled is False
+            assert destination.encrypted_secret == saved_secret
+
+        moved = client.patch(
+            path,
+            {"url": same_host, secret_field: "a-new-value-0002", **resent},
+            format="json",
+        )
+        assert moved.status_code == 200, moved.content
+        destination.refresh_from_db()
+        assert destination.url == same_host
+        assert decrypt_token(destination.encrypted_secret) == "a-new-value-0002"
+
+    @override_settings(AGENTCC_SIEM_EXPORT_ENABLED=True)
+    @patch("agentcc.services.siem_destinations.siem_transport.check_destination_url")
+    def test_an_unchanged_url_keeps_the_secret(self, _mock_check):
+        org, _, user, client = _make_org_and_client("same-url")
+        hec, _ = siem_destinations.create(
+            org,
+            user,
+            {
+                "name": "Splunk",
+                "kind": "hec",
+                "url": PUBLIC_HEC_URL,
+                "streams": ["audit_events"],
+                "token": "hec-token-0001",
+            },
+        )
+        otlp, _ = siem_destinations.create(
+            org,
+            user,
+            {
+                "name": "Collector",
+                "kind": "otlp_http",
+                "url": PUBLIC_OTLP_URL,
+                "streams": ["spans"],
+                "auth_header": "X-Api-Key",
+                "auth_value": "otlp-value-0001",
+            },
+        )
+        # A collector's base URL is saved without its trailing slash.
+        for destination, url in ((hec, PUBLIC_HEC_URL), (otlp, PUBLIC_OTLP_URL + "/")):
+            saved_url, saved_secret = destination.url, destination.encrypted_secret
+            saved = client.patch(
+                f"/agentcc/siem/destinations/{destination.id}/",
+                {"name": f"Renamed {destination.kind}", "url": url},
+                format="json",
+            )
+            assert saved.status_code == 200, saved.content
+            destination.refresh_from_db()
+            assert destination.name == f"Renamed {destination.kind}"
+            assert destination.url == saved_url
+            assert destination.encrypted_secret == saved_secret
+
+    @override_settings(AGENTCC_SIEM_EXPORT_ENABLED=True)
+    @patch("agentcc.services.siem_destinations.siem_transport.check_destination_url")
+    def test_a_new_url_alone_is_saved_when_no_secret_is_sent_there(self, _mock_check):
+        org, _, user, client = _make_org_and_client("url-alone")
+        new_url = "https://collector.example.net/events"
+
+        # A webhook's secret signs the request and is never in it.
+        webhook, signing_secret = siem_destinations.create(
+            org,
+            user,
+            {
+                "name": "Webhook",
+                "kind": "webhook",
+                "url": PUBLIC_WEBHOOK_URL,
+                "streams": ["audit_events"],
+            },
+        )
+        # This collector gives up its header with the move.
+        otlp, _ = siem_destinations.create(
+            org,
+            user,
+            {
+                "name": "Collector",
+                "kind": "otlp_http",
+                "url": PUBLIC_OTLP_URL,
+                "streams": ["spans"],
+                "auth_header": "X-Api-Key",
+                "auth_value": "otlp-value-0001",
+            },
+        )
+        for destination, extra in ((webhook, {}), (otlp, {"auth_header": ""})):
+            saved = client.patch(
+                f"/agentcc/siem/destinations/{destination.id}/",
+                {"url": new_url, **extra},
+                format="json",
+            )
+            assert saved.status_code == 200, saved.content
+            destination.refresh_from_db()
+            assert destination.url == new_url
+
+        assert decrypt_token(webhook.encrypted_secret) == signing_secret
+        assert not otlp.encrypted_secret
+        # With no secret saved, the collector moves by its URL alone.
+        moved = client.patch(
+            f"/agentcc/siem/destinations/{otlp.id}/",
+            {"url": PUBLIC_OTLP_URL},
+            format="json",
+        )
+        assert moved.status_code == 200, moved.content
 
 
 @pytest.mark.django_db

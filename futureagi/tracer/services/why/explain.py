@@ -692,6 +692,28 @@ def bounded(band: dict | None, unit: str) -> dict | None:
     return held
 
 
+# What a number can be, by its unit; "score" is the user sentiment, 1 to 5.
+_UNIT_LIMITS = {
+    "": (-math.inf, math.inf),
+    "%": (0.0, 100.0),
+    "score": (1.0, 5.0),
+}
+
+
+def _band_limits(band: dict, unit: str) -> str:
+    """The normal band as text, cut to what the number can be: mean ± 2 sd can
+    pass its limits. A level that is itself past a limit is not cut there, nor
+    is a number with no unit known."""
+    lo, hi = band["lo"], band["hi"]
+    centre = (lo + hi) / 2
+    floor, ceiling = _UNIT_LIMITS.get(unit, (0.0, math.inf))
+    if centre >= floor:
+        lo = max(lo, floor)
+    if centre <= ceiling:
+        hi = min(hi, ceiling)
+    return f"{_num(lo)} to {_num(hi)}"
+
+
 def says_nothing(band: dict | None, unit: str) -> bool:
     """Whether a rate's normal range, held to 0 and 100, covers so much of
     them that any value would sit inside it: "3.6% to 100%" is no range."""
@@ -1114,16 +1136,15 @@ def _folded(lane: str, events: list[dict]) -> str | None:
 def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict:
     """The lane's row in the strip. A lane nobody connected reads "Connect",
     never "no change", and neither does a lane with events in view: with no
-    onset to read them against, it reads its last change. A lane with nothing
-    near that was read without one of its parts says which. A change ruled
-    out by ``reasons`` carries its reason."""
+    onset to read them against, it reads its last change. A lane read only in
+    part shows the change it has, never "no change". A lane with nothing near
+    that was read without one of its parts says which. A change ruled out by
+    ``reasons`` carries its reason."""
     row = {"source": lane, "origin": source.get("origin", ""), "event_id": None}
     state = source.get("state", lanes.NOT_CONNECTED)
     if state == lanes.NOT_CONNECTED:
         return {**row, "state": NOT_CONNECTED, "word": "Not connected"}
-    if state == lanes.UNAVAILABLE:
-        word = "Could not be read for this window"
-        return {**row, "state": NOT_TESTED, "word": word}
+    unread = state == lanes.UNAVAILABLE
     mine = [event for event in events if event["kind"] == lane]
     shown = [event for event in mine if event["id"] in roles]
     if shown:
@@ -1139,6 +1160,9 @@ def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict
         if reasons and event["id"] in reasons:
             row.update(reasons[event["id"]])
         return row
+    if unread:
+        word = "Could not be read for this window"
+        return {**row, "state": NOT_TESTED, "word": word}
     folded = _folded(lane, events)
     if folded is not None:
         return {**row, "state": NO_CHANGE, "word": folded}
@@ -1525,7 +1549,7 @@ def _checks(
     if kind == NOISE:
         state, text = FAIL, "It stays within its normal ups and downs."
         if band:
-            limits = f"{_num(band['lo'])} to {_num(band['hi'])}"
+            limits = _band_limits(band, unit)
             text = f"It stays within its normal range, {limits}."
             if not band["inside"]:
                 state = PASS

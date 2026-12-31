@@ -53,6 +53,7 @@ from agentcc.services.keyword_blocklist_rules import (
     section_blocklist_configs,
 )
 from agentcc.services.managed_models_default import initial_managed_models
+from agentcc.services.mcp_default_server import with_default_server
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
 from agentcc.services.org_budget import settle_org_budget
 from agentcc.services.request_tag_budgets import save_tag_budgets
@@ -316,6 +317,9 @@ def write_config_version_with(
             )
     with collect_sync_warnings() as warnings, transaction.atomic():
         lock_org(org.pk)
+        # The console's own saves take only this lock. Always after the org's
+        # row, so the two never wait on each other.
+        config_push.lock_org_payload(org.pk)
         active = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
             .filter(organization=org, is_active=True, deleted=False)
@@ -345,6 +349,9 @@ def write_config_version_with(
             sent=sent_budgets,
         )
         require_capture_admin(active, config, user)
+        config.mcp = with_default_server(
+            config.mcp, active.mcp if active is not None else {}
+        )
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
         _enforce_tools(active, config)
@@ -398,6 +405,7 @@ def write_config_version_with(
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
             ).update(is_active=False)
+        _keep_secrets_readable_for_older_release(config)
         config.save()
         audit_capture_change(active, config, user)
         audit_unpriced_change(active, config, user)
@@ -707,6 +715,23 @@ def _encrypt_secrets(active: AgentccOrgConfig | None, config: AgentccOrgConfig) 
     from agentcc.services.org_config_secrets import encrypt_config_secrets
 
     encrypt_config_secrets(config, active)
+
+
+def _keep_secrets_readable_for_older_release(config: AgentccOrgConfig) -> None:
+    """Store the secrets ``_encrypt_secrets`` encrypted in clear while
+    FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false says that a release from before
+    encrypted storage may still run: v1.68.0 pushes these sections to the
+    gateway as they are stored. This release reads both. A secret this
+    deployment cannot decrypt is left as it is."""
+    from agentcc.services.org_config_secrets import (
+        INLINE_SECTIONS,
+        _with_clear_secrets,
+    )
+    from model_hub.utils.credential_encryption import fernet_writes_opted_out
+
+    if fernet_writes_opted_out():
+        for name in INLINE_SECTIONS:
+            setattr(config, name, _with_clear_secrets(name, getattr(config, name)))
 
 
 def _refuse_activated_mcp_secrets(

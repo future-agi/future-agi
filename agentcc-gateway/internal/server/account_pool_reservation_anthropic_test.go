@@ -12,9 +12,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
-// Selecting a connected account reserves an estimate against its caps. A token count uses no
-// quota, and a Messages request can be refused after the account was selected: neither may keep
-// the reservation, which would otherwise hold the account's caps until it expires.
+// Selecting a connected account with a cap opens a reservation. A token count uses no quota, and
+// a Messages request can be refused after the account was selected: neither may keep it.
 func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 	const (
 		org         = "org-anthropic-reservation"
@@ -53,6 +52,15 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 			wantBody:   "there is no thread for it",
 		},
+		{
+			name:       "a document in a tool result, refused after the account was selected",
+			provider:   "groq",
+			model:      chatModel,
+			path:       "/v1/messages",
+			body:       `{"model":"` + chatModel + `","max_tokens":1000,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]}]}]}`,
+			wantStatus: http.StatusBadRequest,
+			wantBody:   "inside tool_result blocks",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newKeyAuthRouteServer(t)
@@ -77,8 +85,6 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 				"user_id": "alice",
 			})
 			admin := accountpool.Caller{WorkspaceID: org, UserID: "admin", IsAdmin: true}
-			// Any kept reservation, a one-token prompt included, fills this cap.
-			const dailyCap = 1
 			view, err := srv.accountPoolMgr.CreateAccount(admin, accountpool.CreateAccountRequest{
 				Provider:         tc.provider,
 				Label:            "Primary",
@@ -86,7 +92,7 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 				Scope:            accountpool.ScopeWorkspacePool,
 				OAuthAccessToken: "oa-reservation-secret",
 				Models:           []string{tc.model},
-				DailyTokenCap:    dailyCap,
+				DailyTokenCap:    1,
 			})
 			if err != nil {
 				t.Fatalf("CreateAccount: %v", err)
@@ -96,7 +102,6 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 				t.Fatalf("UpdatePolicy: %v", err)
 			}
 
-			// A kept reservation refuses the second call with 429 account_pool_exhausted.
 			for i := 1; i <= 2; i++ {
 				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 				req.Header.Set("Authorization", "Bearer "+key)
@@ -106,14 +111,10 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 				if w.Code != tc.wantStatus || !strings.Contains(w.Body.String(), tc.wantBody) {
 					t.Fatalf("call %d = %d, want %d with %q; body=%s", i, w.Code, tc.wantStatus, tc.wantBody, w.Body.String())
 				}
+				if got := srv.accountPoolMgr.Quota().OpenReservations(view.ID); got != 0 {
+					t.Fatalf("%d reservations are open after call %d", got, i)
+				}
 			}
-
-			acct := &accountpool.Account{ID: view.ID, WorkspaceID: org, Provider: tc.provider, DailyTokenCap: dailyCap}
-			id, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
-			if !ok {
-				t.Fatal("the request must release its reservation, so that the account has headroom again")
-			}
-			srv.accountPoolMgr.Quota().Release(id)
 		})
 	}
 }

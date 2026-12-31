@@ -197,6 +197,66 @@ def test_verify_stored_call_result_for_eval_rules():
     assert verify_stored_call_result_for_eval(matching_livekit) is None
 
 
+def _outbound_phone_call(provider_blocks, *, room_name="call_42", outbound_sip=True):
+    """An outbound phone call placed by a LiveKit simulator, as the room setup
+    and the customer provider's result write it: both ids are the provider's."""
+    livekit = {
+        "backend_url": "https://backend.example",
+        "room_name": room_name,
+        "workflow_id": "call-exec-42",
+    }
+    if outbound_sip is not None:
+        livekit["outbound_sip"] = outbound_sip
+    return SimpleNamespace(
+        simulation_call_type="voice",
+        ended_reason="completed",
+        service_provider_call_id="provider-1",
+        customer_call_id="provider-1",
+        provider_call_data={"livekit": livekit, **provider_blocks},
+    )
+
+
+@pytest.mark.parametrize("room_name", ["call_42", "sip__+15550009999_a1b2"])
+@pytest.mark.parametrize(
+    "provider_blocks",
+    [
+        {"vapi": {"id": "provider-1"}},
+        {"bland": {"call_id": "provider-1"}},
+        {"retell": {"call_id": "provider-1"}},
+    ],
+)
+def test_outbound_phone_result_is_verified_by_the_customer_provider(
+    provider_blocks, room_name
+):
+    call = _outbound_phone_call(provider_blocks, room_name=room_name)
+    assert verify_stored_call_result_for_eval(call) is None
+
+
+@pytest.mark.parametrize(
+    "provider_blocks",
+    [
+        pytest.param({}, id="no-provider-result"),
+        pytest.param({"vapi": {"id": "provider-2"}}, id="another-call"),
+        pytest.param({"vapi": {"status": "ended"}}, id="result-without-an-id"),
+        pytest.param(
+            {"vapi": {"id": "provider-1"}, "retell": {"call_id": "provider-2"}},
+            id="one-of-two-is-another-call",
+        ),
+    ],
+)
+def test_outbound_phone_room_alone_does_not_verify_a_result(provider_blocks):
+    call = _outbound_phone_call(provider_blocks)
+    assert verify_stored_call_result_for_eval(call) == RESULT_UNVERIFIED_REASON
+
+
+@pytest.mark.parametrize("outbound_sip", [None, False, "true", 1])
+def test_a_room_not_set_up_for_an_outbound_phone_call_must_match(outbound_sip):
+    call = _outbound_phone_call(
+        {"vapi": {"id": "provider-1"}}, outbound_sip=outbound_sip
+    )
+    assert verify_stored_call_result_for_eval(call) == RESULT_UNVERIFIED_REASON
+
+
 @pytest.mark.django_db(transaction=True)
 async def test_bland_rejects_mismatched_payload_and_skips_recordings_and_costs(
     call_execution,
@@ -476,8 +536,31 @@ class _NoopHeartbeater:
 
 @pytest.mark.django_db(transaction=True)
 async def test_eval_activities_refuse_unverified_and_mismatched_results(call_execution):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import SimulateEvalConfig
+
     @sync_to_async
     def _seed_unverified():
+        run_test = call_execution.test_execution.run_test
+        template = EvalTemplate.objects.create(
+            name="trust-test-eval",
+            organization=run_test.organization,
+            workspace=run_test.workspace,
+            owner="user",
+            config={"output": "Pass/Fail"},
+        )
+        for name in ("Resolved", "Polite"):
+            configs[name] = str(
+                SimulateEvalConfig.objects.create(
+                    name=name,
+                    eval_template=template,
+                    run_test=run_test,
+                    mapping={"conversation": "transcript"},
+                    config={},
+                ).id
+            )
+        # A score the call already holds is not taken away by the refusal.
+        call_execution.eval_outputs = {configs["Polite"]: stored_verdict}
         call_execution.service_provider_call_id = "retell-initiated"
         call_execution.customer_call_id = "retell-initiated"
         call_execution.provider_call_data = {
@@ -488,9 +571,18 @@ async def test_eval_activities_refuse_unverified_and_mismatched_results(call_exe
                 "service_provider_call_id",
                 "customer_call_id",
                 "provider_call_data",
+                "eval_outputs",
             ]
         )
 
+    configs: dict[str, str] = {}
+    stored_verdict = {
+        "name": "Polite",
+        "output": "Passed",
+        "output_type": "Pass/Fail",
+        "status": "Completed",
+        "reason": "Polite throughout",
+    }
     await _seed_unverified()
 
     with (
@@ -518,6 +610,16 @@ async def test_eval_activities_refuse_unverified_and_mismatched_results(call_exe
     assert tool_out.error == RESULT_UNVERIFIED_REASON
     mock_eval.assert_not_called()
     mock_tool_eval.assert_not_called()
+
+    # The call workflow completes the call after this, so the empty score has to
+    # say itself why it is empty.
+    await sync_to_async(call_execution.refresh_from_db)()
+    refused = call_execution.eval_outputs[configs["Resolved"]]
+    assert refused["status"] == "skipped"
+    assert refused["output"] is None
+    assert refused["reason"] == RESULT_UNVERIFIED_REASON
+    assert call_execution.eval_outputs[configs["Polite"]] == stored_verdict
+    assert call_execution.call_metadata["eval_completed"] is True
 
 
 @pytest.mark.django_db(transaction=True)
@@ -616,7 +718,8 @@ async def test_fetch_verified_client_call_data_accepts_verified_livekit_primary(
         mock_find.assert_called_once()
 
 
-async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
+async def _run_livekit_call_whose_read_returns_no_id(**result_fields):
+    """Run one LiveKit call; return its result and the activities it ran."""
     scheduled: list[str] = []
 
     @activity.defn(name="prepare_call")
@@ -695,6 +798,7 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
             has_agent_message=True,
             has_customer_message=True,
             verified_provider_call_id=None,
+            **result_fields,
         )
 
     @activity.defn(name="deduct_call_cost")
@@ -710,6 +814,11 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
     @activity.defn(name="run_simulate_evaluations")
     async def run_simulate_evaluations(_arg):
         scheduled.append("run_simulate_evaluations")
+        return {"success": True}
+
+    @activity.defn(name="run_tool_call_evaluation")
+    async def run_tool_call_evaluation(_arg):
+        scheduled.append("run_tool_call_evaluation")
         return {"success": True}
 
     @activity.defn(name="calculate_voice_csat_score")
@@ -745,6 +854,7 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
         deduct_call_cost,
         calculate_conversation_metrics,
         run_simulate_evaluations,
+        run_tool_call_evaluation,
         calculate_voice_csat_score,
         persist_skipped_evaluations,
         signal_call_completed,
@@ -775,12 +885,33 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
             )
             result = await handle.result()
 
+    return result, scheduled
+
+
+async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
+    result, scheduled = await _run_livekit_call_whose_read_returns_no_id(
+        result_id_checked=True
+    )
+
     assert result.status == "failed"
     assert result.error == RESULT_UNVERIFIED_REASON
     assert "deduct_call_cost" in scheduled
     assert "calculate_conversation_metrics" not in scheduled
     assert "run_simulate_evaluations" not in scheduled
     assert "calculate_voice_csat_score" not in scheduled
+
+
+async def test_workflow_evaluates_a_non_vapi_result_an_earlier_worker_stored():
+    # An earlier worker checks the id for Vapi only and does not send
+    # result_id_checked, so no id says nothing about this LiveKit result.
+    result, scheduled = await _run_livekit_call_whose_read_returns_no_id()
+
+    assert result.status == "completed"
+    assert scheduled.count("deduct_call_cost") == 1
+    assert "calculate_conversation_metrics" in scheduled
+    assert "run_simulate_evaluations" in scheduled
+    assert "run_tool_call_evaluation" in scheduled
+    assert "calculate_voice_csat_score" in scheduled
 
 
 def test_call_data_fetch_error_hierarchy():

@@ -5,7 +5,7 @@ from uuid import UUID
 
 import structlog
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
@@ -15,6 +15,7 @@ from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
 from accounts.key_cache import revoke_keys_on_commit
 from accounts.models import Organization, OrgApiKey, User
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
@@ -48,6 +49,7 @@ from accounts.services.member_role_service import (
     lock_member_role_rows,
     locked_org_level,
 )
+from accounts.services.offboarding import holds_workspace_admin_seat
 from accounts.services.workspace_members import seats_still_in_organization
 from accounts.services.workspace_membership import (
     ORGANIZATION_ROLE_VALUES,
@@ -284,6 +286,12 @@ def enforce_workspace_plan_limit(organization) -> None:
     )
 
 
+WORKSPACE_NAME_MAX_LENGTH = 255
+WORKSPACE_NAME_TOO_LONG = (
+    f"Workspace name can have at most {WORKSPACE_NAME_MAX_LENGTH} characters"
+)
+
+
 def _deliver_workspace_emails(
     pending_emails: list[tuple[str, str, dict, list[str], str]],
     *,
@@ -474,6 +482,9 @@ class WorkspaceManagementView(APIView):
         workspace_name = request.validated_data.get("name")
         if not workspace_name:
             return self._gm.bad_request("Workspace name is required")
+        shown_name = request.validated_data.get("display_name") or workspace_name
+        if max(len(workspace_name), len(shown_name)) > WORKSPACE_NAME_MAX_LENGTH:
+            return self._gm.bad_request(WORKSPACE_NAME_TOO_LONG)
 
         # Check if workspace already exists
         if Workspace.objects.filter(
@@ -566,9 +577,7 @@ class WorkspaceManagementView(APIView):
                     )
                 workspace = Workspace.objects.create(
                     name=workspace_name,
-                    display_name=request.validated_data.get(
-                        "display_name", workspace_name
-                    ),
+                    display_name=shown_name,
                     description=request.validated_data.get("description", ""),
                     organization=organization,
                     created_by=user,
@@ -777,7 +786,7 @@ class WorkspaceManagementView(APIView):
                                     {
                                         "org_name": organization.display_name
                                         or organization.name,
-                                        "workspace_name": workspace.name,
+                                        "workspace_name": workspace.display_name,
                                         "invited_by": user.name,
                                         "email": email,
                                         "app_url": settings.APP_URL,
@@ -886,20 +895,18 @@ class WorkspaceManagementView(APIView):
             OrganizationRoles.ADMIN,
         ]
 
-        has_workspace_permission = False
-        if not has_org_permission:
-            try:
-                workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=user, is_active=True
-                )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
-                )
-            except WorkspaceMembership.DoesNotExist:
-                pass
+        # The rule the settings page shows its Save by: an older seat stores the
+        # label "Workspace Admin" where a newer one stores the role value.
+        has_workspace_permission = not has_org_permission and (
+            holds_workspace_admin_seat(user, workspace)
+        )
 
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+
+        if "display_name" in request.validated_data:
+            if len(request.validated_data["display_name"]) > WORKSPACE_NAME_MAX_LENGTH:
+                return self._gm.bad_request(WORKSPACE_NAME_TOO_LONG)
 
         # Save only the fields sent. The row was read earlier in the request, so
         # saving all of it could undo a change made since, such as an admin
@@ -959,29 +966,20 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
-        # The workspace's gateway keys are revoked first, each recorded as soon as
-        # the gateway confirms it, so none keeps working once the workspace is gone.
-        # When the gateway does not confirm one, nothing below runs and the delete
-        # can be retried.
+        # The gateway keys made for this workspace alone (agent and deployment grant
+        # keys) are revoked first. A key that the gateway does not confirm is marked
+        # revoked here and left out of its next key list, and after a call without
+        # an answer the gateway is not asked again, so it cannot refuse the delete.
+        # Other keys serve the organization's applications and go on working.
         from django.utils import timezone
 
         from agentcc.services.auth_bridge import retire_workspace_keys
-        from agentcc.services.gateway_client import GatewayClientError
 
         delete_started_at = timezone.now()
-        confirmed_key_ids: set[object] = set()
-        try:
-            retire_workspace_keys(workspace, confirmed_ids=confirmed_key_ids)
-        except GatewayClientError as e:
-            logger.warning(
-                "workspace_delete_gateway_keys_not_revoked",
-                workspace_id=str(workspace.id),
-                status_code=e.status_code,
-            )
-            return self._gm.bad_request(
-                "The workspace's gateway keys could not be revoked, so the "
-                "workspace was not deleted. Try again."
-            )
+        handled_key_ids: set[object] = set()
+        retire_workspace_keys(
+            workspace, confirmed_ids=handled_key_ids, continue_on_error=True
+        )
 
         # Both writes land together or not at all, so a failure part way never
         # leaves active memberships in an inactive workspace. Lock affected
@@ -1111,23 +1109,16 @@ class WorkspaceManagementView(APIView):
             # The hook runs in a savepoint, so it never fails the delete.
             run_deletion_hook(fence_workspace, workspace_id=locked_workspace.id)
 
-        # Revoke any keys stored while the delete ran; keys already confirmed in
-        # the first pass are skipped, and each late key is attempted on the
-        # gateway and marked revoked locally.
-        try:
-            retire_workspace_keys(
-                workspace,
-                resend_revoked=False,
-                resend_revoked_since=delete_started_at,
-                skip_revoked_ids=confirmed_key_ids,
-                continue_on_error=True,
-            )
-        except GatewayClientError as e:
-            logger.warning(
-                "workspace_delete_late_gateway_key_not_revoked",
-                workspace_id=str(workspace.id),
-                status_code=e.status_code,
-            )
+        # Revoke any such keys stored while the delete ran; keys handled in the
+        # first pass are skipped, and each late key is attempted on the gateway
+        # and marked revoked locally.
+        retire_workspace_keys(
+            workspace,
+            resend_revoked=False,
+            resend_revoked_since=delete_started_at,
+            skip_revoked_ids=handled_key_ids,
+            continue_on_error=True,
+        )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
@@ -1199,6 +1190,34 @@ class _LockedMemberTargets:
     live_org_memberships: list
     active_org_memberships_by_email: dict
     removed_org_member_ids: frozenset
+
+
+def _membership_waiting_on_invite(account, organization):
+    """The inactive membership of a person who has not accepted their pending
+    invite here yet, or None when it was removed or turned off.
+
+    The caller holds the locks on the account and its membership rows. The
+    paths that send, change, cancel or accept an invite lock the account
+    first, so the invite is only read here.
+    """
+    invite = (
+        OrganizationInvite.pending_for(account)
+        .filter(organization=organization)
+        .first()
+    )
+    if invite is None:
+        return None
+    # The row OrganizationInvite.accept() makes active.
+    membership = (
+        OrganizationMembership.all_objects.filter(
+            user=account, organization=organization
+        )
+        .order_by("deleted", F("deleted_at").desc(nulls_last=True), "-updated_at")
+        .first()
+    )
+    if membership is None or invite.is_for_removed_membership(account, membership):
+        return None
+    return membership
 
 
 def _has_removed_org_membership(target_user, organization) -> bool:
@@ -1458,18 +1477,26 @@ class WorkspaceMembershipView(APIView):
             try:
                 # Resolve user and live-membership state from the locked snapshot.
                 target_user = locked_targets.org_users_by_email.get(user_email)
+                waiting_membership = None
 
                 if (
                     target_user
                     and target_user.pk in locked_targets.removed_org_member_ids
                 ):
-                    errors.append(
-                        {
-                            "email": user_email,
-                            "error": "User does not have an active organization membership",
-                        }
+                    # Someone who has not accepted their invite yet gets the
+                    # seat now and can use it once they accept. A removed
+                    # member is refused.
+                    waiting_membership = _membership_waiting_on_invite(
+                        target_user, organization
                     )
-                    continue
+                    if waiting_membership is None:
+                        errors.append(
+                            {
+                                "email": user_email,
+                                "error": "User does not have an active organization membership",
+                            }
+                        )
+                        continue
 
                 if not target_user:
                     org_membership = locked_targets.active_org_memberships_by_email.get(
@@ -1596,7 +1623,8 @@ class WorkspaceMembershipView(APIView):
                                         {
                                             "org_name": organization.display_name
                                             or organization.name,
-                                            "workspace_name": workspace.name,
+                                            "workspace_name": workspace.display_name
+                                            or workspace.name,
                                             "invited_by": user.name,
                                             "email": user_email,
                                             "app_url": settings.APP_URL,
@@ -1669,12 +1697,18 @@ class WorkspaceMembershipView(APIView):
                     )
                 else:
                     # Add user to workspace
+                    membership_link = (
+                        {"organization_membership": waiting_membership}
+                        if waiting_membership is not None
+                        else {}
+                    )
                     create_workspace_membership(
                         workspace=workspace,
                         user=target_user,
                         role=stored_role,
                         level=stored_level,
                         invited_by=user,
+                        **membership_link,
                     )
                     from accounts.models.audit_log import AuditAction, AuditScope
                     from tfc.utils.audit import log_audit

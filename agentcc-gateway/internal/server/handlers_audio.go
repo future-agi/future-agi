@@ -150,9 +150,12 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
+	if refusal := h.keepOptions(ctx, r, body, provider, models.SpeechCall, &req.Options, &req.LeftOut); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 
-	req.Options = optionsFor(provider, models.SpeechCall, req.Options, &req.LeftOut)
-	rc.SetSelectedGuardrailRequest(speechGuardrailRequest(&req))
+	h.selectSpeech(r, rc, &req)
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	var audioData []byte
@@ -686,6 +689,7 @@ func wavDurationSeconds(data []byte) (float64, bool) {
 
 // createSpeech makes the speech call of rc on provider, with its options (sendWithOptions).
 func createSpeech(ctx context.Context, rc *models.RequestContext, provider providers.Provider, sp providers.SpeechProvider) (sound io.ReadCloser, contentType string, characters int, err error) {
+	rc.EndSelectedGuardrailRequest()
 	asked := rc.SpeechRequest
 	sound, _, err = sendWithOptions(rc, provider, models.SpeechCall, asked.Options.Names(), asked.LeftOut, func(names []string) (io.ReadCloser, error) {
 		sent := *asked
@@ -824,19 +828,21 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
+	if refusal := h.keepOptions(ctx, r, body, provider, models.SpeechCall, &req.Options, &req.LeftOut); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 
 	sse := streaming.NewSSEWriter(w, inLine(ctx, rc, nil))
 	if sse == nil {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
 	}
-
-	req.Options = optionsFor(provider, models.SpeechCall, req.Options, &req.LeftOut)
 	if _, asked := req.Options["stream_format"]; asked { // this route packs sound, not a provider's events
 		delete(req.Options, "stream_format")
 		req.LeftOut = append(req.LeftOut, "stream_format")
 	}
-	rc.SetSelectedGuardrailRequest(speechGuardrailRequest(&req))
+	h.selectSpeech(r, rc, &req)
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	// Post-plugins run once the stream has ended, when the audio size is known.

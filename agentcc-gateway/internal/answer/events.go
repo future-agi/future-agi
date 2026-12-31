@@ -22,9 +22,13 @@ const (
 	boundEventWeight = 5
 )
 
-// Events counts the events of one stream while they arrive. One of more than SmallText
-// bytes takes its part of the memory for answers, as a whole answer does (Read). For
-// smaller ones it only looks for their ends.
+// nearlyLarge is how much of an event a stream reads before it waits for memory. With one
+// byte more, a reader of lines doubles its buffer.
+const nearlyLarge = SmallText - 1
+
+// Events counts the events of one stream while they arrive. One of SmallText bytes or more
+// takes its part of the memory for answers, as a whole answer does (Read). For smaller ones
+// it only looks for their ends.
 type Events struct {
 	ends   func(p []byte) (ended, open int)
 	pause  func() (goOn func())
@@ -112,10 +116,23 @@ func (e *Events) Next(ctx context.Context) error {
 		e.giveBack()
 		e.mu.Unlock()
 	}
+	if e.open == nearlyLarge && !e.late && !e.holds { // the part of the event before can be enough
+		return e.take(ctx, 2*SmallText, false) // for the buffer that the reader gets now
+	}
 	if e.open > SmallText {
 		return e.take(ctx, int64(e.open), false)
 	}
 	return nil
+}
+
+// UpTo is the part of p that the next read may fill, so that a stream waits (Next) before
+// the buffer of its reader grows for a large event. One that still holds the part of the
+// event before goes on in it.
+func (e *Events) UpTo(p []byte) []byte {
+	if e == nil || e.open >= nearlyLarge {
+		return p
+	}
+	return p[:min(len(p), nearlyLarge-e.open)]
 }
 
 // Arrived counts p, which has just arrived. A large event that ends in it gets the memory

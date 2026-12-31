@@ -11,7 +11,9 @@ from simulate.services import browser_surface
 from simulate.views import run_results_v3
 
 
-def _resolve_passthrough(url: str, key: str | None = None) -> str | None:
+def _resolve_passthrough(
+    url: str, key: str | None = None, *, organization_id: str = ""
+) -> str | None:
     if url:
         return url
     if key:
@@ -225,7 +227,7 @@ def test_geo_replay_hides_truth_when_non_terminal_and_preserves_mapillary_attrib
                 "geo_replay": {
                     "is_terminal": False,
                     "minimap": {
-                        "object_key": "geo/step1.png",
+                        "url": "https://cdn.example.com/geo/step1.png",
                         "reveal_truth": False,
                     },
                     "pins": [{"lat": 35.6762, "lon": 139.6503, "label": "Tokyo"}],
@@ -247,7 +249,7 @@ def test_geo_replay_hides_truth_when_non_terminal_and_preserves_mapillary_attrib
     assert evidence is not None
     geo = evidence["geo_replay"]
     assert geo["truth"] is None
-    assert geo["minimap"]["url"] == "https://signed.example.com/geo/step1.png"
+    assert geo["minimap"]["url"] == "https://cdn.example.com/geo/step1.png"
     assert "Mapillary" in geo["attribution"]["credit_line"]
     assert "CC-BY-SA-4.0" in geo["attribution"]["credit_line"]
 
@@ -493,3 +495,166 @@ def test_aesthetic_verdict_and_strip_forbidden_keys_recurse_lists_tuples_and_mix
         "SECRET_MS",
     ):
         assert leaked not in serialized
+
+
+# --- which stored objects a call detail links to ---------------------------------------
+
+_ORGANIZATION = "11111111-1111-4111-8111-111111111111"
+_OTHER_ORGANIZATION = "22222222-2222-4222-8222-222222222222"
+_DIGEST = "a" * 64
+_OWN_MEDIA = f"harness-trial-media/{_ORGANIZATION}/job-1/{_DIGEST}"
+_NOT_OWN_MEDIA = (
+    f"harness-trial-media/{_OTHER_ORGANIZATION}/job-1/{_DIGEST}",
+    f"harness-trial-media/{_ORGANIZATION}0/job-1/{_DIGEST}",
+    f"harness-trial-media/{_ORGANIZATION}/../{_OTHER_ORGANIZATION}/{_DIGEST}",
+    f"harness-trial-media/{_ORGANIZATION}//{_DIGEST}",
+    f"harness-releases/system/suite/{_DIGEST}.tar.gz",
+    f"harness-sources/{_ORGANIZATION}/{_DIGEST}.tar.gz",
+)
+
+
+def _call_of(organization_id: str | None, metadata: dict[str, object]) -> object:
+    return SimpleNamespace(
+        call_metadata=metadata,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id=organization_id)
+        ),
+    )
+
+
+def _evidence_and_signed(call: object) -> tuple[dict | None, list[str]]:
+    with patch(
+        "simulate.services.hosted_harness_ingestion.artifact_read_url",
+        side_effect=lambda key: f"https://signed.example.com/{key}",
+    ) as sign:
+        evidence = browser_surface.build_visual_evidence(call)
+    return evidence, [one.args[0] for one in sign.call_args_list]
+
+
+@pytest.mark.parametrize("source", ["world_state", "timeline"])
+@pytest.mark.parametrize(
+    "key", [f"harness-releases/system/suite/{_DIGEST}.tar.gz", _OWN_MEDIA]
+)
+@pytest.mark.parametrize(
+    ("panel", "payload"),
+    [
+        ("geo_replay", lambda key: {"minimap": {"object_key": key}}),
+        ("geo_replay", lambda key: {"minimap_object_key": key}),
+        ("aesthetic_verdict", lambda key: {"render_ref": {"object_key": key}}),
+        ("aesthetic_verdict", lambda key: {"render_object_key": key}),
+    ],
+    ids=["minimap", "minimap_object_key", "render_ref", "render_object_key"],
+)
+def test_a_panel_links_no_stored_object(source, key, panel, payload) -> None:
+    panels = {panel: payload(key)}
+    metadata = (
+        {"world_state": {"episode": panels}}
+        if source == "world_state"
+        else {"alk_visual_artifacts": {"timeline": {"steps": [], **panels}}}
+    )
+
+    evidence, signed = _evidence_and_signed(_call_of(_ORGANIZATION, metadata))
+
+    assert signed == []
+    assert evidence is not None
+    if panel == "geo_replay":
+        assert not (evidence["geo_replay"]["minimap"] or {}).get("url")
+    else:
+        assert evidence["aesthetic_verdict"]["render_url"] is None
+    assert key not in str(evidence["geo_replay"])
+    assert key not in str(evidence["aesthetic_verdict"])
+
+
+def test_a_panel_shows_its_picture_by_its_url() -> None:
+    episode = {
+        "geo_replay": {
+            "minimap": {"url": "https://cdn.example.com/map.png", "object_key": "k"}
+        },
+        "aesthetic_verdict": {
+            "render_ref": {"url": "https://cdn.example.com/art.png", "object_key": "k"}
+        },
+    }
+
+    evidence, signed = _evidence_and_signed(
+        _call_of(_ORGANIZATION, {"world_state": {"episode": episode}})
+    )
+
+    assert evidence is not None
+    assert evidence["geo_replay"]["minimap"]["url"] == "https://cdn.example.com/map.png"
+    assert (
+        evidence["aesthetic_verdict"]["render_url"] == "https://cdn.example.com/art.png"
+    )
+    assert signed == []
+
+
+_STORED_MEDIA = [
+    ("video_url", lambda key: {"recording_video": {"object_key": key}}),
+    ("screenshots", lambda key: {"screenshots": [{"index": 0, "object_key": key}]}),
+    ("rlds_trajectory", lambda key: {"rlds_trajectory": {"object_key": key}}),
+    ("final_render_url", lambda key: {"final_render": {"object_key": key}}),
+    ("final_render_url", lambda key: {"final_render_object_key": key}),
+]
+
+
+def _link(evidence: dict | None, field: str) -> str | None:
+    value = (evidence or {}).get(field)
+    if field == "screenshots":
+        value = value[0] if value else None
+    return value.get("url") if isinstance(value, dict) else value
+
+
+@pytest.mark.parametrize(("field", "stored"), _STORED_MEDIA)
+def test_a_calls_own_stored_media_is_signed(field, stored) -> None:
+    metadata = {"alk_visual_artifacts": {"surface": "browser", **stored(_OWN_MEDIA)}}
+
+    evidence, signed = _evidence_and_signed(_call_of(_ORGANIZATION, metadata))
+
+    assert _link(evidence, field) == f"https://signed.example.com/{_OWN_MEDIA}"
+    assert signed == [_OWN_MEDIA]
+
+
+@pytest.mark.parametrize("key", _NOT_OWN_MEDIA)
+@pytest.mark.parametrize(("field", "stored"), _STORED_MEDIA)
+def test_only_the_calls_own_trial_media_is_signed(field, stored, key) -> None:
+    metadata = {"alk_visual_artifacts": {"surface": "browser", **stored(key)}}
+
+    evidence, signed = _evidence_and_signed(_call_of(_ORGANIZATION, metadata))
+
+    assert _link(evidence, field) is None
+    assert signed == []
+
+
+@pytest.mark.parametrize("organization_id", [None, ""])
+def test_no_stored_media_is_signed_without_the_calls_organization(
+    organization_id,
+) -> None:
+    metadata = {
+        "alk_visual_artifacts": {
+            "surface": "browser",
+            "recording_video": {"object_key": _OWN_MEDIA},
+        }
+    }
+
+    evidence, signed = _evidence_and_signed(_call_of(organization_id, metadata))
+
+    assert evidence is not None
+    assert evidence["video_url"] is None
+    assert signed == []
+
+
+def test_media_stored_with_its_link_keeps_it() -> None:
+    link = "https://storage.example.com/uploads/alk-harness/org/job/video"
+    metadata = {
+        "alk_recording_artifacts": {
+            "recording_video": {
+                "object_key": "alk-harness/org/job/video",
+                "recording_url": link,
+            }
+        }
+    }
+
+    evidence, signed = _evidence_and_signed(_call_of(_ORGANIZATION, metadata))
+
+    assert evidence is not None
+    assert evidence["video_url"] == link
+    assert signed == []

@@ -14,6 +14,7 @@ import {
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
 import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
+import { renameSettingsReferences } from "../utils/stepReferences";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 import { isGenericNodeType, usesServerPorts } from "../nodeKit/overrides/names";
@@ -479,17 +480,20 @@ export const useAgentPlaygroundStore = create(
 
         const isAgent = type === NODE_TYPES.AGENT;
         const isConditional = type === NODE_TYPES.CONDITIONAL;
+        const isCodeExecution = type === NODE_TYPES.CODE_EXECUTION;
         const ports =
           isAgent || isConditional
             ? undefined
             : [
                 {
                   id: crypto.randomUUID(),
-                  key: PORT_KEYS.RESPONSE,
-                  display_name: generateOutputLabel(nodes),
+                  key: isCodeExecution ? "result" : PORT_KEYS.RESPONSE,
+                  display_name: isCodeExecution
+                    ? "result"
+                    : generateOutputLabel(nodes),
                   direction: PORT_DIRECTION.OUTPUT,
                   // Only a prompt's response format types its port. For other
-                  // nodes the server takes the type from their template.
+                  // nodes the server sets the type.
                   data_schema:
                     type === NODE_TYPES.LLM_PROMPT
                       ? getPromptResponseDataSchema(config)
@@ -768,7 +772,8 @@ export const useAgentPlaygroundStore = create(
         });
       },
 
-      // Propagate variable renames to all downstream nodes' message content
+      // Propagate variable renames to the messages, mappings and settings of all
+      // downstream nodes
       propagateVariableRename: (
         nodeId,
         oldLabel,
@@ -842,6 +847,13 @@ export const useAgentPlaygroundStore = create(
                 },
               };
             }
+          }
+
+          // Update the settings of HTTP requests and of steps set up through the API
+          const settings = renameSettingsReferences(node, oldPrefix, newPrefix);
+          if (!_.isEqual(settings, node.data?.config)) {
+            nodeChanged = true;
+            updatedConfig = settings;
           }
 
           if (nodeChanged) {

@@ -16,11 +16,6 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import (
     saved_tags_from_rows,
 )
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, tags_to_text
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    hydrate_span_dicts,
-    items_query_settings,
-    trajectory_read_state,
-)
 
 
 class PhysicalSpanDetailError(RuntimeError):
@@ -40,22 +35,10 @@ def _microseconds(value):
     return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
-def build_physical_span_detail_query(*, span_id, reference, state=None):
-    """The caller has validated this complete selector; no mutable bind exists.
-
-    ``state`` is the caller's read-state snapshot (resolved when None)."""
-    if state is None:
-        state = trajectory_read_state()
-    traj_select = (
-        """,
-            input_item_hashes, output_item_hashes, tool_def_hashes,
-            item_scope_id, payload_encoding, payload_envelope,
-            created_at"""
-        if state.projects_pointers
-        else ""
-    )
+def build_physical_span_detail_query(*, span_id, reference):
+    """The caller has validated this complete selector; no mutable bind exists."""
     return (
-        f"""
+        """
         SELECT
             toString(project_id) AS project_id_str, trace_id, id,
             observation_type, service_name, start_time,
@@ -67,7 +50,7 @@ def build_physical_span_detail_query(*, span_id, reference, state=None):
             custom_eval_config_id, toString(trace_session_id) AS trace_session_id,
             toJSONString(metadata) AS metadata_json,
             toJSONString(resource_attrs) AS resource_attrs,
-            attrs_string, attrs_number, attrs_bool{traj_select}
+            attrs_string, attrs_number, attrs_bool
         FROM spans FINAL
         PREWHERE project_id = %(physical_project_id)s
           AND observation_type = %(physical_observation_type)s
@@ -125,12 +108,7 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     """Return one complete winner or fail explicitly, with no bare-ID fallback."""
     if str(reference["project_id"]) != str(authorized_project_id):
         raise PhysicalSpanDetailError("span_reference_not_found")
-    # One snapshot: the projection and its hydration agree. A probe failure
-    # is TrajectoryHydrationUnavailable (503), never a preview.
-    state = trajectory_read_state(analytics)
-    sql, params = build_physical_span_detail_query(
-        span_id=span_id, reference=reference, state=state
-    )
+    sql, params = build_physical_span_detail_query(span_id=span_id, reference=reference)
     result = analytics.execute_ch_query(
         sql,
         params,
@@ -197,22 +175,4 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
         raise PhysicalSpanDetailError("span_reference_changed")
     row.update(start_time=_utc(row["start_time"]), start_hour=actual[3])
     _overlay_saved_tags(analytics, row)
-
-    if state.projects_pointers:
-        hydrate_span_dicts(
-            [row],
-            lambda traj_sql, traj_params: list(
-                analytics.execute_ch_query(
-                    traj_sql,
-                    traj_params,
-                    settings=items_query_settings(traj_params),
-                ).data
-                or []
-            ),
-            project_id_fallback=str(row["project_id"]),
-            attr_key="span_attributes",
-            state=state,
-            surface="physical_span_detail",
-        )
-        row.pop("created_at", None)
     return row

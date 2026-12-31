@@ -62,6 +62,15 @@ func TestProviderFailureKeepsWellFormedCodesAndOtherErrors(t *testing.T) {
 	if got := attributeProviderFailure(e, "p", credentialOrg); got.Status != http.StatusBadGateway || got.Code != codeProviderAuthFailed {
 		t.Errorf("raw 401: %+v", got)
 	}
+	// A 403 for content moderation keeps its status and code, but the message does
+	// not send the reader to the API key.
+	for _, owner := range []string{credentialOrg, credentialManaged, credentialGateway, credentialPool} {
+		e = &models.APIError{Status: 403, Code: "content_filter", Message: "flagged", ProviderStatus: 403}
+		if got := attributeProviderFailure(e, "p", owner); got.Status != http.StatusBadGateway || got.Code != codeProviderAuthFailed ||
+			got.Message != `Provider "p" refused this request because of its content (HTTP 403). This is not a problem with an API key.` {
+			t.Errorf("moderation 403 on %s: %+v", owner, got)
+		}
+	}
 	// The gateway's own errors are unchanged, and the input is never modified.
 	own := models.ErrForbidden("nope")
 	if got := providerFailure(&models.RequestContext{Provider: "p", Metadata: map[string]string{}}, own); got != own {

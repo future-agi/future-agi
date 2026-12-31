@@ -58,8 +58,8 @@ IMAGES = {
         "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        # :latest for a build from the newest release's tag; a release
-        # passes digests.
+        # :latest, which stays on v1.68; local builds pass their own images
+        # and a release passes digests.
         "floating": {
             "BACKEND_IMAGE",
             "FRONTEND_IMAGE",
@@ -2379,10 +2379,87 @@ class FrontendEntrypoint(unittest.TestCase):
             "FRONTEND_TLS_KEY_FILE": str(key_file),
         }
 
+    def port_start(self, directory, value):
+        """PATH with a `cat` that reads this ip_unprivileged_port_start."""
+        cat = Path(directory) / "cat"
+        cat.write_text(
+            '#!/bin/sh\n[ "$1" = /proc/sys/net/ipv4/ip_unprivileged_port_start ] '
+            f'|| exec /bin/cat "$@"\n{value}\n'
+        )
+        cat.chmod(0o755)
+        return {"PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}
+
     def test_default_listener_is_http_only(self):
-        result, listen = self.run_entrypoint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
+        # Low ports need root (Linux's default), or the runtime does not say.
+        for value in ("echo 1024", "exit 1"):
+            with (
+                self.subTest(value=value),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                result, listen = self.run_entrypoint(
+                    **self.port_start(directory, value)
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
+
+    def test_answers_on_port_80_too_where_any_uid_may_bind_it(self):
+        """Compose files up to v1.68 publish container port 80."""
+        with tempfile.TemporaryDirectory() as directory:
+            docker = self.port_start(directory, "echo 0")
+            tls = self.tls_files(directory)
+            both = "listen 8080;\nlisten [::]:8080;\nlisten 80;\nlisten [::]:80;\n"
+            result, listen = self.run_entrypoint(**docker)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(listen, both)
+            result, listen = self.run_entrypoint(**docker, **tls)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(listen.startswith(both + "listen 8443 ssl;\n"), listen)
+            # Never twice, never plain HTTP on the TLS port or with HTTP off.
+            for settings, port_80 in (
+                ({"FRONTEND_HTTP_PORT": "80"}, ["listen 80;"]),
+                ({"FRONTEND_HTTP_PORT": "080"}, ["listen 080;"]),
+                ({**tls, "FRONTEND_TLS_PORT": "80"}, ["listen 80 ssl;"]),
+                ({**tls, "FRONTEND_HTTP_ENABLED": "false"}, []),
+            ):
+                with self.subTest(settings=settings):
+                    result, listen = self.run_entrypoint(**docker, **settings)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        re.findall(r"(?m)^listen 0*80\b.*$", listen), port_80
+                    )
+
+    def test_the_ports_of_an_older_override_are_a_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tls = self.tls_files(directory)
+            result, listen = self.run_entrypoint(
+                **tls, FRONTEND_HTTP_PORT="80", FRONTEND_TLS_PORT="443"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("listen 443 ssl;", listen)
+            self.assertIn("warning: FRONTEND_HTTP_PORT is 80, but", result.stderr)
+            self.assertIn("warning: FRONTEND_TLS_PORT is 443, but", result.stderr)
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("_PORT is", result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_key_the_image_user_cannot_read_says_who_must_own_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tls = self.tls_files(directory)
+            key = Path(tls["FRONTEND_TLS_KEY_FILE"])
+            key.chmod(0)
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(
+                f"[entrypoint] TLS file missing, empty or unreadable: {key}\n"
+                f"[entrypoint] this image runs as uid {os.geteuid()}, no longer as root: "
+                f"on the host, make the file mounted at {key} readable to that uid",
+                result.stderr,
+            )
+            key.unlink()
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("chown", result.stderr)
 
     def test_config_js_writes_and_escapes_ui_feature_flags(self):
         def generate(**settings):
@@ -2812,7 +2889,8 @@ class NginxAccessLog(unittest.TestCase):
         ):
             self.assertIn(page, mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 3)
+        self.assertIn("/review/", mapping[0])
+        self.assertEqual(mapping[0].count('"$1:token"'), 4)
         self.assertIn("default $uri;", mapping[0])
         rules = re.findall(r'"~([^"]+)"\s+"\$1:token";', mapping[0])
         sample = "/auth/jwt/invitation/accept-existing/secret-invite-token"
@@ -3145,7 +3223,7 @@ class Workflows(unittest.TestCase):
         for job in (default, slim):
             self.assertEqual(job["image"], "futureagi/future-agi")
             self.assertEqual(job["dockerfile"], "./futureagi/Dockerfile.oss")
-            self.assertTrue(job["push-latest"])
+            self.assertIn("outputs.move_latest == 'true'", job["push-latest"])
         # The default tags stay the feature-complete variant that the EE and
         # cloud images `uv pip install` on top of.
         self.assertNotIn("IMAGE_VARIANT", default.get("build-args", ""))
@@ -3558,8 +3636,8 @@ class Workflows(unittest.TestCase):
                     guard("workflow_dispatch", tag, "v9.9.9", component)[::3],
                     (0, []),
                 )
-        # A build moves `latest` and the minor alias, so only the newest
-        # release is built; 9.10 is newer than 9.9.
+        # A build moves the minor alias, so only the newest release is built;
+        # 9.10 is newer than 9.9.
         for component in ("serving", "ee", "helm-chart"):
             with self.subTest(component=component):
                 code, _, out, urls = guard(

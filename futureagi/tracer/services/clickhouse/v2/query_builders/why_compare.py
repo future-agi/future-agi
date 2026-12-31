@@ -42,6 +42,10 @@ MODEL = "model"
 # trace names it, not only its LLM spans.
 RELEASE = "release"
 KINDS = (PROMPT, MODEL, RELEASE)
+# Read ceiling of a comparison by prompt version or model. It reads about 350
+# bytes per span of the window, several times what one lane's ramp reads, so
+# this covers about 11 million spans. A release keeps the lanes' ceiling.
+COMPARE_READ_BYTES = 4 * 1024**3
 MAX_SIDE_LEVELS = 10
 DAY = "day"
 DIMENSIONS = (DAY, MODEL, PROMPT)
@@ -97,7 +101,7 @@ def _hourly(time, value) -> str:
     )
 
 
-def _trace_spans(start) -> str:
+def _trace_spans(start, kind) -> str:
     """Per trace, from the newest version of each span when that version is
     live and starts in the window: the versions and models it ran, its
     spans, errored spans and cost, its root span's latency and whether it has
@@ -105,13 +109,17 @@ def _trace_spans(start) -> str:
     its LLM and tool spans, and its output tokens. Tokens follow the trace
     usage rule, so a wrapper span that repeats its LLM spans' usage is not
     counted twice. Spans are pruned to the window's hours before the newest
-    version is chosen, so the window and liveness apply to that version."""
+    version is chosen, so the window and liveness apply to that version. The
+    ``release`` column is read only for a candidate of that ``kind``: a span
+    stored before the column works it out from its attribute maps, which a
+    prompt version or a model does not need."""
     # Most spans need only the map keys. Read values in the disjoint branch
     # that can affect token accounting, before selecting the newest version.
-    columns = """project_id, observation_type, service_name, start_time, trace_id,
+    release = "release" if kind == RELEASE else "'' AS release"
+    columns = f"""project_id, observation_type, service_name, start_time, trace_id,
                 id, parent_span_id, name, status, prompt_version_id, model, provider,
                 cost, total_tokens, prompt_tokens, completion_tokens, latency_ms,
-                release, is_deleted, _version"""
+                {release}, is_deleted, _version"""
     hours = f"""project_id = %(project_id)s
               AND toStartOfHour(start_time) >= %({start}_hour)s
               AND toStartOfHour(start_time) < %(end_hour)s"""
@@ -170,7 +178,7 @@ def _trace_spans(start) -> str:
         GROUP BY trace_id"""
 
 
-def _span_traces() -> str:
+def _span_traces(kind) -> str:
     """The series counts physical span rows; membership and other measures
     use the latest live spans. A trace with no live spans stays in the whole."""
     return f"""
@@ -190,12 +198,12 @@ def _span_traces() -> str:
               AND start_time >= %(start)s AND start_time < %(end)s
             GROUP BY trace_id
         ) AS reported
-        LEFT JOIN ({_trace_spans("start")}
+        LEFT JOIN ({_trace_spans("start", kind)}
         ) AS ran ON reported.trace_id = ran.trace_id
         """  # noqa: S608 - fragments built in code; values are bound
 
 
-def _eval_traces(output) -> str:
+def _eval_traces(output, kind) -> str:
     """Eval rows -> trace -> the versions and models of the trace's LLM spans.
 
     Each row's newest version is kept without ``FINAL``, as the eval series
@@ -239,7 +247,7 @@ def _eval_traces(output) -> str:
             WHERE row_live AND row_counted
             GROUP BY trace, session_row
         ) AS scored
-        LEFT JOIN ({_trace_spans("trace_start")}
+        LEFT JOIN ({_trace_spans("trace_start", kind)}
         ) AS ran ON scored.trace = ran.trace_id"""
 
 
@@ -269,17 +277,19 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, str, d
     params = bounded_params(project_id, start, end)
     kind = candidate["kind"]
     params["value"] = candidate["value"]
+    if kind != RELEASE:
+        params["read_bytes"] = COMPARE_READ_BYTES
     had = f"has({_ARRAYS[kind]}, %(value)s)"
     if kind == MODEL:
         had, names = ran_models("spellings", [candidate["value"]], start, end)
         params.update(names)
     if metric["type"] == "eval_metric":
-        traces = _eval_traces(metric["output"])
+        traces = _eval_traces(metric["output"], candidate["kind"])
         params["config_id"] = metric["id"]
         params["trace_start"] = naive_utc(start - TRACE_LOOKBACK)
         span_start = "trace_start"
     else:
-        traces = _span_traces()
+        traces = _span_traces(candidate["kind"])
         span_start = "start"
     # The hours the spans are pruned to; a span's versions share its hour.
     params[f"{span_start}_hour"] = _hour(params[span_start])

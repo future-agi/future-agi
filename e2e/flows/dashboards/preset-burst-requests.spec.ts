@@ -92,11 +92,20 @@ test('DASH-E2E-018: rapid date presets query only the final range, custom Done a
   const traceIds = seeded.map(s => s.traceId), spanIds = seeded.flatMap(s => s.spanIds);
   const params = Object.fromEntries(traceIds.map((t, i) => [`t${i}`, t]));
   const inList = traceIds.map((_, i) => `{t${i}:String}`).join(',');
-  await expect.poll(async () => Number((await probe.ch<{ n: string }>(
-    `SELECT count() AS n FROM spans FINAL WHERE trace_id IN (${inList})`, params))[0].n),
-  POLL.SPAN_VISIBLE).toBe(spanIds.length);
-  const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
-    'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t0:String}', params);
+  // The collector creates the project row while it handles the send. project_id leads the spans
+  // sorting key: with it the FINAL read covers this project, not every project's spans.
+  let projectId = '';
+  await expect.poll(async () => {
+    if (!projectId) {
+      const projects = await probe.pg<{ id: string }>(
+        'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2', [projectName, actor.organizationId]);
+      if (projects.length !== 1) return 0;
+      projectId = projects[0].id;
+    }
+    return Number((await probe.ch<{ n: string }>(
+      `SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN (${inList})`,
+      { ...params, p: projectId }))[0].n);
+  }, POLL.SPAN_VISIBLE).toBe(spanIds.length);
 
   const dashboard = await actor.api.post<{ result: { id: string } }>('/tracer/dashboard/',
     { name: `${prefix}-dashboard`, description: 'DASH-E2E-018 preset burst' });

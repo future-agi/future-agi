@@ -6,6 +6,7 @@ import {
   cleanControl,
   controlOp,
   controlSummary,
+  fieldValue,
   layoutOpId,
   runUndo,
   undoPlan,
@@ -99,6 +100,11 @@ describe("validateControls (status and tag buttons)", () => {
       "Button “B”: a tag can't contain , ; or |.",
     ]);
     expect(v({ kind: "add_tag", tag: "wrong-expected" })).toEqual([]);
+    // dataset_row_state.py MAX_TAG_LENGTH
+    expect(v({ kind: "add_tag", tag: "t".repeat(64) })).toEqual([]);
+    expect(v({ kind: "add_tag", tag: "t".repeat(65) })).toEqual([
+      "Button “B”: a tag has at most 64 characters.",
+    ]);
   });
   it("layoutModel passes the statuses through", () => {
     const spec = {
@@ -111,6 +117,81 @@ describe("validateControls (status and tag buttons)", () => {
     // The same functions, one import path.
     expect(layoutModel.validateControls).toBe(validateControls);
     expect(layoutModel.controlOp).toBe(controlOp);
+  });
+});
+
+describe("a value and its column's type", () => {
+  const WHOLE = "Enter a whole number";
+  const TRUE_FALSE = "Enter true or false";
+  const WHEN = "Enter a date and time like 2026-12-24 09:30";
+  const LINK = "Enter a link to a file";
+  it.each([
+    ["integer", "high", WHOLE],
+    ["integer", "1.5", WHOLE],
+    ["float", "Infinity", "Enter a number"],
+    ["float", NaN, "Enter a number"],
+    ["boolean", "maybe", TRUE_FALSE],
+    ["boolean", 1, TRUE_FALSE],
+    ["datetime", "tomorrow", WHEN],
+    ["datetime", "2026-02-30 10:00", WHEN],
+    ["datetime", "2026-12-24 24:00", WHEN],
+    ["datetime", "0000-01-01 10:00", WHEN],
+    ["json", "[1]", "Enter a JSON object"],
+    ["array", '{"a":1}', "Enter a JSON list"],
+    ["image", "high", LINK],
+    ["images", '["https://x.test/a.png", 5]', LINK],
+    ["images", "[", LINK],
+  ])("%s refuses %s", (type, value, error) => {
+    expect(fieldValue(value, type)).toEqual({ ok: false, error });
+  });
+  it.each([
+    ["integer", " 3 ", 3],
+    ["integer", "90071992547409931", "90071992547409931"],
+    ["float", "2.50", 2.5],
+    ["boolean", true, "true"],
+    ["boolean", "False", "false"],
+    ["datetime", "2026-12-24T09:30", "2026-12-24 09:30:00"],
+    ["datetime", "2026-12-24 09:30:15", "2026-12-24 09:30:15"],
+    ["datetime", "2026-12-24", "2026-12-24 00:00:00"],
+    ["json", '{ "a": 1 }', '{"a":1}'],
+    ["array", "[1, 2]", "[1,2]"],
+    ["image", "https://x.test/a.png", "https://x.test/a.png"],
+    ["images", "https://x.test/a.png", '["https://x.test/a.png"]'],
+    // Clearing stores no value, as the cell's own edit does.
+    ["integer", "", null],
+    ["datetime", null, null],
+    // Text is kept as written.
+    ["text", " high ", " high "],
+    ["text", "", ""],
+    [undefined, 5, 5],
+  ])("%s stores %s", (type, value, stored) => {
+    expect(fieldValue(value, type)).toEqual({ ok: true, value: stored });
+  });
+  it("refuses JSON that can't be read, with the reason", () => {
+    expect(fieldValue('{"a"', "json")).toEqual({
+      ok: false,
+      error: expect.stringMatching(/^Invalid JSON: /),
+    });
+  });
+  it("a button says so in the panel and when it is pressed", () => {
+    const cols = [
+      { id: "n", name: "priority", editable: true, data_type: "integer" },
+    ];
+    const control = { id: "c", label: "B", kind: "set_field", column_id: "n" };
+    const ctx = {
+      rowId: "r",
+      rowLabel: "Row 1",
+      columns: cols,
+      layout: { id: "v", name: "L" },
+    };
+    expect(validateControls([{ ...control, value: "high" }], cols)).toEqual([
+      "Button “B”: “priority” can't hold its value. Enter a whole number.",
+    ]);
+    expect(validateControls([{ ...control, value: "3" }], cols)).toEqual([]);
+    expect(controlOp({ ...control, value: "high" }, ctx)).toEqual({
+      error: "“priority” can't hold this button's value. Enter a whole number.",
+    });
+    expect(controlOp({ ...control, value: "3" }, ctx).op.value).toBe(3);
   });
 });
 

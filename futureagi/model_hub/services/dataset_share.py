@@ -6,6 +6,8 @@ from typing import Any, NoReturn
 from uuid import uuid4
 
 from django.db import transaction
+from django.db.models import CharField
+from django.db.models.functions import Cast
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -15,6 +17,7 @@ from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.dataset_share import DatasetAccessRecord, WorkspaceSharingPolicy
+from model_hub.models.develop_dataset import Dataset
 from model_hub.serializers.dataset_share import LABELS, LEVELS, PERMS
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_effective_workspace_level
@@ -194,7 +197,11 @@ def access_view(request, dataset):
     return {
         "dataset_id": str(dataset.pk),
         "dataset_name": dataset.name,
-        "workspace": {"id": str(workspace.pk), "name": workspace.name},
+        "workspace": {
+            "id": str(workspace.pk),
+            # A rename changes display_name only.
+            "name": workspace.display_name or workspace.name,
+        },
         "workspace_level": workspace_level,
         "levels": levels[1:],
         "grant_levels": levels,
@@ -250,7 +257,20 @@ def require_permission(view, permission):
         )
 
 
+def require_saved_edit(request, dataset):
+    """Refuse a person whose saved access to this dataset is below Edit.
+
+    Without a saved record the workspace role decides, and every write checks
+    that role before its handler runs.
+    """
+    records = DatasetAccessRecord.objects.using("default").filter(dataset=dataset)
+    if records.exists():
+        require_permission(access_view(request, dataset), "edit")
+
+
 def update_access(request, dataset, data):
+    """Save the level everyone in the workspace has, take back a person's own
+    level, or close requests. No other level can be set in this version."""
     view = access_view(request, dataset)
     require_permission(view, "manage")
     workspace = effective_workspace(request, dataset)
@@ -264,6 +284,15 @@ def update_access(request, dataset, data):
                 "Only members of this workspace can be given access.",
                 user_id=str(grant["user_id"]),
             )
+    if data.get("workspace_level", "edit_run") != "edit_run" or any(
+        grant["level"] is not None for grant in data.get("grants", [])
+    ):
+        fail(
+            409,
+            "Access levels for a single dataset can't be set in this version. "
+            f"Everyone in {workspace.display_name or workspace.name} has access to this dataset, "
+            "as their workspace role allows.",
+        )
     rec, _ = DatasetAccessRecord.objects.get_or_create(dataset=dataset)
     now, by = timezone.now().isoformat(), person(request.user)
     rec.workspace_level = data.get("workspace_level", rec.workspace_level)
@@ -367,7 +396,7 @@ def request_access(request, dataset, permission):
             "actor": request.user.name,
             "dataset": dataset.name,
             "permission": permission,
-            "workspace": workspace.name,
+            "workspace": workspace.display_name or workspace.name,
         }
         transaction.on_commit(
             lambda: email_helper(
@@ -396,7 +425,7 @@ def policy_view(request, workspace):
     choices = sorted({1, max_days} | ({7} if max_days >= 7 else set()))
     result = {
         "workspace_id": str(workspace.pk),
-        "workspace_name": workspace.name,
+        "workspace_name": workspace.display_name or workspace.name,
         "public_links": policy.public_links if policy else False,
         "max_days": max_days,
         "max_days_limit": 30,
@@ -417,8 +446,15 @@ def policy_view(request, workspace):
             access_type="public",
             deleted=False,
             is_active=True,
+            revoked_at__isnull=True,
             expires_at__gt=now,
             created_at__gt=now - timedelta(days=max_days),
+            # A link to a deleted dataset opens nothing, whatever the policy.
+            resource_id__in=Dataset.no_workspace_objects.filter(
+                organization=workspace.organization, deleted=False
+            )
+            .annotate(text_id=Cast("pk", CharField()))
+            .values("text_id"),
         ).count()
     return result
 

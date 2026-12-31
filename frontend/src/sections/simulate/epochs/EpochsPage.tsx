@@ -27,6 +27,7 @@ import {
 import VerifyChangeDrawer from "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer";
 import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { useAuthContext } from "src/auth/hooks";
 
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
@@ -78,7 +79,10 @@ function useLastEnvironments(environments: EnvironmentRow[]) {
 // The navbar's Epochs page: every epoch of the workspace's environments, newest
 // first, grouped by environment. A row opens the epoch's page in its environment.
 export default function EpochsPage() {
-  const { canEdit } = useSimulationAccess();
+  const { role } = useAuthContext() as { role?: string };
+  const { canEdit, canRun } = useSimulationAccess();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotRun = Boolean(role) && !(canEdit && canRun);
   // The filters, the grouping and the page live in the URL, so an epoch opened
   // from here can come back to the page as it was left.
   const [params, setParams] = useSearchParams();
@@ -276,19 +280,16 @@ export default function EpochsPage() {
             ))}
           </TextField>
           <Box sx={{ flex: 1 }} />
-          <ViewerLock
-            locked={!canEdit}
-            title={EPOCHS_COPY.viewerVerifyChange}
-          >
+          <ViewerLock locked={cannotRun} title={EPOCHS_COPY.viewerVerifyChange}>
             <Button
               size="small"
               variant="outlined"
-              disabled={!canEdit}
+              disabled={cannotRun}
               startIcon={
                 <Iconify icon="solar:check-circle-linear" width={14} />
               }
               onClick={() => {
-                if (!canEdit) return;
+                if (cannotRun) return;
                 setVerifying(true);
               }}
               data-testid="epochs-page-verify-change"
@@ -296,15 +297,15 @@ export default function EpochsPage() {
               {EPOCHS_COPY.verifyChange}
             </Button>
           </ViewerLock>
-          <ViewerLock locked={!canEdit} title={EPOCHS_COPY.viewerNewEpoch}>
+          <ViewerLock locked={cannotRun} title={EPOCHS_COPY.viewerNewEpoch}>
             <Button
               size="small"
               variant="contained"
               color="primary"
-              disabled={!canEdit}
+              disabled={cannotRun}
               startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => {
-                if (!canEdit) return;
+                if (cannotRun) return;
                 setCreating(true);
               }}
             >
@@ -348,14 +349,14 @@ export default function EpochsPage() {
         )}
       </Box>
       {/* Mounted only while open: its agent list is read when someone starts one. */}
-      {creating && canEdit && (
+      {creating && !cannotRun && (
         <NewEpochDrawer
           open
           onClose={() => setCreating(false)}
           backTo={backTo}
         />
       )}
-      {verifying && canEdit && (
+      {verifying && !cannotRun && (
         <VerifyChangeDrawer
           open
           onClose={() => setVerifying(false)}

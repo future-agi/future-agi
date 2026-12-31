@@ -37,6 +37,7 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("src/sections/common/ux/toast", () => ({ notify: fixtures.notify }));
 import DatasetSettingsDialog from "./DatasetSettingsDialog";
+import DatasetPageSettingsDialog from "src/sections/develop-detail/DevelopBar/DatasetSettingsDialog";
 import { datasetCaps } from "../realBackendCaps";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
@@ -47,7 +48,7 @@ const details = {
   description: "Persisted description",
   tags: ["golden"],
 };
-function openDialog(theme = createTheme()) {
+function openDialog(theme = createTheme(), Dialog = DatasetSettingsDialog) {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -55,7 +56,7 @@ function openDialog(theme = createTheme()) {
   const view = render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        <DatasetSettingsDialog datasetId={details.id} onClose={close} />
+        <Dialog datasetId={details.id} onClose={close} />
       </QueryClientProvider>
     </ThemeProvider>,
   );
@@ -72,6 +73,50 @@ afterEach(() => {
   cleanup();
   client?.clear();
   setLaunchOverrideForTest(null);
+});
+
+describe.each([
+  ["dataset list", DatasetSettingsDialog],
+  ["dataset page", DatasetPageSettingsDialog],
+])("Esc in the settings window of the %s", (_, Dialog) => {
+  const escape = () =>
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+  it("closes the window while nothing was changed", async () => {
+    const { close } = openDialog(undefined, Dialog);
+    await screen.findByDisplayValue(details.description);
+    escape();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["textbox", /Dataset name/],
+    ["textbox", "Description"],
+    ["combobox", "Tags"],
+  ])("keeps what was typed into the %s %s", async (role, name) => {
+    const { close } = openDialog(undefined, Dialog);
+    await screen.findByDisplayValue(details.description);
+    const field = screen.getByRole(role, { name });
+    const before = field.value;
+    fireEvent.change(field, { target: { value: "typed" } });
+    escape();
+    expect(close).not.toHaveBeenCalled();
+    expect(field).toHaveValue("typed");
+
+    // Back to the saved text there is nothing to lose.
+    fireEvent.change(field, { target: { value: before } });
+    escape();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("never closes on a click beside the window", async () => {
+    const { close } = openDialog(undefined, Dialog);
+    await screen.findByDisplayValue(details.description);
+    const beside = document.querySelector(".MuiDialog-container");
+    fireEvent.mouseDown(beside);
+    fireEvent.click(beside);
+    expect(close).not.toHaveBeenCalled();
+  });
 });
 
 describe("dataset settings", () => {

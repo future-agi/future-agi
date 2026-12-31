@@ -129,6 +129,16 @@ func TestNativeStreamsAreReadInEveryForm(t *testing.T) {
 		"Gemini: arguments in parts, cut off":         {gemini, sse(genaiCalls("", `{"name":"lookup","willContinue":true}`), genaiCalls("", `{"partialArgs":[{"jsonPath":"$.id","stringValue":"`+forbiddenWord+`","willContinue":true}],"willContinue":true}`)), "", blocked},
 		"Gemini: parts that contradict each other":    {gemini, sse(genaiCalls("STOP", `{"name":"lookup","partialArgs":[{"jsonPath":"$.n","numberValue":4},{"jsonPath":"$.n","numberValue":5}]}`)), unread, unread},
 		"Gemini: a second call before the first ends": {gemini, sse(genaiCalls("", `{"name":"lookup","willContinue":true}`), genaiCalls("STOP", `{"name":"`+tool+`","args":`+word+`}`)), blocked, blocked},
+		"Gemini: one array":                           {gemini, "[" + genaiCalls("", `{"name":"lookup","args":{"id":7}}`) + ",\r\n" + genaiCalls("STOP") + "]", "", ""},
+		"Gemini: one array, forbidden":                {gemini, "[" + genaiCalls("", `{"name":"lookup","args":{"id":7}}`) + ",\r\n" + genaiCalls("STOP", `{"name":"`+tool+`","args":{"id":7}}`) + "]", blocked, ""},
+		"Gemini: one array with empty lines":          {gemini, "[\n" + genaiCalls("", `{"name":"lookup","args":{"id":7}}`) + "\n\n,\n\n" + genaiCalls("", `{"name":"`+tool+`","args":{"id":7}}`) + "\n]\n", blocked, ""},
+		"Gemini: one array in an event":               {gemini, sse("["+genaiCalls("STOP", `{"name":"`+tool+`","args":`+word+`}`)+"]", "[DONE]"), blocked, blocked},
+		"Gemini: one object":                          {gemini, genaiCalls("STOP", `{"name":"`+tool+`","args":{"id":7}}`), blocked, ""},
+		"Gemini: an array that is cut off":            {gemini, "[" + genaiCalls("STOP", `{"name":"lookup","args":{"id":7}}`), unread, unread},
+		"Gemini: an array of something else":          {gemini, `["` + tool + `"]`, unread, unread},
+		"Gemini: no JSON":                             {gemini, "it is " + tool, unread, unread},
+		"Gemini: no JSON in an event":                 {gemini, sse("it is " + tool), unread, unread},
+		"Gemini: no JSON beside the answer":           {gemini, sse(genaiCalls("STOP", `{"name":"lookup","args":{"id":7}}`), "it is late", "[DONE]"), "", ""},
 		// Responses
 		"Responses: cut off":                                    {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half)), "", ""},
 		"Responses: cut off after the word":                     {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, word[:len(word)-2])), "", blocked},
@@ -198,6 +208,46 @@ func TestNativeStreamsAreReadInEveryForm(t *testing.T) {
 				assertBlockLogged(t, g.entry(t), "")
 			})
 		}
+	}
+}
+
+// A text that the provider sends as one JSON array in place of events is checked as a
+// whole: across its chunks, and before any of it goes out.
+func TestATextInOneArrayIsChecked(t *testing.T) {
+	array := func(texts ...string) string {
+		chunks := make([]string, len(texts))
+		for i, text := range texts {
+			chunks[i] = fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":%q}]}}]}`, text)
+		}
+		return "[" + strings.Join(chunks, "\n,\r\n") + "]"
+	}
+	for name, tc := range map[string]struct {
+		stream  string
+		blocked bool
+	}{
+		"allowed":                 {array(heldCleanDeltas...), false},
+		"forbidden":               {array(heldLeakDeltas...), true},
+		"forbidden in two chunks": {array("You can run DROP ", "TABLE users;"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newPostBlockGateway(t, postBlockSetup{staticRule: leakageCheck, upstream: func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, tc.stream)
+				}
+			}})
+			_, body := g.do(t, "/v1beta/models/"+postBlockGemini+":streamGenerateContent", genaiBody())
+			if !tc.blocked {
+				if !strings.HasPrefix(body, tc.stream) || !strings.Contains(body, "ended before completing") {
+					t.Errorf("want the provider's array followed by incomplete-stream error; got %.900s", body)
+				}
+				return
+			}
+			if !strings.Contains(body, "content_blocked") {
+				t.Errorf("want content_blocked; got %.900s", body)
+			}
+			assertNoAnswerReachedTheClient(t, body)
+		})
 	}
 }
 

@@ -74,7 +74,7 @@ export const StatusCellRenderer = (props) => {
     <Box>
       <Chip
         variant="soft"
-        label={getLabel(cellValue)}
+        label={getLabel(cellValue, value?.value_infos?.output)}
         size="small"
         sx={{
           ...getStatusColor(cellValue, theme),
@@ -718,7 +718,12 @@ export default function CompareDatasetDetailContent({
                               cellDiffValue: value?.cell_diff_value,
                             }}
                             column={{
-                              dataType: eachCol?.data_type,
+                              // The card shows a float as a percentage; these
+                              // are the dataset's own numbers.
+                              dataType:
+                                eachCol?.data_type === "float"
+                                  ? "integer"
+                                  : eachCol?.data_type,
                               headerName: eachCol?.group?.name,
                             }}
                             onDiffClick={(tabValue) =>

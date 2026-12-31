@@ -1,4 +1,5 @@
 import { PropertyName, trackEvent } from "../../utils/Mixpanel";
+import { PROMPT_START } from "../workbench/constant";
 
 export const PROMPT_ITEM_TYPES = {
   FILE: "PROMPT",
@@ -11,7 +12,13 @@ export const CREATE_PROMPT_OPTIONS = [
     name: "Generate with AI",
     desc: "Generate a prompt automatically",
     icon: "/assets/icons/components/ic_generate_prompt.svg", // ✨ magic-wand style icon
-    id: "gen_ai",
+    id: PROMPT_START.GENERATE,
+  },
+  {
+    name: "Improve an existing prompt",
+    desc: "Paste a prompt and say what should be better",
+    icon: "/assets/icons/components/ic_improve_prompt.svg",
+    id: PROMPT_START.IMPROVE,
   },
   {
     name: "Start from scratch",

@@ -274,7 +274,7 @@ def _retire_older(project_id, lens: str, since, now) -> None:
     from tracer.models.topics import TopicMapPoint
     from tracer.services.topics import store
 
-    older = TopicMapPoint.no_workspace_objects.filter(
+    older = TopicMapPoint.no_workspace_objects.using("default").filter(
         project_id=project_id, lens=lens, fact__started_at__lt=since
     )
     point_ids = list(older.order_by("pk").values_list("pk", flat=True))

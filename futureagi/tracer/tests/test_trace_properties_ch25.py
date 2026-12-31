@@ -99,6 +99,12 @@ def test_what_sorts_the_traces_and_what_does_not(add_span):
                 "fi.span.kind": "agent",
                 "input.value": "Hello",
                 "gen_ai.prompt.0.content": "Hello",
+                "span.input": "Hello",
+                "span.output": "yes",
+                "gen_ai.prompt": "Hello",
+                "gen_ai.completion": "yes",
+                "gen_ai.input.messages": "[]",
+                "gen_ai.output.messages": "[]",
                 # Mostly another text each time, though three are the same.
                 "note": "again" if index < 3 else f"note {index}",
                 "summary": "long " * 20,

@@ -132,6 +132,35 @@ afterEach(() => {
 });
 
 describe("row run trial evidence", () => {
+  // What GET /model-hub/datasets/<id>/rows/<row>/runs/ sends for a score its
+  // evaluator failed to give: the stored text, raw, under status "error".
+  it.each([
+    [
+      "Rate limit reached. Please try again later or upgrade your plan.",
+      "The evaluation failed: Rate limit reached. Try again later.",
+    ],
+    ['Traceback: File "/app/x.py", line 3', "The evaluation failed."],
+    [null, "The evaluation failed."],
+  ])("words a failed score's stored text %j itself", (explanation, shown) => {
+    const score = {
+      value: null,
+      status: "error",
+      passed: null,
+      evaluator_version_id: VERSION,
+      explanation,
+    };
+    render(
+      detail({
+        ...run,
+        trials_detail: [
+          { ...run.trials_detail[0], scores: { [METRIC]: score } },
+        ],
+      }),
+    );
+    expect(screen.getByText(shown)).toBeVisible();
+    expect(screen.queryByText(/your plan|Traceback/)).toBeNull();
+  });
+
   it("switches output, scores, explanations and trace identity by trial_number", () => {
     render(detail());
     expect(screen.getByRole("button", { name: "Trial 1" })).toHaveAttribute(

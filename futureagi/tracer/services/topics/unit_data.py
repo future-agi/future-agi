@@ -547,9 +547,7 @@ def attrs_for_units(
 def _iso(value: datetime | None) -> str | None:
     """An ISO time with its zone: ClickHouse gives UTC times without one, and
     the drain compares these with the clock."""
-    if not isinstance(value, datetime):
-        return None
-    return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
+    return _as_utc(value).isoformat() if isinstance(value, datetime) else None
 
 
 def usage_for_units(
@@ -651,6 +649,7 @@ def unit_metrics(spans: list, unit: str, usage=None) -> dict:
     first = spans[0].start_time
     ends = [s.end_time or s.start_time for s in spans]
     last_seen = max(ends) if ends else first
+    starts = [s.start_time for s in spans if s.start_time]
     duration = (
         (last_seen - first).total_seconds() * 1000 if first and last_seen else None
     )
@@ -661,6 +660,7 @@ def unit_metrics(spans: list, unit: str, usage=None) -> dict:
         "turns": 1 if unit == TRACES else len(spans),
         "duration_ms": max(0.0, duration) if duration is not None else None,
         "started_at": _iso(first),
+        "last_started_at": _iso(max(starts, default=None)),
         "last_seen_at": _iso(last_seen),
     }
 
@@ -669,8 +669,9 @@ def metrics_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: {cost_usd, latency_ms, tokens, error_count, traces, turns,
-    duration_ms, started_at, last_seen_at}}; the two times are ISO strings
-    (the drain reads them for readiness and re-reads)."""
+    duration_ms, started_at, last_started_at, last_seen_at}}; the times (its
+    first exchange began, its last one began, it was last active) are ISO
+    strings the drain reads for readiness, re-reads and where to look again."""
     deadline = _deadline()
     lost: set[str] = set()
     roots = roots_for_units(
