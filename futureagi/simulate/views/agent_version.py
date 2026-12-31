@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
@@ -180,7 +181,7 @@ class AgentVersionListView(APIView):
             return unexpected_error_response(AgentOperation.LIST_VERSIONS, e)
 
 
-class CreateAgentVersionView(APIView):
+class CreateAgentVersionView(RefusesSupportWritesMixin, APIView):
     """
     API View to create a new version of an agent definition.
     """
@@ -409,7 +410,7 @@ class AgentVersionDetailView(APIView):
             return unexpected_error_response(AgentOperation.GET_VERSION, e)
 
 
-class ActivateAgentVersionView(APIView):
+class ActivateAgentVersionView(RefusesSupportWritesMixin, APIView):
     """
     API View to activate a specific agent version.
     """
@@ -461,7 +462,9 @@ class ActivateAgentVersionView(APIView):
             return unexpected_error_response(AgentOperation.ACTIVATE_VERSION, e)
 
 
-class RestoreAgentVersionView(CallersCreditUnitMixin, APIView):
+class RestoreAgentVersionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to restore an agent definition from a specific version.
     """

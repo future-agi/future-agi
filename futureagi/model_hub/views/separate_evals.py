@@ -4022,6 +4022,12 @@ _EXPORT_OUTPUT_TYPES = {
 _IMPORT_NAME_ATTEMPTS = 50
 
 
+def _is_choices_output(output_type, config) -> bool:
+    """Whether an evaluator answers with choices. Older rows name it in config only."""
+    output = str((config or {}).get("output") or "")
+    return (output_type or _EXPORT_OUTPUT_TYPES.get(output)) == "deterministic"
+
+
 def _export_messages(messages):
     if not isinstance(messages, list):
         return []
@@ -5000,7 +5006,21 @@ class EvalTemplateUpdateView(APIView):
                 # The request may leave the model out, so the stored one decides
                 # who checks the labels: a decision model does it itself, below.
                 if not is_decision_model(effective_model):
-                    label_error = choice_label_error(req.choice_scores)
+                    # A Choices evaluator never loses its choices: neither by
+                    # an empty choice_scores nor by turning into one without any.
+                    needs_choices = _is_choices_output(
+                        template.output_type_normalized, jev_config
+                    ) and (
+                        "choice_scores" in request.validated_data
+                        or not _is_choices_output(
+                            _original_field_values.get("output_type_normalized"),
+                            _original_field_values.get("config"),
+                        )
+                    )
+                    label_error = choice_label_error(
+                        template.choice_scores if needs_choices else req.choice_scores,
+                        required=needs_choices,
+                    )
                     if label_error:
                         return self._gm.bad_request(label_error)
                 jev_error = validate_jev_template_save(
@@ -5754,6 +5774,7 @@ class CompositeEvalCreateView(APIView):
             CompositeCreateRequest,
             CompositeCreateResponse,
         )
+        from model_hub.utils.composite_weight_checks import check_child_weights
         from model_hub.utils.eval_list import (
             derive_eval_type,
             infer_composite_eval_type,
@@ -5850,6 +5871,11 @@ class CompositeEvalCreateView(APIView):
                         req.child_template_ids, req.child_pinned_versions
                     )
                     or {}
+                )
+                # The raw map: the request model has turned booleans into numbers.
+                check_child_weights(
+                    request.validated_data.get("child_weights"),
+                    dict.fromkeys(req.child_template_ids, 1.0),
                 )
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
@@ -6094,6 +6120,7 @@ class CompositeEvalDetailView(APIView):
             CompositeDetailResponse,
             CompositeUpdateRequest,
         )
+        from model_hub.utils.composite_weight_checks import check_child_weights
         from model_hub.utils.eval_list import (
             derive_eval_type,
             infer_composite_eval_type,
@@ -6287,6 +6314,12 @@ class CompositeEvalDetailView(APIView):
                     )
                     parent_update_fields.append("eval_type")
                     try:
+                        # The raw map: the request model has turned booleans
+                        # into numbers.
+                        check_child_weights(
+                            request.validated_data.get("child_weights"),
+                            dict.fromkeys(req.child_template_ids, 1.0),
+                        )
                         resolved_pins = _resolve_child_pinned_versions(
                             req.child_template_ids, req.child_pinned_versions
                         )
@@ -6357,6 +6390,13 @@ class CompositeEvalDetailView(APIView):
                         .order_by("order")
                     )
                     try:
+                        check_child_weights(
+                            request.validated_data.get("child_weights"),
+                            {
+                                str(link.child_id): link.weight
+                                for link in existing_links
+                            },
+                        )
                         pinned_versions = _resolve_child_pinned_versions(
                             [str(link.child_id) for link in existing_links],
                             req.child_pinned_versions,

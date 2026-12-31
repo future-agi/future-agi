@@ -31,6 +31,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from common.utils.page_limits import clamp_page_size
 from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -191,7 +192,9 @@ def _unchanged_destinations(definition, original) -> dict[str, str]:
     return kept
 
 
-class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class UserAlertMonitorView(
+    RefusesSupportWritesMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorSerializer

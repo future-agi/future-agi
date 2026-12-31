@@ -248,6 +248,19 @@ def update_member_role(
                 and target_membership.level_or_legacy >= locked_actor_level
             ):
                 raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
+        from accounts.services.builder_plan_limit import (
+            enforce_new_builder_seats,
+            is_builder_level,
+            workspace_access_grants_builder,
+        )
+
+        if (
+            is_builder_level(org_level)
+            or is_builder_level(ws_level)
+            or workspace_access_grants_builder(workspace_access)
+        ):
+            enforce_new_builder_seats(organization, [target_user_id])
+
         if org_level is not None:
             _apply_org_level_change(
                 organization=organization,
