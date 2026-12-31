@@ -208,16 +208,16 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
                     rest_oauth_count += 1
                     if connector_k2.DECLARED_PILOTS.get(app["id"]) == prov.get("id"):
                         assert readiness == "own_app_required", (
-                            f"declared REST OAuth pilot {app["id"]}/{prov.get("id")} must be own_app_required, got {readiness}"
+                            f"declared REST OAuth pilot {app['id']}/{prov.get('id')} must be own_app_required, got {readiness}"
                         )
                     else:
                         assert readiness == "oauth_not_built", (
-                            f"REST OAuth2 provider {app["id"]}/{prov.get("id")} must never be {readiness}"
+                            f"REST OAuth2 provider {app['id']}/{prov.get('id')} must never be {readiness}"
                         )
                 elif connector_oauth_readiness.requires_preregistered_client(prov):
                     prereg_only_count += 1
                     assert readiness == "own_app_required", (
-                        f"Unregistered preregistered provider {app["id"]}/{prov.get("id")} must be own_app_required, got {readiness}"
+                        f"Unregistered preregistered provider {app['id']}/{prov.get('id')} must be own_app_required, got {readiness}"
                     )
 
     assert rest_oauth_count >= 28
