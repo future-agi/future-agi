@@ -443,7 +443,10 @@ def test_openai_transcription_keeps_the_saved_host(org):
     client.assert_called_once_with(api_key=KEY, base_url=f"https://{HOST}/v1")
 
 
-def test_a_settings_key_is_still_the_one_the_judge_sends_through_the_gateway(org):
+def test_a_settings_key_is_still_the_one_the_judge_sends_through_the_gateway(
+    org, monkeypatch
+):
+    monkeypatch.setenv("AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED", "true")
     save_gateway_key(org, "openai", f"https://{HOST}")
     llm = LLM.__new__(LLM)
     llm.provider = "openai"
