@@ -5,9 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from django.utils import timezone
 
+from model_hub.models.api_key import ApiKey
 from model_hub.utils.prompt_generate_llm import (
     PromptGenerateCredentialsError,
+    _lookup_org_byok_key,
     configure_prompt_generator_llm,
     resolve_prompt_generate_llm_config,
 )
@@ -269,3 +272,22 @@ def test_llm_given_key_arguments_handles_dict_and_empty_key():
     llm_none = LLM.__new__(LLM)
     llm_none.api_key = None
     assert llm_none._given_key_arguments() == {}
+
+
+@pytest.mark.django_db
+def test_org_key_the_provider_rejected_is_skipped_until_it_works_again(
+    organization, workspace
+):
+    row = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider="openai",
+        key="sk-customer-saved",
+        auth_failed_at=timezone.now(),
+    )
+    scope = {"organization_id": organization.id, "workspace_id": workspace.id}
+
+    assert _lookup_org_byok_key("openai", **scope) is None
+
+    ApiKey.no_workspace_objects.filter(pk=row.pk).update(auth_failed_at=None)
+    assert _lookup_org_byok_key("openai", **scope) == "sk-customer-saved"

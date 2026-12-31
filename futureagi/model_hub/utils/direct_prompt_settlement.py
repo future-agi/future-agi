@@ -14,10 +14,17 @@ import structlog
 from channels.db import database_sync_to_async
 from django.db import transaction
 
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+from model_hub.utils.prompt_generate_llm import PromptGenerateCredentialsError
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 logger = structlog.get_logger(__name__)
 _EVENT_NAMESPACE = UUID("46e9ea9d-1123-430b-840b-bc966066e075")
+# The provider's own words can name an ARN, an account or an internal address.
+PROVIDER_REFUSED_MESSAGE = (
+    "The AI provider rejected the prompt request. "
+    "Please check your provider configuration or try again."
+)
 _CALL_FIELDS = (
     "ordinal",
     "model",
@@ -211,6 +218,17 @@ def _track_completion(kind, user_id, uid, cost):
     track_mixpanel_event(event.value, properties)
 
 
+async def _report_error(manager, job, error):
+    """Give the manager the reason it shows in the single failed frame."""
+    sender = getattr(manager, f"send_{job.kind}_prompt_error_message")
+    key = "generation_id" if job.kind == "generate" else "improve_id"
+    try:
+        await sender(**{key: job.job_id, "error": error})
+    except asyncio.CancelledError:
+        # A concurrent denial/stop still goes through the same decision.
+        pass
+
+
 async def run_direct(manager, generator_factory, workspace, input_text, **kwargs):
     job = manager.direct_job
     if job.outcome is not None or getattr(job, "runner_started", False):
@@ -234,19 +252,15 @@ async def run_direct(manager, generator_factory, workspace, input_text, **kwargs
             generator.organization_id = kwargs["organization_id"]
             if hasattr(generator, "_config") and hasattr(generator, "llm"):
                 from model_hub.utils.prompt_generate_llm import (
-                    PromptGenerateCredentialsError,
                     configure_prompt_generator_llm,
                 )
 
                 workspace_id = str(workspace.id) if workspace is not None else None
-                try:
-                    await database_sync_to_async(configure_prompt_generator_llm)(
-                        generator,
-                        organization_id=kwargs["organization_id"],
-                        workspace_id=workspace_id,
-                    )
-                except PromptGenerateCredentialsError as exc:
-                    raise _AdmissionRefused(str(exc)) from None
+                await database_sync_to_async(configure_prompt_generator_llm)(
+                    generator,
+                    organization_id=kwargs["organization_id"],
+                    workspace_id=workspace_id,
+                )
             stage = getattr(generator, f"_{job.kind}_prompt_async")
             prompt = await stage(call_log_row=row, ws_manager=manager, **kwargs)
             require_stage(job, prompt)
@@ -255,15 +269,15 @@ async def run_direct(manager, generator_factory, workspace, input_text, **kwargs
             output_tokens = count_text_tokens(prompt)
             properties = llm_usage_properties(generator)
             proposed = "done"
-    except _AdmissionRefused as exc:
-        # Direct manager retains this reason for the single failed frame.
-        sender = getattr(manager, f"send_{job.kind}_prompt_error_message")
-        key = "generation_id" if job.kind == "generate" else "improve_id"
-        try:
-            await sender(**{key: job.job_id, "error": str(exc)})
-        except asyncio.CancelledError:
-            # A concurrent denial/stop still goes through the same decision.
-            pass
+    except (_AdmissionRefused, PromptGenerateCredentialsError) as exc:
+        await _report_error(manager, job, str(exc))
+    except ProviderRequestRefusalError as exc:
+        logger.warning(
+            "direct_prompt_provider_refused",
+            job_id=job.job_id,
+            status_code=exc.status_code,
+        )
+        await _report_error(manager, job, PROVIDER_REFUSED_MESSAGE)
     except asyncio.CancelledError:
         # The provider unwinds (and snapshots the interrupted call) first.
         pass

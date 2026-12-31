@@ -11,9 +11,11 @@ from uuid import uuid4, uuid5
 import pytest
 from asgiref.sync import async_to_sync
 
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from ee.agenthub.prompt_generate_agent.prompt_generate import PromptGenerator
 from ee.usage.models.usage import APICallLog
 from model_hub.utils import direct_prompt_settlement as terminal
+from model_hub.utils.prompt_generate_llm import PromptGenerateCredentialsError
 
 
 def job_for(kind):
@@ -277,3 +279,47 @@ def test_unknown_settlement_never_republishes_or_reruns(organization, monkeypatc
     factory.assert_called_once()
     manager.publish_terminal.assert_not_awaited()
     manager.notify_outcome_unavailable.assert_awaited_once()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["generate", "improve"])
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        (
+            ProviderRequestRefusalError(
+                "Provider rejected request (HTTP 400): not allowed for "
+                "arn:aws:bedrock:us-east-1:123456789012:inference-profile/test",
+                status_code=400,
+            ),
+            terminal.PROVIDER_REFUSED_MESSAGE,
+        ),
+        (PromptGenerateCredentialsError("Connect a key."), "Connect a key."),
+        (RuntimeError("internal detail"), None),
+    ],
+    ids=["refused", "no-credentials", "other"],
+)
+def test_runner_reports_a_safe_reason_for_a_failed_run(
+    kind, error, shown, organization, monkeypatch
+):
+    job = job_for(kind)
+    manager = AsyncMock()
+    manager.direct_job = job
+    row = log_for(job, organization)
+    monkeypatch.setattr(terminal, "_admit", lambda *args: row)
+    generator = SimpleNamespace(
+        **{f"_{kind}_prompt_async": AsyncMock(side_effect=error)}
+    )
+
+    async_to_sync(terminal.run_direct)(
+        manager, lambda: generator, None, "test", organization_id=organization.pk
+    )
+
+    send = getattr(manager, f"send_{kind}_prompt_error_message")
+    if shown is None:
+        send.assert_not_awaited()
+    else:
+        key = "generation_id" if kind == "generate" else "improve_id"
+        send.assert_awaited_once_with(**{key: job.job_id, "error": shown})
+    assert job.outcome == "failed"
+    manager.publish_terminal.assert_awaited_once_with("failed", prompt=None)

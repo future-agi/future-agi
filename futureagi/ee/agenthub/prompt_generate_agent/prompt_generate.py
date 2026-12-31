@@ -5,6 +5,7 @@ from typing import Any
 import structlog
 
 from accounts.models import User
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.types import (
@@ -35,6 +36,7 @@ from ee.agenthub.prompt_generate_agent.prompts import (
 )
 from model_hub.utils import call_websocket
 from model_hub.utils.direct_prompt_settlement import direct_job, require_stage
+from model_hub.utils.prompt_generate_llm import PromptGenerateCredentialsError
 
 try:
     from ee.usage.models.usage import APICallStatusChoices
@@ -47,6 +49,10 @@ except ImportError:
 
 
 logger = structlog.get_logger(__name__)
+
+# Failures that say why no prompt came back. A stage raises them; every other
+# failure becomes an empty stage.
+_STAGE_FAILURES = (ProviderRequestRefusalError, PromptGenerateCredentialsError)
 
 
 def parse_xml_tag(response: str, tag: str) -> str:
@@ -488,6 +494,8 @@ class PromptGenerator:
                 )
 
             return response
+        except _STAGE_FAILURES:
+            raise
         except Exception as e:
             logger.exception(f"Error during analysis and planning: {str(e)}")
             return ""
@@ -522,6 +530,8 @@ class PromptGenerator:
                 )
 
             return response
+        except _STAGE_FAILURES:
+            raise
         except Exception as e:
             logger.exception(f"Error during analysis: {str(e)}")
             return ""
@@ -560,6 +570,8 @@ class PromptGenerator:
                 )
 
             return response
+        except _STAGE_FAILURES:
+            raise
         except Exception as e:
             logger.exception(f"Error during prompt generation: {str(e)}")
             return ""

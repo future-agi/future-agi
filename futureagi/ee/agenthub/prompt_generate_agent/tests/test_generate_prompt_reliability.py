@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core.llm.llm import LLM
+from ee.agenthub.prompt_generate_agent.prompt_generate import PromptGenerator
 from ee.agenthub.prompt_generate_agent.prompts import ANALYSIS_AND_PLANNING_PROMPT
+from model_hub.utils.prompt_generate_llm import PromptGenerateCredentialsError
 
 
 def test_analysis_and_planning_prompt_is_concise_and_renders_description():
@@ -57,3 +61,53 @@ async def test_final_fallback_async_strips_streaming_options():
     call_kwargs = acompletion.await_args.kwargs
     assert "stream" not in call_kwargs
     assert "stream_options" not in call_kwargs
+
+
+_STAGES = pytest.mark.parametrize(
+    ("stage", "arguments"),
+    [
+        ("_get_analysis_async", {}),
+        ("_get_analysis_and_planning_async", {}),
+        ("_generate_prompt_content_async", {"analysis": "plan"}),
+    ],
+)
+
+
+def _failing_generator(error):
+    generator = PromptGenerator.__new__(PromptGenerator)
+    generator.llm = SimpleNamespace(
+        _get_completion_content_async=AsyncMock(side_effect=error)
+    )
+    return generator
+
+
+@_STAGES
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProviderRequestRefusalError("refused", status_code=400),
+        PromptGenerateCredentialsError("no key"),
+        asyncio.CancelledError(),
+    ],
+    ids=["refused", "no-credentials", "cancelled"],
+)
+@pytest.mark.asyncio
+async def test_a_stage_raises_a_failure_that_has_a_reason(stage, arguments, error):
+    generator = _failing_generator(error)
+
+    with pytest.raises(type(error)):
+        await getattr(generator, stage)(
+            description="Summarize tickets", ws_manager=AsyncMock(), **arguments
+        )
+
+
+@_STAGES
+@pytest.mark.asyncio
+async def test_a_stage_stays_empty_on_any_other_failure(stage, arguments):
+    generator = _failing_generator(RuntimeError("connection reset"))
+
+    result = await getattr(generator, stage)(
+        description="Summarize tickets", ws_manager=AsyncMock(), **arguments
+    )
+
+    assert result == ""

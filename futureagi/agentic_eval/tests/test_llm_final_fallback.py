@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,9 +12,22 @@ import pytest
 from agentic_eval.core.llm import llm as llm_mod
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import ModelConfigs
 
 _SAMPLE_MESSAGES = [{"role": "user", "content": "hi"}]
 _SAMPLE_PAYLOAD = {"model": "gpt-4o-mini", "messages": _SAMPLE_MESSAGES}
+
+_VERTEX = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+_OPENAI = ModelConfigs.OPENAI_GPT_5_1.model_name
+_ANTHROPIC = "anthropic/claude-sonnet-4-6"
+_OPENROUTER = "openrouter/openai/gpt-4o-mini"
+
+
+@pytest.fixture(autouse=True)
+def _no_env_key_fallbacks(monkeypatch):
+    """The key fallbacks run only for the tests that set a key."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
 
 def _stub_llm() -> LLM:
@@ -175,3 +189,209 @@ def test_handle_final_fallback_preserves_empty_completion_error() -> None:
     ):
         instance._handle_final_fallback(_SAMPLE_MESSAGES, dict(_SAMPLE_PAYLOAD))
     assert sync_exc.value.from_fallback is True
+
+
+def _run_fallback(instance, payload, answers, asynchronous, **kwargs):
+    """Run a final fallback; ``answers`` maps a model to its text or error."""
+    calls = []
+
+    def reply(**request):
+        calls.append(request)
+        answer = answers.get(request["model"], RuntimeError("unavailable"))
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content=answer), finish_reason="stop"
+                )
+            ],
+            usage=None,
+        )
+
+    instance._record_call = MagicMock()
+    transport = "acompletion" if asynchronous else "completion"
+    mock_class = AsyncMock if asynchronous else MagicMock
+    with patch.object(llm_mod.litellm, transport, mock_class(side_effect=reply)):
+        try:
+            if asynchronous:
+                result = asyncio.run(
+                    instance._handle_final_fallback_async(
+                        _SAMPLE_MESSAGES, payload, **kwargs
+                    )
+                )
+            else:
+                result = instance._handle_final_fallback(_SAMPLE_MESSAGES, payload)
+        except ValueError as error:
+            result = error
+    return result, calls
+
+
+_BOTH = pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+
+
+@_BOTH
+def test_env_key_fallbacks_run_after_vertex_and_openai(monkeypatch, asynchronous):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", " env-anthropic ")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-openrouter")
+
+    result, calls = _run_fallback(
+        _stub_llm(), dict(_SAMPLE_PAYLOAD), {_OPENROUTER: "recovered"}, asynchronous
+    )
+
+    assert result == "recovered"
+    assert [call["model"] for call in calls] == [
+        _VERTEX,
+        _OPENAI,
+        _ANTHROPIC,
+        _OPENROUTER,
+    ]
+    assert "api_key" not in calls[0] and "api_key" not in calls[1]
+    assert calls[2]["api_key"] == "env-anthropic"
+    assert calls[3]["api_key"] == "env-openrouter"
+    assert calls[3]["messages"] == _SAMPLE_MESSAGES
+
+
+@_BOTH
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_env_key_fallback_needs_a_key(monkeypatch, asynchronous, blank):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", blank)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-openrouter")
+
+    result, calls = _run_fallback(
+        _stub_llm(), dict(_SAMPLE_PAYLOAD), {_OPENROUTER: "recovered"}, asynchronous
+    )
+
+    assert result == "recovered"
+    assert [call["model"] for call in calls] == [_VERTEX, _OPENAI, _OPENROUTER]
+
+
+@_BOTH
+def test_exhausted_env_key_fallbacks_chain_the_last_error(monkeypatch, asynchronous):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    last = RuntimeError("anthropic refused")
+
+    result, calls = _run_fallback(
+        _stub_llm(), dict(_SAMPLE_PAYLOAD), {_ANTHROPIC: last}, asynchronous
+    )
+
+    assert str(result) == "FAILED_TO_PROCESS_EVALUATION"
+    assert result.__cause__ is last
+    assert len(calls) == 3
+
+
+@_BOTH
+def test_a_judge_never_switches_to_an_env_key_fallback(monkeypatch, asynchronous):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-openrouter")
+    instance = _stub_llm()
+    instance.is_judge = True
+
+    result, calls = _run_fallback(instance, dict(_SAMPLE_PAYLOAD), {}, asynchronous)
+
+    assert isinstance(result, ValueError)
+    assert [call["model"] for call in calls] == [_VERTEX, _OPENAI]
+
+
+_ROUTING = {
+    "api_key": "customer-key",
+    "api_base": "https://customer.example/v1",
+    "vertex_location": "europe-west1",
+    "vertex_project": "customer-project",
+    "vertex_credentials": "{}",
+    "aws_access_key_id": "customer-access-key",
+    "aws_secret_access_key": "customer-secret",
+    "aws_region_name": "us-east-1",
+    "aws_session_token": "customer-session",
+    "extra_headers": {"x-customer": "1"},
+}
+
+
+@_BOTH
+def test_credentials_and_routing_never_reach_another_provider(
+    monkeypatch, asynchronous
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-openrouter")
+    instance = _stub_llm()
+    instance.provider = "aws_bedrock_anthropic"
+    payload = {**_SAMPLE_PAYLOAD, **_ROUTING}
+
+    _, (vertex, openai, anthropic, openrouter) = _run_fallback(
+        instance, payload, {}, asynchronous
+    )
+
+    assert set(vertex) & set(_ROUTING) == {"vertex_location"}
+    assert (
+        vertex["vertex_location"]
+        == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.vertex_location
+    )
+    assert not set(openai) & set(_ROUTING)
+    assert set(anthropic) & set(_ROUTING) == {"api_key"}
+    assert set(openrouter) & set(_ROUTING) == {"api_key"}
+    assert all(call["drop_params"] is True for call in (vertex, openai, anthropic))
+    # The caller's payload is not changed.
+    assert payload == {**_SAMPLE_PAYLOAD, **_ROUTING}
+
+
+@_BOTH
+@pytest.mark.parametrize(
+    ("api_base", "kept"), [(None, True), ("https://customer.example/v1", False)]
+)
+def test_the_same_provider_keeps_the_callers_key_without_its_own_endpoint(
+    asynchronous, api_base, kept
+):
+    payload = {**_SAMPLE_PAYLOAD, "api_key": "customer-key"}
+    if api_base:
+        payload["api_base"] = api_base
+
+    _, (vertex, openai) = _run_fallback(_stub_llm(), payload, {}, asynchronous)
+
+    assert "api_key" not in vertex
+    assert openai.get("api_key") == ("customer-key" if kept else None)
+    assert "api_base" not in openai
+
+
+def test_a_direct_prompt_recovers_on_an_env_key_and_logs_only_error_types(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    job = SimpleNamespace(
+        kind="generate", stop_requested=False, denied=False, outcome=None, calls=[]
+    )
+    warning = MagicMock()
+    monkeypatch.setattr(llm_mod.logger, "warning", warning)
+
+    result, calls = _run_fallback(
+        _stub_llm(),
+        dict(_SAMPLE_PAYLOAD),
+        {
+            _VERTEX: RuntimeError("secret vertex detail"),
+            _OPENAI: KeyError("secret openai detail"),
+            _ANTHROPIC: "A generated prompt",
+        },
+        True,
+        direct_job=job,
+    )
+
+    assert result == "A generated prompt"
+    assert len(calls) == len(job.calls) == 3
+    assert [call.kwargs for call in warning.call_args_list] == [
+        {"provider": "vertex", "error_type": "RuntimeError"},
+        {"provider": "openai", "error_type": "KeyError"},
+    ]
+
+
+def test_a_direct_prompt_that_exhausts_every_fallback_has_no_provider_detail(
+    monkeypatch,
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    job = SimpleNamespace(
+        kind="improve", stop_requested=False, denied=False, outcome=None, calls=[]
+    )
+
+    result, calls = _run_fallback(
+        _stub_llm(), dict(_SAMPLE_PAYLOAD), {}, True, direct_job=job
+    )
+
+    assert str(result) == "Direct prompt fallback failed"
+    assert result.__cause__ is None
+    assert len(calls) == 3
