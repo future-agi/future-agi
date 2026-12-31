@@ -218,7 +218,7 @@ def test_bulk_add_rows_uses_bounded_query_count(
     ]
 
     # Constant query count independent of row count (vs 2*N per-row inserts).
-    with django_assert_max_num_queries(21):
+    with django_assert_max_num_queries(22):
         response = auth_client.post(
             f"/model-hub/develops/{dataset.id}/add_rows/",
             {"rows": payload_rows},

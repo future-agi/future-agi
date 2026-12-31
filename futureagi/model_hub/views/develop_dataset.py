@@ -263,7 +263,10 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_projection,
 )
 from model_hub.services.dataset_agents import DatasetAgentsError, change_agents
-from model_hub.services.dataset_append_lock import lock_dataset_for_append
+from model_hub.services.dataset_append_lock import (
+    live_rows_in_batches,
+    lock_dataset_for_append,
+)
 from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_grid_rows import (
     REFRESHED_STATUSES,
@@ -6392,6 +6395,18 @@ class AddDataRowsView(APIView):
     _BULK_BATCH_SIZE = 1000
 
     @staticmethod
+    def _writable_columns(dataset):
+        return list(
+            Column.objects.filter(dataset=dataset, deleted=False).exclude(
+                source__in=[
+                    SourceChoices.EXPERIMENT.value,
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                ]
+            )
+        )
+
+    @staticmethod
     def _prepare_row_cells(dataset, dataset_id: str, columns, row_data):
         cells_by_name = {
             cell["column_name"]: cell for cell in row_data.get("cells", [])
@@ -6472,15 +6487,7 @@ class AddDataRowsView(APIView):
                 _request_dataset_queryset(request), id=dataset_id
             )
 
-            columns = list(
-                Column.objects.filter(dataset=dataset, deleted=False).exclude(
-                    source__in=[
-                        SourceChoices.EXPERIMENT.value,
-                        SourceChoices.EXPERIMENT_EVALUATION.value,
-                        SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                    ]
-                )
-            )
+            columns = self._writable_columns(dataset)
             writable_names = {column.name for column in columns}
             for index, row_data in enumerate(rows):
                 unknown = sorted(
@@ -6582,6 +6589,17 @@ class AddDataRowsView(APIView):
                     ]
 
                 if prepared_rows:
+                    known_ids = {column.id for column in columns}
+                    blank_cells = self._prepare_row_cells(
+                        dataset,
+                        dataset_id,
+                        [
+                            column
+                            for column in self._writable_columns(dataset)
+                            if column.id not in known_ids
+                        ],
+                        {},
+                    )
                     last_order = (
                         Row.all_objects.filter(dataset=dataset)
                         .order_by("-order")
@@ -6609,7 +6627,7 @@ class AddDataRowsView(APIView):
                             cell_value,
                             cell_value_infos,
                             column_metadata,
-                        ) in prepared_cells:
+                        ) in prepared_cells + blank_cells:
                             cells_to_create.append(
                                 Cell(
                                     id=uuid.uuid4(),
@@ -15156,17 +15174,9 @@ class DuplicateRowsView(APIView):
                     return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
-            selected_rows = list(source_rows.order_by("order", "id"))
-            source_cells = Cell.objects.filter(
-                row__in=source_rows, deleted=False
-            ).select_related("column")
-
-            # Group cells by row for efficient processing
-            cells_by_row: dict[Any, Any] = {}
-            for cell in source_cells:
-                if cell.row_id not in cells_by_row:
-                    cells_by_row[cell.row_id] = []
-                cells_by_row[cell.row_id].append(cell)
+            selected_row_ids = list(
+                source_rows.order_by("order", "id").values_list("id", flat=True)
+            )
 
             with transaction.atomic():
                 dataset = lock_dataset_for_append(
@@ -15174,6 +15184,14 @@ class DuplicateRowsView(APIView):
                 )
                 if not dataset:
                     return self._gm.not_found("Dataset not found")
+
+                copied_row_ids = []
+                # Group cells by row for efficient processing
+                cells_by_row: dict[Any, Any] = {}
+                for live_row_ids, live_cells in live_rows_in_batches(selected_row_ids):
+                    copied_row_ids.extend(live_row_ids)
+                    for cell in live_cells:
+                        cells_by_row.setdefault(cell.row_id, []).append(cell)
 
                 # Get max order to append new rows at the end
                 last_order = (
@@ -15186,7 +15204,7 @@ class DuplicateRowsView(APIView):
 
                 # Create multiple copies
                 current_order = max_order + 1
-                for source_row in selected_rows:
+                for source_row_id in copied_row_ids:
                     # Create specified number of copies for each source row
                     for _copy_num in range(num_copies):
                         # Create new row
@@ -15197,8 +15215,8 @@ class DuplicateRowsView(APIView):
                         current_order += 1
 
                         # Create new cells for this row
-                        if source_row.id in cells_by_row:
-                            for source_cell in cells_by_row[source_row.id]:
+                        if source_row_id in cells_by_row:
+                            for source_cell in cells_by_row[source_row_id]:
                                 new_cells.append(
                                     Cell(
                                         id=uuid.uuid4(),
@@ -15224,7 +15242,7 @@ class DuplicateRowsView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Rows duplicated successfully",
-                    "source_rows": len(selected_rows),
+                    "source_rows": len(copied_row_ids),
                     "copies_per_row": num_copies,
                     "total_new_rows": len(new_rows),
                     "new_row_ids": [str(row.id) for row in new_rows],
@@ -15654,11 +15672,9 @@ class MergeDatasetView(APIView):
                     target_dataset.save()
 
                 # Copy rows and cells in batches
-                batch_size = 1000
                 current_order = max_order + 1
 
-                for i in range(0, new_rows_count, batch_size):
-                    batch_row_ids = source_row_ids[i : i + batch_size]
+                for batch_row_ids, batch_cells in live_rows_in_batches(source_row_ids):
                     new_rows = []
                     new_cells = []
                     row_id_mapping = {}
@@ -15679,14 +15695,12 @@ class MergeDatasetView(APIView):
                     # Bulk create rows
                     Row.objects.bulk_create(new_rows)
 
-                    # Get cells for current batch of rows
-                    batch_cells = Cell.objects.filter(
-                        row_id__in=batch_row_ids, deleted=False
-                    ).select_related("column")
-
                     # Create new cells
                     for cell in batch_cells:
-                        if str(cell.column.id) in column_mapping:
+                        if (
+                            cell.row_id in row_id_mapping
+                            and str(cell.column.id) in column_mapping
+                        ):
                             new_cells.append(
                                 Cell(
                                     id=uuid.uuid4(),
@@ -15711,7 +15725,7 @@ class MergeDatasetView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Datasets merged successfully",
-                    "rows_added": new_rows_count,
+                    "rows_added": current_order - max_order - 1,
                     "new_columns_created": len(new_columns),
                     "columns_mapped": len(column_mapping) - len(new_columns),
                 }

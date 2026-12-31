@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_row_delete import delete_dataset_rows
 
 pytestmark = pytest.mark.django_db
 
@@ -161,15 +162,12 @@ def _add_answer_column(dataset):
     return column
 
 
-def _assert_waits_for_an_open_append(
-    auth_client, dataset, url, payload, while_open=lambda: None
-):
-    Row.objects.create(dataset=dataset, order=0)
-
-    def add_two_rows():
+def _post_while_an_append_is_open(auth_client, dataset, url, payload, while_open):
+    def send():
         close_old_connections()
         try:
-            return auth_client.post(url, payload, format="json").status_code
+            response = auth_client.post(url, payload, format="json")
+            return response.status_code, response.data
         finally:
             connections.close_all()
 
@@ -178,12 +176,25 @@ def _assert_waits_for_an_open_append(
             Dataset.objects.select_for_update(of=("self",), no_key=True).get(
                 pk=dataset.pk
             )
-            Row.objects.create(dataset=dataset, order=1)
-            request = pool.submit(add_two_rows)
+            request = pool.submit(send)
             with pytest.raises(FutureTimeoutError):
                 request.result(timeout=3)
             while_open()
-        assert request.result(timeout=30) == 200
+        status_code, data = request.result(timeout=30)
+    assert status_code == 200, data
+    return data["result"]
+
+
+def _assert_waits_for_an_open_append(
+    auth_client, dataset, url, payload, while_open=lambda: None
+):
+    Row.objects.create(dataset=dataset, order=0)
+
+    def append_a_row():
+        Row.objects.create(dataset=dataset, order=1)
+        while_open()
+
+    _post_while_an_append_is_open(auth_client, dataset, url, payload, append_a_row)
 
     assert list(
         Row.objects.filter(dataset=dataset)
@@ -279,6 +290,116 @@ def test_merge_waits_and_uses_a_column_added_while_it_waited(
         .order_by("row__order")
         .values_list("row__order", "value")
     ) == [(2, "merged"), (3, "merged")]
+
+
+def _add_rows_with_prompts(dataset, prompts):
+    column = Column.objects.get(dataset=dataset, name="prompt")
+    rows = []
+    for order, prompt in enumerate(prompts):
+        row = Row.objects.create(dataset=dataset, order=order)
+        Cell.objects.create(dataset=dataset, column=column, row=row, value=prompt)
+        rows.append(row)
+    return rows
+
+
+def _prompts_by_order(dataset):
+    values = {
+        cell.row_id: cell.value
+        for cell in Cell.objects.filter(dataset=dataset, column__name="prompt")
+    }
+    return [
+        (row.order, values.get(row.id))
+        for row in Row.objects.filter(dataset=dataset).order_by("order")
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("endpoint", ["add_rows", "duplicate-rows"])
+def test_waiting_append_fills_a_column_added_while_it_waited(
+    auth_client, user, workspace, monkeypatch, endpoint
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Column meanwhile")
+    [first] = _add_rows_with_prompts(dataset, ["one"])
+    if endpoint == "add_rows":
+        url = f"/model-hub/develops/{dataset.pk}/add_rows/"
+        payload = {"rows": [{"cells": [{"column_name": "prompt", "value": "two"}]}]}
+        expected = [(0, "filled"), (1, "")]
+    else:
+        url = f"/model-hub/datasets/{dataset.pk}/duplicate-rows/"
+        payload = {"row_ids": [str(first.pk)], "num_copies": 1}
+        expected = [(0, "filled"), (1, "filled")]
+
+    def add_a_filled_column():
+        Cell.objects.create(
+            dataset=dataset,
+            column=_add_answer_column(dataset),
+            row=first,
+            value="filled",
+        )
+
+    _post_while_an_append_is_open(
+        auth_client, dataset, url, payload, add_a_filled_column
+    )
+
+    assert (
+        list(
+            Cell.objects.filter(dataset=dataset, column__name="answer")
+            .order_by("row__order")
+            .values_list("row__order", "value")
+        )
+        == expected
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["merge", "copy"])
+def test_waiting_import_leaves_out_a_source_row_deleted_meanwhile(
+    auth_client, user, workspace, monkeypatch, kind
+):
+    source = _create_dataset(user, workspace, monkeypatch, name="Shrinking source")
+    target = _create_dataset(user, workspace, monkeypatch, name="Busy target")
+    rows = _add_rows_with_prompts(source, ["first", "deleted", "last"])
+    if kind == "merge":
+        url = f"/model-hub/datasets/{source.pk}/merge/"
+        payload = {"target_dataset_id": str(target.pk), "selected_all_rows": True}
+    else:
+        source_column = Column.objects.get(dataset=source, name="prompt")
+        target_column = Column.objects.get(dataset=target, name="prompt")
+        url = f"/model-hub/develops/{target.pk}/add_rows_from_existing_dataset/"
+        payload = {
+            "source_dataset_id": str(source.pk),
+            "column_mapping": {str(source_column.pk): str(target_column.pk)},
+        }
+
+    result = _post_while_an_append_is_open(
+        auth_client,
+        target,
+        url,
+        payload,
+        lambda: delete_dataset_rows(source, row_ids=[rows[1].pk]),
+    )
+
+    assert _prompts_by_order(target) == [(0, "first"), (1, "last")]
+    assert result["rows_added"] == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_waiting_duplicate_leaves_out_a_row_deleted_meanwhile(
+    auth_client, user, workspace, monkeypatch
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Shrinking dataset")
+    rows = _add_rows_with_prompts(dataset, ["first", "deleted"])
+
+    result = _post_while_an_append_is_open(
+        auth_client,
+        dataset,
+        f"/model-hub/datasets/{dataset.pk}/duplicate-rows/",
+        {"row_ids": [str(row.pk) for row in rows], "num_copies": 1},
+        lambda: delete_dataset_rows(dataset, row_ids=[rows[1].pk]),
+    )
+
+    assert _prompts_by_order(dataset) == [(0, "first"), (2, "first")]
+    assert (result["source_rows"], result["total_new_rows"]) == (1, 1)
 
 
 @pytest.mark.django_db(transaction=True)
