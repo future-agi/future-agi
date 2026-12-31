@@ -214,6 +214,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import (
     ExtendedPageNumberPagination,
+    HeavyListPagination,
     StableCursorPagination,
 )
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -5211,7 +5212,7 @@ class PromptHistoryExecutionViewSet(
     queryset = PromptVersion.no_workspace_objects.none()
     serializer_class = PromptHistoryExecutionSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = HeavyListPagination
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
