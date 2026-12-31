@@ -781,14 +781,13 @@ def is_platform_oauth_client_configured(
 
     Requirements (OME-1453):
     - Upstream OAuth feature must be enabled (``UPSTREAM_OAUTH``).
-    - No pending ``clientApproval``.
-    - A real Future AGI platform OAuth client ID + secret is configured in the
-      operator clients file (for pre-registered platform apps) or via
-      ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when no URL
-      variable selects the token/revocation host); OR the operator explicitly
-      opted into dynamic client registration 1-click via
-      ``AGENTCC_MCP_DCR_ONE_CLICK_ENABLED=true`` for ``mcp_oauth`` / ``dcr`` /
-      ``cimd`` providers.
+    - Either the operator opted into dynamic client registration 1-click via
+      ``AGENTCC_MCP_DCR_ONE_CLICK_ENABLED=true`` for a ``mcp_oauth`` / ``dcr`` /
+      ``cimd`` provider with no pending ``clientApproval``; OR a real Future AGI
+      platform OAuth client ID + secret is configured in the operator clients
+      file or via ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when
+      permitted by ``registration`` and ``clientSources`` and no URL variable
+      selects the token/revocation host).
     """
     if not isinstance(record, Mapping):
         return False
@@ -808,14 +807,15 @@ def is_platform_oauth_client_configured(
         return False
 
     approval = auth.get("clientApproval")
-    if (
+    pending_client_approval = (
         isinstance(approval, Mapping)
         and approval.get("required") is True
         and not approval.get("approvedAt")
-    ):
-        return False
+    )
 
     if kind == "mcp_oauth":
+        if pending_client_approval:
+            return False
         if _dcr_one_click_enabled():
             return True
         try:
@@ -829,8 +829,15 @@ def is_platform_oauth_client_configured(
     if not isinstance(oauth2, Mapping):
         return False
     registration = oauth2.get("registration") or []
-    if ("dcr" in registration or "cimd" in registration) and _dcr_one_click_enabled():
+    if (
+        ("dcr" in registration or "cimd" in registration)
+        and _dcr_one_click_enabled()
+        and not pending_client_approval
+    ):
         return True
+
+    if pending_client_approval and registration and "preregistered" not in registration:
+        return False
 
     client_sources = oauth2.get("clientSources") or []
     if client_sources and "platform" not in client_sources:

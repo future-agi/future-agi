@@ -26,6 +26,10 @@ from agentic_eval.core_evals.run_prompt.error_handler import (
     auth_safe_cause,
     handle_api_error,
 )
+from model_hub.utils.custom_model_credentials import (
+    CUSTOM_BASE_URL_NOT_SUPPORTED,
+    CustomModelCredentialError,
+)
 import structlog
 from functools import wraps
 import litellm
@@ -44,6 +48,9 @@ def wrap_handler_with_error_handling(handler, provider_name):
     @wraps(handler)
     def wrapped_handler(run_prompt_instance, start_time, api_key, *args, **kwargs):
         try:
+            if isinstance(api_key, dict) and api_key.get("api_base"):
+                # These handlers only call the vendor's own address.
+                raise CustomModelCredentialError(CUSTOM_BASE_URL_NOT_SUPPORTED)
             return handler(run_prompt_instance, start_time, api_key, *args, **kwargs)
         except Exception as e:
             # Build context for error logging

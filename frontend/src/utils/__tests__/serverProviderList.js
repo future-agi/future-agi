@@ -1,9 +1,9 @@
 // GET /model-hub/develops/provider-status/ as the server lists it: one row
 // per LiteLlmModelProvider member (futureagi/model_hub/models/choices.py), in
 // enum order. display_name is LiteLlmModelProvider.get_choices(): the member
-// name with "_" as a space, title-cased, except typesafe ("TypeSafe", the
-// _PROVIDER_DISPLAY_NAMES override). type is "json" for the ids that start
-// with one of PROVIDERS_WITH_JSON (model_hub/views/run_prompt.py).
+// name with "_" as a space, title-cased, except the _PROVIDER_DISPLAY_NAMES
+// overrides ("TypeSafe", "xAI"). type is "json" for the ids that start with one
+// of PROVIDERS_WITH_JSON (model_hub/views/run_prompt.py).
 export const SERVER_PROVIDERS = Object.freeze([
   { provider: "openai", display_name: "Openai", type: "text" },
   { provider: "anthropic", display_name: "Anthropic", type: "text" },
@@ -60,6 +60,7 @@ export const SERVER_PROVIDERS = Object.freeze([
   { provider: "cartesia", display_name: "Cartesia", type: "text" },
   { provider: "lmnt", display_name: "Lmnt", type: "text" },
   { provider: "typesafe", display_name: "TypeSafe", type: "text" },
+  { provider: "xai", display_name: "xAI", type: "text" },
 ]);
 
 // The response body the provider-status endpoint sends for SERVER_PROVIDERS,

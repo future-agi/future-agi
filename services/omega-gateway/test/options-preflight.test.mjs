@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig } from "../src/config.mjs";
-import { CSP_REPORT_PATH } from "../src/console-origin.mjs";
+import { CSP_REPORT_PATH, LEGACY_CSP_REPORT_PATH } from "../src/console-origin.mjs";
 import { decidePreflight, decideRoute } from "../src/routes.mjs";
 import {
   fixtureManifest,
@@ -353,21 +353,23 @@ test("a manifest given as its matcher alone decides preflights the same way", as
   assert.equal(calls.upstream.length, 0);
 });
 
-test("Console listener: the CSP report path keeps the 204 preflight even inside the base path", async (t) => {
-  const basePath = CSP_REPORT_PATH.slice(0, CSP_REPORT_PATH.lastIndexOf("/"));
-  const { consoleBase, refusals } = await gateway(t, { basePath });
-  const answer = await send(consoleBase, "OPTIONS", CSP_REPORT_PATH, {
-    origin: CONSOLE,
+for (const reportPath of [CSP_REPORT_PATH, LEGACY_CSP_REPORT_PATH]) {
+  test(`Console listener: ${reportPath} keeps the 204 preflight even inside the base path`, async (t) => {
+    const basePath = reportPath.slice(0, reportPath.lastIndexOf("/"));
+    const { consoleBase, refusals } = await gateway(t, { basePath });
+    const answer = await send(consoleBase, "OPTIONS", reportPath, {
+      origin: CONSOLE,
+    });
+    assert.equal(answer.status, 204);
+    assert.deepEqual(answer.headers, CONSOLE_204);
+    // Its sibling under the same base path is a refused route.
+    const sibling = await send(consoleBase, "OPTIONS", `${basePath}/elsewhere`, {
+      origin: CONSOLE,
+    });
+    assert.equal(sibling.status, 403);
+    assert.deepEqual(
+      refusals.map((entry) => [entry.method, entry.path, entry.status]),
+      [["OPTIONS", `${basePath}/elsewhere`, 403]],
+    );
   });
-  assert.equal(answer.status, 204);
-  assert.deepEqual(answer.headers, CONSOLE_204);
-  // Its sibling under the same base path is a refused route.
-  const sibling = await send(consoleBase, "OPTIONS", `${basePath}/elsewhere`, {
-    origin: CONSOLE,
-  });
-  assert.equal(sibling.status, 403);
-  assert.deepEqual(
-    refusals.map((entry) => [entry.method, entry.path, entry.status]),
-    [["OPTIONS", `${basePath}/elsewhere`, 403]],
-  );
-});
+}

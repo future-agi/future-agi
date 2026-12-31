@@ -169,10 +169,11 @@ type anthropicErrorDetail struct {
 
 func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, error) {
 	ar := &anthropicRequest{
-		Model:       resolveModelName(req.Model),
-		Temperature: req.Temperature,
-		TopP:        req.TopP,
-		Stream:      req.Stream,
+		Model:  resolveModelName(req.Model),
+		Stream: req.Stream,
+	}
+	if models.ClaudeTakesSampling(req.Model) {
+		ar.Temperature, ar.TopP = req.Temperature, req.TopP
 	}
 
 	// Set max_tokens (required by Anthropic).
@@ -316,6 +317,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 		ar.ToolChoice = tc
+	}
+	if ar.ToolChoice != nil && (ar.ToolChoice.Type == "any" || ar.ToolChoice.Type == "tool") && !models.ClaudeTakesForcedTool(req.Model) {
+		// Leaving it out would change what the caller asked for.
+		return nil, models.ErrToolRefusal("unsupported_tool_choice", "this model does not support a tool_choice that forces a tool call; use \"auto\" and name the tool in the prompt")
 	}
 	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(ar.Tools) > 0 && (ar.ToolChoice == nil || ar.ToolChoice.Type != "none") {
 		if ar.ToolChoice == nil {

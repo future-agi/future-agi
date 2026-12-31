@@ -134,6 +134,7 @@ function universalSnippets() {
     "codex",
     "omega-cli",
     "sdk",
+    "sdk-ts",
   ];
   for (const slug of ["", "docs-direct"]) {
     const mcpUrl = buildMcpEndpointUrl("https://gw.example.test/v1", slug);

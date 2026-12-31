@@ -99,11 +99,15 @@ function modelsOf(c, kind, run) {
     return nodes.length ? nodes : one(run?.profile?.model);
   }
   if (kind === "harness")
-    return one(c.harness?.model ?? c.model?.id ?? run?.target?.model);
+    return one(
+      c.harness?.model ?? c.model?.id ?? c.model?.name ?? run?.target?.model,
+    );
   if (kind === "code" && used)
     return [{ id: used, role: "main", calls: null, source: "seen" }];
   if (kind === "upload" || kind === "traces" || kind === "http") return [];
-  return one(c.model?.id ?? run?.target?.model ?? run?.profile?.model);
+  return one(
+    c.model?.id ?? c.model?.name ?? run?.target?.model ?? run?.profile?.model,
+  );
 }
 
 /** Tools with declared / called flags (R2 configs: declared = used). */

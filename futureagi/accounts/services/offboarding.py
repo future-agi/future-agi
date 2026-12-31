@@ -556,16 +556,40 @@ def hard_erase_member(
 
 
 @primary_required
-def hard_erase_organization(organization, *, using: str = "default"):
-    """Fail-closed hard erasure of an organization and its scoped credentials."""
+def hard_erase_organization(
+    organization,
+    *,
+    using: str = "default",
+    cancel_stripe_subscriptions: bool = False,
+    skip_stripe_check: bool = False,
+):
+    """Fail-closed hard erasure of an organization and its scoped credentials.
+
+    Before deleting any rows, verifies that no non-ended Stripe subscriptions
+    exist for the organization's live or test Stripe customer IDs. Refuses
+    fail-closed if Stripe cannot be queried unless ``skip_stripe_check=True``.
+
+    With ``cancel_stripe_subscriptions=True`` they are cancelled as the last step
+    before the commit, when the preflight, the deletes and the deferred
+    constraints have all passed. A refused erase cancels nothing. A caller with
+    its own outer transaction and further steps does the check and the cancel
+    itself (see the ``hard_erase_organization`` command).
+    """
     from django.db import DEFAULT_DB_ALIAS
 
     from accounts.models.service_grant import ServiceGrant
+    from accounts.services.gateway_content import require_commit_possible
     from accounts.services.hard_erase import (
         HardEraseRefused,
         _delete_without_recheck,
         authorized_scope,
         locked_preflight,
+    )
+    from accounts.services.hard_erase_stripe import (
+        cancel_checked_subscriptions,
+        check_stripe_before_erase,
+        is_stripe_checked,
+        stripe_check_completed,
     )
     from accounts.services.service_grants import revoke_grants
 
@@ -582,16 +606,29 @@ def hard_erase_organization(organization, *, using: str = "default"):
             "Hard erase refused: target organization must be persisted"
         )
 
-    with transaction.atomic(using=using):
-        revoke_grants(
-            ServiceGrant.objects.filter(org=organization.pk),
-            reason="organization_erased",
+    stripe_check = None
+    if not is_stripe_checked(organization.pk):
+        stripe_check = check_stripe_before_erase(
+            [organization.pk],
             using=using,
+            will_cancel=cancel_stripe_subscriptions,
+            skip_stripe_check=skip_stripe_check,
         )
-        with authorized_scope([organization.pk], using=using):
-            with locked_preflight(
-                [organization], using=using, origin=organization
-            ) as collector:
-                deleted_count, deleted_map = _delete_without_recheck(collector)
-                organization.pk = None
+
+    with stripe_check_completed([organization.pk]):
+        with transaction.atomic(using=using):
+            revoke_grants(
+                ServiceGrant.objects.filter(org=organization.pk),
+                reason="organization_erased",
+                using=using,
+            )
+            with authorized_scope([organization.pk], using=using):
+                with locked_preflight(
+                    [organization], using=using, origin=organization
+                ) as collector:
+                    deleted_count, deleted_map = _delete_without_recheck(collector)
+            if stripe_check is not None and cancel_stripe_subscriptions:
+                require_commit_possible()
+                cancel_checked_subscriptions(stripe_check)
+    organization.pk = None
     return deleted_count, deleted_map

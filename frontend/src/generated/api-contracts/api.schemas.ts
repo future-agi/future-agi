@@ -1623,6 +1623,18 @@ export interface StepUpSSOStartResponseApi {
   expires_in: number;
 }
 
+/**
+ * The social provider this session was signed in with; null for any other sign-in.
+ */
+export type StepUpStatusResponseApiSignInProvider =
+  (typeof StepUpStatusResponseApiSignInProvider)[keyof typeof StepUpStatusResponseApiSignInProvider];
+
+export const StepUpStatusResponseApiSignInProvider = {
+  google: "google",
+  github: "github",
+  microsoft: "microsoft",
+} as const;
+
 export interface StepUpMethodsApi {
   password: boolean;
   passkey: boolean;
@@ -1634,6 +1646,8 @@ export interface StepUpStatusResponseApi {
   stepped_up_until: string;
   window_seconds: number;
   methods: StepUpMethodsApi;
+  /** The social provider this session was signed in with; null for any other sign-in. */
+  sign_in_provider?: StepUpStatusResponseApiSignInProvider;
 }
 
 export interface AccountOrganizationDetailApi {
@@ -22764,6 +22778,19 @@ export interface RunPromptColumnPreviewResponseApi {
   result: RunPromptColumnPreviewResultApi;
 }
 
+/**
+ * Where a key for this provider is saved.
+ */
+export type ProviderStatusItemApiKeySource =
+  (typeof ProviderStatusItemApiKeySource)[keyof typeof ProviderStatusItemApiKeySource];
+
+export const ProviderStatusItemApiKeySource = {
+  settings: "settings",
+  gateway: "gateway",
+  both: "both",
+  none: "none",
+} as const;
+
 export interface ProviderStatusItemApi {
   /** @minLength 1 */
   provider: string;
@@ -22777,6 +22804,10 @@ export interface ProviderStatusItemApi {
   id?: string;
   /** When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved. */
   auth_failed_at?: string;
+  /** Whether a key for this provider is connected in AI Gateway. Runs use it when no key is saved here; has_key and id describe only the key saved here. */
+  gateway_connected?: boolean;
+  /** Where a key for this provider is saved. */
+  key_source?: ProviderStatusItemApiKeySource;
 }
 
 export interface ProviderStatusResultApi {

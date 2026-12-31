@@ -83,6 +83,7 @@ import {
   useAsOfView,
   useAsOfViewStore,
 } from "../DataTab/Versions/versionedSource";
+import { isPendingRowId } from "../DataTab/Versions/pendingRows";
 import { restorableRows } from "../DataTab/Versions/versionText";
 import {
   duplicateOps,
@@ -360,16 +361,29 @@ const LatestSelectionBar = () => {
   };
   const askToDelete = () => setConfirmDelete(takeOrSay());
   // The import takes "every row but these" too, but no filter: a narrowed
-  // select-all hands over its rows.
+  // select-all hands over its rows. Rows no version has saved yet do not exist
+  // on the server, so they are never handed over.
   const openEvidence = () => {
     const taken = takeOrSay();
     if (!taken) return;
-    if (!taken.selectAll || taken.shown.plain)
-      setEvidence({ ids: taken.toggledNodes, all: taken.selectAll });
-    else
-      withRows((rows) =>
-        setEvidence({ ids: rows.map((r) => r.row_id), all: false }),
-      );
+    const savedOnly = (ids) => ids.filter((id) => !isPendingRowId(id));
+    const openWith = (ids) => {
+      if (ids.length) setEvidence({ ids, all: false });
+      else
+        showSnackbar("None of the selected rows is in the saved version.", {
+          variant: "info",
+        });
+    };
+    if (taken.selectAll && !taken.shown.plain) {
+      withRows((rows) => openWith(savedOnly(rows.map((r) => r.row_id))));
+      return;
+    }
+    const ids = savedOnly(taken.toggledNodes);
+    // `tableRows` counts saved rows only: when each is left out, just unsaved
+    // rows are selected.
+    if (!taken.selectAll) openWith(ids);
+    else if (ids.length >= taken.tableRows) openWith([]);
+    else setEvidence({ ids, all: true });
   };
 
   // Save version refuses a delete when the dataset's text or row count is
@@ -623,6 +637,8 @@ const LatestSelectionBar = () => {
     toggledNodes,
     total: context?.totalRowCount,
   });
+  // Re-render the count label when the version view changes.
+  useAsOfView(dataset);
   const { filtered } = describeShownRows(dataset);
   const countLabel = selectionLabel({
     selectAll,
@@ -731,7 +747,7 @@ const LatestSelectionBar = () => {
     <StyledButton
       variant="text"
       size="small"
-      disabled={!canUpdate}
+      disabled={!canUpdate || resolving}
       startIcon={
         <Iconify icon="solar:test-tube-linear" sx={{ color: "text.secondary" }} />
       }
@@ -1063,7 +1079,7 @@ const LatestSelectionBar = () => {
                         Duplicate
                       </MenuItem>
                       <MenuItem
-                        disabled={!canUpdate}
+                        disabled={!canUpdate || resolving}
                         onClick={() => {
                           setMoreAnchor(null);
                           openEvidence();

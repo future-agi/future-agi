@@ -9,10 +9,16 @@ from django.db import Error, connection, transaction
 from accounts.models.organization import Organization
 from accounts.services.gateway_content import (
     remove_gateway_content,
+    require_commit_possible,
     resume_gateway_content,
     still_refused,
 )
 from accounts.services.hard_erase import HardEraseRefused
+from accounts.services.hard_erase_stripe import (
+    cancel_checked_subscriptions,
+    check_stripe_before_erase,
+    stripe_check_completed,
+)
 from accounts.services.offboarding import hard_erase_organization
 from tfc.routers import force_primary
 
@@ -73,6 +79,24 @@ class Command(BaseCommand):
                 "Files and responses in a gateway's state folder stay there."
             ),
         )
+        stripe_group = parser.add_mutually_exclusive_group()
+        stripe_group.add_argument(
+            "--cancel-stripe-subscriptions",
+            action="store_true",
+            help=(
+                "Cancel any non-ended live or test Stripe subscriptions for this "
+                "organization as the last step of the erase. Nothing is cancelled "
+                "when the erase is refused."
+            ),
+        )
+        stripe_group.add_argument(
+            "--skip-stripe-check",
+            action="store_true",
+            help=(
+                "Emergency override: skip checking Stripe for active subscriptions "
+                "before erasing the organization."
+            ),
+        )
 
     def handle(self, *args, **options):
         org_id = _parse_uuid(options["organization_id"], "--organization-id")
@@ -95,15 +119,30 @@ class Command(BaseCommand):
 
         target_id = str(org.pk)
         gateway: dict | str = "skipped"
+        will_cancel = bool(options["cancel_stripe_subscriptions"])
+        stripe_result: dict = {}
         try:
-            with transaction.atomic():
-                hard_erase_organization(org)
-                if not options["skip_gateway"]:
-                    gateway = remove_gateway_content(target_id)
+            stripe_check = check_stripe_before_erase(
+                [org.pk],
+                will_cancel=will_cancel,
+                skip_stripe_check=bool(options["skip_stripe_check"]),
+            )
+            stripe_result = stripe_check.result()
+            with stripe_check_completed([org.pk]):
+                with transaction.atomic():
+                    hard_erase_organization(org)
+                    if not options["skip_gateway"]:
+                        gateway = remove_gateway_content(target_id)
+                    if will_cancel:
+                        # Last: everything before this can still refuse, and a
+                        # cancelled subscription does not come back.
+                        require_commit_possible()
+                        stripe_result = cancel_checked_subscriptions(stripe_check)
         except HardEraseRefused as exc:
+            self._explain(exc, target_id, gateway, stripe_result)
             raise CommandError(str(exc), returncode=1) from None
         except BaseException as exc:
-            self._explain(exc, target_id, gateway)
+            self._explain(exc, target_id, gateway, stripe_result)
             raise
 
         damaged = gateway.get("damaged_left") if isinstance(gateway, dict) else 0
@@ -120,15 +159,28 @@ class Command(BaseCommand):
                     "erased": True,
                     "gateway": gateway,
                     "organization_id": target_id,
+                    "stripe": stripe_result,
                 },
                 sort_keys=True,
             )
         )
 
-    def _explain(self, exc: BaseException, target_id: str, gateway: dict | str) -> None:
+    def _explain(
+        self,
+        exc: BaseException,
+        target_id: str,
+        gateway: dict | str,
+        stripe_result: dict,
+    ) -> None:
         """Raise a CommandError that says what is left after ``exc``, or return
         when ``exc`` says enough. What runs after the commit fails here too, so
         the row decides."""
+        cancelled = ", ".join(
+            item["subscription_id"]
+            for item in stripe_result.get("cancelled_subscriptions", ())
+        )
+        if isinstance(exc, HardEraseRefused) and gateway == "skipped":
+            return
         there = _is_there(target_id)
         if there is False and isinstance(exc, Exception):
             raise CommandError(
@@ -138,10 +190,19 @@ class Command(BaseCommand):
                 f"repeat it: {type(exc).__name__}: {exc}",
                 returncode=1,
             ) from exc
-        if gateway == "skipped" or there is False:
+        if there is False or (gateway == "skipped" and not cancelled):
             return
-        # The gateway confirmed, and the commit failed or was cut off.
-        if there:
+        # A step that cannot be undone is done, and the commit failed or was cut off.
+        if gateway == "skipped":
+            text = (
+                "The database did not take the erase, so the organization is still "
+                "there. Run this again to finish"
+                if there
+                else "It is not known whether the database took the erase. Run this "
+                "again in a few minutes: that finishes the erase, or says that the "
+                "organization is not found"
+            )
+        elif there:
             text = (
                 "The database did not take the erase, so the organization is still "
                 "there, but its files and responses in the gateway are gone. "
@@ -157,6 +218,8 @@ class Command(BaseCommand):
                 "the erase, or says that the organization is not found. If it is "
                 f"still there: {still_refused(target_id)}"
             )
+        if cancelled:
+            text += f". These Stripe subscriptions are already cancelled: {cancelled}"
         if isinstance(exc, Exception):
             raise CommandError(f"{text}. {exc}", returncode=1) from exc
         self.stderr.write(text)

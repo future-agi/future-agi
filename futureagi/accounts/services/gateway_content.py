@@ -48,6 +48,19 @@ def still_refused(organization_id: object) -> str:
     )
 
 
+def require_commit_possible() -> None:
+    """Refuse now what the database would refuse only at the commit. Call it
+    inside the erase's transaction before a step that cannot be undone."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    except IntegrityError as error:
+        raise HardEraseRefused(
+            "Hard erase refused: other rows still point at the organization. "
+            f"Nothing was changed. {error}"
+        ) from error
+
+
 def remove_gateway_content(organization_id: object) -> dict[str, Any]:
     """Remove the organization's uploaded files and stored responses from the
     gateway, and return its answer.
@@ -60,14 +73,7 @@ def remove_gateway_content(organization_id: object) -> dict[str, Any]:
     from agentcc.services.gateway_admin import stored_content
     from agentcc.services.gateway_client import GatewayClientError
 
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-    except IntegrityError as error:
-        raise HardEraseRefused(
-            "Hard erase refused: other rows still point at the organization. "
-            f"Nothing was changed. {error}"
-        ) from error
+    require_commit_possible()
     org_id = str(organization_id)
     try:
         return stored_content.remove(org_id)
