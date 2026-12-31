@@ -75,28 +75,13 @@ jobs:
           fi
 
   gateway:
-    name: Gateway contracts and tests
+    name: Gateway contracts and image
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
-    # Split from the race-detector job so non-race tests (~24 min) and -race
-    # tests (~13 min) run in parallel instead of taking ~37 min sequentially.
-    # A timeout fails the verdict, never skips.
-    timeout-minutes: 50
-
-    services:
-      redis:
-        image: mirror.gcr.io/library/redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    env:
-      TEST_REDIS_ADDR: localhost:6379
+    # The checks that need no test run, and the image build. The tests run in the
+    # three jobs below, at the same time. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -140,9 +125,8 @@ jobs:
         working-directory: agentcc-gateway
         run: test -z "$(gofmt -l internal/contracts/generated)"
 
-      - name: Run gateway tests
-        working-directory: agentcc-gateway
-        run: make test
+      - name: Test the split of the gateway tests
+        run: python3 -I agentcc-gateway/scripts/test_ci_test_part.py
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit
@@ -166,23 +150,28 @@ jobs:
           tags: agentcc-gateway:ci
 
       # Last, and opt-in on a manual run: it depends on third-party hosts, so a
-      # vendor outage must not hide the test result for a pinned commit.
+      # vendor outage must not hide the result of the steps above.
       - name: Live catalog liveness sweep
         if: ${{ github.event_name == 'schedule' || inputs.live_sweep }}
         working-directory: agentcc-gateway
         run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 49 --max-rest-spec-issues 0
 
-  gateway-race:
-    name: Gateway race tests
+  gateway-server-tests:
+    name: Gateway server tests (${{ matrix.part }} of ${{ strategy.job-total }})
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
-    # Runs in parallel with `gateway` to cut end-to-end gateway CI wall time
-    # (~13 min for this scoped race pass vs ~37 min combined). A timeout fails
-    # the verdict, never skips.
-    timeout-minutes: 45
+    # `make test` in parallel jobs: internal/server here, divided by test name, and
+    # every other package in gateway-package-tests. scripts/ci_test_part.py gives
+    # each test to one part. The parts are the jobs of the matrix, so to make them
+    # smaller, add an entry to `part`; nothing else has to change.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
 
-    services:
+    services: &gateway_test_services
       redis:
         image: mirror.gcr.io/library/redis:7
         ports:
@@ -193,8 +182,74 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-    env:
+    env: &gateway_test_env
       TEST_REDIS_ADDR: localhost:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Download gateway deps
+        working-directory: agentcc-gateway
+        run: go mod download
+
+      - name: Run this part of the server tests
+        working-directory: agentcc-gateway
+        run: >-
+          python3 -I scripts/ci_test_part.py tests
+          --index ${{ strategy.job-index }} --total ${{ strategy.job-total }}
+          --flags="-count=1 -timeout 25m" ./internal/server
+
+  gateway-package-tests:
+    name: Gateway package tests (${{ matrix.part }} of ${{ strategy.job-total }})
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+
+    services: *gateway_test_services
+    env: *gateway_test_env
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Download gateway deps
+        working-directory: agentcc-gateway
+        run: go mod download
+
+      - name: Run this part of the other packages' tests
+        working-directory: agentcc-gateway
+        run: >-
+          python3 -I scripts/ci_test_part.py packages
+          --index ${{ strategy.job-index }} --total ${{ strategy.job-total }}
+          --without ./internal/server --flags="-v -count=1 -timeout 25m" ./...
+
+  gateway-race:
+    name: Gateway race tests (${{ matrix.part }} of ${{ strategy.job-total }})
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+
+    services: *gateway_test_services
+    env: *gateway_test_env
 
     steps:
       - uses: actions/checkout@v4
@@ -222,34 +277,69 @@ jobs:
       # internal/a2a is gated so the task store's cancel-against-send path
       # stays race-free; it runs in seconds under the detector.
       # Widen this once the race build of those packages fits.
-      - name: Run gateway tests under the race detector
+      # cmd/agentcc takes most of the time, so it is divided by test name.
+      - name: Run this part of the cmd/agentcc tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 -timeout 35m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/tenant/... ./internal/connectorcatalog/liveness/... ./internal/a2a/... ./cmd/agentcc/...
+        run: >-
+          python3 -I scripts/ci_test_part.py tests
+          --index ${{ strategy.job-index }} --total ${{ strategy.job-total }}
+          --flags="-race -count=1 -timeout 25m" ./cmd/agentcc
+
+      - name: Run this part of the other packages' tests under the race detector
+        if: ${{ !cancelled() }}
+        working-directory: agentcc-gateway
+        run: >-
+          python3 -I scripts/ci_test_part.py packages
+          --index ${{ strategy.job-index }} --total ${{ strategy.job-total }}
+          --without ./cmd/agentcc --flags="-race -count=1 -timeout 25m"
+          ./internal/pipeline/...
+          ./internal/plugins/...
+          ./internal/models/...
+          ./internal/otel/...
+          ./internal/audit/...
+          ./internal/auth/...
+          ./internal/config/...
+          ./internal/redisstate/...
+          ./internal/tenant/...
+          ./internal/connectorcatalog/liveness/...
+          ./internal/a2a/...
+          ./cmd/agentcc/...
 
   gateway-pass:
     name: Gateway Tests Pass
     if: ${{ always() }}
-    needs: [changes, gateway, gateway-race]
+    needs:
+      [
+        changes,
+        gateway,
+        gateway-server-tests,
+        gateway-package-tests,
+        gateway-race,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # A job with parts has one result: success only when every part succeeded.
       - name: Fail closed unless gateway tests passed or no gateway paths changed
         env:
           CHANGES: ${{ needs.changes.result }}
           GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway }}
-          GATEWAY: ${{ needs.gateway.result }}
-          GATEWAY_RACE: ${{ needs.gateway-race.result }}
+          RESULTS: >-
+            ${{ needs.gateway.result }}
+            ${{ needs.gateway-server-tests.result }}
+            ${{ needs.gateway-package-tests.result }}
+            ${{ needs.gateway-race.result }}
         run: |
-          echo "changes=$CHANGES gateway_changed=${GATEWAY_CHANGED:-<none>} gateway=$GATEWAY gateway_race=$GATEWAY_RACE"
+          echo "changes=$CHANGES gateway_changed=${GATEWAY_CHANGED:-<none>} contracts, server, packages, race: $RESULTS"
           if [ "$CHANGES" != "success" ]; then
             echo "::error::Gateway changes job did not succeed ($CHANGES)."
             exit 1
           fi
-          if [ "$GATEWAY" = "success" ] && [ "$GATEWAY_RACE" = "success" ]; then
+          if [ "$RESULTS" = "success success success success" ]; then
             echo "Gateway contracts, tests, and race tests passed."
-          elif [ "$GATEWAY" = "skipped" ] && [ "$GATEWAY_RACE" = "skipped" ] && [ "$GATEWAY_CHANGED" = "false" ]; then
+          elif [ "$RESULTS" = "skipped skipped skipped skipped" ] && [ "$GATEWAY_CHANGED" = "false" ]; then
             echo "No gateway paths changed; Gateway contracts and tests skipped."
           else
-            echo "::error::Gateway contracts and tests did not pass (gateway=$GATEWAY, gateway_race=$GATEWAY_RACE, changed=${GATEWAY_CHANGED:-<none>})."
+            echo "::error::Gateway contracts and tests did not pass (contracts, server, packages, race: $RESULTS; changed=${GATEWAY_CHANGED:-<none>})."
             exit 1
           fi

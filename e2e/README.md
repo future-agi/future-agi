@@ -259,14 +259,14 @@ sweep looks at every live project every 90 seconds, on the workers other flows w
 
 Run `bin/e2e test flows/insights-hub/` to exercise the shared navigation and all three tabs.
 
-| Flow | What it checks |
-| --- | --- |
-| `INSIGHTSHUB-E2E-003` | An unlicensed user can choose a project but the upgrade gate prevents reads of reports, topics and change explanations. |
+| Flow                  | What it checks                                                                                                                                                                                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INSIGHTSHUB-E2E-003` | An unlicensed user can choose a project but the upgrade gate prevents reads of reports, topics and change explanations.                                                                                                                            |
 | `INSIGHTSHUB-E2E-024` | A completed report keeps its topic totals after session details expire. Map shows no points. The topic opens the exact run in the Insights tab. Switching tabs preserves the project and its original Observe Insights URL still opens the report. |
-| `INSIGHTSHUB-E2E-022` | Twelve hourly traces drive an error-rate change. The flow starts an explanation, checks the saved result and reopens it from Project changes. |
-| `INSIGHTSHUB-E2E-026` | On a live topic's page, Close the loop with an eval, a dataset and an alert. Each is checked on the page, in its own place and in the store, is still done after a reload, and is taken back by its Undo. |
-| `INSIGHTSHUB-E2E-027` | The same card with an environment linked: the sessions that went wrong become tests of its saved suite. The builder's drafting is a stand-in. |
-| `INSIGHTSHUB-E2E-028` | From a topic of an organization with no agent: connect one, build its environment for the topic and add the topic's sessions. The stack starts no sandbox, so the build stops, and a stand-in finishes it. |
+| `INSIGHTSHUB-E2E-022` | Twelve hourly traces drive an error-rate change. The flow starts an explanation, checks the saved result and reopens it from Project changes.                                                                                                      |
+| `INSIGHTSHUB-E2E-026` | On a live topic's page, Close the loop with an eval, a dataset and an alert. Each is checked on the page, in its own place and in the store, is still done after a reload, and is taken back by its Undo.                                          |
+| `INSIGHTSHUB-E2E-027` | The same card with an environment linked: the sessions that went wrong become tests of its saved suite. The builder's drafting is a stand-in.                                                                                                      |
+| `INSIGHTSHUB-E2E-028` | From a topic of an organization with no agent: connect one, build its environment for the topic and add the topic's sessions. The stack starts no sandbox, so the build stops, and a stand-in finishes it.                                         |
 
 **Which one to use when.**
 
@@ -1001,8 +1001,8 @@ required). Lint, contracts and the planning jobs still run. Update CI's Real reh
 skipped by the `changes` job's decision (`scripts/update-rehearsal-decision.sh`), not by a
 condition of their own: on a draft into any base but `main` it runs neither unless the
 `update-rehearsal` label is set, and a draft into `main` is judged as before. AgentCC Gateway CI
-is deliberately not gated: its one job also runs the generated-contract check, which must keep
-running on drafts.
+is deliberately not gated: the generated-contract check, the tests and the image build all run on
+drafts.
 
 On a draft, the required aggregators `Backend Tests Pass` and `E2E Tests Pass` (and
 `Frontend Develop Pass`) report red with a "Draft pull request" error. This is by design, not a
@@ -1424,10 +1424,10 @@ with no topology declared is checked against its own targets API.
 both package producers succeed. Each of the seven cases runs on its own
 ephemeral runner, all seven in parallel:
 
-| Runner | When | Resources |
-| --- | --- | --- |
-| GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith` | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
-| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` and `allow_blacksmith` is true (never on a fork or unresolvable merge group) | 8 vCPU, 32 GB RAM, 160 GB disk |
+| Runner                                                                       | When                                                                                                                     | Resources                                                                                                                                                                    |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith`                                   | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
+| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only)        | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` and `allow_blacksmith` is true (never on a fork or unresolvable merge group) | 8 vCPU, 32 GB RAM, 160 GB disk                                                                                                                                               |
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not
