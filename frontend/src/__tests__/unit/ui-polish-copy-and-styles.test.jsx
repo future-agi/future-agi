@@ -20,7 +20,11 @@ import { button } from "src/theme/overrides/components/button";
 import { toggleButton } from "src/theme/overrides/components/toggle-button";
 
 vi.mock("src/utils/axios", () => ({
-  default: { post: vi.fn(() => new Promise(() => {})), get: vi.fn(), delete: vi.fn() },
+  default: {
+    post: vi.fn(() => new Promise(() => {})),
+    get: vi.fn(),
+    delete: vi.fn(),
+  },
   endpoints: {
     row: { addRowSdk: "/row/sdk" },
     develop: { dataset: { addSdk: "/dataset/sdk" } },
@@ -73,7 +77,7 @@ import AddRowData from "src/sections/develop-detail/DataTab/AddRowData";
 import AddDatasetSDKModal from "src/sections/develop/AddDatasetDrawer/AddSDKModal";
 import AddRowSDKModal from "src/sections/develop/AddRowDrawer/AddSDKModal";
 import ClientSetupGuide from "src/sections/settings/mcp-server/ClientSetupGuide";
-import ActionMenu from "src/sections/keys/view/ActionMenu";
+import KeyRowMenu from "src/sections/keys/list/KeyRowMenu";
 import RowActions from "src/sections/skills/components/RowActions";
 import Slider from "src/sections/auth/Slider";
 
@@ -119,7 +123,9 @@ describe("Corrected dataset and IDE copy", () => {
     expect(screen.queryByText(/to for/i)).not.toBeInTheDocument();
 
     await waitFor(() =>
-      expect(screen.getAllByText(EXPECTED_DATASET_COPY).length).toBeGreaterThanOrEqual(1),
+      expect(
+        screen.getAllByText(EXPECTED_DATASET_COPY).length,
+      ).toBeGreaterThanOrEqual(1),
     );
     expect(screen.queryByText(/to for/i)).not.toBeInTheDocument();
 
@@ -132,15 +138,15 @@ describe("Corrected dataset and IDE copy", () => {
     expect(screen.queryByText(/fine - tuning/i)).not.toBeInTheDocument();
 
     cleanup();
-    renderTree(
-      <AddRowSDKModal open onClose={vi.fn()} datasetId="ds-1" />,
-    );
+    renderTree(<AddRowSDKModal open onClose={vi.fn()} datasetId="ds-1" />);
     expect(screen.getByText(EXPECTED_DATASET_COPY)).toBeInTheDocument();
     expect(screen.queryByText(/to for/i)).not.toBeInTheDocument();
   });
 
   it("uses sentence case in ClientSetupGuide heading", () => {
-    renderTree(<ClientSetupGuide config={{ mcp_url: "https://api.example/mcp" }} />);
+    renderTree(
+      <ClientSetupGuide config={{ mcp_url: "https://api.example/mcp" }} />,
+    );
     expect(screen.getByText("Connect your IDE")).toBeInTheDocument();
     expect(screen.queryByText("Connect Your IDE")).not.toBeInTheDocument();
   });
@@ -171,15 +177,15 @@ describe("Item 6 & Item 14 polish invariants", () => {
     const dangerColor = lightPalette.status.danger.fg;
 
     renderTree(
-      <ActionMenu
-        data={{ id: "k1", key_name: "prod", type: "user", enabled: true }}
-        onRefresh={vi.fn()}
+      <KeyRowMenu
+        row={{ id: "k1", key_name: "prod", type: "user", enabled: true }}
+        onChanged={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Actions" }));
-    const deleteItem = screen.getByRole("menuitem", { name: "Delete Key" });
+    fireEvent.click(screen.getByRole("button", { name: "Actions for prod" }));
+    const deleteItem = screen.getByRole("menuitem", { name: "Delete" });
     expect(getComputedStyle(deleteItem).color).not.toBe(dangerColor);
-    const deleteText = within(deleteItem).getByText("Delete Key");
+    const deleteText = within(deleteItem).getByText("Delete");
     expect(deleteText.style.color).not.toMatch(/red|rgb\(185/);
 
     cleanup();
@@ -187,7 +193,9 @@ describe("Item 6 & Item 14 polish invariants", () => {
       <RowActions
         name="row"
         primary={{ label: "Open", onClick: vi.fn() }}
-        actions={[{ label: "Remove test case", onClick: vi.fn(), danger: true }]}
+        actions={[
+          { label: "Remove test case", onClick: vi.fn(), danger: true },
+        ]}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Actions for row" }));
@@ -225,7 +233,9 @@ describe("Item 6 & Item 14 polish invariants", () => {
 
     const toggleOverrides = toggleButton(base);
     expect(toggleOverrides.MuiToggleButton.styleOverrides.root.height).toBe(22);
-    expect(toggleOverrides.MuiToggleButton.styleOverrides.root[touchMedia]).toEqual({
+    expect(
+      toggleOverrides.MuiToggleButton.styleOverrides.root[touchMedia],
+    ).toEqual({
       minHeight: 44,
       minWidth: 44,
     });
@@ -238,7 +248,9 @@ describe("Item 6 & Item 14 polish invariants", () => {
       "utf8",
     );
     expect(evalsList).toContain("import ListToolbar from");
-    expect(evalsList).not.toMatch(/color=\{isActive \? "primary" : "default"\}/);
+    expect(evalsList).not.toMatch(
+      /color=\{isActive \? "primary" : "default"\}/,
+    );
     expect(evalsList).toContain('color="default"');
 
     for (const rel of [

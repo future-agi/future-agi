@@ -11,7 +11,7 @@ const LIST = '/accounts/key/get_secret_keys/';
 const DISABLE = '/accounts/key/disable_key/';
 // tfc/urls.py and tfc/views/health.py: both header and Basic authentication.
 const HEALTH = '/api/public/health';
-// routes/paths.js and sections/keys/view/{ApiKeyBar,CreateApiKey,dev-keys-view}.jsx.
+// routes/paths.js and sections/keys/{view/dev-keys-view,list/KeysToolbar,connect/ConnectDialog}.jsx.
 const PAGE = '/dashboard/keys';
 // e2e/README.md: first-paint budget, not a CDC wait.
 const UI_READY = 60_000;
@@ -25,7 +25,7 @@ const KEY_LIFETIME = 32_000;
 // collector check run inside this window.
 const NEAR_EXPIRY_OFFSET = 30_000;
 const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
-// CreateApiKey uses a local calendar end-of-day; make the independent expected instant explicit.
+// ConnectDialog uses a local calendar end-of-day; make the independent expected instant explicit.
 test.use({ timezoneId: 'UTC' });
 
 type CreatedKey = {
@@ -45,7 +45,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
     userGoal: 'An administrator creates optional-expiry keys and distinguishes automatically expired access from a manually disabled key while non-expiring and future keys keep working.',
     steps: [
       'seed a short-lived key and a manually disabled key through the public key API',
-      'open Keys and create a non-expiring key without touching the optional date',
+      'open Keys, say the code runs somewhere else, and create a non-expiring key without touching the optional date',
       'create a future calendar-expiry key and see both saved expiries without reloading',
       'warm collector authentication with non-expiring and far-future keys',
       'while the short-lived key ages, save past and near-future expiries in Django admin and refuse previously cached access at each boundary',
@@ -90,7 +90,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
   const month = String(tomorrow.getUTCMonth() + 1).padStart(2, '0');
   const day = String(tomorrow.getUTCDate()).padStart(2, '0');
   const futureExpiry = `${year}-${month}-${day}T23:59:59.999Z`;
-  // sections/keys/view/KeyExpiryStatus.jsx renders expires_at with fDate ("dd MMM yyyy").
+  // sections/keys/list/KeyCells.jsx renders expires_at with fDate ("dd MMM yyyy").
   const futureDateLabel = `${day} ${MONTHS[tomorrow.getUTCMonth()]} ${year}`;
   const keys: CreatedKey[] = [];
 
@@ -98,13 +98,14 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('button', { name: 'Create API key', exact: true }))
       .toBeVisible({ timeout: UI_READY });
-    await page.getByPlaceholder('Search', { exact: true }).fill(prefix);
+    await page.getByPlaceholder('Search by name', { exact: true }).fill(prefix);
   }, { timeout: UI_READY });
 
   for (const kind of ['never', 'future']) {
     await test.step(`UI: create ${kind} key and read its exact expiry`, async () => {
       await page.getByRole('button', { name: 'Create API key', exact: true }).click();
       const dialog = page.getByRole('dialog');
+      await dialog.getByRole('button', { name: /^Somewhere else/ }).click();
       await dialog.getByRole('textbox', { name: 'Key name', exact: true }).fill(names[kind]);
       if (kind === 'future') {
         await dialog.getByRole('textbox', { name: 'Expires on (optional)', exact: true }).fill(`${month}/${day}/${year}`);
@@ -112,7 +113,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
       }
       const createdResponse = page.waitForResponse(r => r.url().endsWith(CREATE)
         && r.request().method() === 'POST', { timeout: UI_READY });
-      await dialog.getByRole('button', { name: 'Next', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Create key', exact: true }).click();
       const response = await createdResponse;
       expect(response.status()).toBe(200);
       const body = await response.json() as Created;
@@ -319,7 +320,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
         { name: names.never, expires_at: null, enabled: true, is_expired: false },
       ]);
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await page.getByPlaceholder('Search', { exact: true }).fill(prefix);
+    await page.getByPlaceholder('Search by name', { exact: true }).fill(prefix);
     const expiredRow = page.locator(`[role="row"][data-id="${expired.key_id}"]`);
     const disabledRow = page.locator(`[role="row"][data-id="${disabled.key_id}"]`);
     await expect(expiredRow.getByText('Expired', { exact: true })).toBeVisible({ timeout: UI_READY });
@@ -330,7 +331,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
 
   await test.step('UI: the admin-edited keys show Expired', async () => {
     // The previous step left the Keys page open.
-    await page.getByPlaceholder('Search', { exact: true }).fill(`${prefix}-admin-`);
+    await page.getByPlaceholder('Search by name', { exact: true }).fill(`${prefix}-admin-`);
     for (const key of changedKeys) {
       await expect(page.locator(`[role="row"][data-id="${key.key_id}"]`)
         .getByText('Expired', { exact: true })).toBeVisible({ timeout: UI_READY });
