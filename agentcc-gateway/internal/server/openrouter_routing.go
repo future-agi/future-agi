@@ -11,6 +11,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -334,15 +335,34 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 // wrapAttemptTimeout converts a per-attempt timeout (attemptCtx expired while
 // parentCtx is still live) into a 504 gateway_timeout APIError so failover and
 // model fallbacks treat it as a timeout without seeing a dead parent context.
+// Real provider API errors (such as a buffered 429/4xx/5xx returned right as
+// the attempt deadline expires) and non-timeout errors are preserved verbatim.
 func wrapAttemptTimeout(parentCtx, attemptCtx context.Context, err error) error {
-	if routing.DispatchRejection(err) != nil {
+	if err == nil || routing.DispatchRejection(err) != nil {
 		return err
 	}
-	if err != nil && parentCtx.Err() == nil && attemptCtx.Err() == context.DeadlineExceeded {
-		timeout := models.ErrGatewayTimeout("upstream provider request timed out")
-		timeout.NotSent = models.NotSent(err)
-		timeout.WaitedForMemory = !timeout.NotSent && models.NotTheProviders(err)
-		return timeout
+	if _, _, skipped := routing.SkippedHop(err); skipped {
+		return err
 	}
-	return err
+	if parentCtx.Err() != nil || attemptCtx.Err() != context.DeadlineExceeded {
+		return err
+	}
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		// Preserve any concrete provider or gateway API error (429, 4xx, 5xx,
+		// provider-authored 408/504, or already-classified 504 gateway_timeout).
+		// Only gateway-local pre-call/pre-send 408 timeouts (ErrEndedBeforeCall /
+		// ErrEndedBeforeSend) are normalized into 504 gateway_timeout while
+		// keeping NotSent/WaitedForMemory.
+		if apiErr == nil || apiErr.ProviderStatus != 0 || apiErr.UpstreamStatus != 0 || apiErr.ProviderRejected ||
+			apiErr.Status != http.StatusRequestTimeout || apiErr.Type != models.ErrTypeTimeout {
+			return err
+		}
+	} else if !common.ReadTimedOut(err) && !errors.Is(err, context.Canceled) {
+		return err
+	}
+	timeout := models.ErrGatewayTimeout("upstream provider request timed out")
+	timeout.NotSent = models.NotSent(err)
+	timeout.WaitedForMemory = !timeout.NotSent && models.NotTheProviders(err)
+	return timeout
 }

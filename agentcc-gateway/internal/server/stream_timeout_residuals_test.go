@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1810,4 +1812,198 @@ func TestNativeResponsesStreamFailover(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("provider 429 at attempt deadline preserves 429 and fails over when on_timeout is false", func(t *testing.T) {
+		const (
+			clientLimit       = 2 * time.Minute
+			defaultLimit      = time.Minute
+			ceiling           = 5 * time.Minute
+			perAttemptTimeout = time.Second
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, defaultLimit, ceiling,
+			nil, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p1Calls.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body: &delayOnCloseBody{
+							Reader: strings.NewReader(`{"error":{"message":"primary rate limit","type":"rate_limit_error","code":"rate_limit_exceeded"}}`),
+							delay:  2 * time.Second,
+						},
+					}, nil
+				})},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("native 429 backup ok"), false)
+				})},
+			})
+		cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+		h.failover.Store(routing.NewFailover(config.FailoverConfig{
+			Enabled:           true,
+			MaxAttempts:       2,
+			PerAttemptTimeout: perAttemptTimeout,
+			OnStatusCodes:     []int{http.StatusTooManyRequests},
+			OnTimeout:         false,
+		}, h.registry.Router(), nil, cbReg))
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "native 429 backup ok") {
+				t.Fatalf("status=%d p1=%d p2=%d body=%s; want 200 from failover target 2", w.Code, p1Calls.Load(), p2Calls.Load(), w.Body.String())
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+			if got := w.Header().Get("x-agentcc-provider"); got != "openai-2" {
+				t.Errorf("x-agentcc-provider=%q, want openai-2", got)
+			}
+		})
+	})
+
+	t.Run("provider 429 at attempt deadline returns 429 rather than 504 when not failover-eligible", func(t *testing.T) {
+		const (
+			clientLimit       = 2 * time.Minute
+			defaultLimit      = time.Minute
+			ceiling           = 5 * time.Minute
+			perAttemptTimeout = time.Second
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, defaultLimit, ceiling,
+			nil, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p1Calls.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body: &delayOnCloseBody{
+							Reader: strings.NewReader(`{"error":{"message":"primary rate limit","type":"rate_limit_error","code":"rate_limit_exceeded"}}`),
+							delay:  2 * time.Second,
+						},
+					}, nil
+				})},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("unused"), false)
+				})},
+			})
+		cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+		h.failover.Store(routing.NewFailover(config.FailoverConfig{
+			Enabled:           true,
+			MaxAttempts:       2,
+			PerAttemptTimeout: perAttemptTimeout,
+			OnStatusCodes:     []int{http.StatusServiceUnavailable},
+			OnTimeout:         false,
+		}, h.registry.Router(), nil, cbReg))
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusTooManyRequests {
+				t.Fatalf("status=%d p1=%d p2=%d body=%s; want 429 preserved", w.Code, p1Calls.Load(), p2Calls.Load(), w.Body.String())
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 0 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 0", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+}
+
+type delayOnCloseBody struct {
+	io.Reader
+	delay time.Duration
+}
+
+func (b *delayOnCloseBody) Close() error {
+	if b.delay > 0 {
+		time.Sleep(b.delay)
+	}
+	return nil
+}
+
+func TestWrapAttemptTimeoutPreservesRealAPIErrors(t *testing.T) {
+	parent := t.Context()
+	attempt, cancel := context.WithTimeout(parent, 0)
+	defer cancel()
+	<-attempt.Done()
+
+	provider429 := &models.APIError{
+		Status:           http.StatusTooManyRequests,
+		ProviderStatus:   http.StatusTooManyRequests,
+		UpstreamStatus:   http.StatusTooManyRequests,
+		Type:             models.ErrTypeRateLimit,
+		Code:             "rate_limit_exceeded",
+		Message:          "rate limited",
+		ProviderRejected: true,
+	}
+	provider408 := &models.APIError{
+		Status:           http.StatusRequestTimeout,
+		ProviderStatus:   http.StatusRequestTimeout,
+		UpstreamStatus:   http.StatusRequestTimeout,
+		Type:             models.ErrTypeTimeout,
+		Code:             "provider_408",
+		Message:          "provider request timeout",
+		ProviderRejected: true,
+	}
+	waited504 := models.ErrGatewayTimeout("upstream waited")
+	waited504.WaitedForMemory = true
+	skipErr := routing.SkipHop(nil, models.ReasonPolicy)
+	customErr := errors.New("non-timeout transport refusal")
+
+	preserved := []struct {
+		name string
+		err  error
+	}{
+		{"buffered 429", models.ErrTooManyRequests("primary rate limit")},
+		{"provider 429", provider429},
+		{"provider 400", models.ErrBadRequest("invalid_request", "bad input")},
+		{"provider 503", models.ErrServiceUnavailable("overloaded")},
+		{"provider-authored 408", provider408},
+		{"already-classified 504 waited", waited504},
+		{"skipped hop", skipErr},
+		{"non-timeout custom error", customErr},
+	}
+	for _, tc := range preserved {
+		t.Run("preserves_"+tc.name, func(t *testing.T) {
+			got := wrapAttemptTimeout(parent, attempt, tc.err)
+			if got != tc.err {
+				t.Fatalf("wrapAttemptTimeout(%v) = %v, want original error %v", tc.err, got, tc.err)
+			}
+		})
+	}
+
+	converted := []struct {
+		name        string
+		err         error
+		wantNotSent bool
+	}{
+		{"deadline exceeded", context.DeadlineExceeded, false},
+		{"wrapped deadline exceeded", fmt.Errorf("stream start: %w", context.DeadlineExceeded), false},
+		{"ended before send", models.ErrEndedBeforeSend(attempt), true},
+		{"ended before call", models.ErrEndedBeforeCall(attempt), false},
+	}
+	for _, tc := range converted {
+		t.Run("converts_"+tc.name, func(t *testing.T) {
+			got := wrapAttemptTimeout(parent, attempt, tc.err)
+			var apiErr *models.APIError
+			if !errors.As(got, &apiErr) || apiErr.Status != http.StatusGatewayTimeout || models.NotSent(got) != tc.wantNotSent {
+				t.Fatalf("wrapAttemptTimeout(%v) = %v (notSent=%t), want 504 gateway_timeout (notSent=%t)",
+					tc.err, got, models.NotSent(got), tc.wantNotSent)
+			}
+		})
+	}
 }
