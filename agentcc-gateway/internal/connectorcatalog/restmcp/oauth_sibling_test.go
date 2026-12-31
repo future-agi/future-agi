@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
@@ -11,18 +12,24 @@ import (
 
 const discordPath = "/discord/mcp"
 
-// discordCatalog is the repository's Discord app alone.
+var discordOnce struct {
+	sync.Once
+	app *manifest.App
+}
+
+// discordCatalog is the repository's Discord app alone. The whole catalog is
+// read once for all of these tests, which change only copies of its records.
 func discordCatalog(t *testing.T) *manifest.Catalog {
 	t.Helper()
-	cat, err := loadRepoCatalog(t)
-	if err != nil {
-		t.Fatal(err)
+	discordOnce.Do(func() {
+		if cat, err := loadRepoCatalog(t); err == nil {
+			discordOnce.app = cat.Records.App("discord")
+		}
+	})
+	if discordOnce.app == nil {
+		t.Fatal("the catalog did not load, or has no discord app")
 	}
-	app := cat.Records.App("discord")
-	if app == nil {
-		t.Fatal("the catalog has no discord app")
-	}
-	return &manifest.Catalog{Apps: []*manifest.App{app}}
+	return &manifest.Catalog{Apps: []*manifest.App{discordOnce.app}}
 }
 
 func discordRuntime(t *testing.T, h http.HandlerFunc) (*vendorFake, *runtimeUnder) {
@@ -172,5 +179,73 @@ func TestOAuthSiblingOnlyWhenTheSchemeTellsThemApart(t *testing.T) {
 	cat.Apps[0].Providers = append(cat.Apps[0].Providers, &again)
 	if _, err := Compile(cat); err == nil {
 		t.Error("two oauth2 providers share one path")
+	}
+}
+
+// Only the bot provider's own scheme reaches the bot provider, which sends the
+// header on to Discord as given. Every other Authorization is the OAuth
+// sibling's, which refuses what is not a well-formed bearer token, so no
+// spelling of a person's token is forwarded as a bot credential.
+func TestSharedPathAuthorizationRouting(t *testing.T) {
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	call := func(tool string) string {
+		return `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + tool + `","arguments":{}}}`
+	}
+	for _, tc := range []struct {
+		name, authorization, provider string
+		served                        bool
+	}{
+		{"bearer", "Bearer user-token-1234", "oauth", true},
+		{"bearer, lower case", "bearer user-token-1234", "oauth", true},
+		{"bot", "Bot bot-token-1234", "futureagi-rest", true},
+		{"bot, lower case", "bot bot-token-1234", "futureagi-rest", true},
+		{"no credential", "", "futureagi-rest", false},
+		{"bearer and a tab", "Bearer\tuser-token-1234", "oauth", false},
+		{"lower-case bearer and a tab", "bearer\tuser-token-1234", "oauth", false},
+		{"bearer, a tab and a space", "Bearer\t user-token-1234", "oauth", false},
+		{"bearer, a space and a tab", "Bearer \tuser-token-1234", "oauth", false},
+		{"bare bearer", "Bearer", "oauth", false},
+		{"bare lower-case bearer", "bearer", "oauth", false},
+		{"bearer and spaces", "Bearer   ", "oauth", false},
+		{"bearer and a colon", "Bearer:user-token-1234", "oauth", false},
+		{"bearer and a comma", "Bearer,user-token-1234", "oauth", false},
+		{"bearer and a no-break space", "Bearer\u00a0user-token-1234", "oauth", false},
+		{"a token with no scheme", "user-token-1234", "oauth", false},
+		{"another scheme", "Basic dXNlcjp0b2tlbg==", "oauth", false},
+		{"bot and a tab", "Bot\tbot-token-1234", "oauth", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, rt := discordRuntime(t, jsonAnswer(http.StatusOK, map[string]any{"id": "110022003300440055", "username": "ada"}))
+			var headers []string
+			req, _ := http.NewRequest(http.MethodPost, discordPath, nil)
+			if tc.authorization != "" {
+				headers = []string{"Authorization", tc.authorization}
+				req.Header.Set("Authorization", tc.authorization)
+			}
+			if got := compileOne(t, discordCatalog(t), "discord").forRequest(req).Provider; got != tc.provider {
+				t.Fatalf("routed to %s, want %s", got, tc.provider)
+			}
+			if !tc.served {
+				for _, body := range []string{list, call("get_current_bot_user"), call("get_current_user")} {
+					if r := rt.post(t, discordPath, body, headers...); r.Status != http.StatusUnauthorized {
+						t.Errorf("answered HTTP %d: %s", r.Status, r.Raw)
+					}
+				}
+				if got := fake.requests(); len(got) != 0 {
+					t.Fatalf("a refused credential reached Discord: %+v", got)
+				}
+				return
+			}
+			tool, want := "get_current_user", "Bearer user-token-1234"
+			if tc.provider != "oauth" {
+				tool, want = "get_current_bot_user", tc.authorization
+			}
+			if res := decodeCall(t, rt.post(t, discordPath, call(tool), headers...)); res.IsError {
+				t.Fatalf("%s = %+v", tool, res)
+			}
+			if got := fake.requests(); len(got) != 1 || got[0].Header.Get("Authorization") != want {
+				t.Fatalf("Discord saw %+v, want one call with %q", got, want)
+			}
+		})
 	}
 }

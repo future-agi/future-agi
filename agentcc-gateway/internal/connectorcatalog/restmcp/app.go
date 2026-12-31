@@ -59,8 +59,9 @@ type App struct {
 	managedHash   string
 
 	// oauth is the app's oauth2 REST sibling, which shares /<app-id>/mcp with
-	// this api_key provider: it answers the requests whose Authorization
-	// scheme is Bearer (forRequest), with its own credential rule and tools.
+	// this api_key provider: it answers every request whose Authorization is
+	// not under this provider's own scheme (forRequest), with its own
+	// credential rule and tools.
 	oauth *App
 }
 
@@ -215,35 +216,42 @@ func oauthSiblings(a, b *App) (primary, sibling *App, ok bool) {
 	if a.ID != b.ID || a.cred.oauth2 || !b.cred.oauth2 || a.oauth != nil || a.cred.bearer || a.cred.managedBearerFallback {
 		return nil, nil, false
 	}
-	return a, b, a.cred.ownScheme()
+	return a, b, a.cred.ownScheme() != ""
 }
 
-// ownScheme reports whether the credential's secret is sent in Authorization
-// under a declared scheme that is not Bearer.
-func (s *credentialSpec) ownScheme() bool {
+// ownScheme is the declared scheme, other than Bearer, under which the
+// credential's secret is sent in Authorization ("Bot"), or "" when there is none.
+func (s *credentialSpec) ownScheme() string {
 	for _, p := range s.parts {
 		if p.in != "header" || !p.secret || !strings.EqualFold(p.name, "Authorization") {
 			continue
 		}
 		scheme, _, spaced := strings.Cut(p.prefix, " ")
-		return spaced && scheme != "" && !strings.EqualFold(scheme, "Bearer")
+		if spaced && !strings.EqualFold(scheme, "Bearer") {
+			return scheme
+		}
+		return ""
 	}
-	return false
+	return ""
 }
 
-// forRequest is the provider that answers r: the oauth2 sibling when the
-// request's Authorization scheme is Bearer, else the provider itself. A
-// malformed bearer credential goes to the sibling, which refuses it, so it is
-// never sent to the vendor as the api_key provider's own.
+// forRequest is the provider that answers r. On a shared path the api_key
+// provider, which sends its Authorization header on to the vendor as given,
+// answers only its own scheme followed by a space, or a request with no
+// credential. Everything else goes to the oauth2 sibling, whose parser takes
+// a well-formed bearer token and refuses the rest. So no spelling of a
+// person's token ("Bearer" and a tab, a colon, or nothing after it) can reach
+// the vendor through the api_key provider.
 func (a *App) forRequest(r *http.Request) *App {
 	if a == nil || a.oauth == nil {
 		return a
 	}
-	scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if strings.EqualFold(scheme, "Bearer") {
-		return a.oauth
+	authorization := r.Header.Get("Authorization")
+	scheme, _, spaced := strings.Cut(authorization, " ")
+	if authorization == "" || (spaced && strings.EqualFold(scheme, a.cred.ownScheme())) {
+		return a
 	}
-	return a
+	return a.oauth
 }
 
 // sharesPath reports whether the app's path answers more than one tool list,
