@@ -24,7 +24,7 @@ function renderDrawer(
   );
 }
 
-const FINAL_DETAIL: RunCostDetailApi = {
+const FINAL_DETAIL: NonNullable<RunCostDetailApi> = {
   credits: 965,
   basis: "list_rate",
   state: "final",
@@ -177,6 +177,28 @@ describe("RunCostDrawer", () => {
       "Cost unavailable",
     );
     expect(screen.getByTestId("run-cost-unavailable")).toBeVisible();
+  });
+
+  it("shows sandbox compute in vCPU-hours and says that its credits include memory", () => {
+    // The generated contract does not name this action and its unit yet.
+    const sandboxCompute = {
+      action: "sandbox compute",
+      quantity: 0.1234,
+      unit: "vcpu_hours",
+      rate_credits: 0.048,
+      credits: 0.02,
+    } as unknown as NonNullable<RunCostDetailApi>["by_action"][number];
+    renderDrawer({
+      ...FINAL_DETAIL,
+      by_action: [...FINAL_DETAIL.by_action, sandboxCompute],
+    });
+
+    const row = screen.getByTestId("run-cost-action-sandbox compute");
+    expect(row).toHaveTextContent("Sandbox compute");
+    expect(row).toHaveTextContent("0.12 vCPU-hours");
+    expect(row).toHaveTextContent("0.048 / vCPU-hour");
+    expect(row).toHaveTextContent("Credits include memory.");
+    expect(row).not.toHaveTextContent(/\bmin\b/);
   });
 
   it("renders nothing when billing_off", () => {

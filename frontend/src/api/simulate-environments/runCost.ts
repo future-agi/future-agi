@@ -163,9 +163,22 @@ export function formatRunCreditsWithUnit(value: CreditAmount): string {
   return `${formatted} ${formatted === "1" ? "credit" : "credits"}`;
 }
 
+// Sandbox compute is billed by the hour. The generated contract does not name
+// these units yet, so a unit nobody named here is written as it was sent.
+const HOURLY_UNITS: Record<string, string> = {
+  vcpu_hours: "vCPU-hour",
+  gib_hours: "GiB-hour",
+};
+
+const costUnit = (unit: string, isOne: boolean): string => {
+  const hourly = HOURLY_UNITS[unit];
+  if (!hourly) return unit.replace(/_/g, " ");
+  return isOne ? hourly : `${hourly}s`;
+};
+
 export function formatCostQuantity(
   quantity: number | null | undefined,
-  unit: "tokens" | "minutes" | null | undefined,
+  unit: string | null | undefined,
 ): string {
   if (quantity == null || !Number.isFinite(quantity) || !unit) return "—";
   if (unit === "tokens") {
@@ -177,13 +190,16 @@ export function formatCostQuantity(
     }
     return `${Math.round(quantity).toLocaleString("en-US")} tokens`;
   }
+  if (unit !== "minutes") {
+    return `${formatCreditTotal(quantity)} ${costUnit(unit, quantity === 1)}`;
+  }
   const rounded = Math.round(quantity * 100) / 100;
   return `${rounded.toLocaleString("en-US", { maximumFractionDigits: 2 })} min`;
 }
 
 export function formatCostRate(
   rateCredits: number | null | undefined,
-  unit: "tokens" | "minutes" | null | undefined,
+  unit: string | null | undefined,
 ): string {
   if (rateCredits == null || !Number.isFinite(rateCredits) || !unit) {
     return "—";
@@ -191,6 +207,13 @@ export function formatCostRate(
   if (unit === "tokens") {
     const perMillion = rateCredits * 1_000_000;
     return `${formatRunCredits(perMillion)} / 1M tokens`;
+  }
+  if (unit !== "minutes") {
+    // An hour costs a few cents: 0.048 must not read as 0.05.
+    const rate = rateCredits.toLocaleString("en-US", {
+      maximumSignificantDigits: 4,
+    });
+    return `${rate} / ${costUnit(unit, true)}`;
   }
   return `${formatRunCredits(rateCredits)} / min`;
 }

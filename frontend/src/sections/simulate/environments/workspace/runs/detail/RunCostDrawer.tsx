@@ -31,10 +31,10 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import SideDrawer from "../../../components/SideDrawer";
 
-const ACTION_LABELS: Record<
-  RunCostByActionApi["action"],
-  { title: string; subtitle: string }
-> = {
+type ActionLabel = { title: string; subtitle: string };
+
+const ACTION_LABELS: Record<RunCostByActionApi["action"], ActionLabel> &
+  Record<string, ActionLabel> = {
   simulation: {
     title: "Simulation",
     subtitle: "Simulated caller and actors",
@@ -42,6 +42,11 @@ const ACTION_LABELS: Record<
   evaluations: {
     title: "Evaluations",
     subtitle: "Platform evaluators and judges",
+  },
+  // The server counts memory in the credits of this row only.
+  "sandbox compute": {
+    title: "Sandbox compute",
+    subtitle: "Quantity and rate are for vCPU. Credits include memory.",
   },
 };
 

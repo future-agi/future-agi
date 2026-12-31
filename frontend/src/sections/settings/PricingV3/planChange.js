@@ -17,12 +17,17 @@ export function errorReason(err, fallback) {
   return reason || fallback;
 }
 
-// A billing date as its UTC day. The plans reply sends ISO text, a plan change
-// Unix seconds. Empty when there is no date to show.
+// A billing date as its UTC day, "Jan 1, 2027". The plans reply sends ISO text, a
+// plan change Unix seconds. Empty when there is no date to show.
 export function billingDay(value) {
   if (value == null || value === "") return "";
   const date = new Date(typeof value === "number" ? value * 1000 : value);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("en-US", {
+        timeZone: "UTC",
+        dateStyle: "medium",
+      });
 }
 
 // What the customer is told after asking to leave a plan. A new plan is paid
@@ -57,3 +62,55 @@ export const otherChanges = (preview) => {
     (item) => !named.some((start) => String(item).startsWith(start)),
   );
 };
+
+const SANDBOX_LINE = "Concurrent sandboxes:";
+
+// The server names the burst number of a plan as its limit. What a plan is sold
+// with is the lower number, so that one goes first, as in the plan comparison.
+function withSoldLimits(line, plans) {
+  if (!String(line).startsWith(SANDBOX_LINE)) return line;
+  return line.replace(/\d+/g, (number) => {
+    const plan = plans.find(
+      (one) => String(one.sandbox_elastic_concurrency) === number,
+    );
+    const limit = Number(plan?.sandbox_concurrency);
+    if (!(limit > 0) || limit === Number(number)) return number;
+    const [sold, burst] = [limit, Number(number)].map((one) =>
+      one.toLocaleString("en-US"),
+    );
+    return `${sold} (burst ${burst})`;
+  });
+}
+
+/** A plan preview as the windows show it: its dates, and the sandbox limits by
+ * `catalogPlans`, the plans of the price catalog. */
+export function shownPreview(preview, catalogPlans) {
+  if (!preview) return preview;
+  const plans = Object.values(catalogPlans ?? {});
+  const withDays = (part, names) => ({
+    ...part,
+    ...Object.fromEntries(
+      names
+        .filter((name) => billingDay(part[name]))
+        .map((name) => [name, billingDay(part[name])]),
+    ),
+  });
+  return {
+    ...withDays(preview, [
+      "effective_date",
+      "next_renewal_date",
+      "service_period_start",
+      "service_period_end",
+    ]),
+    ...(Array.isArray(preview.removed_addons) && {
+      removed_addons: preview.removed_addons.map((addon) =>
+        withDays(addon, ["effective_date"]),
+      ),
+    }),
+    ...(Array.isArray(preview.lost_features) && {
+      lost_features: preview.lost_features.map((line) =>
+        withSoldLimits(line, plans),
+      ),
+    }),
+  };
+}
