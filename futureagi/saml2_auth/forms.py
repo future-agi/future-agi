@@ -29,14 +29,15 @@ class IDPUploadForm(forms.Form):
             except Exception as e:
                 self.add_error("name", str(e))
         if cleaned_data.get("is_enabled"):
-            try:
-                int(cleaned_data.get("identity_type"))
-                if int(cleaned_data.get("identity_type")) not in dict(
-                    SAMLMetadataModel.IDENTITY_CHOICES
-                ):
+            raw_identity_type = cleaned_data.get("identity_type")
+            if raw_identity_type not in (None, ""):
+                try:
+                    if int(raw_identity_type) not in dict(
+                        SAMLMetadataModel.IDENTITY_CHOICES
+                    ):
+                        self.add_error("identity_type", "Invalid identity type.")
+                except (TypeError, ValueError):
                     self.add_error("identity_type", "Invalid identity type.")
-            except TypeError:
-                self.add_error("identity_type", "Invalid identity type.")
 
         # if cleaned_data.get('relay_state'):
         #     try:

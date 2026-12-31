@@ -779,13 +779,14 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	defer mgr.Stop()
 	mgr.refreshClient = anthSrv.Client()
 	mgr.providerBaseOverrides = map[string]string{
-		"xai":    anthSrv.URL,
-		"google": failingGoogleSrv.URL,
+		"xai":          anthSrv.URL,
+		"google":       failingGoogleSrv.URL,
+		"openai-codex": failingGoogleSrv.URL,
 	}
 
 	admin := Caller{WorkspaceID: "ws-refresh", UserID: "alice", IsAdmin: true}
 
-	// 1. Create xAI (default unverified models), Google (will 401), and OpenAI Codex (static fallback).
+	// 1. Create xAI (default unverified models), Google (will 401), OpenAI Codex (will 401) and GitHub (has no list).
 	anthAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
 		Provider:         "xai",
 		Label:            "xAI OAuth",
@@ -817,22 +818,32 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAccount codex: %v", err)
 	}
+	if _, err := mgr.CreateAccount(admin, CreateAccountRequest{
+		Provider: "github-models", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-github-static-1111",
+	}); err != nil {
+		t.Fatalf("CreateAccount github: %v", err)
+	}
 
 	// RefreshModels MUST report:
-	// - live_synced == 1 (ONLY Anthropic, NOT Codex static fallback, NOT failing Google!)
-	// - live_failed == 1 (Google HTTP 401)
-	// - static_fallback_count > 0 (Codex models)
-	// - connected_provider_count == 3 (NOT 16!)
+	// - live_synced == 1 (ONLY Anthropic, NOT GitHub static models, NOT failing Google and Codex!)
+	// - live_failed == 2 (Google and Codex HTTP 401)
+	// - static_fallback_count > 0 (GitHub models)
+	// - connected_provider_count == 4 (NOT 16!)
 	// - LastRefreshedAt != nil (because Anthropic succeeded live)
 	res, err := mgr.RefreshModels(context.Background(), admin)
 	if err != nil {
 		t.Fatalf("RefreshModels: %v", err)
 	}
-	if res.LiveSynced != 1 || res.LiveFailed != 1 || res.ConnectedProviderCount != 3 || res.StaticFallbackCount == 0 || res.LastRefreshedAt == nil {
+	if res.LiveSynced != 1 || res.LiveFailed != 2 || res.ConnectedProviderCount != 4 || res.StaticFallbackCount == 0 || res.LastRefreshedAt == nil {
 		t.Fatalf("RefreshModels dishonest counts: %+v", res)
 	}
-	if len(res.Errors) != 1 || res.Errors[0].AccountID != googleAcct.ID || !strings.Contains(res.Errors[0].Error, "HTTP 401") {
-		t.Fatalf("expected sanitized Google 401 error, got %+v", res.Errors)
+	if len(res.Errors) != 2 {
+		t.Fatalf("expected the Google and Codex errors, got %+v", res.Errors)
+	}
+	for i, id := range []string{googleAcct.ID, codexAcct.ID} {
+		if res.Errors[i].AccountID != id || !strings.Contains(res.Errors[i].Error, "HTTP 401") {
+			t.Fatalf("expected a sanitized 401 error of %s, got %+v", id, res.Errors[i])
+		}
 	}
 
 	// Anthropic's unverified default models MUST be replaced by live response (dropping old defaults).
@@ -845,10 +856,10 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	if googleView.ModelsVerified || !strings.Contains(googleView.LastModelsSyncError, "HTTP 401") {
 		t.Fatalf("Google account sync error missing: %+v", googleView)
 	}
-	// Codex account MUST remain ModelsVerified=false (static fallback).
+	// Codex account MUST remain ModelsVerified=false and say why.
 	codexView, _ := mgr.GetAccount(admin, codexAcct.ID)
-	if codexView.ModelsVerified {
-		t.Fatalf("Codex static fallback must not be marked ModelsVerified=true")
+	if codexView.ModelsVerified || !strings.Contains(codexView.LastModelsSyncError, "HTTP 401") {
+		t.Fatalf("a refused Codex account must not be verified and must keep its error: %+v", codexView)
 	}
 
 	// 2. Workspace with ONLY failing account MUST keep LastRefreshedAt == nil (never fake success!).

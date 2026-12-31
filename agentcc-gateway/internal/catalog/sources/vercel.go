@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 // vercelSnapshot is Vercel AI Gateway's public /v1/models list, trimmed to the
@@ -66,6 +67,7 @@ type vercelModelEntry struct {
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	Description         string `json:"description"`
+	Type                string `json:"type"`
 	Created             int64  `json:"created"`
 	ContextWindow       int    `json:"context_window"`
 	ContextLength       int    `json:"context_length"`
@@ -79,7 +81,26 @@ type vercelModelEntry struct {
 	Pricing             map[string]any `json:"pricing"`
 }
 
-// ParseVercel reads a Vercel AI Gateway GET /v1/models response.
+// vercelMode is the mode of a model that Vercel lists as typ. A type without a
+// mode of its own is kept as Vercel names it, so that it never passes for chat.
+func vercelMode(typ string) modeldb.ModelMode {
+	switch typ = strings.ToLower(strings.TrimSpace(typ)); typ {
+	case "language":
+		return modeldb.ModeChat
+	case "image":
+		return modeldb.ModeImageGeneration
+	case "audio", "speech":
+		return modeldb.ModeAudioSpeech
+	case "transcription":
+		return modeldb.ModeAudioTranscription
+	case "reranking":
+		return modeldb.ModeRerank
+	}
+	return modeldb.ModelMode(typ)
+}
+
+// ParseVercel reads a Vercel AI Gateway GET /v1/models response. A model's type
+// gives its Mode (vercelMode), priced or not.
 //
 // Pricing lines map directly: input->Prompt, output->Completion,
 // input_cache_read->CacheRead, input_cache_write->CacheWrite, image->Image,
@@ -118,6 +139,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 			ID:                  d.ID,
 			Name:                d.Name,
 			Description:         d.Description,
+			Mode:                vercelMode(d.Type),
 			Created:             d.Created,
 			ContextLength:       ctxLen,
 			MaxOutputTokens:     maxOut,
