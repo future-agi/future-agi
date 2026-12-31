@@ -8,7 +8,9 @@ before, until somebody saves it again (AgentccHeldRequestTags). The gateway is t
 never stored in them (agentcc-gateway internal/plugins/budget/request_tags.go).
 """
 
+import math
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -190,29 +192,64 @@ def older_gateway_note(org_id: Any) -> dict[str, str]:
     return {"gateway_warning": OLDER_GATEWAY} if older else {}
 
 
-def tag_budget_spend(org_id: Any, period: str) -> dict[str, dict[str, Any]]:
-    """What the gateway counted in ``period`` for each tag budget of the organization.
+def gateway_budget_spend(
+    org_id: Any, period: str, *, include_tags: bool = False
+) -> tuple[Decimal | None, dict[str, dict[str, Any]]]:
+    """What the gateway counted in ``period`` for the org budget and, optionally,
+    each tag budget of the organization.
 
-    ``tag_spend`` holds the amounts. ``tag_spend_since`` says for a budget whose spend
-    is not known since when the gateway counts it, where it can say that.
+    Returns ``(org_spend, tag_extra)`` where ``org_spend`` is a ``Decimal`` when the
+    gateway reports a known org spend for ``period`` (or ``None`` otherwise), and
+    ``tag_extra`` holds ``tag_spend`` and ``tag_spend_since`` when ``include_tags``
+    is true.
     """
     from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 
     spend: dict[str, float] = {}
     since: dict[str, str] = {}
+    org_spend: Decimal | None = None
     try:
         answer = get_gateway_client().get_tag_budgets(org_id, timeout=READ_SECONDS)
     except (GatewayClientError, ValueError) as error:
         # An older gateway has no such answer, and one may be away.
         logger.info("tag_budget_spend_unknown", error_class=type(error).__name__)
         answer = None
-    tags = answer.get("tags") if isinstance(answer, Mapping) else None
-    for name, one in (tags if isinstance(tags, Mapping) else {}).items():
-        if not isinstance(one, Mapping) or one.get("period") != period:
-            continue
-        spent = one.get("spent_usd")
-        if isinstance(spent, int | float) and not isinstance(spent, bool):
-            spend[str(name)] = float(spent)
-        elif isinstance(one.get("counts_since"), str):
-            since[str(name)] = one["counts_since"]
-    return {"tag_spend": spend, "tag_spend_since": since}
+    if isinstance(answer, Mapping):
+        org_entry = answer.get("org")
+        if isinstance(org_entry, Mapping) and org_entry.get("period") == period:
+            raw_org = org_entry.get("spent_usd")
+            if (
+                isinstance(raw_org, int | float)
+                and not isinstance(raw_org, bool)
+                and math.isfinite(raw_org)
+                and raw_org >= 0
+            ):
+                org_spend = Decimal(str(raw_org))
+        if include_tags:
+            tags = answer.get("tags")
+            for name, one in (tags if isinstance(tags, Mapping) else {}).items():
+                if not isinstance(one, Mapping) or one.get("period") != period:
+                    continue
+                spent = one.get("spent_usd")
+                if (
+                    isinstance(spent, int | float)
+                    and not isinstance(spent, bool)
+                    and math.isfinite(spent)
+                ):
+                    spend[str(name)] = float(spent)
+                elif isinstance(one.get("counts_since"), str):
+                    since[str(name)] = one["counts_since"]
+    tag_extra: dict[str, dict[str, Any]] = (
+        {"tag_spend": spend, "tag_spend_since": since} if include_tags else {}
+    )
+    return org_spend, tag_extra
+
+
+def tag_budget_spend(org_id: Any, period: str) -> dict[str, dict[str, Any]]:
+    """What the gateway counted in ``period`` for each tag budget of the organization.
+
+    ``tag_spend`` holds the amounts. ``tag_spend_since`` says for a budget whose spend
+    is not known since when the gateway counts it, where it can say that.
+    """
+    _, tag_extra = gateway_budget_spend(org_id, period, include_tags=True)
+    return tag_extra

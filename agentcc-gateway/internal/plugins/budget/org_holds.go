@@ -311,9 +311,30 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	}
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
+	bc.unpricedBooked = false
 	bc.doubts = budgetpkg.Doubts{}
 	bc.warnedThresholds = nil
 	bc.periodStart = start
+}
+
+func (bc *orgBudgetCounter) markUnpricedBooked(period string, now time.Time) {
+	if bc == nil {
+		return
+	}
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	bc.roll(period, now)
+	bc.unpricedBooked = true
+}
+
+func (bc *orgBudgetCounter) hasUnpricedBooked(period string, now time.Time) bool {
+	if bc == nil {
+		return false
+	}
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	bc.roll(period, now)
+	return bc.unpricedBooked
 }
 
 func (bc *orgBudgetCounter) currentHeld(period string, now time.Time) (int64, map[string]int64) {
@@ -706,7 +727,9 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 		case holdFits:
 			return nil
 		case limitSpent:
-			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), nil, now)
+			msg := spentMessage(h.level, h.key, named, spent, limit, h.period) +
+				unpricedSpentNote(unpricedOnOwnKey(rc, e), h.counter.hasUnpricedBooked(h.period, now))
+			return blockedMove(rc, h, msg, nil, now)
 		case overWorstCase:
 			msg := worstCaseMessage(h.level, h.key, float64(amount)/1e6, limit-spent)
 			if named != "" {
@@ -776,4 +799,20 @@ func spentMessage(level, key, named string, spent, limit float64, period string)
 		return fmt.Sprintf("%s '%s' budget exceeded: %s", level, key, of)
 	}
 	return "org budget exceeded: " + of
+}
+
+// unpricedSpentNote appends an explanation when a spent blocking limit refuses
+// a call for a model with no price, or when unpriced calls booked conservative
+// spend into that counter in the current period.
+func unpricedSpentNote(callUnpriced, counterHasUnpriced bool) string {
+	switch {
+	case callUnpriced && counterHasUnpriced:
+		return "; this model has no price, and unpriced calls were counted conservatively against this budget (at the highest prior call or the full limit). Set a price for the model in Org config > Budgets > Custom pricing to count future calls at actual cost"
+	case callUnpriced:
+		return "; this model has no price, so blocking budgets count each call conservatively (at the highest prior call or the full limit). Set a price for the model in Org config > Budgets > Custom pricing to count future calls at actual cost"
+	case counterHasUnpriced:
+		return "; this total includes conservative spend counted for calls to models without a price. Set prices for unpriced models in Org config > Budgets > Custom pricing to count future calls at actual cost"
+	default:
+		return ""
+	}
 }

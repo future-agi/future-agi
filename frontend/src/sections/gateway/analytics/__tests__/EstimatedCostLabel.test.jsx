@@ -6,6 +6,7 @@ import CostTotal from "../../components/CostTotal";
 import { BillingSection } from "../../logs/RequestRoutingDetails";
 import { overviewCost } from "../../utils/analyticsHelpers";
 import {
+  ESTIMATED_COST_HINT,
   costTotal,
   estimatedNote,
   isEstimatedCost,
@@ -22,6 +23,8 @@ describe("estimated cost display", () => {
     expect(partial.text).toBe("$1.25 (est.)");
     expect(partial.title).toContain(estimatedNote(2, 10));
     expect(partial.title).toContain("part of this total is an estimate");
+    expect(partial.title).toMatch(/blocking budgets count.*conservatively/i);
+    expect(partial.title).not.toMatch(/not counted in gateway budgets/i);
 
     const all = costTotal("1.25", {
       unpriced: 0,
@@ -31,6 +34,8 @@ describe("estimated cost display", () => {
     });
     expect(all.text).toBe("$1.25 (est.)");
     expect(all.title).toContain("this total is an estimate");
+    expect(all.title).toMatch(/blocking budgets count.*conservatively/i);
+    expect(all.title).not.toMatch(/not counted in gateway budgets/i);
   });
 
   it("leaves totals unchanged when estimated_cost_requests is 0 or absent", () => {
@@ -74,7 +79,7 @@ describe("estimated cost display", () => {
     ).toBe(false);
   });
 
-  it("labels an estimated request in BillingSection as an estimate not counted in budgets", () => {
+  it("labels an estimated request honestly for blocking budgets", () => {
     render(
       <BillingSection
         log={{
@@ -84,8 +89,14 @@ describe("estimated cost display", () => {
       />,
     );
     expect(screen.getByText(/\(estimate\)/)).toBeInTheDocument();
-    expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
-      /estimate from the control plane catalogue.*Gateway budgets did not count it/i,
+    const alert = screen.getByTestId("unpriced-cost-alert");
+    expect(alert).toHaveTextContent(
+      /estimate from the control plane catalogue.*counted conservatively/i,
     );
+    expect(alert).not.toHaveTextContent(/did not count it/i);
+    expect(ESTIMATED_COST_HINT).toMatch(
+      /blocking budgets count.*conservatively/i,
+    );
+    expect(ESTIMATED_COST_HINT).not.toMatch(/did not count it/i);
   });
 });
