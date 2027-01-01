@@ -95,11 +95,12 @@ def _is_cloud_deployment() -> bool:
 
 
 def _has_platform_gateway() -> bool:
-    """Return True when the internal platform gateway key is configured."""
+    """Return True when the internal platform gateway is active and configured."""
     try:
-        from ee.usage.services.gateway_llm_client import _get_setting
+        from ee.usage.services.gateway_llm_client import _resolve_gateway_config
 
-        return bool((_get_setting("AGENTCC_INTERNAL_API_KEY") or "").strip())
+        base_url, api_key, mode = _resolve_gateway_config()
+        return bool(base_url and api_key and mode in ("cloud", "ee"))
     except Exception:
         return bool((os.getenv("AGENTCC_INTERNAL_API_KEY") or "").strip())
 
@@ -275,6 +276,7 @@ def configure_prompt_generator_llm(
         org_id=None,
         require_gateway=_is_cloud_deployment(),
     )
+    generator.llm._disable_gateway_sdk_retries = True
     if organization_id is not None and hasattr(generator, "organization_id"):
         generator.organization_id = str(organization_id)
     return resolved

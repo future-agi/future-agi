@@ -249,7 +249,22 @@ class PromptGenerator:
                 provider=self._config.provider,
                 require_gateway=LLM._is_cloud_deployment(),
             )
+            self.llm._disable_gateway_sdk_retries = True
         return self.llm
+
+    def _require_complete_llm_usage(self) -> None:
+        agent_llm = self.llm
+        if agent_llm is None:
+            return
+        from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
+
+        call_counts = getattr(agent_llm, "_call_counts", None) or {}
+        missing_usage = int(call_counts.get("missing_usage", 0) or 0)
+        llm_cost = getattr(agent_llm, "cost", None)
+        if missing_usage > 0 or (
+            isinstance(llm_cost, dict) and cost_is_unknown(llm_cost)
+        ):
+            raise ValueError("Prompt provider did not report complete billable usage")
 
     def generate_prompt(self, payload, call_log_row) -> dict[str, Any]:
         try:
@@ -654,6 +669,13 @@ class PromptGenerator:
             )
 
             require_stage(job, intention_analysis)
+            if job is None:
+                if (
+                    not isinstance(intention_analysis, str)
+                    or not intention_analysis.strip()
+                ):
+                    raise ValueError("Prompt stage returned no text")
+                self._require_complete_llm_usage()
 
             # Step 2: Identify Changes and Preservation Requirements
             if improve_id and ws_manager:
@@ -675,6 +697,8 @@ class PromptGenerator:
                 raise ValueError("The change plan is empty.")
 
             require_stage(job, change_plan)
+            if job is None:
+                self._require_complete_llm_usage()
 
             # Legacy stage 3 (mock): Generate Initial Draft
             if improve_id and ws_manager:
@@ -757,6 +781,7 @@ class PromptGenerator:
 
             if not isinstance(improved_prompt, str) or not improved_prompt.strip():
                 raise ValueError("Prompt stage returned no text")
+            self._require_complete_llm_usage()
 
             if improve_id and ws_manager:
                 logger.info(f"Sending completed message for improve_id: {improve_id}")
@@ -861,11 +886,13 @@ class PromptGenerator:
             )
 
             require_stage(job, validated_analysis)
-            if job is None and (
-                not isinstance(validated_analysis, str)
-                or not validated_analysis.strip()
-            ):
-                raise ValueError("Prompt stage returned no text")
+            if job is None:
+                if (
+                    not isinstance(validated_analysis, str)
+                    or not validated_analysis.strip()
+                ):
+                    raise ValueError("Prompt stage returned no text")
+                self._require_complete_llm_usage()
 
             # Step 2: Generate prompt from the analysis
             if generation_id and ws_manager:
@@ -893,6 +920,7 @@ class PromptGenerator:
                 or not generation_response.strip()
             ):
                 raise ValueError("Prompt stage returned no text")
+            self._require_complete_llm_usage()
 
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_completed_message(
@@ -1780,7 +1808,42 @@ class PromptSuggestionGenerator:
                 provider=self._config.provider,
                 require_gateway=LLM._is_cloud_deployment(),
             )
+            self.llm._disable_gateway_sdk_retries = True
         return self.llm
+
+    def _run_xml_stage(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tag: str,
+        model: str | None = None,
+    ) -> str:
+        llm = self._get_llm()
+        call_kwargs: dict[str, Any] = {"messages": messages}
+        if model:
+            call_kwargs["model"] = model
+        response = llm._get_completion_content(**call_kwargs)
+        finish_reason = getattr(llm, "last_finish_reason", None)
+        if finish_reason != "stop":
+            raise ValueError(
+                "Prompt suggestion provider did not confirm completion "
+                f"(finish_reason={finish_reason!r})"
+            )
+        open_tag = f"<{tag}>"
+        close_tag = f"</{tag}>"
+        if not isinstance(response, str) or open_tag not in response:
+            raise ValueError(
+                f"Prompt suggestion stage missing complete <{tag}> XML block"
+            )
+        after_open = response.split(open_tag, 1)[1]
+        if close_tag not in after_open:
+            raise ValueError(
+                f"Prompt suggestion stage missing complete <{tag}> XML block"
+            )
+        parsed = after_open.split(close_tag, 1)[0]
+        if not parsed.strip():
+            raise ValueError(f"Prompt suggestion stage returned empty <{tag}> content")
+        return parsed.strip()
 
     def _prompt_suggestion(self, payload):
         prompt = payload.get("prompt")
@@ -1796,7 +1859,7 @@ class PromptSuggestionGenerator:
 
     def _generate_planning(self, prompt: str, example: str, feedback: str) -> str:
         try:
-            response = self._get_llm()._get_completion_content(
+            return self._run_xml_stage(
                 messages=[
                     {
                         "role": "user",
@@ -1805,9 +1868,9 @@ class PromptSuggestionGenerator:
                         ),
                     }
                 ],
+                tag="analysis",
                 model=self._config.model_name,
             )
-            return parse_xml_tag(response=response, tag="analysis")
         except Exception as e:
             logger.exception(f"Error during prompt improvement: {str(e)}")
             raise e
@@ -1816,7 +1879,7 @@ class PromptSuggestionGenerator:
         self, prompt: str, example: str, analysis: str
     ) -> str:
         try:
-            response = self._get_llm()._get_completion_content(
+            return self._run_xml_stage(
                 messages=[
                     {
                         "role": "user",
@@ -1824,16 +1887,16 @@ class PromptSuggestionGenerator:
                             prompt=prompt, example=example, feedback=analysis
                         ),
                     }
-                ]
+                ],
+                tag="suggestion",
             )
-            return parse_xml_tag(response, "suggestion")
         except Exception as e:
             logger.exception(f"Error during prompt improvement: {str(e)}")
             raise e
 
     def _optimize_suggestion(self, generated_suggestion: str) -> str:
         try:
-            response = self._get_llm()._get_completion_content(
+            return self._run_xml_stage(
                 messages=[
                     {
                         "role": "user",
@@ -1841,12 +1904,12 @@ class PromptSuggestionGenerator:
                             generated_suggestion=generated_suggestion
                         ),
                     }
-                ]
+                ],
+                tag="suggestion",
             )
-            return parse_xml_tag(response, "suggestion")
         except Exception as e:
             logger.exception(f"Error during prompt improvement: {str(e)}")
-            return generated_suggestion
+            raise e
 
 
 def main():

@@ -430,6 +430,7 @@ class LLM:
             api_key = self.api_key
         self.is_judge = is_judge
         self._require_gateway = bool(require_gateway)
+        self._disable_gateway_sdk_retries = False
         self.last_finish_reason: str | None = None
 
         # Initialize usage tracking
@@ -1198,6 +1199,13 @@ class LLM:
             and (direct_job is not None or (streaming and ws_manager))
         )
 
+    @staticmethod
+    def _no_retry_gateway_client(client: Any, *, disable_retries: bool) -> Any:
+        """Disable hidden OpenAI SDK retries for metered prompt calls."""
+        if disable_retries and callable(getattr(client, "with_options", None)):
+            return client.with_options(max_retries=0)
+        return client
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -1264,9 +1272,13 @@ class LLM:
 
         from agentcc.services.platform_key import is_gateway_policy_refusal
 
+        disable_retries = getattr(self, "_require_gateway", False) or getattr(
+            self, "_disable_gateway_sdk_retries", False
+        )
+        max_attempts = 1 if disable_retries else self.GATEWAY_MAX_ATTEMPTS
         last_error: BaseException | None = None
         all_transport = True
-        for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
+        for attempt in range(max_attempts):
             gateway_client = base_gateway_client
             if deadline_monotonic is not None:
                 remaining = deadline_monotonic - time.monotonic()
@@ -1290,6 +1302,10 @@ class LLM:
                     )
                 else:
                     kwargs["timeout"] = remaining
+            else:
+                gateway_client = self._no_retry_gateway_client(
+                    gateway_client, disable_retries=disable_retries
+                )
             try:
                 response = gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
@@ -1305,7 +1321,7 @@ class LLM:
                     error=str(gw_err),
                     model=payload.get("model", self.model_name),
                     attempt=attempt + 1,
-                    max_attempts=self.GATEWAY_MAX_ATTEMPTS,
+                    max_attempts=max_attempts,
                 )
                 if deadline_monotonic is not None:
                     # Checked on every attempt, the last included: a bounded
@@ -1316,7 +1332,7 @@ class LLM:
                         raise GatewayDeadlineExceeded(
                             "gateway completion timed out"
                         ) from gw_err
-                if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
+                if attempt < max_attempts - 1:
                     delay = self.GATEWAY_RETRY_BACKOFF[attempt]
                     if deadline_monotonic is not None:
                         delay = min(delay, remaining)
@@ -1332,7 +1348,7 @@ class LLM:
                 return response
         if raise_on_transport_failure and last_error is not None and all_transport:
             raise GatewayTransportError(
-                f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
+                f"gateway transport failed after {max_attempts} attempts"
             ) from last_error
         if self._should_fail_closed_on_cloud_gateway() and last_error is not None:
             self._raise_if_non_retryable_client_error(last_error)
@@ -1476,13 +1492,22 @@ class LLM:
 
         from agentcc.services.platform_key import is_gateway_policy_refusal
 
+        disable_retries = (
+            direct_job is not None
+            or getattr(self, "_require_gateway", False)
+            or getattr(self, "_disable_gateway_sdk_retries", False)
+        )
+        call_client = self._no_retry_gateway_client(
+            gateway_client, disable_retries=disable_retries
+        )
+        max_attempts = 1 if disable_retries else self.GATEWAY_MAX_ATTEMPTS
         last_gw_err: Exception | None = None
-        for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
+        for attempt in range(max_attempts):
             try:
                 return await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    gateway_client.chat.completions.create,
+                    call_client.chat.completions.create,
                     **kwargs,
                 )
             except Exception as gw_err:
@@ -1500,9 +1525,9 @@ class LLM:
                     else str(gw_err),
                     model=payload.get("model", self.model_name),
                     attempt=attempt + 1,
-                    max_attempts=self.GATEWAY_MAX_ATTEMPTS,
+                    max_attempts=max_attempts,
                 )
-                if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
+                if attempt < max_attempts - 1:
                     await asyncio.sleep(self.GATEWAY_RETRY_BACKOFF[attempt])
         if (
             self._should_fail_closed_on_cloud_gateway(direct_job=direct_job)
@@ -1571,6 +1596,10 @@ class LLM:
                 or self._is_cloud_deployment()
             )
 
+        call_client = self._no_retry_gateway_client(
+            gateway_client, disable_retries=True
+        )
+
         if direct_job is not None:
             stream_started = False
 
@@ -1587,7 +1616,7 @@ class LLM:
                 return await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    gateway_client.chat.completions.create,
+                    call_client.chat.completions.create,
                     consume=_consume_gateway_stream,
                     **kwargs,
                 )
@@ -1607,7 +1636,7 @@ class LLM:
                 return None
 
         try:
-            return await gateway_client.chat.completions.create(**kwargs)
+            return await call_client.chat.completions.create(**kwargs)
         except asyncio.CancelledError:
             raise
         except Exception as gw_err:
@@ -2106,7 +2135,12 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
-        if self.provider == "xai" and not self._managed_route_active():
+        use_gateway_only = self._should_fail_closed_on_cloud_gateway()
+        if (
+            self.provider == "xai"
+            and not self._managed_route_active()
+            and not use_gateway_only
+        ):
             self._require_direct_client("llm_client")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
@@ -2142,19 +2176,31 @@ class LLM:
                 )
 
                 # Handle different providers
-                if self.provider == "vllm" and not managed_transport:
+                if (
+                    self.provider == "vllm"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     vllm_result = self._handle_vllm_completion(payload)
                     return str(vllm_result)
-                elif self.provider == "protect" and not managed_transport:
+                elif (
+                    self.provider == "protect"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_result = self._handle_protect_completion(payload)
                     # Return the full protect_result dict for DeterministicEvaluator
                     return protect_result
-                elif self.provider == "protect_flash" and not managed_transport:
+                elif (
+                    self.provider == "protect_flash"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_flash_result = self._handle_protect_flash_completion(
                         payload
                     )
                     return protect_flash_result
-                elif self.provider == "xai":
+                elif self.provider == "xai" and not use_gateway_only:
                     # For XAI, use OpenAI client directly instead of litellm
                     response = self.llm_client.chat.completions.create(
                         model=self.model_name,
@@ -2522,10 +2568,19 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
-        if self.provider == "xai" and not self._managed_route_active():
-            self._require_direct_client("llm_client_async")
         direct_job = direct_metering.active_job(ws_manager)
         direct_metering.check_live(direct_job)
+        use_gateway_only = self._should_fail_closed_on_cloud_gateway(
+            direct_job=direct_job,
+            streaming=streaming,
+            ws_manager=ws_manager,
+        )
+        if (
+            self.provider == "xai"
+            and not self._managed_route_active()
+            and not use_gateway_only
+        ):
+            self._require_direct_client("llm_client_async")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -2566,18 +2621,30 @@ class LLM:
                 )
 
                 # Handle different providers
-                if self.provider == "vllm" and not managed_transport:
+                if (
+                    self.provider == "vllm"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     vllm_result = self._handle_vllm_completion(payload)
                     return str(vllm_result)
-                elif self.provider == "protect" and not managed_transport:
+                elif (
+                    self.provider == "protect"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_result = self._handle_protect_completion(payload)
                     return protect_result
-                elif self.provider == "protect_flash" and not managed_transport:
+                elif (
+                    self.provider == "protect_flash"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_flash_result = self._handle_protect_flash_completion(
                         payload
                     )
                     return protect_flash_result
-                elif self.provider == "xai":
+                elif self.provider == "xai" and not use_gateway_only:
                     # For XAI, use OpenAI client directly instead of litellm
                     response = await direct_metering.dispatch(
                         direct_job,

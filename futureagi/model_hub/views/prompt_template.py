@@ -4727,7 +4727,6 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             _BillingEventType: Any = None
             _UsageEvent: Any = None
             _BillingConfig: Any = None
-            _emit: Any = None
             _refund: Any = None
             _llm_usage_properties: Any = None
             try:
@@ -4736,7 +4735,6 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
                 from ee.usage.schemas.events import UsageEvent as _UsageEvent
                 from ee.usage.services.config import BillingConfig as _BillingConfig
-                from ee.usage.services.emitter import emit as _emit
                 from ee.usage.services.metering import check_usage as _check_usage
                 from ee.usage.utils.event_properties import (
                     llm_usage_properties as _llm_usage_properties,
@@ -4793,12 +4791,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             try:
                 optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
+                if (
+                    not isinstance(optimized_suggestion, str)
+                    or not optimized_suggestion.strip()
+                ):
+                    raise ValueError("Prompt suggestion returned empty output")
 
-                # Validate complete billing evidence and emit credits BEFORE marking
-                # the call log successful so incomplete usage or billing failures
-                # never return HTTP 200 or leave the log as succeeded.
+                # Validate complete billing evidence before settling.
                 agent_llm = getattr(prompt_agent, "llm", None)
+                usage_event = None
                 if agent_llm is not None:
+                    import math
+
                     from agentic_eval.core_evals.fi_utils.token_count_helper import (
                         cost_is_unknown,
                     )
@@ -4807,11 +4811,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     missing_usage = int(call_counts.get("missing_usage", 0) or 0)
                     llm_cost = getattr(agent_llm, "cost", None) or {}
                     actual_cost = llm_cost.get("total_cost")
-                    if (
-                        missing_usage > 0
-                        or cost_is_unknown(llm_cost)
-                        or actual_cost is None
-                    ):
+                    valid_cost = (
+                        actual_cost is not None
+                        and isinstance(actual_cost, (int, float))
+                        and not isinstance(actual_cost, bool)
+                        and math.isfinite(float(actual_cost))
+                        and float(actual_cost) >= 0
+                    )
+                    if missing_usage > 0 or cost_is_unknown(llm_cost) or not valid_cost:
                         logger.error(
                             "analyze_prompt_billing_reconciliation",
                             organization_id=str(org_id or ""),
@@ -4823,7 +4830,6 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                     if (
                         org_obj is not None
-                        and callable(_emit)
                         and _UsageEvent is not None
                         and _BillingEventType is not None
                         and _BillingConfig is not None
@@ -4833,42 +4839,86 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             if callable(_llm_usage_properties)
                             else {}
                         )
-                        _emit(
-                            _UsageEvent(
-                                event_id=single_run_event_id(),
-                                org_id=str(org_obj.id),
-                                event_type=_BillingEventType.AI_PROMPT_IMPROVEMENT,
-                                amount=_BillingConfig.get().calculate_ai_credits(
-                                    actual_cost
-                                ),
-                                properties={
-                                    "source": "analyze_prompt",
-                                    "workspace_id": str(ws_id or ""),
-                                    "raw_cost_usd": str(actual_cost),
-                                    **usage_props,
-                                },
-                            )
+                        raw_log_id = (
+                            getattr(call_log_row, "log_id", None)
+                            if call_log_row is not None
+                            else None
+                        )
+                        event_id = (
+                            str(raw_log_id)
+                            if isinstance(raw_log_id, (str, uuid.UUID))
+                            and str(raw_log_id).strip()
+                            else single_run_event_id()
+                        )
+                        usage_event = _UsageEvent(
+                            event_id=event_id,
+                            org_id=str(org_obj.id),
+                            event_type=_BillingEventType.AI_PROMPT_IMPROVEMENT,
+                            amount=_BillingConfig.get().calculate_ai_credits(
+                                actual_cost
+                            ),
+                            properties={
+                                "source": "analyze_prompt",
+                                "workspace_id": str(ws_id or ""),
+                                "raw_cost_usd": str(actual_cost),
+                                **usage_props,
+                            },
                         )
 
-                if call_log_row is not None:
-                    existing_cfg = call_log_row.config or {}
-                    if isinstance(existing_cfg, str):
-                        try:
-                            existing_cfg = json.loads(existing_cfg)
-                        except ValueError:
-                            existing_cfg = {}
-                    existing_cfg["output_tokens"] = (
-                        count_text_tokens(str(optimized_suggestion or ""))
-                        if callable(count_text_tokens)
-                        else 0
-                    )
-                    call_log_row.config = json.dumps(existing_cfg, default=str)
-                    call_log_row.status = APICallStatusChoices.SUCCESS.value
-                    call_log_row.save(update_fields=["config", "status"])
+                # Save call_log_row BEFORE emitting credits so a DB save error
+                # never creates an orphaned charge. Emitting via emit_with_ack
+                # inside transaction.atomic() rolls back SUCCESS on emit failure
+                # so permanent emitter errors never return HTTP 200 unbilled.
+                from django.conf import settings as django_settings
+
+                with transaction.atomic():
+                    if call_log_row is not None:
+                        existing_cfg = call_log_row.config or {}
+                        if isinstance(existing_cfg, str):
+                            try:
+                                existing_cfg = json.loads(existing_cfg)
+                            except ValueError:
+                                existing_cfg = {}
+                        existing_cfg["output_tokens"] = (
+                            count_text_tokens(str(optimized_suggestion or ""))
+                            if callable(count_text_tokens)
+                            else 0
+                        )
+                        if usage_event is not None:
+                            existing_cfg["usage_event"] = usage_event.model_dump(
+                                mode="json"
+                            )
+                        call_log_row.config = json.dumps(existing_cfg, default=str)
+                        call_log_row.status = APICallStatusChoices.SUCCESS.value
+                        call_log_row.save(update_fields=["config", "status"])
+
+                    if usage_event is not None:
+                        from ee.usage.services import emitter as _emitter_mod
+
+                        usage_enabled = bool(
+                            getattr(django_settings, "USAGE_EVENTS_ENABLED", False)
+                        )
+                        emit_overridden = callable(
+                            getattr(_emitter_mod, "emit", None)
+                        ) and _emitter_mod.emit is not getattr(
+                            _emitter_mod, "_DEFAULT_EMIT", None
+                        )
+                        ack_overridden = (
+                            getattr(_emitter_mod.emit_with_ack, "__module__", None)
+                            != _emitter_mod.__name__
+                        )
+                        if usage_enabled or emit_overridden or ack_overridden:
+                            if not _emitter_mod.emit_with_ack(usage_event):
+                                raise RuntimeError(
+                                    "Failed to emit prompt suggestion usage event"
+                                )
             except Exception:
                 if call_log_row is not None:
                     call_log_row.status = APICallStatusChoices.ERROR.value
-                    call_log_row.save(update_fields=["status"])
+                    try:
+                        call_log_row.save(update_fields=["status"])
+                    except Exception:
+                        logger.exception("analyze_prompt_error_log_save_failed")
                     if (
                         callable(_refund)
                         and getattr(call_log_row, "deducted_cost", 0) > 0

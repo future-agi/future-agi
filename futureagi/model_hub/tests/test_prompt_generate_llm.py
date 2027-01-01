@@ -30,11 +30,13 @@ from model_hub.utils.prompt_generate_llm import (
 
 def _clear_provider_env(monkeypatch):
     monkeypatch.delattr(settings, "AGENTCC_INTERNAL_API_KEY", raising=False)
+    monkeypatch.setattr(settings, "EE_LICENSE_KEY", "", raising=False)
     monkeypatch.setattr(
         "model_hub.utils.prompt_generate_llm._is_cloud_deployment", lambda: False
     )
     for var in (
         "AGENTCC_INTERNAL_API_KEY",
+        "EE_LICENSE_KEY",
         "GOOGLE_APPLICATION_CREDENTIALS",
         "GOOGLE_CLOUD_PROJECT",
         "PROMPT_GENERATE_MODEL",
@@ -307,6 +309,7 @@ def test_configure_prompt_generator_llm_omits_org_id_on_llm_and_keeps_billing_or
         provider="vertex_ai",
         api_key=None,
         org_id=None,
+        require_gateway=False,
     )
 
 
@@ -346,6 +349,7 @@ def test_configure_prompt_generator_llm_replaces_empty_model_with_env_fallback(
         provider="openai",
         api_key="sk-env-openai",
         org_id=None,
+        require_gateway=False,
     )
 
 
@@ -1589,3 +1593,343 @@ def test_analyze_prompt_rejects_incomplete_usage_and_billing_errors_without_succ
     assert resp2.status_code == 400
     assert fake_row_2.status == "error"
     mock_refund_2.assert_called_once_with(fake_row_2)
+
+
+@pytest.mark.parametrize("provider_override", ["vllm", "xai"])
+@pytest.mark.asyncio
+async def test_cloud_vllm_and_xai_overrides_route_via_gateway_never_direct(
+    monkeypatch, provider_override
+):
+    """Cloud require_gateway=True must route vllm/xai overrides through the
+    internal gateway instead of bypassing to direct provider clients."""
+    from agentic_eval.core.llm.llm import LLM
+
+    _clear_provider_env(monkeypatch)
+    gw_response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="Gateway answer"),
+                finish_reason="stop",
+            )
+        ],
+        usage=SimpleNamespace(prompt_tokens=12, completion_tokens=8, total_tokens=20),
+    )
+    fake_sync_gw = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=MagicMock(return_value=gw_response))
+        )
+    )
+    fake_async_gw = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(return_value=gw_response))
+        )
+    )
+    with (
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=fake_sync_gw,
+        ),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=fake_async_gw,
+        ),
+    ):
+        llm = LLM(
+            provider=provider_override,
+            model_name="vertex_ai/gemini-3.8-flash",
+            api_key=None,
+            org_id=None,
+            require_gateway=True,
+        )
+
+    with (
+        patch.object(LLM, "_is_cloud_deployment", return_value=True),
+        patch.object(
+            LLM,
+            "_handle_vllm_completion",
+            side_effect=AssertionError("direct vllm must not run on Cloud"),
+        ),
+    ):
+        sync_out = llm._get_completion_content(
+            messages=[{"role": "user", "content": "hi"}]
+        )
+        async_out = await llm._get_completion_content_async(
+            messages=[{"role": "user", "content": "hi"}],
+            streaming=False,
+            ws_manager=None,
+        )
+
+    assert sync_out == "Gateway answer"
+    assert async_out == "Gateway answer"
+    fake_sync_gw.chat.completions.create.assert_called_once()
+    fake_async_gw.chat.completions.create.assert_awaited_once()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_direct_prompt_settlement_refuses_done_with_zero_calls(
+    organization, monkeypatch
+):
+    from ee.usage.models.usage import APICallLog
+    from model_hub.utils import direct_prompt_settlement as terminal
+
+    job_uuid = uuid.uuid4()
+    job = SimpleNamespace(kind="generate", job_id=f"generate_{job_uuid}", calls=[])
+    row = APICallLog.objects.create(
+        log_id=job_uuid,
+        organization=organization,
+        status="processing",
+        cost=0,
+        deducted_cost=0.5,
+        config="{}",
+        source="run_prompt_gen",
+    )
+    emit_mock, alert_mock = MagicMock(), MagicMock()
+    monkeypatch.setattr(terminal, "_emit", emit_mock)
+    monkeypatch.setattr(terminal, "_alert", alert_mock)
+
+    outcome, fresh = terminal._settle(row.pk, "done", job, 10, {})
+    assert (outcome, fresh) == ("failed", True)
+    emit_mock.assert_not_called()
+    alert_mock.assert_called_once_with(row.log_id, "done_unresolved")
+
+
+@pytest.mark.asyncio
+async def test_metered_prompt_disables_openai_sdk_hidden_retries(monkeypatch):
+    """Real AsyncOpenAI(max_retries=2) must make only 1 HTTP attempt when
+    called from a metered direct prompt job (no silent second HTTP call)."""
+    import httpx
+    from openai import APITimeoutError, AsyncOpenAI
+
+    from agentic_eval.core.llm.llm import LLM
+
+    _clear_provider_env(monkeypatch)
+    http_attempts = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal http_attempts
+        http_attempts += 1
+        if http_attempts == 1:
+            raise httpx.ReadTimeout("simulated read timeout", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "model": "vertex_ai/gemini-3.8-flash",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 5,
+                    "total_tokens": 15,
+                },
+            },
+        )
+
+    real_async_client = AsyncOpenAI(
+        base_url="http://gateway.test/v1",
+        api_key="gw-internal-test-key",
+        max_retries=2,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    with (
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=real_async_client,
+        ),
+    ):
+        llm = LLM(
+            provider="vertex_ai",
+            model_name="vertex_ai/gemini-3.8-flash",
+            api_key=None,
+            org_id=None,
+            require_gateway=True,
+        )
+
+    direct_job = SimpleNamespace(
+        kind="generate",
+        job_id=f"generate_{uuid.uuid4()}",
+        calls=[],
+        partial_text=None,
+        partial_activity=None,
+        partial_position=None,
+        denied=False,
+        stop_requested=False,
+        outcome=None,
+    )
+    ws_manager = AsyncMock(direct_job=direct_job)
+    with (
+        patch.object(LLM, "_is_cloud_deployment", return_value=True),
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        pytest.raises(APITimeoutError),
+    ):
+        await llm._get_completion_content_async(
+            messages=[{"role": "user", "content": "Plan"}],
+            streaming=False,
+            ws_manager=ws_manager,
+        )
+
+    assert http_attempts == 1
+    assert len(direct_job.calls) == 1
+    assert direct_job.calls[0]["actual_cost"] is None
+    await real_async_client.close()
+
+
+@pytest.mark.parametrize(
+    "stage3_behavior",
+    ["guardrail_503", "truncated_length", "empty_suggestion"],
+)
+def test_prompt_suggestion_generator_rejects_failed_truncated_or_empty_stage(
+    monkeypatch, stage3_behavior
+):
+    sug: Any = PromptSuggestionGenerator()
+    calls = 0
+
+    class _FakeLLM:
+        def __init__(self):
+            self.last_finish_reason = "stop"
+
+        def _get_completion_content(self, **_kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                self.last_finish_reason = "stop"
+                return "<analysis>Needs specificity</analysis>"
+            if calls == 2:
+                self.last_finish_reason = "stop"
+                return "<suggestion>Be specific</suggestion>"
+            if stage3_behavior == "guardrail_503":
+                raise RuntimeError("503 guardrail_unavailable")
+            if stage3_behavior == "truncated_length":
+                self.last_finish_reason = "length"
+                return "<suggestion>Cut off mid sentence"
+            self.last_finish_reason = "stop"
+            return "<suggestion>   </suggestion>"
+
+    sug.llm = _FakeLLM()
+    with pytest.raises((RuntimeError, ValueError)):
+        sug._prompt_suggestion(
+            {"prompt": "Hello", "example": "World", "feedback": "Improve"}
+        )
+
+
+@pytest.mark.django_db
+def test_analyze_prompt_atomic_settlement_for_emit_and_save_failures(
+    auth_client, organization, workspace, monkeypatch
+):
+    from ee.usage.services import emitter as emitter_mod
+
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+
+    class _GoodSuggestionAgent:
+        def __init__(self):
+            self.organization_id = None
+            self.llm = SimpleNamespace(
+                _call_counts={"calls": 3, "own_key": 0, "missing_usage": 0},
+                cost={"total_cost": 0.01, "pricing_source": "available_models"},
+                token_usage={"prompt_tokens": 100, "completion_tokens": 50},
+                model_name="vertex_ai/gemini-3.8-flash",
+            )
+
+        def _prompt_suggestion(self, payload):
+            return "Use clear bulleted steps."
+
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.PromptSuggestionGenerator",
+        _GoodSuggestionAgent,
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm.configure_prompt_generator_llm",
+        lambda agent, organization_id=None, workspace_id=None: setattr(
+            agent, "organization_id", organization_id
+        ),
+    )
+
+    # 1. Permanent emitter failure under USAGE_EVENTS_ENABLED=True -> HTTP 400, no 200
+    monkeypatch.setattr(settings, "USAGE_EVENTS_ENABLED", True, raising=False)
+    fake_row_emit_fail = MagicMock(
+        log_id=uuid.uuid4(), status="processing", deducted_cost=1.0, config="{}"
+    )
+    with (
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch(
+            "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request",
+            return_value=fake_row_emit_fail,
+        ),
+        patch.object(
+            emitter_mod, "_send", side_effect=RuntimeError("redis permanent error")
+        ),
+        patch("ee.usage.utils.usage_entries.refund_cost_for_api_call") as mock_refund,
+    ):
+        resp_emit_fail = auth_client.post(
+            "/model-hub/prompt-templates/analyze-prompt/",
+            {"prompt": "Hello", "explanation": "Be clearer"},
+            format="json",
+        )
+    assert resp_emit_fail.status_code == 400
+    assert fake_row_emit_fail.status == "error"
+    mock_refund.assert_called_once_with(fake_row_emit_fail)
+
+    # 2. Failed DB log save -> HTTP 400 and ZERO emitted usage events
+    fake_row_save_fail = MagicMock(
+        log_id=uuid.uuid4(), status="processing", deducted_cost=1.0, config="{}"
+    )
+    fake_row_save_fail.save.side_effect = RuntimeError("db write failed")
+    with (
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch(
+            "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request",
+            return_value=fake_row_save_fail,
+        ),
+        patch.object(emitter_mod, "emit_with_ack") as mock_ack,
+        patch("ee.usage.utils.usage_entries.refund_cost_for_api_call") as mock_refund_2,
+    ):
+        resp_save_fail = auth_client.post(
+            "/model-hub/prompt-templates/analyze-prompt/",
+            {"prompt": "Hello", "explanation": "Be clearer"},
+            format="json",
+        )
+    assert resp_save_fail.status_code == 400
+    mock_ack.assert_not_called()
+    mock_refund_2.assert_called_once_with(fake_row_save_fail)
+
+
+@pytest.mark.asyncio
+async def test_non_direct_generate_rejects_planning_missing_usage():
+    gen: Any = PromptGenerator.__new__(PromptGenerator)
+    gen.organization_id = "org-1"
+    gen.llm = SimpleNamespace(
+        _call_counts={"calls": 1, "own_key": 0, "missing_usage": 1},
+        cost={"total_cost": 0.0, "pricing_source": "available_models"},
+    )
+    gen._get_analysis_and_planning_async = AsyncMock(return_value="Valid plan")
+    gen._generate_prompt_content_async = AsyncMock(return_value="Final prompt")
+    ws_manager = AsyncMock(direct_job=None)
+
+    with pytest.raises(ValueError, match="complete billable usage"):
+        await gen._generate_prompt_async(
+            description="Write a prompt",
+            generation_id="gen-missing-plan-usage",
+            organization_id="org-1",
+            ws_manager=ws_manager,
+        )
+
+    gen._generate_prompt_content_async.assert_not_awaited()
+    ws_manager.send_generate_prompt_completed_message.assert_not_awaited()

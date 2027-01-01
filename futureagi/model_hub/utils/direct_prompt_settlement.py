@@ -172,7 +172,7 @@ def _settle(row_id, proposed, job, output_tokens, usage_properties):
         calls = [{k: c.get(k) for k in _CALL_FIELDS} for c in job.calls]
         total = _total(calls, allow_estimate=proposed == "stopped")
         outcome = proposed
-        unresolved_done = proposed == "done" and bool(calls) and total is None
+        unresolved_done = proposed == "done" and (not calls or total is None)
         if proposed == "stopped" and total is None:
             outcome = "stopped_unresolved"
         elif unresolved_done:

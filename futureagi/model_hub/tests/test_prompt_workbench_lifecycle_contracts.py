@@ -1201,7 +1201,6 @@ def test_prompt_assistant_helpers_surface_entitlement_denial_without_ee(
 @pytest.mark.django_db
 def test_prompt_assistant_helpers_submit_scoped_payloads(auth_client, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder-key")
-    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "test-internal-gateway-key")
     suggestions = []
     generated_variable_payloads = []
 
