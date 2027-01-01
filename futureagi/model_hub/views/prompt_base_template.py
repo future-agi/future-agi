@@ -13,8 +13,13 @@ from model_hub.models.prompt_base_template import (
     DEFAULT_SAMPLE_PROMPT_TEMPLATES,
     PromptBaseTemplate,
 )
-from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
+from model_hub.serializers.prompt_base_template import (
+    PromptBaseTemplateCategoriesResponseSerializer,
+    PromptBaseTemplateListResponseSerializer,
+    PromptBaseTemplateSerializer,
+)
 from tfc.permissions.rbac import IsNotViewer
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_workspace_q,
@@ -139,6 +144,7 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             is_sample=False,
         )
 
+    @validated_request(responses={200: PromptBaseTemplateListResponseSerializer})
     def list(self, request, *args, **kwargs):
         """List all prompt base templates for the user's organization"""
         try:
@@ -275,6 +281,7 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         instance.deleted_at = timezone.now()
         instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
 
+    @validated_request(responses={200: PromptBaseTemplateCategoriesResponseSerializer})
     @action(detail=False, methods=["get"], url_path="get-all-categories")
     def get_all_categories(self, request):
         """Get all categories for the user's organization"""
