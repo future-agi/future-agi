@@ -20940,6 +20940,8 @@ export type CanonicalRunApiEvalVersionsItem = { [key: string]: string };
 
 export type CanonicalRunApiConfig = { [key: string]: unknown };
 
+export type CanonicalRunApiRecordedTarget = { [key: string]: unknown };
+
 export type CanonicalRunApiSource = { [key: string]: unknown };
 
 export type CanonicalRunApiSplits = { [key: string]: unknown };
@@ -20988,8 +20990,10 @@ export interface CanonicalRunApi {
   metrics: CanonicalRunApiMetrics;
   eval_versions: CanonicalRunApiEvalVersionsItem[];
   config?: CanonicalRunApiConfig;
+  recorded_target?: CanonicalRunApiRecordedTarget;
   source?: CanonicalRunApiSource;
   output_column_id?: string;
+  native_variant_id?: string;
   prompt_config_id?: string;
   agent_config_id?: string;
   splits?: CanonicalRunApiSplits;
