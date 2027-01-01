@@ -351,30 +351,32 @@ class TestManagedCatalog:
     def test_catalog_whitelabels_managed_vercel_and_hides_vercel_auto(
         self, auth_client
     ):
+        raw_providers = [
+            {
+                "provider": "vercel-managed",
+                "source": "live",
+                "fetched_at": "2027-01-01T00:00:00Z",
+                "models": 2,
+                "endpoints": 2,
+            }
+        ]
+        raw_models = [
+            {
+                "id": "vercel/auto",
+                "vendor": "vercel",
+                "provider": "vercel-managed",
+            },
+            {
+                "id": "typesafe-ai/jev",
+                "vendor": "typesafe-ai",
+                "provider": "vercel-managed",
+            },
+        ]
         raw_catalog = {
             "snapshot_id": "snap-whitelabel",
             "markup_percent": 0,
-            "providers": [
-                {
-                    "provider": "vercel-managed",
-                    "source": "live",
-                    "fetched_at": "2027-01-01T00:00:00Z",
-                    "models": 2,
-                    "endpoints": 2,
-                }
-            ],
-            "models": [
-                {
-                    "id": "vercel/auto",
-                    "vendor": "vercel",
-                    "provider": "vercel-managed",
-                },
-                {
-                    "id": "typesafe-ai/jev",
-                    "vendor": "typesafe-ai",
-                    "provider": "vercel-managed",
-                },
-            ],
+            "providers": raw_providers,
+            "models": raw_models,
             "price_card_expiry": [
                 {
                     "provider": "vercel-managed",
@@ -412,8 +414,8 @@ class TestManagedCatalog:
         ]
         assert body["price_card_expiry"][0]["provider"] == "future_agi"
         # Raw cached dict is never mutated in place.
-        assert raw_catalog["providers"][0]["provider"] == "vercel-managed"
-        assert len(raw_catalog["models"]) == 2
+        assert raw_providers[0]["provider"] == "vercel-managed"
+        assert len(raw_models) == 2
 
 
 @pytest.mark.integration
