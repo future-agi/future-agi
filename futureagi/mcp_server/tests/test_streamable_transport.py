@@ -16,7 +16,7 @@ from mcp.shared.auth import OAuthClientInformationFull
 from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
-from mcp_server import mcp_app
+from mcp_server import mcp_app, rate_limiter
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.models.usage import MCPUsageRecord
@@ -1042,32 +1042,41 @@ async def test_protocol_builds_and_reads_a_dashboard(protocol_client, user, work
 async def test_protocol_daily_limit_uses_enterprise_plan(
     protocol_client, subscription_plan, seed_call_counts, user
 ):
-    if subscription_plan == "enterprise":
-        _, day = seed_call_counts(99_999)
-        async with protocol_client() as client:
-            admitted = await client.call_tool("whoami", {})
-            assert not admitted.isError, admitted
-            assert admitted.structuredContent["id"] == str(user.id)
-            assert cache.get(day) == 100_000
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+        if subscription_plan == "enterprise":
+            _, day = seed_call_counts(99_999)
+            async with protocol_client() as client:
+                admitted = await client.call_tool("whoami", {})
+                assert not admitted.isError, admitted
+                assert admitted.structuredContent["id"] == str(user.id)
+                assert cache.get(day) == 100_000
 
-            limited = await client.call_tool("whoami", {})
-            assert limited.isError
-            assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
-            assert "100000 calls/day" in limited.structuredContent["error"]["message"]
-            assert cache.get(day) == 100_000
-    else:
-        _, day = seed_call_counts(5000)
-        async with protocol_client() as client:
-            result = await client.call_tool("whoami", {})
+                limited = await client.call_tool("whoami", {})
+                assert limited.isError
+                assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
+                assert (
+                    "100000 calls/day" in limited.structuredContent["error"]["message"]
+                )
+                assert cache.get(day) == 100_000
+        else:
+            _, day = seed_call_counts(5000)
+            async with protocol_client() as client:
+                result = await client.call_tool("whoami", {})
 
-        assert result.isError
-        assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
-        assert cache.get(day) == 5000
+            assert result.isError
+            assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
+            assert cache.get(day) == 5000
 
 
 async def test_protocol_applies_tool_group_changes(
-    protocol_client, user, workspace, other_workspace_member, seed_call_counts
+    protocol_client,
+    user,
+    workspace,
+    other_workspace_member,
+    seed_call_counts,
+    monkeypatch,
 ):
+    monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
     async with protocol_client() as client:
         first = await client.call_tool("list_datasets", {})
         assert not first.isError, first

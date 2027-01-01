@@ -8001,7 +8001,10 @@ class TestVoiceCallListPhase1bMigration:
         assert "FROM spans FINAL" not in query
         assert "FROM spans" in query
         assert "tracer_observation_span" not in query
-        assert query.count("argMax(") == 1
+        base_query, trace_join = query.split("LEFT ANY JOIN", maxsplit=1)
+        assert base_query.count("argMax(") == 1
+        assert "FROM traces" in trace_join
+        assert trace_join.count("argMax(") == 2
         assert (
             "argMax(tuple(start_time, parent_span_id, is_deleted, "
             "project_version_id, _version,"

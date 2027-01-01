@@ -592,6 +592,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         "attrs_bool": dict(row["attrs_bool"]),
         # The span metadata, as JSON text, read for the simulation call link.
         "metadata": row["metadata_json"],
+        # The voice list projects trace tags as JSON text, even when no tags
+        # were ingested for this baseline call.
+        "trace_tags": "[]",
         # One flag per row from the resource paths (never the values): 0 here,
         # as the recorded call's resource carries no simulation mark or link key.
         "has_resource_mark": 0,

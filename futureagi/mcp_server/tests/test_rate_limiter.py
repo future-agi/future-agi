@@ -113,6 +113,10 @@ def test_returns_free_when_ee_absent(monkeypatch):
 class TestCheckRateLimit:
     """Tests for check_rate_limit()."""
 
+    @pytest.fixture(autouse=True)
+    def _cloud_plan_limits(self, monkeypatch):
+        monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
+
     @patch("mcp_server.rate_limiter.cache")
     def test_allows_calls_within_limit(self, mock_cache):
         """Calls within rate limit should succeed without raising."""
@@ -260,6 +264,10 @@ def _mock_windows(mock_cache, minute_calls, day_count=0):
 class TestBasicPlanParity:
     """Basic and Basic Yearly get the same per-minute allowance as Free."""
 
+    @pytest.fixture(autouse=True)
+    def _cloud_plan_limits(self, monkeypatch):
+        monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
+
     def test_minute_allowance_matches_free(self, plan):
         tier = TIER_MAPPING[plan]
         free_per_minute = RATE_LIMITS["free"]["per_minute"]
@@ -381,6 +389,10 @@ class TestConcurrentLimitBoundary:
     and sail past the limit. Counting must be atomic at the boundary.
     """
 
+    @pytest.fixture(autouse=True)
+    def _cloud_plan_limits(self, monkeypatch):
+        monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
+
     def test_locked_fallback_admits_exactly_the_limit(self):
         organization_id = f"race-locmem-{uuid.uuid4().hex}"
         with patch.object(rate_limiter, "RATE_LIMITS", _CONCURRENT_LIMITS):
@@ -459,6 +471,55 @@ class TestConcurrentLimitBoundary:
             mock_dt.now.return_value = day_two
             check_rate_limit(organization_id, "free")
             assert cache.get(rate_limiter._day_key(organization_id, day_two)) == 1
+
+
+class TestDeploymentModePlanRateLimits:
+    """Per-plan MCP call quotas apply only on Cloud deployments."""
+
+    def test_skips_plan_rate_limits_when_ee_absent(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "ee.usage.deployment", None)
+        assert rate_limiter._plan_rate_limit_applies() is False
+
+        with patch("mcp_server.rate_limiter.cache") as mock_cache:
+            _mock_windows(
+                mock_cache,
+                RATE_LIMITS["free"]["per_minute"],
+                day_count=RATE_LIMITS["free"]["per_day"],
+            )
+            check_rate_limit("org-oss", "free")
+            mock_cache.set.assert_not_called()
+            mock_cache.incr.assert_not_called()
+
+    @pytest.mark.requires_ee
+    def test_skips_plan_rate_limits_on_self_hosted(self):
+        with (
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=False),
+            patch("mcp_server.rate_limiter.cache") as mock_cache,
+        ):
+            assert rate_limiter._plan_rate_limit_applies() is False
+            _mock_windows(
+                mock_cache,
+                RATE_LIMITS["free"]["per_minute"],
+                day_count=RATE_LIMITS["free"]["per_day"],
+            )
+            check_rate_limit("org-selfhosted", "free")
+            mock_cache.set.assert_not_called()
+            mock_cache.incr.assert_not_called()
+
+    @pytest.mark.requires_ee
+    def test_enforces_free_tier_limits_on_cloud(self):
+        with (
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+            patch("mcp_server.rate_limiter.cache") as mock_cache,
+        ):
+            assert rate_limiter._plan_rate_limit_applies() is True
+            _mock_windows(mock_cache, RATE_LIMITS["free"]["per_minute"], day_count=0)
+            with pytest.raises(RateLimitExceededError, match="200 calls/minute"):
+                check_rate_limit("org-cloud", "free")
+
+            _mock_windows(mock_cache, 0, day_count=RATE_LIMITS["free"]["per_day"])
+            with pytest.raises(RateLimitExceededError, match="5000 calls/day"):
+                check_rate_limit("org-cloud", "free")
 
 
 @pytest.mark.skipif(

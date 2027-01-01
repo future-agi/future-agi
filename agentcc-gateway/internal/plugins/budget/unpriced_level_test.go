@@ -197,3 +197,62 @@ func TestReplicasShareTheHoldOfACallWithNoPrice(t *testing.T) {
 		t.Errorf("booked $%v, want $0.75", total)
 	}
 }
+
+// Once an unpriced call exhausts a blocking budget, later 429 refusals explain
+// that unpriced calls were counted conservatively and point to Custom pricing,
+// for both unpriced and priced calls, and clear on the next period.
+func TestUnpricedExhaustedBudgetRefusalExplainsConservativeCounting(t *testing.T) {
+	store := testTenantStore(holdRulesOrg, &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "daily",
+		OrgLimit:      50,
+		OrgPeriod:     "daily",
+		HardLimit:     true,
+		Action:        tenant.BudgetActionBlock,
+	})
+	p := New(nil, testPricing(), false, store)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	p.now = func() time.Time { return now }
+	p.SetAdmissionEstimator(stateEstimate(Unpriced))
+
+	// First unpriced call closes the $50 blocking org budget.
+	settle(p, admit(t, p, holdRulesRC("in-house")), "")
+
+	// Second unpriced call gets 429 explaining the model has no price and
+	// pointing to Org config > Budgets > Custom pricing.
+	errUnpriced := refuse(t, p, holdRulesRC("in-house"))
+	if errUnpriced.Code != "org_budget_exceeded" {
+		t.Fatalf("unpriced follow-up code = %s, want org_budget_exceeded", errUnpriced.Code)
+	}
+	for _, want := range []string{
+		"org budget exceeded: spent $50.00 of $50.00 daily limit",
+		"this model has no price",
+		"Org config > Budgets > Custom pricing",
+	} {
+		if !strings.Contains(errUnpriced.Message, want) {
+			t.Errorf("unpriced refusal %q missing %q", errUnpriced.Message, want)
+		}
+	}
+
+	// A priced call blocked on the same exhausted budget also explains that
+	// unpriced calls contributed conservative spend.
+	p.SetAdmissionEstimator(fixedEstimate(0.10))
+	errPriced := refuse(t, p, holdRulesRC("priced-model"))
+	for _, want := range []string{
+		"org budget exceeded: spent $50.00 of $50.00 daily limit",
+		"models without a price",
+		"Org config > Budgets > Custom pricing",
+	} {
+		if !strings.Contains(errPriced.Message, want) {
+			t.Errorf("priced refusal %q missing %q", errPriced.Message, want)
+		}
+	}
+
+	// In a new period with only priced spend, no unpriced note is appended.
+	now = now.Add(24 * time.Hour)
+	settle(p, admit(t, p, holdRulesRC("priced-model")), "50")
+	errClean := refuse(t, p, holdRulesRC("priced-model"))
+	if strings.Contains(errClean.Message, "no price") || strings.Contains(errClean.Message, "without a price") {
+		t.Errorf("priced-only period refusal unexpectedly mentions unpriced calls: %q", errClean.Message)
+	}
+}

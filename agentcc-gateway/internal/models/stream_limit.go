@@ -50,6 +50,29 @@ func WithStreamLimitGoOn(parent context.Context, timeout time.Duration, goOn fun
 
 type streamLimitKey struct{}
 
+type explicitTimeoutKey struct{}
+
+// WithExplicitTimeout records an explicitly requested or per-model configured
+// timeout (already clamped to server.max_request_timeout) on ctx so streaming
+// provider calls honor it instead of truncating to a shorter default client
+// timeout.
+func WithExplicitTimeout(parent context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return parent
+	}
+	return context.WithValue(parent, explicitTimeoutKey{}, d)
+}
+
+// ExplicitTimeout returns the explicit per-model or caller timeout recorded on
+// ctx by WithExplicitTimeout, if any.
+func ExplicitTimeout(ctx context.Context) (time.Duration, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	d, ok := ctx.Value(explicitTimeoutKey{}).(time.Duration)
+	return d, ok && d > 0
+}
+
 type streamLimit struct {
 	context.Context // the parent
 	outer           *streamLimit
@@ -57,20 +80,23 @@ type streamLimit struct {
 	done            chan struct{}
 	settled         chan struct{} // closed once the contexts made from it have ended too
 
-	mu      sync.Mutex
-	err     error
-	onEnd   map[*func()]struct{} // AfterFunc's
-	timer   *time.Timer
-	until   time.Time // when the limit ends the call, moved on by each wait
-	started bool
-	waits   int           // reads that wait for the provider now
-	since   time.Time     // when the first of them began
-	waited  time.Duration // how long the last read waited for nothing
-	read    bool          // the stream's reader reports its waits
-	resting bool          // the timer is off: nothing waits for the provider
-	paused  int           // streams that the gateway lets wait now (StreamPaused)
-	cut     bool          // the time of the call ended while its stream waited so
-	goOn    func() time.Duration
+	mu           sync.Mutex
+	err          error
+	onEnd        map[*func()]struct{} // AfterFunc's
+	timer        *time.Timer
+	until        time.Time // when the limit ends the call, moved on by each wait
+	started      bool
+	lastActivity time.Time     // time of the latest real StreamActivity (never updated by StreamWait)
+	waits        int           // reads that wait for the provider now
+	since        time.Time     // when the first of them began
+	waited       time.Duration // how long the last read waited for nothing
+	read         bool          // the stream's reader reports its waits
+	resting      bool          // the timer is off: nothing waits for the provider
+	paused       int           // streams that the gateway lets wait now (StreamPaused)
+	pauseSince   time.Time     // start of the active pause interval (reset when until is reset while paused)
+	timerDirty   bool          // timeout changed while paused; timer must be re-armed on resume
+	cut          bool          // the time of the call ended while its stream waited so
+	goOn         func() time.Duration
 }
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
@@ -193,9 +219,15 @@ func (l *streamLimit) timeIsUp() bool {
 
 // moveOnLocked gives the provider the whole timeout again.
 func (l *streamLimit) moveOnLocked() {
-	l.until = time.Now().Add(l.timeout)
+	now := time.Now()
+	l.until = now.Add(l.timeout)
+	if l.paused > 0 {
+		l.pauseSince = now
+		return
+	}
 	if l.resting && l.err == nil {
 		l.resting = false
+		l.timerDirty = false
 		l.timer.Reset(l.timeout)
 	}
 }
@@ -208,15 +240,116 @@ func streamLimitOf(ctx context.Context) *streamLimit {
 // StreamStarted says that the answer of ctx's call has begun: from now on its
 // WithStreamLimit bounds the waits for more of it. A ctx without one ignores it.
 func StreamStarted(ctx context.Context) {
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
 	l := streamLimitOf(ctx)
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.started {
+	if l.err == nil && !l.started {
 		l.started = true
 		l.moveOnLocked()
+	}
+}
+
+// StreamHasStarted reports whether ctx is under a WithStreamLimit whose answer
+// has begun (StreamStarted).
+func StreamHasStarted(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.started
+}
+
+// StreamActivity records real non-keepalive model activity (such as
+// extended-thinking deltas) and extends the idle deadline of every started
+// WithStreamLimit on ctx. It never bypasses unstarted start deadlines or parent
+// hard ceilings, and keepalive reads (StreamWait) never update lastActivity.
+func StreamActivity(ctx context.Context) {
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
+	now := time.Now()
+	for l := streamLimitOf(ctx); l != nil; l = l.outer {
+		l.mu.Lock()
+		if l.err == nil && l.started {
+			l.lastActivity = now
+			l.moveOnLocked()
+		}
+		l.mu.Unlock()
+	}
+}
+
+// StreamLastActivity reports the timestamp of the most recent non-keepalive
+// StreamActivity on ctx's started WithStreamLimit, if any.
+func StreamLastActivity(ctx context.Context) (time.Time, bool) {
+	if ctx == nil {
+		return time.Time{}, false
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return time.Time{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.started || l.lastActivity.IsZero() {
+		return time.Time{}, false
+	}
+	return l.lastActivity, true
+}
+
+// StreamLimitTimeout returns the silence timeout of ctx's innermost
+// WithStreamLimit, or 0 if ctx has none.
+func StreamLimitTimeout(ctx context.Context) time.Duration {
+	if ctx == nil {
+		return 0
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.timeout
+}
+
+// StreamSetTimeout updates the silence timeout of ctx's innermost
+// WithStreamLimit when it has not ended, resetting its deadline to now+d.
+// Parent hard deadlines (such as server.max_request_timeout or caller
+// x-agentcc-timeout) are unaffected.
+func StreamSetTimeout(ctx context.Context, d time.Duration) {
+	if ctx == nil || d <= 0 {
+		return
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.err != nil {
+		return
+	}
+	now := time.Now()
+	l.timeout = d
+	l.until = now.Add(d)
+	if l.paused > 0 {
+		l.pauseSince = now
+		l.timerDirty = true
+		return
+	}
+	if !l.resting {
+		l.timerDirty = false
+		l.timer.Reset(d)
 	}
 }
 
@@ -249,6 +382,7 @@ func StreamAgain(ctx context.Context) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.lastActivity = time.Time{}
 	if l.started {
 		l.started = false
 		l.moveOnLocked()
@@ -293,22 +427,36 @@ func StreamPaused(ctx context.Context) (goOn func()) {
 	from := time.Now()
 	for l := streamLimitOf(ctx); l != nil; l = l.outer {
 		l.mu.Lock()
+		if l.paused == 0 {
+			l.pauseSince = from
+		}
 		l.paused++
 		l.mu.Unlock()
 	}
+	var once sync.Once
 	return func() {
-		cut := ctx.Err() == context.DeadlineExceeded
-		for l := streamLimitOf(ctx); l != nil; l = l.outer {
-			l.mu.Lock()
-			l.paused--
-			l.cut = cut
-			l.until = l.until.Add(time.Since(from))
-			if l.resting && l.err == nil {
-				l.resting = false
-				l.timer.Reset(time.Until(l.until))
+		once.Do(func() {
+			now := time.Now()
+			cut := ctx.Err() == context.DeadlineExceeded
+			for l := streamLimitOf(ctx); l != nil; l = l.outer {
+				l.mu.Lock()
+				if l.paused > 0 {
+					l.paused--
+				}
+				l.cut = cut
+				if l.paused == 0 {
+					if added := now.Sub(l.pauseSince); added > 0 {
+						l.until = l.until.Add(added)
+					}
+					if l.err == nil && (l.resting || l.timerDirty) {
+						l.resting = false
+						l.timerDirty = false
+						l.timer.Reset(max(0, l.until.Sub(now)))
+					}
+				}
+				l.mu.Unlock()
 			}
-			l.mu.Unlock()
-		}
+		})
 	}
 }
 
@@ -366,12 +514,13 @@ func StreamCutWhileArriving(ctx context.Context) bool {
 	if l == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return false
 	}
-	patience := l.timeout
-	if own := GatewayTimeout(ctx); own > 0 {
-		patience = min(patience, own)
-	}
+	own := GatewayTimeout(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	patience := l.timeout
+	if own > 0 {
+		patience = min(patience, own)
+	}
 	silence := l.waited
 	if l.waits > 0 {
 		silence = time.Since(l.since)

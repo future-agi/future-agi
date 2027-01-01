@@ -133,10 +133,10 @@ export function BillingSection({ log }) {
       {source === "unpriced" && !pending && (
         <Alert severity="warning" data-testid="unpriced-cost-alert">
           {estimated
-            ? "This cost is an estimate from the control plane catalogue (cost_source=unpriced). Gateway budgets did not count it until you set a model price override."
+            ? "This cost is an estimate from the control plane catalogue (cost_source=unpriced). Under blocking budgets on your own key, unpriced calls are counted conservatively (at the highest prior call or the full budget limit) instead of this estimate until you set a model price override; warn and throttle budgets do not count them."
             : managed
               ? "No price was found for this model, so this request was not billed."
-              : "No price was found for this model (cost_source=unpriced). Spend isn't metered against budgets until you set a model price override."}
+              : "No price was found for this model (cost_source=unpriced). Under blocking budgets, unpriced calls are counted conservatively (at the highest prior call or the full budget limit) until you set a model price override; warn and throttle budgets do not count them."}
         </Alert>
       )}
     </DetailSection>

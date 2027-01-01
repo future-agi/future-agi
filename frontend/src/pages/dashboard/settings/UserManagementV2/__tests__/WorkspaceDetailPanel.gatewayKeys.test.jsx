@@ -46,7 +46,7 @@ const member = {
   type: "member",
 };
 const KEYS_WARNING =
-  /AI Gateway keys this person created in this organization stop working at once, so replace them first\./;
+  /Any organization API keys this person created are permanently disabled and their AI Gateway keys in this organization stop working immediately, so replace them first\./;
 
 async function openRemoval(orgLevel) {
   h.auth = { orgLevel, user: { email: "actor@example.test" } };

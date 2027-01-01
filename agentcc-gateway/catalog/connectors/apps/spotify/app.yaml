@@ -1,7 +1,7 @@
 # Spotify's Web API takes OAuth 2.0 only (no API key), so the one provider is
 # FutureAGI's own connector (futureagi-rest), which calls api.spotify.com with
-# each user's token. It reads the catalog, the user's library and playback
-# state; it never plays, saves or edits anything.
+# each user's token. It reads the catalog and the user's library and playback
+# state, and can pause current playback when explicitly approved.
 schema: "connector-manifest/v1#app"
 id: spotify
 version: 1.0.1

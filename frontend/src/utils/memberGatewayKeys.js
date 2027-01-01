@@ -1,9 +1,10 @@
 import { enqueueSnackbar } from "notistack";
 
-// Removal from the organization by an org Admin or Owner revokes the person's
-// gateway keys for good. Removal from one workspace leaves them working.
+// Removal from the organization by an org Admin or Owner permanently disables
+// the person's organization API keys and revokes their AI Gateway keys for
+// good. Removal from one workspace leaves org-wide and gateway keys working.
 export const MEMBER_GATEWAY_KEYS_WARNING =
-  "The AI Gateway keys this person created in this organization stop working at once, so replace them first.";
+  "Any organization API keys this person created are permanently disabled and their AI Gateway keys in this organization stop working immediately, so replace them first.";
 
 // The server's message says what was removed: a workspace admin's request
 // removes the person only from the workspaces that admin manages.

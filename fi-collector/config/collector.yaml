@@ -90,6 +90,9 @@ auth:
   # unset). Only Future AGI Cloud drains it, so the self-hosted compose files
   # and Helm chart set USAGE_EVENTS_ENABLED=false; anywhere else it only grows.
   # usage_events: true
+  # Cloud region (CLOUD_DEPLOYMENT: US, EU, or DEV). Cloud free-tier hard caps
+  # are enforced only when set to a Cloud region; leave empty on self-hosted.
+  # cloud_deployment: ""
   # Distinct project versions one request resolves
   # (FI_MAX_PROJECT_VERSION_KEYS); resources past it, in key order, stay
   # unversioned. Unset, 0 or below: 256.

@@ -61,6 +61,7 @@ export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
       preserved: () => {},
     };
   }
+  const rowId = rowNode?.id ?? rowNode?.data?.row_id ?? rowNode?.data?.rowId;
   let chain = chains.get(cell);
   if (!chain) {
     chain = { before: oldValue, writes: [] };
@@ -75,6 +76,19 @@ export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
   };
   chain.writes.push(write);
 
+  const resolveTargetNode = (allowReplacement) => {
+    const live = rowId != null ? api?.getRowNode?.(rowId) : null;
+    if (live && live !== rowNode) {
+      if (!allowReplacement) return null;
+      const liveCell = live.data?.[columnId];
+      if (!liveCell || typeof liveCell !== "object" || chains.has(liveCell)) {
+        return null;
+      }
+      return live;
+    }
+    return rowNode.data?.[columnId] === cell ? rowNode : null;
+  };
+
   const settle = (state, value) => {
     if (write.state !== "pending" && write.state !== "preserved") return;
     // Only the write the cell currently follows can change what it shows.
@@ -88,14 +102,16 @@ export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
     ) {
       chains.delete(cell);
     }
-    if (!followed || rowNode.data?.[columnId] !== cell) return;
+    if (!followed) return;
+    const target = resolveTargetNode(state !== "superseded");
+    if (!target) return;
     const next = newestNotFailed(chain.writes);
     const display = !next
       ? chain.before
       : next.state === "saved"
         ? next.value
         : next.shown;
-    showCellValue(api, rowNode, columnId, display);
+    showCellValue(api, target, columnId, display);
   };
 
   const preserved = (value) => {
@@ -103,11 +119,9 @@ export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
     write.state = "preserved";
     if (value !== undefined) {
       write.shown = value;
-      if (
-        newestNotFailed(chain.writes) === write &&
-        rowNode.data?.[columnId] === cell
-      ) {
-        showCellValue(api, rowNode, columnId, value);
+      if (newestNotFailed(chain.writes) === write) {
+        const target = resolveTargetNode(true);
+        if (target) showCellValue(api, target, columnId, value);
       }
     }
   };

@@ -47,6 +47,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
@@ -136,7 +137,9 @@ func main() {
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
-		metering = auth.NewMetering(rdb, authenticator.PGRead(), log)
+		if m := buildMetering(cfg.Auth, rdb, authenticator.PGRead(), log); m != nil {
+			metering = m
+		}
 	}
 
 	priceTable := loadPriceTable(log, os.Getenv("FI_PRICING_JSON"))
@@ -499,6 +502,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.UsageEvents = &on
 	}
+	if v, ok := os.LookupEnv("CLOUD_DEPLOYMENT"); ok {
+		c.Auth.CloudDeployment = v
+	}
 	if v := strings.TrimSpace(os.Getenv("USAGE_EVENTS_MAX_LEN")); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n <= 0 {
@@ -534,6 +540,22 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
 	return nil
+}
+
+// buildMetering creates the collector's Metering instance and gates Cloud
+// free/developer hard-cap enforcement on CLOUD_DEPLOYMENT (US|EU|DEV) so
+// self-hosted installs never hit Cloud free-tier trace caps.
+func buildMetering(cfg auth.Config, rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *auth.Metering {
+	m := auth.NewMetering(rdb, pgRead, log)
+	if m == nil {
+		return nil
+	}
+	hardCaps := cfg.CloudDeploymentOn()
+	m.SetEnforceHardCaps(hardCaps)
+	if !hardCaps {
+		log.Info("cloud free-tier hard caps off (CLOUD_DEPLOYMENT not set to a Cloud region)")
+	}
+	return m
 }
 
 // authWatchers is the part of the authenticator that runs in the background.

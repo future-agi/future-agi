@@ -208,6 +208,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		ctx = h.withExplicitStreamModelTimeoutFor(ctx, rc, orgCfg, callerModel, req.Model)
 		h.handleCompletionStream(ctx, w, rc, provider)
 	} else if native, ok := supportsNativeTextCompletion(provider); ok {
 		rc.GuardrailInspectionOnly = true

@@ -291,6 +291,13 @@ _FALCON_DB_TOOL_EXECUTOR = ThreadPoolExecutor(
 )
 
 
+def _falcon_ai_installed() -> bool:
+    """Return True when the ``ee.falcon_ai`` Django app is installed."""
+    from django.apps import apps
+
+    return bool(apps.is_installed("ee.falcon_ai"))
+
+
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
     MAX_ITERATIONS = 200
@@ -347,10 +354,12 @@ class AgentLoop:
 
     async def _conversation_deleted(self):
         """Whether the chat was deleted while this turn ran (sticky once seen)."""
-        from ee.falcon_ai.models import Conversation
-
         if self.conversation_deleted:
             return True
+        if not _falcon_ai_installed():
+            return False
+        from ee.falcon_ai.models import Conversation
+
         if not isinstance(self.conversation, Conversation):
             return False  # evaluation callers pass a stand-in, never deleted
         # Read the row, not this instance: DELETE may run in another worker.
@@ -391,6 +400,9 @@ class AgentLoop:
         self.conversation.metadata = updated_metadata
         if isinstance(self._pending_updates, dict):
             self._pending_updates["metadata"] = dict(updated_metadata)
+
+        if not _falcon_ai_installed():
+            return
 
         from ee.falcon_ai.models import Conversation
 
@@ -493,6 +505,9 @@ class AgentLoop:
         if isinstance(self._pending_updates, dict):
             self._pending_updates["metadata"] = dict(updated_metadata)
 
+        if not _falcon_ai_installed():
+            return
+
         from ee.falcon_ai.models import Conversation
 
         if isinstance(self.conversation, Conversation) and self.conversation.pk:
@@ -553,6 +568,8 @@ class AgentLoop:
         Memories belong to one workspace. None are loaded without a workspace
         or when the user cannot access it.
         """
+        if not _falcon_ai_installed():
+            return []
         from ee.falcon_ai.models import FalconMemory
         from ee.falcon_ai.tool_scope import authenticated_tool_scope
 
@@ -2169,6 +2186,8 @@ class AgentLoop:
     def _save_conversation_title(self, title):
         """Save the generated title unless the stored title is no longer the
         default. Returns whether it was saved."""
+        if not _falcon_ai_installed():
+            return False
         from django.utils import timezone
 
         from ee.falcon_ai.models import Conversation

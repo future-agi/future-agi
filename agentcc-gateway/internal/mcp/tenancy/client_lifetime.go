@@ -33,9 +33,16 @@ func withTimeout(c mcp.UpstreamClient, d time.Duration) mcp.UpstreamClient {
 // mcp.Client under a pool client (callClient).
 func (t *timeoutClient) Upstream() mcp.UpstreamClient { return t.UpstreamClient }
 
+func (t *timeoutClient) Timeout() time.Duration {
+	if t.entry != nil {
+		return time.Duration(t.entry.spec().timeoutMs) * time.Millisecond
+	}
+	return t.timeout
+}
+
 func (t *timeoutClient) opts(o mcp.CallOptions) mcp.CallOptions {
 	if o.Timeout == 0 {
-		o.Timeout = t.timeout
+		o.Timeout = t.Timeout()
 	}
 	return o
 }

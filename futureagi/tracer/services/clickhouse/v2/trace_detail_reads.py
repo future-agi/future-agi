@@ -936,9 +936,9 @@ def read_saved_tags(
     """``{entity_id: tags}`` saved through Observe for the project's span or
     trace ids, each tag a name string or a ``{"name", "color"}`` object as
     stored. An id with no saved row is absent, so the caller keeps its
-    ingested tags. A failed read also returns nothing, like the other optional
-    detail enrichments, and nothing is read while ``FI_SAVED_TAGS_ENABLED`` is
-    off."""
+    ingested tags. A missing table is treated the same way, while other
+    ClickHouse failures propagate so callers can return their normal unavailable
+    response. Nothing is read while ``FI_SAVED_TAGS_ENABLED`` is off."""
 
     if not saved_tags_enabled():
         return {}
@@ -948,24 +948,18 @@ def read_saved_tags(
     query, params = build_saved_tags_query(
         project_id=project_id, entity_type=entity_type, entity_ids=ids
     )
-    try:
-        # A missing saved_tags table (UNKNOWN_TABLE) reads as no saved rows.
-        result = read_saved_tags_tolerant(
-            lambda: analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=_QUERY_TIMEOUT_MS,
-                settings={**_READ_SETTINGS, "max_result_rows": len(ids) + 1},
-            ),
-            default=None,
-        )
-    except Exception as exc:
-        if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
-            logger.warning(
-                "trace_detail_saved_tags_unavailable", entity_type=entity_type
-            )
-            return {}
-        raise
+    # A missing saved_tags table (UNKNOWN_TABLE) reads as no saved rows.
+    # Other ClickHouse failures propagate so list/detail callers return their
+    # normal 503 instead of serving stale ingested tags.
+    result = read_saved_tags_tolerant(
+        lambda: analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=_QUERY_TIMEOUT_MS,
+            settings={**_READ_SETTINGS, "max_result_rows": len(ids) + 1},
+        ),
+        default=None,
+    )
     if result is None:
         return {}
     return saved_tags_from_rows(

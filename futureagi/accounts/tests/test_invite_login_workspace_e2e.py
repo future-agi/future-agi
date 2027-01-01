@@ -15,6 +15,7 @@ import pytest
 from django.test import TestCase
 from rest_framework import status
 
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -474,35 +475,26 @@ class TestExistingActiveMemberReinvite:
             ws_second.id: ("workspace_member", Level.WORKSPACE_MEMBER, True),
         }
 
+    @pytest.mark.parametrize("org_level", [Level.VIEWER, Level.MEMBER])
     @pytest.mark.parametrize(
-        ("held", "invited", "expected"),
+        ("held", "invited"),
         [
-            # An organization role text admits only as Workspace Member, so a
-            # Workspace Admin invite still raises the seat.
-            (
-                ("Admin", Level.WORKSPACE_ADMIN),
-                Level.WORKSPACE_ADMIN,
-                ("workspace_admin", Level.WORKSPACE_ADMIN),
-            ),
-            (
-                ("workspace_viewer", Level.WORKSPACE_VIEWER),
-                Level.WORKSPACE_MEMBER,
-                ("workspace_member", Level.WORKSPACE_MEMBER),
-            ),
-            (
-                ("workspace_operator", Level.WORKSPACE_OPERATOR),
-                Level.WORKSPACE_VIEWER,
-                ("workspace_operator", Level.WORKSPACE_OPERATOR),
-            ),
+            # A seat with an organization role text is kept as it is too.
+            (("Admin", Level.WORKSPACE_ADMIN), Level.WORKSPACE_ADMIN),
+            (("workspace_viewer", Level.WORKSPACE_VIEWER), Level.WORKSPACE_MEMBER),
+            (("workspace_viewer", Level.WORKSPACE_VIEWER), Level.WORKSPACE_ADMIN),
+            (("workspace_operator", Level.WORKSPACE_OPERATOR), Level.WORKSPACE_VIEWER),
+            (("workspace_member", Level.WORKSPACE_MEMBER), Level.WORKSPACE_VIEWER),
+            (("workspace_admin", Level.WORKSPACE_ADMIN), Level.WORKSPACE_MEMBER),
         ],
     )
-    def test_workspace_role_is_raised_but_never_lowered(
-        self, owner_client, org, owner, ws_default, held, invited, expected
+    def test_the_role_held_in_a_workspace_is_never_changed(
+        self, owner_client, org, owner, ws_default, held, invited, org_level
     ):
         existing_user = _create_invited_user(
             org,
             "existing-seat@futureagi.com",
-            Level.MEMBER,
+            org_level,
             [{"workspace": ws_default}],
             owner,
         )
@@ -511,21 +503,167 @@ class TestExistingActiveMemberReinvite:
         )
         seats.update(role=held[0], level=held[1])
 
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = owner_client.post(
+                INVITE_URL,
+                {
+                    "emails": [existing_user.email],
+                    "org_level": Level.VIEWER,
+                    "workspace_access": [
+                        {"workspace_id": str(ws_default.id), "level": invited}
+                    ],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"] == {
+            "invited": [],
+            "already_members": [existing_user.email],
+        }
+        seat = seats.get()
+        assert (seat.role, seat.level, seat.is_active) == (*held, True)
+        # Nothing changed, so nobody is told and nothing is audited.
+        mail.assert_not_called()
+        assert not AuditLog.objects.filter(target_id=existing_user.pk).exists()
+
+    def test_only_the_added_workspace_is_audited(
+        self, owner_client, org, owner, ws_default, ws_second
+    ):
+        """An organization Viewer who is a Workspace Viewer in one workspace is
+        invited to that one and another: they join the other with the invited
+        role, and only that is written to the audit log."""
+        viewer = _create_invited_user(
+            org,
+            "viewer-to-second@futureagi.com",
+            Level.VIEWER,
+            [{"workspace": ws_default, "level": Level.WORKSPACE_VIEWER}],
+            owner,
+        )
+
         response = owner_client.post(
             INVITE_URL,
             {
-                "emails": [existing_user.email],
+                "emails": [viewer.email],
                 "org_level": Level.VIEWER,
                 "workspace_access": [
-                    {"workspace_id": str(ws_default.id), "level": invited}
+                    {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+                    for ws in (ws_default, ws_second)
                 ],
             },
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["already_members"] == [viewer.email]
+        membership = OrganizationMembership.no_workspace_objects.get(
+            user=viewer, organization=org
+        )
+        assert (membership.role, membership.level) == ("Viewer", Level.VIEWER)
+        seats = {
+            seat.workspace_id: (seat.role, seat.level, seat.is_active)
+            for seat in WorkspaceMembership.no_workspace_objects.filter(user=viewer)
+        }
+        assert seats == {
+            ws_default.id: ("workspace_viewer", Level.WORKSPACE_VIEWER, True),
+            ws_second.id: ("workspace_member", Level.WORKSPACE_MEMBER, True),
+        }
+        entry = AuditLog.objects.get(target_id=viewer.pk)
+        assert entry.organization_id == org.id
+        assert entry.actor_id == owner.pk
+        assert entry.action == AuditAction.WS_MEMBER_ADDED
+        assert entry.scope == AuditScope.WORKSPACE
+        assert entry.changes == {
+            "workspace_id": str(ws_second.id),
+            "role": "workspace_member",
+            "level": Level.WORKSPACE_MEMBER,
+        }
+
+    @pytest.mark.parametrize("org_level", [Level.ADMIN, Level.OWNER])
+    def test_an_admin_or_owner_is_in_every_workspace_already(
+        self, owner_client, org, owner, ws_default, ws_second, org_level
+    ):
+        """They have access through their organization role: the invite gives
+        them no seat, tells nobody and is not audited. A seat they do hold is
+        kept as it is."""
+        existing_user = _create_invited_user(
+            org,
+            "existing-org-admin@futureagi.com",
+            org_level,
+            [{"workspace": ws_default, "level": Level.WORKSPACE_ADMIN}],
+            owner,
+        )
+
+        for workspace in (ws_second, ws_default):
+            response, mail = self._invite(owner_client, existing_user.email, workspace)
+
+            assert response.status_code == status.HTTP_200_OK
+            assert response.data["result"] == {
+                "invited": [],
+                "already_members": [existing_user.email],
+            }
+            mail.assert_not_called()
+
+        seat = WorkspaceMembership._base_manager.get(user=existing_user)
+        assert (seat.workspace_id, seat.role, seat.level, seat.is_active) == (
+            ws_default.id,
+            "workspace_admin",
+            Level.WORKSPACE_ADMIN,
+            True,
+        )
+        assert existing_user.can_access_workspace(ws_second)
+        assert not AuditLog.objects.filter(target_id=existing_user.pk).exists()
+
+    def test_a_member_whose_seat_was_removed_joins_again_with_the_invited_role(
+        self, owner_client, org, owner, ws_default, ws_second
+    ):
+        """A seat that ended is not one they hold: the invite sets its role and
+        the audit log records it."""
+        member = _create_invited_user(
+            org,
+            "seat-ended@futureagi.com",
+            Level.MEMBER,
+            [
+                {"workspace": ws_default, "level": Level.WORKSPACE_MEMBER},
+                {"workspace": ws_second, "level": Level.WORKSPACE_ADMIN},
+            ],
+            owner,
+        )
+        seats = WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=ws_second
+        )
+        seats.update(is_active=False)
+
+        response, _mail = self._invite(owner_client, member.email, ws_second)
+
+        assert response.status_code == status.HTTP_200_OK
         seat = seats.get()
-        assert (seat.role, seat.level) == expected
+        assert (seat.role, seat.level, seat.is_active) == (
+            "workspace_member",
+            Level.WORKSPACE_MEMBER,
+            True,
+        )
+        entry = AuditLog.objects.get(target_id=member.pk)
+        assert entry.action == AuditAction.WS_MEMBER_ADDED
+        assert entry.changes["workspace_id"] == str(ws_second.id)
+
+    def test_a_new_invite_is_audited_once(self, owner_client, org, ws_default):
+        """Its workspaces are in the invite's own entry."""
+        response, _mail = self._invite(
+            owner_client, "brand-new-audit@futureagi.com", ws_default
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["invited"] == ["brand-new-audit@futureagi.com"]
+        entries = AuditLog.objects.filter(organization=org)
+        assert not entries.filter(action=AuditAction.WS_MEMBER_ADDED).exists()
+        entry = entries.get(action=AuditAction.MEMBER_INVITED)
+        assert entry.changes["workspace_access"] == [
+            {"workspace_id": str(ws_default.id), "level": Level.WORKSPACE_MEMBER}
+        ]
 
     def test_inviting_a_removed_member_back_gives_only_the_invited_role(
         self, owner_client, org, owner, ws_default

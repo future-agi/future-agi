@@ -121,6 +121,7 @@ def _declared(entry: Mapping[str, object]) -> connector_k2.Pilot | None:
         return None
     group_raw = oauth2.get("clientGroup")
     client_group = group_raw if isinstance(group_raw, str) and group_raw else app_id
+    pkce = bool(oauth2.get("pkce", True))
     parts = urlsplit(authorize)
     return connector_k2.Pilot(
         app_id=app_id,
@@ -131,6 +132,7 @@ def _declared(entry: Mapping[str, object]) -> connector_k2.Pilot | None:
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes),
         authorize_params=params,
+        pkce=pkce,
     )
 
 

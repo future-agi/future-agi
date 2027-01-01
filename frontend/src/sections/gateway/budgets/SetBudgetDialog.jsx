@@ -408,6 +408,39 @@ const SetBudgetDialog = ({
               {preview}
             </Alert>
           )}
+          {onExceed === "block" && !(limitValid && Number(limit) === 0) && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="unpriced-models-budget-note"
+            >
+              Models without a price (such as self-hosted models) count
+              conservatively under a blocking budget: each call counts as the
+              highest prior call, or the full budget limit if no priced call has
+              been recorded yet, so a single unpriced call can exhaust the
+              budget.{" "}
+              {budgetEditorHref ? (
+                <>
+                  {canEdit
+                    ? "Set prices in "
+                    : "Custom model prices are set in "}
+                  <Link
+                    color="text.link"
+                    underline="hover"
+                    component={RouterLink}
+                    href={budgetEditorHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Org config &gt; Budgets &gt; Custom pricing
+                  </Link>
+                  {canEdit ? " to count them at actual cost." : "."}
+                </>
+              ) : (
+                "Set prices in Org config > Budgets > Custom pricing to count them at actual cost."
+              )}
+            </Typography>
+          )}
           {replacedBudget && (
             <Alert severity="warning">
               {`Saving this budget replaces the ${replacedBudget.label} budget (${formatCostUpperBound(replacedBudget.limit)}, ${ACTIONS.find((item) => item.value === replacedBudget.action)?.label || replacedBudget.action}) as the organization-level limit. These are alternatives, not two cumulative limits. Team, user, key and tag budgets are unchanged.`}

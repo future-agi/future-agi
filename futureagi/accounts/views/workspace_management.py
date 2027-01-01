@@ -2644,6 +2644,9 @@ class DeactivateUserAPIView(APIView):
                         report_organization=organization,
                         actor=request.user,
                     )
+                    from accounts.key_cache import disable_member_org_keys_on_commit
+
+                    disable_member_org_keys_on_commit(target_user.id, organization)
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
                         # turn the account back on.
@@ -3743,8 +3746,7 @@ class ManageTeamView(APIView):
                             )
                         from functools import partial
 
-                        from accounts.key_cache import publish_key_revocation
-                        from accounts.models.user import OrgApiKey
+                        from accounts.key_cache import disable_member_org_keys_on_commit
                         from accounts.services.gateway_key_refs import (
                             revoke_member_gateway_keys_in_atomic,
                             revoke_member_mcp_oauth_grants,
@@ -3763,17 +3765,7 @@ class ManageTeamView(APIView):
                                 include_unscoped=True,
                             )
                         )
-                        for (
-                            api_key,
-                            secret_key,
-                        ) in OrgApiKey.no_workspace_objects.filter(
-                            user_id=member.id,
-                            organization=organization,
-                        ).values_list("api_key", "secret_key"):
-                            if api_key:
-                                transaction.on_commit(
-                                    partial(publish_key_revocation, api_key, secret_key)
-                                )
+                        disable_member_org_keys_on_commit(member.id, organization)
                         revoke_member_gateway_keys_in_atomic(
                             organization, member.id, actor=request.user
                         )

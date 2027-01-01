@@ -47,6 +47,8 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	var upstreamStreamCtx context.Context // the serving attempt's upstream call (I3: streamCutError)
 	// The serving attempt's time to its first chunk.
 	var firstChunkLatency time.Duration
+	var servingTimeout time.Duration
+	var reqCtx context.Context
 
 	effectiveFailover := h.effectiveFailover(orgCfg)
 
@@ -69,6 +71,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return err
 		}
 		models.StreamAgain(hopCtx)
+		attemptIdleTimeout := h.streamAttemptIdleTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		defer cancelModelTimeout()
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
@@ -86,6 +89,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		attemptID := latestStreamAttempt(rc)
 		h.rewriteUpstreamRouting(rc, callProvider, rc.Request)
 		attemptCtx, attemptCancel := streamAttemptContext(ctx, rc) // I3: the deadline cuts a stream that started
+		if explicit, ok := models.ExplicitTimeout(callCtx); ok {
+			attemptCtx = models.WithExplicitTimeout(attemptCtx, explicit)
+		}
 		// Preserve the admitted credential without inheriting the short-lived
 		// failover context's cancellation after the first chunk.
 		attemptCtx = models.CopyInclusiveCredential(attemptCtx, beginCtx)
@@ -203,6 +209,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			if longer && err != context.DeadlineExceeded {
 				return err
 			}
+			if reqCtx != nil {
+				return wrapAttemptTimeout(reqCtx, callCtx, err)
+			}
 			return wrapAttemptTimeout(hopCtx, callCtx, err)
 		}
 		latency := time.Since(started) - answer.Waited(attemptCtx, started)
@@ -216,6 +225,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		recordServedBy(rc, callProvider)
 		h.pinPromptCacheProvider(rc, rc.Model, providerID)
 		firstChunkLatency = latency
+		servingTimeout = attemptIdleTimeout
 		chunks = candidateChunks
 		errCh = candidateErrCh
 		firstChunk = chunk
@@ -229,6 +239,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		ctx, release := withRequestDeadline(ctx, rc) // I3: a retry backoff ends at the request deadline
 		defer release()
+		reqCtx = ctx
 		originalModel, routedProvider := rc.Request.Model, rc.Provider
 		originalOverride := rc.Flags.UpstreamOverride
 		originalGroupModel := rc.Flags.FallbackAccessGroupModel
@@ -431,6 +442,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			upstreamStreamCancel()
 		}
 		return nil, err
+	}
+	if servingTimeout > 0 && models.StreamLimitTimeout(ctx) > servingTimeout {
+		models.StreamSetTimeout(ctx, servingTimeout)
 	}
 	models.StreamStarted(ctx)
 	return &routedStream{chunks: chunks, errors: errCh, first: firstChunk, prefixes: streamPrefixes, provider: servingProvider, lease: servingLease, ctx: upstreamStreamCtx, cancel: upstreamStreamCancel, firstChunkLatency: firstChunkLatency}, nil

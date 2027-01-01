@@ -1,8 +1,8 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.google.com/youtube/v3/docs",
-    "sha256": "3b480ce846ef7b0829de06a821a6d5d912bdf5a5f9c0c36211399a9a1c721c77"
+    "url": "https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest",
+    "sha256": "1cf22950da058572f783be1b32ccc8e5a95ae6da34d7402b0d1e8ef6d78c40d5"
   },
   "tools": [
     {
@@ -26,45 +26,231 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "part": {
+          "channelId": {
             "type": "string",
-            "description": "snippet"
+            "description": "Filter on resources belonging to this channelId."
           },
-          "q": {
+          "channelType": {
             "type": "string",
-            "description": "Search query"
-          },
-          "type": {
-            "type": "string",
-            "description": "Resource type",
             "enum": [
-              "video",
-              "channel",
-              "playlist"
-            ]
+              "channelTypeUnspecified",
+              "any",
+              "show"
+            ],
+            "description": "Add a filter on the channel search."
+          },
+          "eventType": {
+            "type": "string",
+            "enum": [
+              "none",
+              "upcoming",
+              "live",
+              "completed"
+            ],
+            "description": "Filter on the livestream status of the videos."
+          },
+          "forContentOwner": {
+            "type": "boolean",
+            "description": "Search owned by a content owner."
+          },
+          "forDeveloper": {
+            "type": "boolean",
+            "description": "Restrict the search to only retrieve videos uploaded using the project id of the authenticated user."
+          },
+          "forMine": {
+            "type": "boolean",
+            "description": "Search for the private videos of the authenticated user."
+          },
+          "location": {
+            "type": "string",
+            "description": "Filter on location of the video"
+          },
+          "locationRadius": {
+            "type": "string",
+            "description": "Filter on distance from the location (specified above)."
           },
           "maxResults": {
             "type": "integer",
-            "description": "Max results",
-            "minimum": 1,
-            "maximum": 50
+            "format": "uint32",
+            "default": 5,
+            "minimum": 0,
+            "maximum": 50,
+            "description": "Maximum number of results, up to 50."
+          },
+          "onBehalfOfContentOwner": {
+            "type": "string",
+            "description": "*Note:* This parameter is intended exclusively for YouTube content partners. The *onBehalfOfContentOwner* parameter indicates that the request's authorization credentials identify a YouTube CMS user who is acting on behalf of the content owner specified in the parameter value. This parameter is intended for YouTube content partners that own and manage many different YouTube channels. It allows content owners to authenticate once and get access to all their video and channel data, without having to provide authentication credentials for each individual channel. The CMS account that the user authenticates with must be linked to the specified YouTube content owner."
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "searchSortUnspecified",
+              "date",
+              "rating",
+              "viewCount",
+              "relevance",
+              "title",
+              "videoCount"
+            ],
+            "default": "relevance",
+            "description": "Sort order of the results."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "The *pageToken* parameter identifies a specific page in the result set that should be returned. In an API response, the nextPageToken and prevPageToken properties identify other pages that could be retrieved."
+          },
+          "part": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Resource parts to return, typically snippet."
+          },
+          "publishedAfter": {
+            "type": "string",
+            "format": "google-datetime",
+            "description": "Filter on resources published after this date."
+          },
+          "publishedBefore": {
+            "type": "string",
+            "format": "google-datetime",
+            "description": "Filter on resources published before this date."
+          },
+          "q": {
+            "type": "string",
+            "description": "Search query text."
+          },
+          "regionCode": {
+            "type": "string",
+            "description": "Display the content as seen by viewers in this country."
+          },
+          "relevanceLanguage": {
+            "type": "string",
+            "description": "Return results relevant to this language."
+          },
+          "safeSearch": {
+            "type": "string",
+            "enum": [
+              "safeSearchSettingUnspecified",
+              "none",
+              "moderate",
+              "strict"
+            ],
+            "default": "moderate",
+            "description": "Indicates whether the search results should include restricted content as well as standard content."
+          },
+          "topicId": {
+            "type": "string",
+            "description": "Restrict results to a particular topic."
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Resource type filter."
+          },
+          "videoCaption": {
+            "type": "string",
+            "enum": [
+              "videoCaptionUnspecified",
+              "any",
+              "closedCaption",
+              "none"
+            ],
+            "description": "Filter on the presence of captions on the videos."
+          },
+          "videoCategoryId": {
+            "type": "string",
+            "description": "Filter on videos in a specific category."
+          },
+          "videoDefinition": {
+            "type": "string",
+            "enum": [
+              "any",
+              "standard",
+              "high"
+            ],
+            "description": "Filter on the definition of the videos."
+          },
+          "videoDimension": {
+            "type": "string",
+            "enum": [
+              "any",
+              "2d",
+              "3d"
+            ],
+            "description": "Filter on 3d videos."
+          },
+          "videoDuration": {
+            "type": "string",
+            "enum": [
+              "videoDurationUnspecified",
+              "any",
+              "short",
+              "medium",
+              "long"
+            ],
+            "description": "Filter on the duration of the videos."
+          },
+          "videoEmbeddable": {
+            "type": "string",
+            "enum": [
+              "videoEmbeddableUnspecified",
+              "any",
+              "true"
+            ],
+            "description": "Filter on embeddable videos."
+          },
+          "videoLicense": {
+            "type": "string",
+            "enum": [
+              "any",
+              "youtube",
+              "creativeCommon"
+            ],
+            "description": "Filter on the license of the videos."
+          },
+          "videoPaidProductPlacement": {
+            "type": "string",
+            "enum": [
+              "videoPaidProductPlacementUnspecified",
+              "any",
+              "true"
+            ],
+            "description": "Restrict results to videos with paid product placement."
+          },
+          "videoSyndicated": {
+            "type": "string",
+            "enum": [
+              "videoSyndicatedUnspecified",
+              "any",
+              "true"
+            ],
+            "description": "Filter on syndicated videos."
+          },
+          "videoType": {
+            "type": "string",
+            "enum": [
+              "videoTypeUnspecified",
+              "any",
+              "movie",
+              "episode"
+            ],
+            "description": "Filter on videos of a specific type."
           }
         },
-        "additionalProperties": false,
         "required": [
-          "part",
-          "q"
+          "part"
         ],
-        "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
+        "additionalProperties": false,
+        "x-origin": "https://youtube.googleapis.com"
       }
     },
     {
       "name": "get_video_details",
       "title": "Get YouTube video statistics",
-      "description": "Retrieve snippet, contentDetails, and view/like statistics for YouTube video IDs.",
+      "description": "Retrieve video details and statistics.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -82,30 +268,96 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "part": {
+          "chart": {
             "type": "string",
-            "description": "snippet,statistics,contentDetails"
+            "enum": [
+              "chartUnspecified",
+              "mostPopular"
+            ],
+            "description": "Identifies the chart that you want to retrieve. Specify exactly one of `chart`, `id`, or `myRating`. Set to `mostPopular` to return the most popular videos for the specified `regionCode` and `videoCategoryId`."
+          },
+          "hl": {
+            "type": "string",
+            "description": "Specifies the localization language for metadata in `snippet.localized`. The value must be a language code from [`i18nLanguages.list`](https://developers.google.com/youtube/data/reference/rest/v3/i18nLanguages/list) (for example, `en-GB` or `es-419`; see [`i18nLanguages`](https://developers.google.com/youtube/data/reference/rest/v3/i18nLanguages)). Falls back to default-language metadata if no localization exists."
           },
           "id": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Comma-separated video IDs."
+          },
+          "locale": {
             "type": "string",
-            "description": "Comma-separated video IDs"
+            "description": "Language used for localized metadata."
+          },
+          "maxHeight": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 72,
+            "maximum": 8192,
+            "description": "Specifies the maximum height in pixels of the embedded player returned in the `player.embedHtml` property. Acceptable values are 72 to 8192, inclusive. If both `maxWidth` and `maxHeight` are specified, the embedded player might be shorter than `maxHeight` to preserve the video's aspect ratio."
+          },
+          "maxResults": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Specifies the maximum number of items returned in the result set. Acceptable values are `1` to `50`, inclusive. The default value is `5`. Supported with `myRating` and `chart`; ignored when using `id`."
+          },
+          "maxWidth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 72,
+            "maximum": 8192,
+            "description": "Specifies the maximum width in pixels of the embedded player returned in the `player.embedHtml` property. Acceptable values are 72 to 8192, inclusive. If both `maxWidth` and `maxHeight` are specified, the embedded player might be narrower than `maxWidth` to preserve the video's aspect ratio."
+          },
+          "myRating": {
+            "type": "string",
+            "enum": [
+              "none",
+              "like",
+              "dislike"
+            ],
+            "description": "Returns videos rated `like` or `dislike` by the authenticated user. Specify exactly one of `chart`, `id`, or `myRating`. Requires OAuth 2.0 authorization. Setting this parameter to `none` skips the rating lookup and returns an empty `items` list. Pagination stops at 1,000 videos even if `pageInfo.totalResults` is higher."
+          },
+          "onBehalfOfContentOwner": {
+            "type": "string",
+            "description": "Indicates that the request's authorization credentials identify a YouTube CMS user who is acting on behalf of the content owner specified in the parameter value. This parameter can only be used in a properly authorized request and is intended exclusively for YouTube content partners. It allows content owners that own and manage multiple YouTube channels to authenticate once and access their video and channel data without providing separate authentication credentials for each individual channel. The CMS account that the user authenticates with must be linked to the specified YouTube content owner."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Identifies a specific page in the result set to return. In an API response, `nextPageToken` and `prevPageToken` identify other pages that can be retrieved. Supported with `myRating` and `chart`; not supported with `id`."
+          },
+          "part": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Resource parts to return."
+          },
+          "regionCode": {
+            "type": "string",
+            "description": "Instructs the API to return a chart specific to the specified ISO 3166-1 alpha-2 country code. Use only with `chart`; the default value is `\"US\"`."
+          },
+          "videoCategoryId": {
+            "type": "string",
+            "default": "0",
+            "description": "Identifies the [video category](https://developers.google.com/youtube/data/reference/rest/v3/videoCategories) for which the chart should be retrieved. Use only with `chart`; the default value is `\"0\"`, which doesn't restrict the chart to a category."
           }
         },
-        "additionalProperties": false,
         "required": [
-          "part",
-          "id"
+          "part"
         ],
-        "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
+        "additionalProperties": false,
+        "x-origin": "https://youtube.googleapis.com"
       }
     },
     {
       "name": "get_channel_details",
       "title": "Get YouTube channel details",
-      "description": "Retrieve subscriber count, view count, and uploads playlist for a YouTube channel.",
+      "description": "Retrieve channel details and statistics.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -123,74 +375,70 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "part": {
+          "categoryId": {
             "type": "string",
-            "description": "snippet,statistics"
-          },
-          "id": {
-            "type": "string",
-            "description": "Channel ID"
+            "description": "Deprecated: This parameter isn't supported."
           },
           "forHandle": {
             "type": "string",
-            "description": "Channel @handle"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "part"
-        ],
-        "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "list_comment_threads",
-      "title": "List YouTube video comments",
-      "description": "List top-level comments on a YouTube video.",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "posture": "auto",
-      "scopes": [
-        "https://www.googleapis.com/auth/youtube.readonly"
-      ],
-      "operation": {
-        "method": "GET",
-        "path": "/youtube/v3/commentThreads"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "part": {
-            "type": "string",
-            "description": "snippet"
+            "description": "Channel handle."
           },
-          "videoId": {
+          "forUsername": {
             "type": "string",
-            "description": "Video ID"
+            "description": "Specifies a YouTube username, thereby requesting the channel associated with that username."
+          },
+          "hl": {
+            "type": "string",
+            "description": "Instructs the API to return localized resource metadata for a specific application language that the YouTube website supports. The API returns the localized metadata in `snippet.localized`. If no localization exists for the specified language, the API falls back to `snippet.defaultLanguage`. The parameter value must be a language code included in the list returned by the [`i18nLanguages.list`](https://developers.google.com/youtube/data/reference/rest/v3/i18nLanguages/list) method of the [`i18nLanguages`](https://developers.google.com/youtube/data/reference/rest/v3/i18nLanguages) resource (for example, `en_US` or `es_MX`)."
+          },
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channel ID."
+          },
+          "managedByMe": {
+            "type": "boolean",
+            "description": "Indicates whether to return only channels managed by the authenticated YouTube content owner. This parameter is intended only for YouTube content partners, and you must also set the `onBehalfOfContentOwner` parameter."
           },
           "maxResults": {
             "type": "integer",
-            "description": "Max comments",
-            "minimum": 1,
-            "maximum": 100
+            "format": "uint32",
+            "default": 5,
+            "minimum": 0,
+            "maximum": 50,
+            "description": "Specifies the maximum number of items that should be returned in the result set. Acceptable values are `0` to `50`, inclusive. The default value is `5`."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Indicates whether to return only channels owned by the authenticated user. Set this parameter to `true` to instruct the API to only return channels owned by the authenticated user."
+          },
+          "mySubscribers": {
+            "type": "boolean",
+            "description": "Return the channels subscribed to the authenticated user"
+          },
+          "onBehalfOfContentOwner": {
+            "type": "string",
+            "description": "Indicates that the request's authorization credentials identify a YouTube CMS user who is acting on behalf of the content owner specified in the parameter value. This parameter is intended exclusively for YouTube content partners that own and manage many different YouTube channels. It allows content owners to authenticate once and access all their video and channel data, without having to provide authentication credentials for each individual channel. You must use OAuth 2.0 authorization when setting this parameter, and the CMS account that the user authenticates with must be linked to the specified YouTube content owner. This parameter can't be combined with the `mine` filter, and is intended for use with the `id` and `managedByMe` filters."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Identifies a specific page in the result set that should be returned. In an API response, the `nextPageToken` property identifies the next page that can be retrieved."
+          },
+          "part": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Resource parts to return."
           }
         },
-        "additionalProperties": false,
         "required": [
-          "part",
-          "videoId"
+          "part"
         ],
-        "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
+        "additionalProperties": false,
+        "x-origin": "https://youtube.googleapis.com"
       }
     }
   ]
