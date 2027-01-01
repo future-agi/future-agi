@@ -379,6 +379,8 @@ def pilot_provider(entry) -> bool:
     if not isinstance(record, Mapping):
         return False
     app, provider = record.get("app"), record.get("id")
+    if not isinstance(app, str):
+        return False
     if provider == PROVIDER_ID and app in PILOT_GROUPS:
         return True
     return provider is not None and DECLARED_PILOTS.get(app) == provider

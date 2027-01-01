@@ -8589,74 +8589,36 @@ class DownloadDatasetView(APIView):
         )
 
         try:
-            # Get all columns in the correct order
-            _exp_sources = [
-                SourceChoices.EXPERIMENT.value,
-                SourceChoices.EXPERIMENT_EVALUATION.value,
-                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-            ]
-            column_order = dataset.column_order or []
-            if column_order:
-                from django.db.models import Case, IntegerField, Value, When
+            from django.utils.http import content_disposition_header
 
-                order_cases = [
-                    When(id=uuid.UUID(col_id), then=Value(idx))
-                    for idx, col_id in enumerate(column_order)
-                ]
-                columns = (
-                    Column.objects.filter(dataset_id=dataset_id, deleted=False)
-                    .annotate(
-                        custom_order=Case(
-                            *order_cases,
-                            default=Value(len(column_order)),
-                            output_field=IntegerField(),
-                        )
-                    )
-                    .order_by("custom_order")
-                )
-            else:
-                columns = Column.objects.filter(
-                    dataset_id=dataset_id, deleted=False
-                ).order_by("id")
-            if dataset.source != DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value:
-                columns = columns.exclude(source__in=_exp_sources)
-
-            # Create DataFrame
-            rows = Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
-
-            # Initialize data dictionary with empty lists of the correct length
-            num_rows = rows.count()
-            data = {col.name: ["" for _ in range(num_rows)] for col in columns}
-
-            # Fetch all cells in bulk to improve performance
-            cells = Cell.objects.filter(
-                row__in=rows, column__in=columns, deleted=False
-            ).select_related("row", "column")
-
-            # Create a mapping of (row_id, column_id) to cell value
-            cell_mapping = {
-                (str(cell.row_id), str(cell.column_id)): cell.value for cell in cells
-            }
-
-            # Fill the data dictionary
-            for idx, row in enumerate(rows):
-                for col in columns:
-                    value = cell_mapping.get((str(row.id), str(col.id)), "")
-                    data[col.name][idx] = value if value is not None else ""
-
-            df = pd.DataFrame(data)
-
-            # Convert to CSV buffer
-            buffer = io.BytesIO()
-            df.to_csv(buffer, index=False, encoding="utf-8")
-            buffer.seek(0)
-
-            # Create the response with the file
-            filename = f"{dataset.name or 'dataset'}.csv"
-            response = FileResponse(
-                buffer, as_attachment=True, filename=filename, content_type="text/csv"
+            from accounts.stream_access import (
+                IncrementalStreamingHttpResponse,
+                stream_while_member,
+            )
+            from model_hub.services.dataset_csv_export import (
+                export_filename,
+                ordered_export_columns,
+                stream_dataset_csv_chunks,
+                terminate_csv_stream_on_error,
             )
 
+            columns = ordered_export_columns(dataset)
+            primed_chunks = stream_dataset_csv_chunks(dataset, columns)
+            guarded_chunks = stream_while_member(
+                primed_chunks,
+                request,
+                dataset.organization_id,
+            )
+            chunks = terminate_csv_stream_on_error(
+                guarded_chunks,
+                dataset_id=dataset.id,
+            )
+            response = IncrementalStreamingHttpResponse(chunks, content_type="text/csv")
+            filename = export_filename(dataset.name)
+            disposition = content_disposition_header(True, filename)
+            response["Content-Disposition"] = (
+                disposition or 'attachment; filename="dataset.csv"'
+            )
             return response
         except (OperationalError, InterfaceError):
             raise

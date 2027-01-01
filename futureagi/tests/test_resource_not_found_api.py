@@ -194,7 +194,7 @@ def fault_target(endpoint, failure_stage):
         )
     return {
         "schema": f"{DATASET_VIEW}.get_json_column_schemas",
-        "download": f"{DATASET_VIEW}.pd.DataFrame",
+        "download": "model_hub.services.dataset_csv_export.stream_dataset_csv_chunks",
         "retrieve": f"{PROJECT_VIEW}.get_serializer",
         "destroy": f"{PROJECT_VIEW}._soft_delete_projects",
         "tags": "tracer.models.project.Project.save",

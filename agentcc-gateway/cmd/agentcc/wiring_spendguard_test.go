@@ -316,7 +316,7 @@ func TestSpendAnomalyAlertRecoversChannelPanic(t *testing.T) {
 func TestSpendGuardSeesAPauseInThePlatformsDatabase(t *testing.T) {
 	for _, scope := range []string{"managed_spend", "total_spend"} {
 		t.Run(scope, func(t *testing.T) {
-			address := startTestRedis(t, map[int]map[string]string{0: {"pause:org-1:" + scope: "2026-12"}})
+			address := startTestRedis(t, map[int]map[string]string{0: {"pause:org-1:" + scope: time.Now().UTC().Format("2006-01")}})
 			shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
 			if err != nil {
 				t.Fatal(err)

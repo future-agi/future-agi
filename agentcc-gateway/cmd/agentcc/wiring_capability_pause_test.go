@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/capabilities"
@@ -33,9 +34,10 @@ func TestCapabilityCallsStopWhileTheCreditsArePaused(t *testing.T) {
 		_, _ = io.Copy(w, r.Body)
 	}))
 	t.Cleanup(vendor.Close)
+	currentMonth := time.Now().UTC().Format("2006-01")
 	address := startTestRedis(t, map[int]map[string]string{0: {
-		"pause:org-1:managed_spend": "2026-12",
-		"pause:org-2:total_spend":   "2026-12",
+		"pause:org-1:managed_spend": currentMonth,
+		"pause:org-2:total_spend":   currentMonth,
 	}})
 	shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
 	if err != nil {
