@@ -76,6 +76,8 @@ def _infer_provider(model_name: str) -> str:
         return "vertex_ai"
     if lowered.startswith("groq/"):
         return "groq"
+    if lowered.startswith("xai/") or lowered.startswith("grok-"):
+        return "xai"
     return "openai"
 
 
@@ -172,6 +174,14 @@ def resolve_prompt_generate_llm_config(
                     raise PromptGenerateCredentialsError(
                         f"PROMPT_GENERATE_MODEL={override_model!r} requires "
                         "GORQ_API_KEY to be configured when the internal AI "
+                        "Gateway is not enabled."
+                    )
+            elif override_provider == "xai":
+                env_key = _lookup_env_key("XAI_API_KEY")
+                if not env_key:
+                    raise PromptGenerateCredentialsError(
+                        f"PROMPT_GENERATE_MODEL={override_model!r} requires "
+                        "XAI_API_KEY to be configured when the internal AI "
                         "Gateway is not enabled."
                     )
         return ResolvedPromptGenerateLLM(

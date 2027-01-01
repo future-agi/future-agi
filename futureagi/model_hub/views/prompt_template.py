@@ -4706,10 +4706,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 configure_prompt_generator_llm,
             )
 
-            org_obj = getattr(request, "organization", None) or getattr(
-                request.user, "organization", None
-            )
-            org_id = str(org_obj.id) if org_obj is not None else None
+            org_obj = request_organization(request)
+            if org_obj is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            org_id = str(org_obj.id)
             workspace = getattr(request, "workspace", None)
             ws_id = str(workspace.id) if workspace is not None else None
             prompt_agent = PromptSuggestionGenerator()
@@ -4727,6 +4727,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             _BillingEventType: Any = None
             _UsageEvent: Any = None
             _BillingConfig: Any = None
+            _emit: Any = None
             _refund: Any = None
             _llm_usage_properties: Any = None
             try:
@@ -4735,6 +4736,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
                 from ee.usage.schemas.events import UsageEvent as _UsageEvent
                 from ee.usage.services.config import BillingConfig as _BillingConfig
+                from ee.usage.services.emitter import emit as _emit
                 from ee.usage.services.metering import check_usage as _check_usage
                 from ee.usage.utils.event_properties import (
                     llm_usage_properties as _llm_usage_properties,
@@ -4845,7 +4847,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             else None
                         )
                         event_id = (
-                            str(raw_log_id)
+                            str(
+                                uuid.uuid5(
+                                    UUID("6f3f2d70-48e0-4d39-993d-8d808c3b9f5b"),
+                                    f"analyze:{raw_log_id}",
+                                )
+                            )
                             if isinstance(raw_log_id, (str, uuid.UUID))
                             and str(raw_log_id).strip()
                             else single_run_event_id()
@@ -4865,14 +4872,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             },
                         )
 
-                # Save call_log_row BEFORE emitting credits so a DB save error
-                # never creates an orphaned charge. Emitting via emit_with_ack
-                # inside transaction.atomic() rolls back SUCCESS on emit failure
-                # so permanent emitter errors never return HTTP 200 unbilled.
-                from django.conf import settings as django_settings
+                # Match direct_prompt_settlement's canonical PG/Redis boundary:
+                # durably persist config["usage_event"] and SUCCESS inside
+                # transaction.atomic() and emit only via transaction.on_commit
+                # so a DB failure never emits an orphaned charge, while a lost
+                # Redis ack retries idempotently via emitter's unsent queue
+                # without falsely marking a charged run as ERROR.
+                from functools import partial
 
-                with transaction.atomic():
-                    if call_log_row is not None:
+                if call_log_row is not None:
+                    with transaction.atomic():
                         existing_cfg = call_log_row.config or {}
                         if isinstance(existing_cfg, str):
                             try:
@@ -4891,27 +4900,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         call_log_row.config = json.dumps(existing_cfg, default=str)
                         call_log_row.status = APICallStatusChoices.SUCCESS.value
                         call_log_row.save(update_fields=["config", "status"])
-
-                    if usage_event is not None:
-                        from ee.usage.services import emitter as _emitter_mod
-
-                        usage_enabled = bool(
-                            getattr(django_settings, "USAGE_EVENTS_ENABLED", False)
-                        )
-                        emit_overridden = callable(
-                            getattr(_emitter_mod, "emit", None)
-                        ) and _emitter_mod.emit is not getattr(
-                            _emitter_mod, "_DEFAULT_EMIT", None
-                        )
-                        ack_overridden = (
-                            getattr(_emitter_mod.emit_with_ack, "__module__", None)
-                            != _emitter_mod.__name__
-                        )
-                        if usage_enabled or emit_overridden or ack_overridden:
-                            if not _emitter_mod.emit_with_ack(usage_event):
-                                raise RuntimeError(
-                                    "Failed to emit prompt suggestion usage event"
-                                )
+                        if usage_event is not None and callable(_emit):
+                            transaction.on_commit(
+                                partial(_emit, usage_event), robust=True
+                            )
+                elif usage_event is not None and callable(_emit):
+                    _emit(usage_event)
             except Exception:
                 if call_log_row is not None:
                     call_log_row.status = APICallStatusChoices.ERROR.value

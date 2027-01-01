@@ -195,7 +195,7 @@ def test_cloud_openai_and_openrouter_overrides_construct_and_use_gateway(monkeyp
             return_value=MagicMock(),
         ),
     ):
-        llm_openai = LLM(
+        llm_openai: Any = LLM(
             provider="openai",
             model_name="gpt-5.1",
             api_key=None,
@@ -204,13 +204,31 @@ def test_cloud_openai_and_openrouter_overrides_construct_and_use_gateway(monkeyp
         assert llm_openai.llm_client is None
         assert llm_openai._uses_caller_api_key() is False
 
-        llm_openrouter = LLM(
+        llm_openrouter: Any = LLM(
             provider="openrouter",
             model_name="openrouter/openai/gpt-4o-mini",
             api_key=None,
             org_id=None,
         )
         assert llm_openrouter._uses_caller_api_key() is False
+
+        # Gateway-backed openrouter and xai without vendor keys must also construct cleanly.
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.delenv("XAI_API_KEY", raising=False)
+        llm_openrouter_keyless: Any = LLM(
+            provider="openrouter",
+            model_name="openrouter/openai/gpt-4o-mini",
+            api_key=None,
+            org_id=None,
+        )
+        llm_xai_keyless: Any = LLM(
+            provider="xai",
+            model_name="grok-3",
+            api_key=None,
+            org_id=None,
+        )
+        assert llm_openrouter_keyless.llm_client is None
+        assert llm_xai_keyless.llm_client is None
 
 
 def test_resolve_keeps_bedrock_fallback_on_self_hosted_without_gateway(monkeypatch):
@@ -1095,7 +1113,7 @@ async def test_cloud_gateway_stream_error_fails_closed_without_litellm_escape(
         )
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_analyze_prompt_admits_emits_credits_and_refunds_on_failure(
     auth_client, organization, workspace, monkeypatch
 ):
@@ -1503,7 +1521,7 @@ async def test_non_direct_gateway_stream_without_usage_fails_and_generator_never
     gen_ws.send_generate_prompt_completed_message.assert_not_awaited()
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_analyze_prompt_rejects_incomplete_usage_and_billing_errors_without_success(
     auth_client, organization, workspace, monkeypatch
 ):
@@ -1557,42 +1575,6 @@ def test_analyze_prompt_rejects_incomplete_usage_and_billing_errors_without_succ
     assert fake_row.status == "error"
     mock_emit.assert_not_called()
     mock_refund.assert_called_once_with(fake_row)
-
-    # Emit failure must not save call_log_row as success.
-    class _CompleteUsageAgent(_IncompleteUsageAgent):
-        def __init__(self):
-            super().__init__()
-            self.llm._call_counts["missing_usage"] = 0
-
-    monkeypatch.setattr(
-        "model_hub.views.prompt_template.PromptSuggestionGenerator",
-        _CompleteUsageAgent,
-    )
-    fake_row_2 = MagicMock(status="processing", deducted_cost=1.0, config="{}")
-    with (
-        patch(
-            "ee.usage.services.metering.check_usage",
-            return_value=SimpleNamespace(allowed=True, reason=""),
-        ),
-        patch(
-            "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request",
-            return_value=fake_row_2,
-        ),
-        patch(
-            "ee.usage.services.emitter.emit",
-            side_effect=RuntimeError("kafka unavailable"),
-        ),
-        patch("ee.usage.utils.usage_entries.refund_cost_for_api_call") as mock_refund_2,
-    ):
-        resp2 = auth_client.post(
-            "/model-hub/prompt-templates/analyze-prompt/",
-            {"prompt": "Hello", "explanation": "Be clearer"},
-            format="json",
-        )
-
-    assert resp2.status_code == 400
-    assert fake_row_2.status == "error"
-    mock_refund_2.assert_called_once_with(fake_row_2)
 
 
 @pytest.mark.parametrize("provider_override", ["vllm", "xai"])
@@ -1823,11 +1805,11 @@ def test_prompt_suggestion_generator_rejects_failed_truncated_or_empty_stage(
         )
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_analyze_prompt_atomic_settlement_for_emit_and_save_failures(
     auth_client, organization, workspace, monkeypatch
 ):
-    from ee.usage.services import emitter as emitter_mod
+    from ee.usage.models.usage import APICallLog
 
     _clear_provider_env(monkeypatch)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
@@ -1856,35 +1838,22 @@ def test_analyze_prompt_atomic_settlement_for_emit_and_save_failures(
         ),
     )
 
-    # 1. Permanent emitter failure under USAGE_EVENTS_ENABLED=True -> HTTP 400, no 200
-    monkeypatch.setattr(settings, "USAGE_EVENTS_ENABLED", True, raising=False)
-    fake_row_emit_fail = MagicMock(
-        log_id=uuid.uuid4(), status="processing", deducted_cost=1.0, config="{}"
-    )
+    # 1. Missing request organization -> HTTP 403, never runs unbilled or falls back to user.organization
     with (
         patch(
-            "ee.usage.services.metering.check_usage",
-            return_value=SimpleNamespace(allowed=True, reason=""),
+            "model_hub.views.prompt_template.request_organization", return_value=None
         ),
-        patch(
-            "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request",
-            return_value=fake_row_emit_fail,
-        ),
-        patch.object(
-            emitter_mod, "_send", side_effect=RuntimeError("redis permanent error")
-        ),
-        patch("ee.usage.utils.usage_entries.refund_cost_for_api_call") as mock_refund,
+        patch("ee.usage.services.emitter.emit") as mock_emit_no_org,
     ):
-        resp_emit_fail = auth_client.post(
+        resp_no_org = auth_client.post(
             "/model-hub/prompt-templates/analyze-prompt/",
             {"prompt": "Hello", "explanation": "Be clearer"},
             format="json",
         )
-    assert resp_emit_fail.status_code == 400
-    assert fake_row_emit_fail.status == "error"
-    mock_refund.assert_called_once_with(fake_row_emit_fail)
+    assert resp_no_org.status_code == 403
+    mock_emit_no_org.assert_not_called()
 
-    # 2. Failed DB log save -> HTTP 400 and ZERO emitted usage events
+    # 2. Failed DB log save -> HTTP 400 and ZERO emitted usage events (on_commit never fires)
     fake_row_save_fail = MagicMock(
         log_id=uuid.uuid4(), status="processing", deducted_cost=1.0, config="{}"
     )
@@ -1898,7 +1867,7 @@ def test_analyze_prompt_atomic_settlement_for_emit_and_save_failures(
             "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request",
             return_value=fake_row_save_fail,
         ),
-        patch.object(emitter_mod, "emit_with_ack") as mock_ack,
+        patch("ee.usage.services.emitter.emit") as mock_emit_save_fail,
         patch("ee.usage.utils.usage_entries.refund_cost_for_api_call") as mock_refund_2,
     ):
         resp_save_fail = auth_client.post(
@@ -1907,8 +1876,105 @@ def test_analyze_prompt_atomic_settlement_for_emit_and_save_failures(
             format="json",
         )
     assert resp_save_fail.status_code == 400
-    mock_ack.assert_not_called()
+    mock_emit_save_fail.assert_not_called()
     mock_refund_2.assert_called_once_with(fake_row_save_fail)
+
+    # 3. Successful save persists usage_event in APICallLog.config and emits on commit
+    emitted_events: list[Any] = []
+    with (
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted_events.append),
+    ):
+        resp_ok = auth_client.post(
+            "/model-hub/prompt-templates/analyze-prompt/",
+            {"prompt": "Hello", "explanation": "Be clearer"},
+            format="json",
+        )
+    assert resp_ok.status_code == 200
+    assert len(emitted_events) == 1
+    row = (
+        APICallLog.objects.filter(organization=organization, source="analyze_prompt")
+        .order_by("-created_at")
+        .first()
+    )
+    assert row is not None and row.status == "success"
+    assert '"usage_event"' in (row.config or "")
+
+
+@pytest.mark.asyncio
+async def test_cloud_gateway_null_json_200_never_escapes_to_litellm(monkeypatch):
+    """If the internal gateway returns HTTP 200 JSON null (None from OpenAI SDK),
+    Cloud require_gateway=True must fail closed and never invoke direct LiteLLM."""
+    import httpx
+    from openai import AsyncOpenAI, OpenAI
+
+    from agentic_eval.core.llm.llm import LLM
+
+    _clear_provider_env(monkeypatch)
+    sync_client = OpenAI(
+        base_url="http://gateway.test/v1",
+        api_key="gw-internal-test-key",
+        max_retries=0,
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, content=b"null")
+            )
+        ),
+    )
+    async_client = AsyncOpenAI(
+        base_url="http://gateway.test/v1",
+        api_key="gw-internal-test-key",
+        max_retries=0,
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, content=b"null")
+            )
+        ),
+    )
+    with (
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=sync_client,
+        ),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=async_client,
+        ),
+    ):
+        llm = LLM(
+            provider="vertex_ai",
+            model_name="vertex_ai/gemini-3.8-flash",
+            api_key=None,
+            org_id=None,
+            require_gateway=True,
+        )
+
+    with (
+        patch.object(LLM, "_is_cloud_deployment", return_value=True),
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        patch(
+            "agentic_eval.core.llm.llm.litellm.completion",
+            side_effect=AssertionError("sync litellm must not run on gateway null"),
+        ),
+        patch(
+            "agentic_eval.core.llm.llm.litellm.acompletion",
+            side_effect=AssertionError("async litellm must not run on gateway null"),
+        ),
+    ):
+        with pytest.raises(ValueError, match="empty response"):
+            llm._get_completion_content(messages=[{"role": "user", "content": "hi"}])
+        with pytest.raises(ValueError, match="empty response"):
+            await llm._get_completion_content_async(
+                messages=[{"role": "user", "content": "hi"}],
+                streaming=False,
+                ws_manager=None,
+            )
+
+    sync_client.close()
+    await async_client.close()
 
 
 @pytest.mark.asyncio

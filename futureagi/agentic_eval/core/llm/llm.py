@@ -47,6 +47,7 @@ from agentic_eval.core.llm.completion_result import (
     sanitize_provider_refusal_message,
 )
 from agentic_eval.core.llm.provider_keys import (
+    ProviderKeyMissingError,
     optional_provider_key,
     required_provider_key,
 )
@@ -582,6 +583,7 @@ class LLM:
         self._platform_key_conflict: tuple[str, str] | None = (
             platform_key_conflicts[0] if platform_key_conflicts else None
         )
+        self._missing_endpoint_key_error: Exception | None = None
 
         # Initialize provider-specific client
         if self.provider == "openai":
@@ -633,14 +635,20 @@ class LLM:
                 self.llm_client = anthropic.Client(**anthropic_kwargs)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
                 self.llm_client_async = AsyncAnthropic(**anthropic_kwargs)
         elif self.provider == "openrouter":
-            # Left as None, not an SDK client, when no OpenRouter key is set or a
-            # caller key conflicts with the platform env variable.
+            # Left as None, not an SDK client, when no OpenRouter key is set,
+            # gateway-only routing is required, or a caller key conflicts with
+            # the platform env variable. If no gateway client is available
+            # either, the deferred ProviderKeyMissingError is raised below.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
-            openrouter_key = (
-                None
-                if self._platform_key_conflict is not None
-                else self._endpoint_key(api_key, "OPENROUTER_API_KEY")
-            )
+            openrouter_key: str | None = None
+            if (
+                not getattr(self, "_require_gateway", False)
+                and self._platform_key_conflict is None
+            ):
+                try:
+                    openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
+                except ProviderKeyMissingError as exc:
+                    self._missing_endpoint_key_error = exc
             if openrouter_key is not None:
                 self.provider_api_keys["openrouter"] = openrouter_key
                 if self.api_key is None:
@@ -654,15 +662,20 @@ class LLM:
                     api_key=openrouter_key,
                 )
         elif self.provider == "xai":
-            # Left as None, not an SDK client, when no xAI key is set or a
-            # caller key conflicts with the platform env variable; direct
-            # requests check for it with _require_direct_client.
+            # Left as None, not an SDK client, when no xAI key is set,
+            # gateway-only routing is required, or a caller key conflicts with
+            # the platform env variable; direct requests check for it with
+            # _require_direct_client, and missing keys without a gateway raise below.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
-            xai_key = (
-                None
-                if self._platform_key_conflict is not None
-                else self._endpoint_key(api_key, "XAI_API_KEY")
-            )
+            xai_key: str | None = None
+            if (
+                not getattr(self, "_require_gateway", False)
+                and self._platform_key_conflict is None
+            ):
+                try:
+                    xai_key = self._endpoint_key(api_key, "XAI_API_KEY")
+                except ProviderKeyMissingError as exc:
+                    self._missing_endpoint_key_error = exc
             if xai_key is not None:
                 self.provider_api_keys["xai"] = xai_key
                 if self.api_key is None:
@@ -784,6 +797,9 @@ class LLM:
             vertex_init_err = getattr(self, "_vertex_client_init_error", None)
             if vertex_init_err is not None:
                 raise vertex_init_err
+            endpoint_key_err = getattr(self, "_missing_endpoint_key_error", None)
+            if endpoint_key_err is not None:
+                raise endpoint_key_err
 
     def _require_vertex_credentials(self) -> None:
         """Raise when a direct Vertex AI request has no deployment credentials.
@@ -1345,6 +1361,8 @@ class LLM:
                     raise GatewayDeadlineExceeded(
                         "gateway completion deadline exceeded"
                     )
+                if response is None and self._should_fail_closed_on_cloud_gateway():
+                    raise ValueError("Internal AI Gateway returned an empty response")
                 return response
         if raise_on_transport_failure and last_error is not None and all_transport:
             raise GatewayTransportError(
@@ -1504,12 +1522,17 @@ class LLM:
         last_gw_err: Exception | None = None
         for attempt in range(max_attempts):
             try:
-                return await direct_metering.dispatch(
+                response = await direct_metering.dispatch(
                     direct_job,
                     kwargs,
                     call_client.chat.completions.create,
                     **kwargs,
                 )
+                if response is None and self._should_fail_closed_on_cloud_gateway(
+                    direct_job=direct_job
+                ):
+                    raise ValueError("Internal AI Gateway returned an empty response")
+                return response
             except Exception as gw_err:
                 last_gw_err = gw_err
                 if isinstance(
@@ -1636,7 +1659,12 @@ class LLM:
                 return None
 
         try:
-            return await call_client.chat.completions.create(**kwargs)
+            stream = await call_client.chat.completions.create(**kwargs)
+            if stream is None and self._should_fail_closed_on_cloud_gateway(
+                direct_job=direct_job, streaming=True, ws_manager=ws_manager
+            ):
+                raise ValueError("Internal AI Gateway returned an empty stream")
+            return stream
         except asyncio.CancelledError:
             raise
         except Exception as gw_err:
@@ -2227,6 +2255,10 @@ class LLM:
                             raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
+                    if use_gateway_only:
+                        raise ValueError(
+                            "Internal AI Gateway returned an empty response"
+                        )
 
                     if self.provider == "vertex_ai":
                         payload.pop("max_tokens", None)
@@ -2682,6 +2714,10 @@ class LLM:
                                 raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
+                        if use_gateway_only:
+                            raise ValueError(
+                                "Internal AI Gateway returned an empty response"
+                            )
                     elif not self._uses_caller_api_key() and (
                         getattr(self, "_async_gateway_client", None) is not None
                         or self._should_fail_closed_on_cloud_gateway(
@@ -2710,6 +2746,10 @@ class LLM:
                                 current_activity=current_activity,
                                 on_stream_start=_mark_stream_committed,
                                 require_completion_and_usage=True,
+                            )
+                        if use_gateway_only:
+                            raise ValueError(
+                                "Internal AI Gateway returned an empty stream"
                             )
 
                     if self.provider == "vertex_ai":
