@@ -369,14 +369,40 @@ _MEDIA_COLUMN_TYPES = frozenset(
 )
 
 
+def _media_activity_will_retry(max_retries: int = 3) -> bool:
+    """True while Temporal still has retry attempts left for a ``max_retries`` job.
+
+    Matches ``_resolve_retry_policy`` in ``tfc.temporal.drop_in.workflow`` where
+    ``max_retries=3`` yields ``maximum_attempts = max_retries + 1 = 4``.
+    """
+    from temporalio import activity
+
+    if not activity.in_activity():
+        return False
+    attempt = activity.info().attempt
+    max_attempts = max(1, max_retries + 1)
+    return attempt < max_attempts
+
+
 def _finalize_media_columns(dataset_id, column_ids=None):
-    """Transition finished media columns out of Running/Uploading per column."""
+    """Transition finished media columns out of Running/Uploading per column.
+
+    Locks in canonical ``Dataset -> Column (id)`` order on ``default``.
+    """
     now = timezone.now()
-    with transaction.atomic():
-        qs = Column.no_workspace_objects.select_for_update().filter(
-            dataset_id=dataset_id,
-            data_type__in=_MEDIA_COLUMN_TYPES,
-            deleted=False,
+    with transaction.atomic(using="default"):
+        Dataset.no_workspace_objects.using("default").select_for_update(
+            of=("self",), no_key=True
+        ).filter(id=dataset_id).first()
+        qs = (
+            Column.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(
+                dataset_id=dataset_id,
+                data_type__in=_MEDIA_COLUMN_TYPES,
+                deleted=False,
+            )
+            .order_by("id")
         )
         if column_ids is not None:
             qs = qs.filter(id__in=list(column_ids))
@@ -387,15 +413,19 @@ def _finalize_media_columns(dataset_id, column_ids=None):
                 StatusType.UPLOADING.value,
             ):
                 continue
-            stats = Cell.no_workspace_objects.filter(
-                dataset_id=dataset_id,
-                column_id=col.id,
-                deleted=False,
-                row__deleted=False,
-            ).aggregate(
-                running=Count("id", filter=Q(status=CellStatus.RUNNING.value)),
-                passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
-                errored=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+            stats = (
+                Cell.no_workspace_objects.using("default")
+                .filter(
+                    dataset_id=dataset_id,
+                    column_id=col.id,
+                    deleted=False,
+                    row__deleted=False,
+                )
+                .aggregate(
+                    running=Count("id", filter=Q(status=CellStatus.RUNNING.value)),
+                    passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
+                    errored=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                )
             )
             if int(stats["running"] or 0) > 0:
                 continue
@@ -407,7 +437,7 @@ def _finalize_media_columns(dataset_id, column_ids=None):
                 target_status = StatusType.PARTIAL_COMPLETED.value
             else:
                 target_status = StatusType.FAILED.value
-            Column.no_workspace_objects.filter(
+            Column.no_workspace_objects.using("default").filter(
                 id=col.id,
                 status=col.status,
                 deleted=False,
@@ -417,22 +447,51 @@ def _finalize_media_columns(dataset_id, column_ids=None):
 def _fail_running_media_cells(
     dataset_id, *, cell_ids=None, reason=MEDIA_FAILURE_MESSAGE
 ):
-    """Flip still-RUNNING media cells to ERROR and finalize affected columns."""
+    """Flip still-RUNNING media cells to ERROR and finalize affected columns.
+
+    Locks in canonical ``Dataset -> Column (id) -> Cell (id)`` order and
+    rechecks cell status inside the lock.
+    """
     now = timezone.now()
-    qs = Cell.no_workspace_objects.filter(
-        dataset_id=dataset_id,
-        status=CellStatus.RUNNING.value,
-        column__data_type__in=_MEDIA_COLUMN_TYPES,
-        deleted=False,
-    )
-    if cell_ids is not None:
-        qs = qs.filter(id__in=list(cell_ids))
-    running_cells = list(
-        qs.only("id", "column_id", "status", "value_infos", "updated_at")
-    )
-    affected_column_ids = {cell.column_id for cell in running_cells}
-    if running_cells:
+    affected_column_ids: set = set()
+    with transaction.atomic(using="default"):
+        Dataset.no_workspace_objects.using("default").select_for_update(
+            of=("self",), no_key=True
+        ).filter(id=dataset_id).first()
+        media_col_ids = list(
+            Column.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(
+                dataset_id=dataset_id,
+                data_type__in=_MEDIA_COLUMN_TYPES,
+                deleted=False,
+            )
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+        if not media_col_ids:
+            return
+        qs = (
+            Cell.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(
+                dataset_id=dataset_id,
+                column_id__in=media_col_ids,
+                status=CellStatus.RUNNING.value,
+                deleted=False,
+            )
+            .order_by("id")
+        )
+        if cell_ids is not None:
+            qs = qs.filter(id__in=list(cell_ids))
+        running_cells = list(
+            qs.only("id", "column_id", "status", "value_infos", "updated_at")
+        )
+        verified_cells = []
         for cell in running_cells:
+            if cell.status != CellStatus.RUNNING.value:
+                continue
+            affected_column_ids.add(cell.column_id)
             infos = {}
             if isinstance(cell.value_infos, dict):
                 infos = dict(cell.value_infos)
@@ -448,11 +507,13 @@ def _fail_running_media_cells(
             cell.status = CellStatus.ERROR.value
             cell.value_infos = json.dumps(infos)
             cell.updated_at = now
-        Cell.no_workspace_objects.bulk_update(
-            running_cells,
-            ["status", "value_infos", "updated_at"],
-            batch_size=500,
-        )
+            verified_cells.append(cell)
+        if verified_cells:
+            Cell.no_workspace_objects.using("default").bulk_update(
+                verified_cells,
+                ["status", "value_infos", "updated_at"],
+                batch_size=500,
+            )
     _finalize_media_columns(
         dataset_id,
         column_ids=affected_column_ids if affected_column_ids else None,
@@ -516,7 +577,9 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                         f"{media_label} upload will be processed separately to avoid threading conflicts"
                                     )
                                     logger.info(
-                                        f"Storing raw {column.data_type} value for later processing: {len(cell_value)} chars"
+                                        "file_upload_raw_media_value_staged",
+                                        data_type=column.data_type,
+                                        value_length=len(cell_value),
                                     )
                             else:
                                 # Handle pandas Series/arrays and regular values safely
@@ -1198,11 +1261,13 @@ def process_media_batch(dataset_id, cell_ids):
 
     except Exception as e:
         logger.exception(
-            f"Error in batch processing for dataset {dataset_id}: {str(e)}"
+            "file_upload_media_batch_failed",
+            dataset_id=str(dataset_id),
+            error=str(e),
         )
-        from model_hub.tasks.annotation_export import _temporal_will_retry
-
-        if getattr(e, "non_retryable", False) or not _temporal_will_retry():
+        if getattr(e, "non_retryable", False) or not _media_activity_will_retry(
+            max_retries=3
+        ):
             _fail_running_media_cells(
                 dataset_id,
                 cell_ids=cell_ids,
@@ -1590,8 +1655,11 @@ class DatasetCreationProgressView(APIView):
                     "This endpoint is only for file-based datasets"
                 )
 
-            refresh_file_import_status(dataset)
-            dataset_config = refresh_media_dispatch(dataset)
+            from tfc.routers import force_primary
+
+            with force_primary():
+                refresh_file_import_status(dataset)
+                dataset_config = refresh_media_dispatch(dataset)
 
             # Extract processing status information
             status = dataset_config.get("file_processing_status", "unknown")

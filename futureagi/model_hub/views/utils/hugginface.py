@@ -475,6 +475,49 @@ def _resolve_owned_status_column_ids(
     return [col.id for col in columns if getattr(col, "status", None) is None]
 
 
+def record_huggingface_import_workflow_id(dataset_id, column_ids, workflow_id) -> None:
+    """Persist the Temporal workflow ID on still-RUNNING HF import columns."""
+    if not isinstance(workflow_id, str) or not workflow_id.strip() or not column_ids:
+        return
+    wf_id = workflow_id.strip()
+    now = timezone.now()
+    cols = list(
+        Column.no_workspace_objects.using("default")
+        .filter(
+            dataset_id=dataset_id,
+            id__in=list(column_ids),
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        )
+        .order_by("id")
+    )
+    for col in cols:
+        meta = dict(col.metadata) if isinstance(col.metadata, dict) else {}
+        meta["active_workflow_id"] = wf_id
+        Column.no_workspace_objects.using("default").filter(
+            id=col.id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(metadata=meta, updated_at=now)
+
+
+def _clear_huggingface_workflow_metadata(column_ids) -> None:
+    if not column_ids:
+        return
+    cols = list(
+        Column.no_workspace_objects.using("default")
+        .filter(id__in=list(column_ids), deleted=False)
+        .only("id", "metadata")
+    )
+    for col in cols:
+        if isinstance(col.metadata, dict) and "active_workflow_id" in col.metadata:
+            meta = dict(col.metadata)
+            meta.pop("active_workflow_id", None)
+            Column.no_workspace_objects.using("default").filter(
+                id=col.id, deleted=False
+            ).update(metadata=meta)
+
+
 def mark_huggingface_import_columns_failed(
     dataset_id,
     column_order=None,
@@ -526,6 +569,7 @@ def mark_huggingface_import_columns_failed(
             status=StatusType.RUNNING.value,
             deleted=False,
         ).update(status=target_status, updated_at=now)
+    _clear_huggingface_workflow_metadata([col.id for col in columns])
 
 
 def process_huggingface_dataset(
@@ -712,5 +756,6 @@ def process_huggingface_dataset(
             Column.objects.filter(id__in=status_column_ids).update(
                 status=final_column_status
             )
+            _clear_huggingface_workflow_metadata(status_column_ids)
         gc.collect()
         # insert_embeddings_task.delay(dataset_id=dataset_id, column_ids=column_order)

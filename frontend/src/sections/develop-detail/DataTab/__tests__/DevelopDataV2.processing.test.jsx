@@ -1634,4 +1634,30 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     await advance(35000);
     expect(server.requests.length).toBe(settled);
   });
+
+  it("backs off per poll cycle when multiple pages are loaded and unchanged", async () => {
+    server.isDone = () => true;
+    server.columns = [
+      { ...COLUMNS[0], origin_type: "OTHERS", status: "Running" },
+    ];
+    renderGrid();
+    await advance(1000);
+    // Load a second page so loadedPages has pages 0 and 1 with distinct payloads.
+    const api = gridState.api;
+    const load = api.getGridOption("serverSideDatasource").getRows({
+      api,
+      request: { startRow: 30, sortModel: [] },
+      success: vi.fn(),
+    });
+    await advance(500);
+    await load;
+
+    // 8 unchanged cycles at 5s cadence reach the 15s backoff tier even with 2 pages.
+    await advance(45000);
+    const beforeBackoffWait = server.requests.length;
+    await advance(10000);
+    expect(server.requests.length).toBe(beforeBackoffWait);
+    await advance(6000);
+    expect(server.requests.length).toBeGreaterThan(beforeBackoffWait);
+  });
 });

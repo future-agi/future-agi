@@ -63,6 +63,7 @@ const CompareData = ({
   const [hasData, setHasData] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [hasRefreshingColumns, setHasRefreshingColumns] = useState(false);
+  const lastCompareFingerprintsRef = useRef(new Map());
 
   preventHeaderSelection();
   const [expandRow, setExpandRow] = useState(null);
@@ -118,6 +119,7 @@ const CompareData = ({
 
   // Add effect to refresh grid when selectedDatasetsValues changes
   React.useEffect(() => {
+    lastCompareFingerprintsRef.current.clear();
     if (compareId?.current) {
       deleteCompare(compareId.current);
       compareId.current = null;
@@ -353,8 +355,27 @@ const CompareData = ({
             }
           }
 
-          // Update refreshing state if needed
-          setHasRefreshingColumns(refresh.length > 0);
+          // Update refreshing state if needed. Stop polling if a static stored
+          // comparison page repeats the exact same active snapshot unchanged.
+          if (refresh.length > 0) {
+            const compareFingerprint = JSON.stringify({
+              statuses: columns.map((col) => [col?.id ?? "", col?.status ?? ""]),
+              table: result.table,
+            });
+            const prevFingerprint =
+              lastCompareFingerprintsRef.current.get(pageNumber);
+            lastCompareFingerprintsRef.current.set(
+              pageNumber,
+              compareFingerprint,
+            );
+            setHasRefreshingColumns(
+              prevFingerprint === undefined ||
+                prevFingerprint !== compareFingerprint,
+            );
+          } else {
+            lastCompareFingerprintsRef.current.delete(pageNumber);
+            setHasRefreshingColumns(false);
+          }
 
           Object.entries(grouping).forEach(([_, value]) => {
             if (value.length === 1) {
@@ -476,6 +497,7 @@ const CompareData = ({
           setColumnAvgs(averages);
         } catch {
           setLoadError(true);
+          lastCompareFingerprintsRef.current.clear();
           setHasRefreshingColumns(false);
           params.fail();
         }

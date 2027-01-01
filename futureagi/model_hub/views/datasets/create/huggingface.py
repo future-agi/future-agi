@@ -60,6 +60,7 @@ from model_hub.views.utils.hugginface import (
     HuggingFaceDatasetInfoError,
     get_huggingface_dataset_info,
     mark_huggingface_import_columns_failed,
+    record_huggingface_import_workflow_id,
 )
 from model_hub.views.utils.utils import get_recommendations
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -490,7 +491,7 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
             from tfc.temporal.drop_in import start_activity
 
             try:
-                start_activity(
+                workflow_id = start_activity(
                     "process_huggingface_dataset_activity",
                     args=(
                         str(dataset.id),
@@ -513,6 +514,9 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                     rows=rows,
                 )
                 raise
+            record_huggingface_import_workflow_id(
+                str(dataset.id), column_order, workflow_id
+            )
 
             return self._gm.success_response(
                 {

@@ -307,4 +307,49 @@ describe("dataset comparison canonical response", () => {
       vi.useRealTimers();
     }
   });
+
+  it("stops polling when a static stored comparison repeats an unchanged Running snapshot", async () => {
+    vi.useFakeTimers();
+    try {
+      const staticRunning = {
+        data: {
+          status: true,
+          result: {
+            column_config: columnConfig.map((col, idx) =>
+              idx === 0
+                ? { ...col, status: "Running" }
+                : { ...col, status: "Completed" },
+            ),
+            table: rows,
+            metadata: {
+              compare_id: COMPARE_ID,
+              total_rows: rows.length,
+              total_pages: 1,
+            },
+          },
+        },
+      };
+      post.mockResolvedValue(staticRunning);
+      const props = mountComparison();
+      await loadPage();
+      props.api.refreshServerSide.mockClear();
+
+      // First 10s tick checks once for updates.
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(props.api.refreshServerSide).toHaveBeenCalledTimes(1);
+
+      // Identical Running snapshot arrives again -> stop polling static comparison.
+      await loadPage();
+      props.api.refreshServerSide.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(30000);
+      });
+      expect(props.api.refreshServerSide).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

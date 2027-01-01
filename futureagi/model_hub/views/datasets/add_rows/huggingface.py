@@ -37,7 +37,10 @@ from model_hub.utils.utils import (
 from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
 from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
-from model_hub.views.utils.hugginface import mark_huggingface_import_columns_failed
+from model_hub.views.utils.hugginface import (
+    mark_huggingface_import_columns_failed,
+    record_huggingface_import_workflow_id,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
@@ -311,7 +314,7 @@ class AddRowsFromHuggingFaceView(APIView):
             from tfc.temporal.drop_in import start_activity
 
             try:
-                start_activity(
+                workflow_id = start_activity(
                     "process_huggingface_dataset_activity",
                     args=(
                         str(dataset.id),
@@ -335,6 +338,9 @@ class AddRowsFromHuggingFaceView(APIView):
                     rows=new_row_ids,
                 )
                 raise
+            record_huggingface_import_workflow_id(
+                str(dataset.id), imported_column_ids, workflow_id
+            )
             # for index, row in data.iterrows():
             #     new_row = Row.objects.create(
             #         id=uuid.uuid4(),

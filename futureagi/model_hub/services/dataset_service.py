@@ -1703,11 +1703,14 @@ def create_dataset_from_huggingface(
 
     # Start background processing via Temporal
     import tfc.temporal.background_tasks.activities  # noqa: F401
-    from model_hub.views.utils.hugginface import mark_huggingface_import_columns_failed
+    from model_hub.views.utils.hugginface import (
+        mark_huggingface_import_columns_failed,
+        record_huggingface_import_workflow_id,
+    )
     from tfc.temporal.drop_in import start_activity
 
     try:
-        start_activity(
+        workflow_id = start_activity(
             "process_huggingface_dataset_activity",
             args=(
                 str(dataset.id),
@@ -1729,6 +1732,7 @@ def create_dataset_from_huggingface(
             rows=rows_map,
         )
         raise
+    record_huggingface_import_workflow_id(str(dataset.id), column_order, workflow_id)
 
     return {
         "dataset_id": str(dataset.id),

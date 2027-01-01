@@ -1383,12 +1383,12 @@ const DevelopDataV2 = ({
   );
   const isRefreshingColumns = useRef(false);
   const unchangedPollTicksRef = useRef(0);
-  const lastPollFingerprintRef = useRef(null);
+  const lastPollFingerprintsRef = useRef(new Map());
   const polls = useRef({ issued: 0, accepted: 0 });
   const supersedePolls = useCallback(() => {
     polls.current.accepted = ++polls.current.issued;
     unchangedPollTicksRef.current = 0;
-    lastPollFingerprintRef.current = null;
+    lastPollFingerprintsRef.current.clear();
   }, []);
   const areRowsComing = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
@@ -1441,7 +1441,7 @@ const DevelopDataV2 = ({
       areRowsComing.current = rowsComing;
       if (!isRefreshingColumns.current) {
         unchangedPollTicksRef.current = 0;
-        lastPollFingerprintRef.current = null;
+        lastPollFingerprintsRef.current.clear();
       }
     },
     [supersedePolls],
@@ -2007,6 +2007,9 @@ const DevelopDataV2 = ({
 
     // Process pages in batches of 3 to avoid overwhelming the server
     const totalPages = pagesToRefresh.length;
+    let pollSawPage = false;
+    let pollSawChange = false;
+    let pollHadBaseline = false;
 
     for (let i = 0; i < totalPages; i += BATCH_SIZE) {
       try {
@@ -2095,7 +2098,7 @@ const DevelopDataV2 = ({
 
           if (!isRefreshingColumns.current) {
             unchangedPollTicksRef.current = 0;
-            lastPollFingerprintRef.current = null;
+            lastPollFingerprintsRef.current.clear();
             refreshAverage();
           } else {
             const fingerprint = buildPollFingerprint(
@@ -2103,13 +2106,15 @@ const DevelopDataV2 = ({
               columnConfig,
               processingData,
             );
-            if (fingerprint === lastPollFingerprintRef.current) {
-              unchangedPollTicksRef.current += 1;
-            } else {
-              const isInitialPoll = lastPollFingerprintRef.current === null;
-              lastPollFingerprintRef.current = fingerprint;
-              unchangedPollTicksRef.current = isInitialPoll ? 1 : 0;
+            const prevFingerprint = lastPollFingerprintsRef.current.get(p);
+            pollSawPage = true;
+            if (prevFingerprint !== undefined) {
+              pollHadBaseline = true;
+              if (prevFingerprint !== fingerprint) {
+                pollSawChange = true;
+              }
             }
+            lastPollFingerprintsRef.current.set(p, fingerprint);
           }
 
           // An update transaction adds no row: where more came in, every page
@@ -2173,6 +2178,16 @@ const DevelopDataV2 = ({
         });
       }
     }
+
+    if (pollSawPage && isRefreshingColumns.current) {
+      if (pollSawChange) {
+        unchangedPollTicksRef.current = 0;
+      } else if (pollHadBaseline) {
+        unchangedPollTicksRef.current += 1;
+      } else {
+        unchangedPollTicksRef.current = 1;
+      }
+    }
   }, [
     dataset,
     isPollingRun,
@@ -2211,7 +2226,7 @@ const DevelopDataV2 = ({
           refreshRowsManual();
         } else {
           unchangedPollTicksRef.current = 0;
-          lastPollFingerprintRef.current = null;
+          lastPollFingerprintsRef.current.clear();
         }
         scheduleNext();
       }, delay);
