@@ -15,10 +15,11 @@ import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 // ----------------------------------------------------------------------
 
 export default function GuestGuard({ children }) {
-  const { loading, startupWait } = useAuthContext();
+  const { loading, startupWait, startupUnavailable } = useAuthContext();
 
-  // A sign-in page stays usable while the start-up read waits after a 429.
-  const hold = loading && !startupWait;
+  // A sign-in page stays usable while the start-up read waits after a 429 or
+  // transient server outage.
+  const hold = loading && !startupWait && !startupUnavailable;
 
   return <>{hold ? <SplashScreen /> : <Container> {children}</Container>}</>;
 }
