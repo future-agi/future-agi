@@ -86,6 +86,11 @@ def models_match(requested: str, served: str | None) -> bool:
     catalog pricing rates match identically (rejecting cross-provider swaps like
     ``vertex_ai/`` -> ``openrouter/`` and differently priced snapshots such as
     ``gpt-4o-2024-05-13``).
+
+    LiteLLM puts ``openrouter/`` in front of the vendor's own model name, and
+    responses report the name without it. So a request for
+    ``openrouter/<vendor>/<model>`` also accepts ``<vendor>/<model>`` with the
+    same vendor, under the same suffix and price rules.
     """
     if not isinstance(served, str) or not served.strip():
         return True
@@ -99,7 +104,16 @@ def models_match(requested: str, served: str | None) -> bool:
 
     # Reject any conflicting explicit provider prefix (e.g., vertex_ai vs openrouter).
     if srv_prefix is not None and srv_prefix != req_prefix:
-        return False
+        inner_prefix, inner_rest = _split_provider_prefix(req_rest)
+        if req_prefix != "openrouter" or srv_prefix != inner_prefix:
+            return False
+        # Same vendor behind OpenRouter: compare without the outer prefix. A
+        # dated name can have its own OpenRouter price, which the vendor's
+        # entries lack (gpt-4o-2024-05-13), so that price must be equal too.
+        router_price = _pricing_signature(f"openrouter/{srv_raw}")
+        if router_price != _pricing_signature(requested):
+            return False
+        req_prefix, req_rest = inner_prefix, inner_rest
 
     same_base = req_rest == srv_rest
     if not same_base:
@@ -125,6 +139,26 @@ def models_match(requested: str, served: str | None) -> bool:
     if req_price is None or srv_price is None:
         return False
     return req_price == srv_price
+
+
+def _provider_response_model(response) -> str | None:
+    """The model name the provider sent, when LiteLLM kept it apart.
+
+    LiteLLM writes the requested name to ``model`` on every stream chunk. The
+    provider's own name is in ``_hidden_params``, and the usage chunk omits it.
+    """
+    hidden = getattr(response, "_hidden_params", None)
+    name = hidden.get("provider_response_model") if isinstance(hidden, dict) else None
+    return (name.strip() or None) if isinstance(name, str) else None
+
+
+def _response_models(response) -> list[str]:
+    """Every model name ``response`` reports, the provider's own name first."""
+    names = []
+    for name in (_provider_response_model(response), getattr(response, "model", None)):
+        if isinstance(name, str) and name.strip() and name.strip() not in names:
+            names.append(name.strip())
+    return names
 
 
 def has_unresolved_call(job) -> bool:
@@ -219,6 +253,7 @@ class DirectCall:
         self.has_usage = False
         self.served_model: str | None = None
         self.model_substituted = False
+        self._matched_models: set[str] = set()  # One price lookup per name.
         self.parts = []  # Never copied into log configuration.
         model = payload["model"]
         input_rate, output_rate = _rates(model)
@@ -242,12 +277,32 @@ class DirectCall:
         }
         job.calls.append(self.row)
 
-    def observe_usage(self, response):
-        served = getattr(response, "model", None)
-        if isinstance(served, str) and served.strip():
-            self.served_model = served.strip()
-            if not models_match(self.row["model"], self.served_model):
+    def observe_models(self, response):
+        """Record which model answered. A mismatch is kept for the whole call."""
+        if self.model_substituted:
+            return
+        names = _response_models(response)
+        for name in names:
+            if name in self._matched_models:
+                continue
+            if not models_match(self.row["model"], name):
+                self.served_model = name
                 self.model_substituted = True
+                return
+            self._matched_models.add(name)
+        # A chunk without the provider's own name does not replace one that had it.
+        if names and (self.served_model is None or _provider_response_model(response)):
+            self.served_model = names[0]
+
+    def reject_substitution(self):
+        if self.model_substituted:
+            raise ValueError(
+                f"Prompt provider substituted model {self.served_model!r} "
+                f"for requested {self.row['model']!r}"
+            )
+
+    def observe_usage(self, response):
+        self.observe_models(response)
         if getattr(response, "usage", None) is not None:
             self.has_usage = True
             pricing_model = (
@@ -282,11 +337,7 @@ async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
             return await consume(call, response)
         call.observe_usage(response)
         check_live(job)
-        if call.model_substituted:
-            raise ValueError(
-                f"Prompt provider substituted model {call.served_model!r} "
-                f"for requested {call.row['model']!r}"
-            )
+        call.reject_substitution()
         choice = response.choices[0] if getattr(response, "choices", None) else None
         if getattr(choice, "finish_reason", None) != "stop":
             raise ValueError("Prompt provider did not confirm completion")
@@ -312,15 +363,9 @@ async def consume_stream(llm, manager, activity, call, stream):
         await send(job.job_id, activity, status="started")
         check_live(job)
         async for chunk in stream:
-            chunk_model = getattr(chunk, "model", None)
-            if isinstance(chunk_model, str) and chunk_model.strip():
-                if not models_match(call.row["model"], chunk_model):
-                    call.served_model = chunk_model.strip()
-                    call.model_substituted = True
-                    raise ValueError(
-                        f"Prompt provider substituted model {call.served_model!r} "
-                        f"for requested {call.row['model']!r}"
-                    )
+            # Before the chunk's text is kept or sent.
+            call.observe_models(chunk)
+            call.reject_substitution()
             if getattr(chunk, "usage", None) is not None:
                 usage_chunk = chunk
                 call.observe_usage(chunk)

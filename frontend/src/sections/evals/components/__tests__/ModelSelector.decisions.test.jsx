@@ -589,4 +589,68 @@ describe("Decision-model picker", () => {
       screen.queryByRole("menuitem", { name: /GPT-6 Luna Decisions/ }),
     ).not.toBeInTheDocument();
   });
+
+  it("shows Future AGI credits and selects managed Jev without opening the key drawer while keeping non-Jev models BYOK", async () => {
+    const implementation = axios.get.getMockImplementation();
+    axios.get.mockImplementation(async (url, options) => {
+      const res = await implementation(url, options);
+      if (url === endpoints.develop.apiKey.status) {
+        res.data.result.providers.find(
+          (provider) => provider.provider === "typesafe",
+        ).has_key = false;
+      }
+      if (options?.params?.model_type === "decision") {
+        res.data.results = res.data.results.map((item) => ({
+          ...item,
+          connections: item.connections.map((route) => {
+            if (route.model_name === "jev-1.14.0") {
+              return {
+                ...route,
+                is_available: true,
+                credential_mode: "managed",
+                payer: "future_agi_credits",
+              };
+            }
+            if (route.model_name === nativeLuna) {
+              return {
+                ...route,
+                is_available: true,
+                credential_mode: "byok",
+                payer: "own_provider_key",
+              };
+            }
+            return {
+              ...route,
+              is_available: false,
+              credential_mode: "unavailable",
+              payer: null,
+            };
+          }),
+        }));
+      }
+      return res;
+    });
+    const onModelChange = vi.fn();
+    mount({ onModelChange });
+    await openPicker();
+    const jevRow = screen.getByRole("menuitem", { name: /Jev 1.14/ });
+    expect(jevRow).toHaveTextContent("Future AGI credits");
+    expect(jevRow).not.toHaveTextContent("Key configured");
+    expect(jevRow).not.toHaveTextContent("Add your TypeSafe API key");
+    expect(
+      screen.getByRole("combobox", { name: "Connection for Jev 1.14" }),
+    ).toHaveTextContent("TypeSafe · Future AGI credits");
+    const lunaRow = screen.getByRole("menuitem", {
+      name: /GPT-6 Luna Decisions/,
+    });
+    expect(lunaRow).toHaveTextContent("Key configured");
+    expect(
+      screen.getByRole("combobox", {
+        name: "Connection for GPT-6 Luna Decisions",
+      }),
+    ).toHaveTextContent("OpenAI · Key configured");
+    await userEvent.click(jevRow);
+    expect(onModelChange).toHaveBeenCalledWith("jev-1.14.0");
+    expect(screen.queryByText("Configure API keys")).not.toBeInTheDocument();
+  });
 });

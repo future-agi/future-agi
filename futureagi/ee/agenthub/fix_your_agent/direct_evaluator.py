@@ -112,9 +112,34 @@ def _is_rejected_credential_error(exc: BaseException) -> bool:
     return False
 
 
+def _managed_jev_failure_code(exc: BaseException) -> str | None:
+    """Return ``JEV_CREDITS_EXHAUSTED`` or ``JEV_MANAGED_DENIED`` if in *exc*'s chain."""
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending and len(seen) < 20:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        code = getattr(current, "code", None)
+        if code in {"JEV_CREDITS_EXHAUSTED", "JEV_MANAGED_DENIED"}:
+            return str(code)
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+    return None
+
+
 def _judge_unavailable_reason(exc: BaseException, organization: object) -> str:
     """Fixed, neutral reason when the organization's judge cannot run."""
-    if organization is None or _is_missing_credential_error(exc):
+    if organization is None:
+        return "Judge unavailable: organization judge credential is missing"
+    managed_code = _managed_jev_failure_code(exc)
+    if managed_code == "JEV_CREDITS_EXHAUSTED":
+        return "Judge unavailable: organization Future AGI credits are exhausted"
+    if managed_code == "JEV_MANAGED_DENIED":
+        return "Judge unavailable: Future AGI credits cannot run this judge model"
+    if _is_missing_credential_error(exc):
         return "Judge unavailable: organization judge credential is missing"
     if _is_rejected_credential_error(exc):
         return "Judge unavailable: organization judge credential failed"

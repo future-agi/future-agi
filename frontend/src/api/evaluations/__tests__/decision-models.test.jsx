@@ -140,4 +140,68 @@ describe("decision catalog query", () => {
     unmount();
     client.clear();
   });
+
+  it("preserves optional credential_mode and payer fields on decision connections", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            ...model,
+            model_name: "typesafe/jev-latest",
+            label: "Jev latest",
+            author: "TypeSafe",
+            version: "latest",
+            connections: [
+              {
+                model_name: "jev-latest",
+                provider: "typesafe",
+                label: "TypeSafe",
+                is_available: true,
+                credential_mode: "managed",
+                payer: "future_agi_credits",
+              },
+              {
+                model_name: "decision/openrouter/typesafe/jev-latest",
+                provider: "openrouter",
+                label: "OpenRouter",
+                is_available: false,
+                credential_mode: "unavailable",
+                payer: null,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result, unmount } = renderHook(() => useDecisionModels(true), {
+      wrapper: queryWrapper(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data[0].connections).toEqual([
+      {
+        model_name: "jev-latest",
+        provider: "typesafe",
+        label: "TypeSafe",
+        is_available: true,
+        credential_mode: "managed",
+        payer: "future_agi_credits",
+      },
+      {
+        model_name: "decision/openrouter/typesafe/jev-latest",
+        provider: "openrouter",
+        label: "OpenRouter",
+        is_available: false,
+        credential_mode: "unavailable",
+        payer: null,
+      },
+    ]);
+    unmount();
+    client.clear();
+  });
 });

@@ -66,7 +66,7 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 	// other call, and the ceiling lowers it. One limit is always sent: without it
 	// the answer has no end that the maximum could pay for.
 	ceiling := rc.Billing.OutputCeiling
-	if ceiling > 0 && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
+	if ceiling > 0 && rc.Request != nil && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
 		limits = slices.DeleteFunc(limits, func(n int) bool { return n == 0 || n > room })
 		if len(limits) == 0 {
 			limits = []int{min(ceiling, max(room, leastOutputTokens))} // beside a long prompt

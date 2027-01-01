@@ -34,6 +34,7 @@ export default function KeepAnswering({
   navigate,
   unit = "traces",
   billed = false,
+  managed = false,
   disabled = false,
   onSaved,
   resumeStopped = false,
@@ -65,9 +66,13 @@ export default function KeepAnswering({
       ? "sessions that had activity while it was stopped"
       : `${noun.plural} that arrived while it was stopped`;
   const backlogLine = `Besides new ${noun.plural}, it answers the ${backlog} and any it hadn't answered yet.`;
-  const billingLine = `${
-    billed ? " Every answer is billed as one eval run;" : ""
-  } TypeSafe bills its tokens to your own key.`;
+  const billingLine = managed
+    ? billed
+      ? " Every answer is billed as one eval run plus model usage from your Future AGI credits."
+      : " Model usage is billed to your Future AGI credits."
+    : `${
+        billed ? " Every answer is billed as one eval run;" : ""
+      } TypeSafe bills its tokens to your own key.`;
   // Where a stopped task is resumed (the hub), the matching task is looked up
   // before the confirm, so the confirm says what Start does: resume that task,
   // and what it will answer, or save a new one. Start looks again and does
@@ -312,6 +317,7 @@ KeepAnswering.propTypes = {
   navigate: PropTypes.func.isRequired,
   unit: PropTypes.oneOf(["traces", "spans", "sessions"]),
   billed: PropTypes.bool,
+  managed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,
   // Told once a live task is saved or a stopped one resumed, or (outside

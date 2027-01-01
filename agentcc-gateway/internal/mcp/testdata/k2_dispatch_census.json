@@ -719,6 +719,14 @@
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
   },
+  "internal/providers/openai/decisions.go|*Provider.VercelSystemOne|AuthorizationSet": {
+    "count": 1,
+    "reason": "Vercel AI Gateway System One provider credential attachment, not an MCP connector credential; exact function/count only."
+  },
+  "internal/providers/openai/decisions.go|*Provider.VercelSystemOne|Do": {
+    "count": 1,
+    "reason": "Vercel AI Gateway System One HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
+  },
   "internal/providers/openai/headers.go|*Provider.doStream|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
