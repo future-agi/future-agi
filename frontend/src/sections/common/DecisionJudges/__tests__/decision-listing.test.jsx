@@ -77,4 +77,191 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
       "Jev returns typed decisions with probabilities; no written reasoning.",
     );
   });
+
+  it("shows Future AGI credits copy for managed Jev calls and keeps BYOK copy for BYOK calls", () => {
+    const { rerender } = render(
+      <DecisionCallPanel
+        decision={{
+          model: "typesafe/jev-1.14.0",
+          provider: "typesafe",
+          provider_name: "TypeSafe",
+          format: "systemone",
+          route: "/v1/systemone",
+          billing_mode: "managed",
+          usage: { input_tokens: 120, output_tokens: 0 },
+          cost_usd: 0.000005,
+          price_key: "decision:jev-1.14.0",
+          input_per_mtok: 0.042,
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("Billed to your Future AGI credits"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <DecisionCallPanel
+        decision={{
+          model: "typesafe-ai/jev-1.14.0",
+          provider: "decision_model",
+          format: "systemone",
+          route: "/v1/systemone",
+          billing_mode: "managed",
+          usage: { input_tokens: 120, output_tokens: 0 },
+          cost_usd: 0.000005,
+          price_key: "decision:jev-1.14.0",
+          input_per_mtok: 0.042,
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("Billed to your Future AGI credits"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <DecisionCallPanel
+        decision={{
+          model: "typesafe/jev-1.14.0",
+          provider: "typesafe",
+          provider_name: "TypeSafe",
+          format: "systemone",
+          route: "/v1/systemone",
+          billing_mode: "byok",
+          usage: { input_tokens: 120, output_tokens: 0 },
+          cost_usd: 0.000005,
+          price_key: "decision:jev-1.14.0",
+          input_per_mtok: 0.042,
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("Billed to your TypeSafe key · 0 Future AGI credits"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Future AGI credits subtitle and row hint when Jev is managed", () => {
+    const rows = pickerRowsOf({
+      data: [
+        {
+          id: "typesafe/jev-latest",
+          provider: "typesafe",
+          format: "systemone",
+          credential_mode: "managed",
+          payer: "future_agi_credits",
+          is_available: true,
+        },
+      ],
+    });
+    state.value = { rows, isLoading: false, isError: false, refetch: vi.fn() };
+    render(<DecisionModelsSection onPick={() => {}} onAddKey={() => {}} />);
+    const section = screen.getByTestId("decision-models-section");
+    expect(section).toHaveTextContent(
+      "Uses your provider key when configured; Jev can also run on Future AGI credits.",
+    );
+    expect(
+      screen.getByTestId("decision-model-typesafe/jev-latest"),
+    ).toHaveTextContent("Runs on Future AGI credits");
+    expect(
+      screen.getByTestId("decision-model-perplexity/pplx-decider-v1.1-27b"),
+    ).toHaveTextContent("Add your Perplexity key in Settings > AI Providers");
+  });
+
+  it("normalizes white-labeled gateway managed Jev listing without duplicates and prefers BYOK when present", () => {
+    const managedListing = {
+      object: "list",
+      data: [
+        {
+          id: "typesafe-ai/jev",
+          provider: "decision_model",
+          format: "systemone",
+          credential_mode: "managed",
+          payer: "future_agi_credits",
+          pricing: { input_per_mtok: 0.042, output_per_mtok: 0 },
+        },
+        {
+          id: "typesafe-ai/jev-1.13.0",
+          provider: "decision_model",
+          format: "systemone",
+          credential_mode: "managed",
+          payer: "future_agi_credits",
+          pricing: { input_per_mtok: 0.042, output_per_mtok: 0 },
+        },
+        {
+          id: "typesafe-ai/jev-1.14.0",
+          provider: "decision_model",
+          format: "systemone",
+          credential_mode: "managed",
+          payer: "future_agi_credits",
+          pricing: { input_per_mtok: 0.042, output_per_mtok: 0 },
+        },
+      ],
+    };
+    const rows = pickerRowsOf(managedListing);
+    const jevRows = rows.filter((r) => r.provider === "typesafe");
+    expect(jevRows.map((r) => r.id)).toEqual([
+      "typesafe/jev-1.13.0",
+      "typesafe/jev-latest",
+      "typesafe/jev-1.14.0",
+    ]);
+    jevRows.forEach((row) => {
+      expect(row).toMatchObject({
+        ready: true,
+        credential_mode: "managed",
+        payer: "future_agi_credits",
+        keyHint: "Runs on Future AGI credits",
+      });
+    });
+
+    // Legacy rolling-deploy compatibility when credential_mode is omitted.
+    const fallbackRows = pickerRowsOf({
+      object: "list",
+      data: [
+        {
+          id: "typesafe-ai/jev",
+          provider: "decision_model",
+          format: "systemone",
+        },
+      ],
+    });
+    expect(
+      fallbackRows.find((r) => r.id === "typesafe/jev-latest"),
+    ).toMatchObject({
+      ready: true,
+      credential_mode: "managed",
+      payer: "future_agi_credits",
+      keyHint: "Runs on Future AGI credits",
+    });
+
+    state.value = { rows, isLoading: false, isError: false, refetch: vi.fn() };
+    render(<DecisionModelsSection onPick={() => {}} onAddKey={() => {}} />);
+    expect(
+      screen.getAllByTestId("decision-model-typesafe/jev-1.13.0"),
+    ).toHaveLength(1);
+    expect(
+      screen.getByTestId("decision-model-typesafe/jev-latest"),
+    ).toHaveTextContent("Runs on Future AGI credits");
+    expect(
+      screen.getByTestId("decision-model-typesafe/jev-1.14.0"),
+    ).toHaveTextContent("Runs on Future AGI credits");
+
+    // BYOK-first: an explicit BYOK typesafe/* entry wins over a managed alias.
+    const mixedRows = pickerRowsOf({
+      object: "list",
+      data: [
+        ...managedListing.data,
+        {
+          id: "typesafe/jev-latest",
+          provider: "typesafe",
+          format: "systemone",
+        },
+      ],
+    });
+    const latest = mixedRows.find((r) => r.id === "typesafe/jev-latest");
+    expect(latest).toMatchObject({
+      ready: true,
+      credential_mode: "byok",
+      payer: "own_provider_key",
+      keyHint: "Runs on your TypeSafe key",
+    });
+  });
 });

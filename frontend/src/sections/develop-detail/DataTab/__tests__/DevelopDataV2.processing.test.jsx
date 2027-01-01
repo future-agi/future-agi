@@ -1,5 +1,9 @@
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { act, fireEvent, render } from "@testing-library/react";
 import { MemoryRouter, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +18,7 @@ const { getMock, useEvalsListMock, gridState, server, Null, Passthrough } =
   vi.hoisted(() => ({
     getMock: vi.fn(),
     useEvalsListMock: vi.fn(() => ({ data: undefined })),
-    gridState: { api: null },
+    gridState: { api: null, withApi: false },
     server: { isDone: () => false, delayMs: () => 0, requests: [] },
     Null: () => null,
     Passthrough: ({ children }) => children,
@@ -29,11 +33,15 @@ vi.mock("src/utils/axios", () => ({
     develop: {
       getDatasetDetail: (id) => `/datasets/${id}/detail/`,
       updateDataset: (id) => `/datasets/${id}/`,
+      versions: {
+        table: (id, version) => `/datasets/${id}/versions/${version}/table/`,
+      },
     },
   },
 }));
 vi.mock("../../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({
+    gridApi: gridState.withApi ? { current: gridState.api } : undefined,
     setGridApi: (api) => {
       gridState.api = api;
     },
@@ -74,8 +82,10 @@ vi.mock("../common", async (importOriginal) => {
   };
 });
 vi.mock("../DataTabStatusBar", () => ({ default: Null }));
-// The real filter box keeps an enabled observer on the page-0 query, so every
-// invalidation of that query refetches it.
+vi.mock("src/sections/common/Collab/CollabFooterLinks", () => ({
+  default: Null,
+}));
+// The real filter box keeps an enabled observer on the page-zero query.
 vi.mock("../DevelopFilters/DevelopFilterBox", async () => {
   const { useDatasetColumnConfig } = await import(
     "src/api/develop/develop-detail"
@@ -119,13 +129,19 @@ vi.mock(
   () => ({ default: Null }),
 );
 
-import { getDatasetQueryKey } from "src/api/develop/develop-detail";
+import {
+  getDatasetQueryKey,
+  getDatasetQueryOptions,
+} from "src/api/develop/develop-detail";
+import { datasetVersionsKey } from "src/api/develop/dataset-versions";
+import { datasetSplitsQueryKey } from "src/api/develop/dataset-splits";
 import logger from "src/utils/logger";
 import {
   useDevelopFilterStore,
   useDevelopSearchStore,
   useDevelopSelectedRowsStore,
 } from "../../states";
+import { FailedOnlyChip } from "../DataGrid/ToolbarControls";
 import { describeShownRows } from "../DataGrid/shownRows";
 import { useDataGridViewStore } from "../DataGrid/useDataGridView";
 import { useAsOfViewStore } from "../Versions/versionedSource";
@@ -204,15 +220,22 @@ const createClient = () =>
   });
 
 // `versioned` is the dataset page's grid; scenario grids are not.
-const renderGrid = (client = createClient(), { versioned, extra } = {}) =>
+const renderGrid = (
+  client = createClient(),
+  { versioned, extra, initialPath = "/" } = {},
+) =>
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialPath]}>
         <DevelopDataV2 datasetId="dataset-1" versioned={versioned} />
         {extra}
       </MemoryRouter>
     </QueryClientProvider>,
   );
+
+beforeEach(() => {
+  gridState.withApi = false;
+});
 
 describe("DevelopDataV2 while an uploaded file is processing", () => {
   beforeEach(() => {
@@ -292,7 +315,8 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
       await advance(1000);
       await load;
       expect(success.mock.calls[0][0].rowData[0].row_id).toBe("row-31");
-      expect(client.getQueryState(firstPage).isInvalidated).toBe(true);
+      // The run ended, so the first page was read again, with the same rows.
+      expect(client.getQueryState(firstPage).isInvalidated).toBe(false);
       expect(client.getQueryData(firstPage).data.result.table).toBe(table);
       expect(
         view.getByRole("status", { name: /Run Prompt:/ }),
@@ -377,6 +401,550 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
       expect(view.queryByLabelText("Run Prompt: " + initial)).toBeNull();
     },
   );
+
+  const searchRows = (text) => {
+    useDevelopSearchStore.getState().setSearch(text);
+    gridState.api.onFilterChanged();
+  };
+  const sortRows = (sort) =>
+    gridState.api.applyColumnState({ state: [{ colId: "col-a", sort }] });
+
+  const shownValues = () => {
+    const values = [];
+    gridState.api.forEachNode((node) =>
+      values.push(node.data?.["col-a"]?.cell_value),
+    );
+    return values;
+  };
+  const failedRows = (client) =>
+    client.getQueryData(firstPage)?.data.result.metadata.counts?.failed_rows;
+
+  // SystemFilterPills reads status and tag counts through useGetDatasetDetail.
+  // Its generated client puts the pagination in the URL instead of options.
+  const tableParams = (url, options) => {
+    const { searchParams } = new URL(url, window.location.href);
+    const params = { ...Object.fromEntries(searchParams), ...options?.params };
+    for (const key of ["page_size", "current_page_index"]) {
+      if (key in params) params[key] = Number(params[key]);
+    }
+    return params;
+  };
+
+  // Snapshot the response at request time, including the old cells and count.
+  // A held transport can still resolve even after Query has cancelled it.
+  const serveRun = ({ large = false } = {}) => {
+    server.isDone = () => true;
+    server.columns = [PROMPT];
+    const reads = [];
+    const progress = { filled: 0 };
+    let hold;
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    getMock.mockImplementation(async (url, options) => {
+      const params = tableParams(url, options);
+      const saved = url.includes("/versions/");
+      const plain =
+        !saved &&
+        !params.search &&
+        params.sort === "[]" &&
+        params.filters === "[]";
+      const page = params.current_page_index;
+      const finished = server.columns.some(
+        (c) => c.origin_type === "run_prompt" && c.status === "Completed",
+      );
+      const { filled, failed, fresh } = progress;
+      const read = { page, plain };
+      const delayed = params.page_size === 30 && hold?.(read);
+      if (delayed) hold = null;
+      if (params.page_size === 30) reads.push(read);
+      const response = await detailResponse(url, { params });
+      const { result } = response.data;
+      if (result.table) {
+        if (saved) result.column_config = COLUMNS;
+        if (large && plain) {
+          result.metadata.total_rows = 31;
+          if (!page) {
+            result.table = Array.from({ length: 30 }, (_, i) => ({
+              row_id: `row-${i + 1}`,
+              "col-a": {},
+            }));
+          }
+        }
+        if (params.page_size === 1) result.table = result.table.slice(0, 1);
+        for (const [i, row] of result.table.entries()) {
+          row["col-a"].cell_value = saved
+            ? "saved"
+            : finished || i < filled
+              ? "answer"
+              : "";
+        }
+        // Narrowed reads and later pages never carry counts.
+        if (plain && !page) {
+          const count =
+            (params.page_size === 1 ? fresh : undefined) ??
+            failed ??
+            (finished ? 2 : 0);
+          result.metadata.counts = {
+            failed_rows: count,
+            failed_by_eval: [{ column_id: "check", name: "Tone", count }],
+          };
+        }
+      }
+      if (delayed) {
+        const error = await gate;
+        if (error) throw error;
+      }
+      return response;
+    });
+    return {
+      reads,
+      progress,
+      holdNext: (match) => {
+        hold = match;
+      },
+      release: async (error) => {
+        await act(async () => release(error));
+        await advance(250);
+      },
+      finish: () => {
+        server.columns = server.columns.map((c) => ({
+          ...c,
+          status: "Completed",
+        }));
+      },
+    };
+  };
+
+  const check = {
+    id: "check",
+    name: "Tone",
+    origin_type: "evaluation",
+    status: "Running",
+  };
+  const oneRowReads = () =>
+    getMock.mock.calls
+      .map(([url, options]) => tableParams(url, options))
+      .filter((params) => params.page_size === 1);
+  const pillCounts = { page_size: 1, current_page_index: 0 };
+  const freshCounts = { ...pillCounts, filters: "[]", sort: "[]" };
+
+  // Mount the real controls once the grid has set its API. Both listen to
+  // the grid's cache, without a second enabled reader or a separate timer.
+  const renderCountedGrid = async (client) => {
+    gridState.withApi = true;
+    client.setQueryData(datasetVersionsKey("dataset-1"), {
+      data: { result: { versions: [] } },
+    });
+    client.setQueryData(datasetSplitsQueryKey("dataset-1"), {
+      data: { result: { splits: [] } },
+    });
+    renderGrid(client, { versioned: true });
+    await advance(1000);
+    // Include the separate mount read. Polling must never repeat it.
+    const pillsKey = ["get-dataset-detail", "dataset-1", pillCounts];
+    expect(client.getQueryState(pillsKey)?.status).toBe("success");
+    expect(oneRowReads()).toEqual([pillCounts]);
+    const { default: DataTabStatusBar } = await vi.importActual(
+      "../DataTabStatusBar",
+    );
+    const Toolbar = () => {
+      const { data } = useQuery(
+        getDatasetQueryOptions("dataset-1", 0, [], [], "", { enabled: false }),
+      );
+      const counts = data.data.result.metadata.counts;
+      return (
+        <FailedOnlyChip
+          datasetId="dataset-1"
+          count={counts.failed_rows}
+          evals={counts.failed_by_eval}
+        />
+      );
+    };
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Toolbar />
+          <DataTabStatusBar datasetId="dataset-1" versioned />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it("updates Failed only and the footer mid-evaluation", async () => {
+    const run = serveRun();
+    server.columns = [...COLUMNS, check];
+    const client = createClient();
+    const view = await renderCountedGrid(client);
+    const chip = () => view.getByRole("button", { name: /Failed only/ });
+    expect(chip()).toHaveTextContent("· 0");
+    expect(chip()).toBeDisabled();
+    const footer = view.getByTestId("data-grid-footer");
+    expect(footer).not.toHaveTextContent(/\d+ fail/);
+    const before = client.getQueryState(firstPage);
+    const reads = run.reads.length;
+    run.progress.failed = 3;
+    await advance(5500);
+
+    expect(chip()).toHaveTextContent("· 3");
+    expect(chip()).toBeEnabled();
+    expect(view.getByTestId("data-grid-footer")).toHaveTextContent("3 fail");
+    expect(
+      view.getByTestId("dataset-running-columns-status"),
+    ).toHaveTextContent("Running 1 eval");
+    const after = client.getQueryState(firstPage);
+    expect(after.data.data.result.table).toBe(before.data.data.result.table);
+    const { counts } = after.data.data.result.metadata;
+    expect(counts.failed_by_eval[0].count).toBe(3);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(after.isInvalidated).toBe(true);
+    expect(run.reads).toHaveLength(reads + 1);
+    expect(oneRowReads()).toEqual([pillCounts]);
+  });
+
+  it("protects fresh counts for 30s, then resumes updates", async () => {
+    const run = serveRun();
+    server.columns = [PROMPT, check];
+    const client = createClient();
+    const view = await renderCountedGrid(client);
+    const chip = () => view.getByRole("button", { name: /Failed only/ });
+    run.progress.failed = 0;
+    run.progress.fresh = 2;
+    server.columns = [{ ...PROMPT, status: "Completed" }, check];
+    await advance(5500);
+    expect(oneRowReads()).toEqual([pillCounts, freshCounts]);
+    expect(chip()).toHaveTextContent("· 2");
+    const reads = run.reads.length;
+
+    // The next five normal polls still carry the old zero.
+    await advance(28000);
+    expect(run.reads.length).toBeGreaterThanOrEqual(reads + 5);
+    expect(chip()).toHaveTextContent("· 2");
+    expect(view.getByTestId("data-grid-footer")).toHaveTextContent("2 fail");
+
+    run.progress.failed = 3;
+    await advance(10000);
+    expect(chip()).toHaveTextContent("· 3");
+    expect(view.getByTestId("data-grid-footer")).toHaveTextContent("3 fail");
+    expect(
+      view.getByTestId("dataset-running-columns-status"),
+    ).toHaveTextContent("Running 1 eval");
+    expect(oneRowReads()).toEqual([pillCounts, freshCounts]);
+  });
+
+  it("polls when all saved splits disappear mid-read", async () => {
+    const run = serveRun();
+    const { patch } = useDataGridViewStore.getState();
+    patch("dataset-1", { pendingSplitNames: "obsolete" });
+    run.holdNext(({ plain }) => plain);
+    const client = createClient();
+    renderGrid(client, { versioned: true });
+    await advance(1000);
+    expect(gridState.api).not.toBeNull();
+    expect(client.getQueryState(firstPage).fetchStatus).toBe("fetching");
+    expect(describeShownRows("dataset-1").waiting).toBe(true);
+    expect(run.reads).toHaveLength(1);
+    act(() => {
+      patch("dataset-1", { pendingSplitNames: null, splitIds: [] });
+    });
+    await run.release();
+    await advance(1000);
+    const shown = describeShownRows("dataset-1");
+    expect(shown.plain).toBe(true);
+    expect(gridState.api.getGridOption("context").shownKey).toBe(shown.key);
+    expect(run.reads).toHaveLength(1);
+    expect(shownValues()).toEqual(["", "", ""]);
+    run.finish();
+    await advance(5000);
+    expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+  });
+
+  it.each(["network", "cached"])(
+    "invalidates older pages when a %s block sees the first page has finished",
+    async (kind) => {
+      const run = serveRun();
+      const client = createClient();
+      renderGrid(client);
+      await advance(1000);
+      const old = client.getQueryData(firstPage);
+      const searched = getDatasetQueryKey("dataset-1", 0, [], [], "old");
+      client.setQueryData(searched, old);
+      if (kind === "cached") {
+        const second = getDatasetQueryKey("dataset-1", 1, [], [], "");
+        client.setQueryData(second, old);
+      }
+      run.finish();
+      void client.refetchQueries({ queryKey: firstPage, exact: true });
+      await advance(500);
+      expect(failedRows(client)).toBe(2);
+      expect(client.getQueryState(searched).isInvalidated).toBe(false);
+
+      const { load, success } = nextBlock();
+      await advance(1500);
+      await load;
+      expect(success).toHaveBeenCalledOnce();
+      expect(client.getQueryState(searched).isInvalidated).toBe(true);
+      expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+      const settled = run.reads.length;
+      await advance(10000);
+      expect(run.reads).toHaveLength(settled);
+    },
+  );
+
+  it("ignores a late poll failure after a block ends the run", async () => {
+    const run = serveRun();
+    renderGrid();
+    await advance(1000);
+    const reads = run.reads.length;
+    run.holdNext(({ plain }) => plain);
+    await advance(5000);
+    expect(run.reads.slice(reads)).toEqual([{ page: 0, plain: true }]);
+
+    run.finish();
+    const { load, success } = nextBlock();
+    await advance(1500);
+    await load;
+    expect(success).toHaveBeenCalledOnce();
+    expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+
+    // A newer header can discard a late success. A failure in the same
+    // view is ignored only if the block retired the pending poll.
+    const error = vi.spyOn(logger, "error");
+    try {
+      await run.release(new Error("late poll"));
+      expect(error).not.toHaveBeenCalledWith(
+        "[refreshRowsManual] failed",
+        expect.objectContaining({ message: "late poll" }),
+      );
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("keeps newer cells across out-of-order Running polls", async () => {
+    const run = serveRun();
+    const client = createClient();
+    renderGrid(client);
+    await advance(1000);
+    const before = client.getQueryState(firstPage).dataUpdateCount;
+    const reads = run.reads.length;
+    run.progress.filled = 1;
+    run.holdNext(({ plain }) => plain);
+    await advance(5000);
+    expect(run.reads).toHaveLength(reads + 1);
+    run.progress.filled = 2;
+    await advance(5000);
+    expect(run.reads).toHaveLength(reads + 2);
+    const newer = ["answer", "answer", ""];
+    expect(shownValues()).toEqual(newer);
+    // Same view, headers and counts. Only the poll sequence can reject it.
+    expect(client.getQueryState(firstPage).dataUpdateCount).toBe(before);
+    await run.release();
+    expect(shownValues()).toEqual(newer);
+  });
+
+  it.each([
+    ["search", () => searchRows("reply"), () => searchRows("")],
+    ["sort", () => sortRows("desc"), () => sortRows(null)],
+  ])(
+    "shows the results and the failed count after a run under a %s",
+    async (_kind, narrow, clear) => {
+      const run = serveRun();
+      const client = createClient();
+      renderGrid(client);
+      await advance(1000);
+      expect(shownValues()).toEqual(["", "", ""]);
+
+      act(() => narrow());
+      await advance(1000);
+      expect(failedRows(client)).toBe(0);
+      run.finish();
+      await advance(6000);
+      expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+
+      act(() => clear());
+      await advance(1000);
+      expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+      expect(failedRows(client)).toBe(2);
+    },
+  );
+
+  it.each([
+    "prefetch before sort",
+    "prefetch before search",
+    "cold search link",
+  ])(
+    "discards an old %s response when clearing the view after completion",
+    async (kind) => {
+      const cold = kind === "cold search link";
+      const sort = kind === "prefetch before sort";
+      const run = serveRun({ large: true });
+      const client = createClient();
+      const secondPage = getDatasetQueryKey("dataset-1", 1, [], [], "");
+      run.holdNext(({ plain, page }) => plain && page === (cold ? 0 : 1));
+      renderGrid(client, {
+        versioned: cold,
+        initialPath: cold ? "/?q=reply" : "/",
+      });
+      await advance(2000);
+      const pending = cold ? firstPage : secondPage;
+      expect(client.getQueryState(pending).fetchStatus).toBe("fetching");
+      expect(client.getQueryData(pending)).toBeUndefined();
+      if (!cold) {
+        const prefetch = client.getQueryCache().find({ queryKey: secondPage });
+        expect(prefetch.getObserversCount()).toBe(0);
+        act(() => {
+          if (sort) sortRows("desc");
+          else searchRows("reply");
+        });
+        await advance(1000);
+      }
+      expect(shownValues()).toEqual(["", "", ""]);
+      run.finish();
+      await advance(4000);
+      expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+      // A cold first page must already have been replaced before it resolves.
+      expect(failedRows(client)).toBe(2);
+      if (cold || sort) await run.release();
+      act(() => {
+        if (sort) sortRows(null);
+        else searchRows("");
+      });
+      await advance(1000);
+      if (!cold && !sort) await run.release();
+
+      // Load the next block into the real server-side row model, even in
+      // jsdom's zero-height viewport.
+      const api = gridState.api;
+      act(() => {
+        api.setGridOption("rowBuffer", 100);
+        api.redrawRows();
+        api.ensureIndexVisible(30, "top");
+      });
+      await advance(1000);
+      expect(api.getRowNode("row-31").data["col-a"].cell_value).toBe("answer");
+      expect(failedRows(client)).toBe(2);
+      const settled = run.reads.length;
+      expect(run.reads.filter((r) => r.plain && r.page === 0)).toHaveLength(2);
+      expect(run.reads.filter((r) => r.plain && r.page === 1)).toHaveLength(
+        cold ? 1 : 2,
+      );
+      expect(settled).toBeLessThanOrEqual(7);
+      await advance(10000);
+      expect(run.reads).toHaveLength(settled);
+    },
+  );
+
+  it("retries a cancelled grid block once against the fresh page", async () => {
+    const run = serveRun();
+    renderGrid();
+    await advance(1000);
+    run.holdNext(({ page }) => page === 1);
+    const { load, success } = nextBlock();
+    await advance(500);
+    run.finish();
+    await advance(4500);
+    expect(success).toHaveBeenCalledOnce();
+    const [block] = success.mock.calls[0];
+    expect(block.rowData[0]["col-a"].cell_value).toBe("answer");
+    await run.release();
+    await load;
+    expect(success).toHaveBeenCalledOnce();
+    expect(run.reads.filter((r) => r.page === 1)).toHaveLength(2);
+  });
+
+  it("keeps completed cells when an older poll lands late", async () => {
+    const run = serveRun();
+    renderGrid();
+    await advance(1000);
+    act(() => searchRows("reply"));
+    await advance(1000);
+    run.holdNext(({ plain }) => !plain);
+    const before = run.reads.length;
+    await advance(4000);
+    expect(run.reads).toHaveLength(before + 1);
+    run.finish();
+    await advance(5000);
+    const answers = ["answer", "answer", "answer"];
+    expect(shownValues()).toEqual(answers);
+    const settled = run.reads.length;
+    await run.release();
+    expect(shownValues()).toEqual(answers);
+    await advance(10000);
+    expect(shownValues()).toEqual(answers);
+    expect(run.reads).toHaveLength(settled);
+  });
+
+  it("observes completion after dropping a prior search poll", async () => {
+    const run = serveRun();
+    renderGrid();
+    await advance(1000);
+    act(() => searchRows("first"));
+    await advance(1000);
+    run.finish();
+    run.holdNext(({ plain }) => !plain);
+    await advance(4000);
+    server.columns = [PROMPT];
+    act(() => searchRows("second"));
+    await advance(1000);
+    await run.release();
+    expect(shownValues()).toEqual(["", "", ""]);
+    run.finish();
+    await advance(5000);
+    expect(shownValues()).toEqual(["answer", "answer", "answer"]);
+  });
+
+  it("keeps saved cells with shared IDs after a late live poll", async () => {
+    const run = serveRun();
+    // The shared column is user data. The separate job drives the live poll.
+    server.columns = [...COLUMNS, { ...PROMPT, id: "job", name: "Answer" }];
+    const client = createClient();
+    client.setQueryData(datasetVersionsKey("dataset-1"), {
+      data: {
+        result: {
+          versions: [
+            { id: "latest", number: 6 },
+            { id: "saved", number: 5 },
+          ],
+        },
+      },
+    });
+    let setParams;
+    const Probe = () => {
+      [, setParams] = useSearchParams();
+      return null;
+    };
+    const original = window.location.href;
+    try {
+      renderGrid(client, { versioned: true, extra: <Probe /> });
+      await advance(1000);
+      act(() => searchRows("reply"));
+      await advance(1000);
+      run.holdNext(({ plain }) => !plain);
+      const before = run.reads.length;
+      await advance(4000);
+      expect(run.reads).toHaveLength(before + 1);
+      expect(shownValues()).toEqual(["", "", ""]);
+      act(() => {
+        window.history.replaceState(null, "", "/?version=5&q=reply");
+        setParams(new URLSearchParams(window.location.search));
+        gridState.api.refreshServerSide({ purge: true });
+      });
+      await advance(1000);
+      const saved = ["saved", "saved", "saved"];
+      expect(gridRowIds()).toEqual(ROW_IDS);
+      expect(shownValues()).toEqual(saved);
+      const settled = run.reads.length;
+      await run.release();
+      expect(shownValues()).toEqual(saved);
+      await advance(10000);
+      expect(shownValues()).toEqual(saved);
+      expect(run.reads).toHaveLength(settled);
+    } finally {
+      window.history.replaceState(null, "", original);
+    }
+  });
 
   it("does not let an old terminal response stop polling a rerun", async () => {
     server.isDone = () => true;

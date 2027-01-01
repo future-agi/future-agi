@@ -590,6 +590,12 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
             "ee.cloud.billing.entitlements_v2",
             {"check_v2_usage_admission": _fake_v2_admission},
         )
+        # check_usage also looks the event up in the catalog of the same package.
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.pricing_v2",
+            {"load_catalog": lambda _path=None: SimpleNamespace(usage_rates={})},
+        )
         fake_redis = MagicMock()
         fake_redis.get.return_value = None
 

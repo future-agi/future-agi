@@ -67,7 +67,12 @@ def billable_eval_cost(cost, evaluator=None, *, org_id=None):
     try:
         from sdk.utils.helpers import _is_jev_evaluator
 
-        fee_only = own_key or _is_jev_evaluator(evaluator)
+        is_jev = _is_jev_evaluator(evaluator)
+        is_managed_jev = (
+            is_jev
+            and getattr(getattr(evaluator, "client", None), "is_managed", False) is True
+        )
+        fee_only = own_key or (is_jev and not is_managed_jev)
         reported = Decimal("0") if fee_only else _reported_cost(cost)
         if reported is None:
             return None

@@ -8,6 +8,7 @@ deterministic checkpoints do not come through here.
 from __future__ import annotations
 
 import copy
+import threading
 import uuid
 from collections.abc import Iterable
 from typing import Any
@@ -43,6 +44,9 @@ MOST_SELECTED_EVALS = 8
 # return value into the cache right after the function returns, so a
 # transient read failure would still get memoised forever.
 _offerable_eval_names_cache: frozenset[str] | None = None
+# Callers that arrive while the cache is empty wait for one read of the
+# definitions instead of each parsing every file.
+_offerable_eval_names_lock = threading.Lock()
 
 
 def offerable_eval_names() -> frozenset[str]:
@@ -58,28 +62,33 @@ def offerable_eval_names() -> frozenset[str]:
     transient failure for the life of the worker.
     """
     global _offerable_eval_names_cache
-    if _offerable_eval_names_cache is not None:
-        return _offerable_eval_names_cache
+    cached = _offerable_eval_names_cache
+    if cached is not None:
+        return cached
 
     from model_hub.management.commands.seed_system_evals import load_yaml_evals
 
-    try:
-        names = frozenset(
-            str(data["name"])
-            for data in load_yaml_evals()
-            if isinstance(data, dict)
-            and data.get("name")
-            and data.get("offered_in_environments") is True
-        )
-    except Exception:
-        # Unreadable definitions offer nothing rather than taking a launch down.
-        logger.exception("harness_eval_offer_unreadable")
-        return frozenset()
-    if not names:
-        logger.warning("harness_eval_offer_empty")
-        return frozenset()
-    _offerable_eval_names_cache = names
-    return _offerable_eval_names_cache
+    with _offerable_eval_names_lock:
+        cached = _offerable_eval_names_cache
+        if cached is not None:
+            return cached
+        try:
+            names = frozenset(
+                str(data["name"])
+                for data in load_yaml_evals()
+                if isinstance(data, dict)
+                and data.get("name")
+                and data.get("offered_in_environments") is True
+            )
+        except Exception:
+            # Unreadable definitions offer nothing rather than taking a launch down.
+            logger.exception("harness_eval_offer_unreadable")
+            return frozenset()
+        if not names:
+            logger.warning("harness_eval_offer_empty")
+            return frozenset()
+        _offerable_eval_names_cache = names
+        return names
 
 
 # Equal by definition to harness_environment.AGENT_TYPE_VOICE /

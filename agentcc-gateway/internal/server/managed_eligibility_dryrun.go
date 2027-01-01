@@ -93,6 +93,9 @@ func (h *Handlers) managedEligibilityProbe(ctx context.Context, orgID, model str
 	if !org.ManagedModelsEnabled() {
 		return eligibility.CodeManagedNotEnabled
 	}
+	if _, _, isJev := canonicalNativeJev(model); isJev {
+		return h.managedDecisionEligibilityProbe(r, rc, org, model)
+	}
 	// orgProvidersOnly keeps this server-owned probe org-scoped even when
 	// ordinary key auth is disabled. Never require a customer key store or
 	// import the service caller's authority to inspect managed routing.
@@ -111,6 +114,29 @@ func (h *Handlers) managedEligibilityProbe(ctx context.Context, orgID, model str
 		return managedEligibilityAPIReason(err)
 	}
 	if rc.Metadata["billing_mode"] != billingManaged {
+		return managedModelNotOffered
+	}
+	return ""
+}
+
+// managedDecisionEligibilityProbe checks org-level managed eligibility for
+// native Jev System One models using the exact same managedDecisionTarget
+// resolver that POST /v1/systemone runs, without holding credits or calling
+// upstream.
+func (h *Handlers) managedDecisionEligibilityProbe(r *http.Request, rc *models.RequestContext, org *tenant.OrgConfig, model string) string {
+	rc.EndpointType = "decision"
+	rc.Request = nil
+	rc.Model = model
+	decReq := &models.DecisionRequest{
+		Format:        models.DecisionFormatSystemOne,
+		Model:         model,
+		UpstreamModel: model,
+	}
+	target, err := h.managedDecisionTarget(rc, r.Header, decReq, org, true)
+	if err != nil {
+		return managedEligibilityAPIReason(err)
+	}
+	if target == nil || !target.managed || rc.Metadata["billing_mode"] != billingManaged {
 		return managedModelNotOffered
 	}
 	return ""

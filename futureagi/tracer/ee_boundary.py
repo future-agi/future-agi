@@ -247,6 +247,69 @@ def jev_key_messages() -> frozenset[str]:
     return key_messages()
 
 
+def resolve_jev_route(model: str, organization_id: object, workspace_id: object = None):
+    """Resolve a native Jev model to BYOK or gateway-managed route.
+
+    On OSS (without ``ee.jev.routing``), falls back directly to the BYOK
+    TypeSafe key lookup.
+    """
+    from types import SimpleNamespace
+
+    try:
+        from ee.jev.routing import resolve_jev_route as _resolve
+    except ImportError:
+        from evaluations.engine.instance import _get_typesafe_api_key
+
+        api_key = _get_typesafe_api_key(
+            str(organization_id) if organization_id is not None else None,
+            str(workspace_id) if workspace_id is not None else None,
+        )
+        return SimpleNamespace(
+            mode="byok",
+            payer="own_provider_key",
+            api_key=api_key,
+            managed_route=None,
+            is_managed=False,
+            is_byok=True,
+        )
+    return _resolve(model, organization_id, workspace_id)
+
+
+def inspect_jev_route(
+    organization_id: object, workspace_id: object = None, *, model: str = "jev-latest"
+) -> dict[str, str | None]:
+    """Non-raising inspection returning ``{"credential_mode", "payer"}``."""
+    try:
+        from ee.jev.routing import inspect_jev_route as _inspect
+    except ImportError:
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+        from evaluations.engine.instance import _get_typesafe_api_key
+
+        if not organization_id:
+            return {"credential_mode": "unavailable", "payer": None}
+        try:
+            _get_typesafe_api_key(
+                str(organization_id),
+                str(workspace_id) if workspace_id is not None else None,
+            )
+            return {"credential_mode": "byok", "payer": "own_provider_key"}
+        except (MissingProviderKeyError, Exception):  # noqa: BLE001
+            return {"credential_mode": "unavailable", "payer": None}
+    route = _inspect(organization_id, workspace_id, model=model)
+    return {"credential_mode": route.mode, "payer": route.payer}
+
+
+def check_managed_jev_wallet(organization_id: object):
+    """Cloud preflight wallet check for managed Jev runs, or None off Cloud/OSS."""
+    try:
+        from ee.jev.routing import check_managed_jev_wallet as _check
+    except ImportError:
+        return None
+    return _check(organization_id)
+
+
 def check_usage(org_id: str, event_type: str, amount: float):
     """Billing's cap for ``amount`` of ``event_type``, the organization's
     pause budgets included: its CheckResult, or NOT_BILLED where this

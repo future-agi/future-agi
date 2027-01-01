@@ -405,6 +405,16 @@ class InstantEvalEstimateSerializer(serializers.Serializer):
     # Why the chosen sample size can't run (more than the view holds, or than
     # one run reads), or None. Starting it is refused with the same message.
     sample_error = InstantEvalSampleErrorSerializer(allow_null=True)
+    # How Jev will authenticate and bill for this project/org ("byok",
+    # "managed", or "unavailable") and who pays for model inference.
+    credential_mode = serializers.ChoiceField(
+        choices=("byok", "managed", "unavailable"), required=False, allow_null=True
+    )
+    payer = serializers.ChoiceField(
+        choices=("own_provider_key", "future_agi_credits"),
+        required=False,
+        allow_null=True,
+    )
 
 
 class InstantEvalEstimateResponseSerializer(serializers.Serializer):
@@ -731,6 +741,11 @@ CREDIT_MESSAGES = {
         "Your subscription has unpaid invoices. Update your payment method "
         "in billing to run this."
     ),
+    "JEV_CREDITS_EXHAUSTED": (
+        "Not enough Future AGI credits to run Jev. Add credits in "
+        "Settings → Billing, or add your own TypeSafe API key under "
+        "Settings → AI Providers."
+    ),
 }
 
 
@@ -840,6 +855,8 @@ def _credit_words(credits: float) -> str:
 
 
 def _credit_message(result, credits: float, left: float | None, fits, unit) -> str:
+    if result.error_code == "JEV_CREDITS_EXHAUSTED":
+        return result.reason or CREDIT_MESSAGES["JEV_CREDITS_EXHAUSTED"]
     if result.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
         # Sign-up and added credits: none of them come back next month.
         return (
@@ -870,7 +887,10 @@ def _credit_refusal(gm, refused, credits, unit, questions, population, rate):
     left = _credits_left(refused)
     fits = None if _blocked(refused) else _fits(left, unit, questions, population, rate)
     return gm.custom_error_response(
-        402 if refused.error_code == "PAYMENT_REQUIRED" else 403,
+        402
+        if refused.error_code
+        in ("PAYMENT_REQUIRED", "JEV_CREDITS_EXHAUSTED", "BALANCE_EXHAUSTED")
+        else 403,
         {
             "message": _credit_message(refused, credits, left, fits, unit),
             "error_code": refused.error_code or "INSTANT_EVAL_CREDITS",
@@ -1033,29 +1053,102 @@ def _questions(task):
     return task.evals.select_related("eval_template")
 
 
-def _jev_key_missing(gm, project, configs):
-    """400 when a question runs on Jev and the organization has no TypeSafe
-    key saved (the lookup the engine makes for every answer): every row would
-    fail on it, so the run doesn't start. None when it can run."""
+def _jev_models_in(configs) -> list[str]:
     from model_hub.utils.jev_templates import binding_model
     from tfc.ee_gates import is_jev_model
 
-    if not any(
-        is_jev_model(
-            binding_model(c.eval_template, model=c.model, runtime_config=c.config)
-        )
-        for c in configs
-    ):
+    models = []
+    for c in configs:
+        model = binding_model(c.eval_template, model=c.model, runtime_config=c.config)
+        if is_jev_model(model) and model not in models:
+            models.append(model)
+    return models
+
+
+def _resolve_project_workspace_id(project):
+    workspace_id = getattr(project, "workspace_id", None)
+    if workspace_id:
+        return workspace_id
+    org_id = getattr(project, "organization_id", None)
+    if not org_id:
         return None
     from accounts.models.workspace import Workspace
-    from agentic_eval.core_evals.run_prompt.litellm_models import (
-        MissingProviderKeyError,
-    )
-    from evaluations.engine.instance import _get_typesafe_api_key
+
+    try:
+        return (
+            Workspace.objects.filter(
+                organization_id=org_id,
+                is_default=True,
+                is_active=True,
+            )
+            .values_list("id", flat=True)
+            .first()
+        )
+    except Exception:  # noqa: BLE001 - pure unit tests without DB workspace rows
+        return None
+
+
+def _inspect_project_jev_route(project, org=None, *, model: str = "jev-latest") -> dict:
     from tfc.middleware.workspace_context import (
         get_current_workspace,
         set_workspace_context,
     )
+    from tracer.ee_boundary import inspect_jev_route
+
+    org_id = getattr(org, "id", None) or getattr(project, "organization_id", None)
+    if not org_id:
+        return {"credential_mode": "unavailable", "payer": None}
+    scope = get_current_workspace()
+    set_workspace_context(workspace=None)
+    try:
+        workspace_id = _resolve_project_workspace_id(project)
+        return inspect_jev_route(
+            str(org_id),
+            str(workspace_id) if workspace_id else None,
+            model=model,
+        )
+    finally:
+        set_workspace_context(workspace=scope)
+
+
+def _uses_managed_jev(project, configs) -> bool:
+    jev_models = _jev_models_in(configs)
+    if not jev_models:
+        return False
+    return any(
+        _inspect_project_jev_route(project, model=model)["credential_mode"] == "managed"
+        for model in jev_models
+    )
+
+
+def _check_jev_credits(org, credits, project, configs):
+    """Run standard Jev credit checks plus the managed wallet check when Jev
+    will run on Future AGI credits."""
+    from tracer.ee_boundary import check_managed_jev_wallet
+
+    refused = check_credits(org, credits)
+    if refused is not None:
+        return refused
+    if org is not None and _uses_managed_jev(project, configs):
+        return check_managed_jev_wallet(org.id)
+    return None
+
+
+def _jev_key_missing(gm, project, configs):
+    """400 when a question runs on Jev and the organization has neither a saved
+    TypeSafe key nor an eligible managed gateway route: every row would fail on
+    it, so the run doesn't start. None when it can run."""
+    jev_models = _jev_models_in(configs)
+    if not jev_models:
+        return None
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+    from tfc.middleware.workspace_context import (
+        get_current_workspace,
+        set_workspace_context,
+    )
+    from tracer.ee_boundary import resolve_jev_route
 
     # Read as the eval runner reads it, outside any request: in the project's
     # workspace (else the organization's default), falling back to a key saved
@@ -1064,18 +1157,13 @@ def _jev_key_missing(gm, project, configs):
     scope = get_current_workspace()
     set_workspace_context(workspace=None)
     try:
-        workspace_id = project.workspace_id or (
-            Workspace.objects.filter(
-                organization_id=project.organization_id,
-                is_default=True,
-                is_active=True,
+        workspace_id = _resolve_project_workspace_id(project)
+        for model in jev_models:
+            resolve_jev_route(
+                model,
+                str(project.organization_id),
+                str(workspace_id) if workspace_id else None,
             )
-            .values_list("id", flat=True)
-            .first()
-        )
-        _get_typesafe_api_key(
-            str(project.organization_id), str(workspace_id) if workspace_id else None
-        )
     except MissingProviderKeyError as missing:
         return gm.custom_error_response(
             400,
@@ -1316,6 +1404,7 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
         # The chosen run, and the most the composer can ask (every row, every
         # question): a refusal of either reports the cap, so each choice and
         # any number of questions can be judged from it.
+        jev_route = _inspect_project_jev_route(project, org)
         try:
             # Read once: every figure below is priced at it.
             rate = _credits_per_answer(org)
@@ -1324,6 +1413,16 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
             ceiling = check_credits(
                 org, _credits(_rows_for(unit, count), MAX_QUESTIONS, rate)
             )
+            if (
+                refused is None
+                and org is not None
+                and jev_route["credential_mode"] == "managed"
+            ):
+                from tracer.ee_boundary import check_managed_jev_wallet
+
+                managed_refused = check_managed_jev_wallet(org.id)
+                if managed_refused is not None:
+                    refused = managed_refused
         except CreditCheckUnavailable:
             return credit_check_unavailable(self._gm)
         left = _credits_left(refused, ceiling)
@@ -1372,6 +1471,8 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
                 "sample_error": (
                     _sample_error(unit, size, count, lower) if sampleable else None
                 ),
+                "credential_mode": jev_route["credential_mode"],
+                "payer": jev_route["payer"],
             }
         )
 
@@ -1532,7 +1633,7 @@ class InstantEvalStartView(
         try:
             rate = _credits_per_answer(org)
             credits = _credits(rows, questions, rate)
-            refused = check_credits(org, credits)
+            refused = _check_jev_credits(org, credits, project, ordered)
         except CreditCheckUnavailable:
             return credit_check_unavailable(self._gm)
         if refused is not None:
@@ -2298,13 +2399,16 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         if busy := self._busy(request, task):
             return busy
         # Checked again: the key may have gone since the run started.
-        if missing := _jev_key_missing(self._gm, task.project, _questions(task)):
+        questions_list = list(_questions(task))
+        if missing := _jev_key_missing(self._gm, task.project, questions_list):
             return missing
         if run is not None:
             rate = _credits_per_answer(_org(request))
             left = _rows_left(task, run)
             credits = _credits(left, run.questions, rate)
-            if refused := check_credits(_org(request), credits):
+            if refused := _check_jev_credits(
+                _org(request), credits, task.project, questions_list
+            ):
                 return _credit_refusal(
                     self._gm, refused, credits, run.unit, run.questions, left, rate
                 )
@@ -2378,13 +2482,16 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         if not running and (busy := self._busy(request, task)):
             return busy
         # Checked again: the key may have gone since the run started.
-        if missing := _jev_key_missing(self._gm, task.project, _questions(task)):
+        questions_list = list(_questions(task))
+        if missing := _jev_key_missing(self._gm, task.project, questions_list):
             return missing
         if run is not None:
             # Each failed entry is one answer to read again.
             rate = _credits_per_answer(_org(request))
             credits = _credits(failed.count(), 1, rate)
-            if refused := check_credits(_org(request), credits):
+            if refused := _check_jev_credits(
+                _org(request), credits, task.project, questions_list
+            ):
                 return _credit_refusal(self._gm, refused, credits, run.unit, 1, 0, rate)
         from tracer.services.instant_eval_answers import forget_answers
 
@@ -2473,7 +2580,8 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
             return stopped
         if busy := self._busy(request, task):
             return busy
-        if missing := _jev_key_missing(self._gm, task.project, _questions(task)):
+        questions_list = list(_questions(task))
+        if missing := _jev_key_missing(self._gm, task.project, questions_list):
             return missing
         more = data.get("more")
         target = (
@@ -2491,7 +2599,9 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
             )
         rate = _credits_per_answer(_org(request))
         credits = _credits(_rows_for(run.unit, added), run.questions, rate)
-        if refused := check_credits(_org(request), credits):
+        if refused := _check_jev_credits(
+            _org(request), credits, task.project, questions_list
+        ):
             return _credit_refusal(
                 self._gm, refused, credits, run.unit, run.questions, added, rate
             )

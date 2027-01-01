@@ -90,6 +90,10 @@ _SEED_EVALS_LOCK_KEY = 0x5EED_E7A1
 
 SYSTEM_EVALS_DIR = Path(__file__).resolve().parent.parent.parent / "system_evals"
 
+# The libyaml parser builds the same safe types as yaml.safe_load, much faster.
+# PyYAML leaves it out when it was built without libyaml.
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 def load_yaml_evals():
     """Load all YAML eval definitions from the system_evals directory."""
@@ -101,7 +105,7 @@ def load_yaml_evals():
         for filepath in sorted(dirpath.glob("*.yaml")):
             try:
                 with open(filepath) as f:
-                    data = yaml.safe_load(f)
+                    data = yaml.load(f, Loader=_YAML_SAFE_LOADER)
                 if data:
                     data["_source_file"] = str(filepath.relative_to(SYSTEM_EVALS_DIR))
                     data["_track"] = subdir

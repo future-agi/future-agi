@@ -9,6 +9,20 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from agentic_eval.core.llm import direct_metering as meter
 
+# (requested, served, whether they are the same model at the same catalogue price)
+OPENROUTER_MODEL_PAIRS = (
+    ("openrouter/openai/gpt-4o-mini", "openai/gpt-4o-mini", True),
+    ("openrouter/anthropic/claude-sonnet-4-6", "anthropic/claude-sonnet-4-6", True),
+    ("openrouter/openai/gpt-4o", "openai/gpt-4o-2024-08-06", True),
+    ("openrouter/openai/gpt-4o", "openai/gpt-4o-2024-05-13", False),
+    ("openrouter/openai/gpt-4o", "openai/gpt-4o-mini", False),
+    ("openrouter/openai/gpt-4o", "gpt-4o-2024-05-13", False),
+    ("openrouter/anthropic/claude-opus-5.5", "claude-opus-5.5", False),
+    ("openrouter/openai/gpt-4o-mini", "anthropic/gpt-4o-mini", False),
+    ("openai/gpt-4o-mini", "openrouter/openai/gpt-4o-mini", False),
+    ("vertex_ai/gemini-3.8-flash", "openrouter/gemini-3.8-flash", False),
+)
+
 
 def make_job(kind):
     return SimpleNamespace(
@@ -254,6 +268,229 @@ class TestDirectCallEvidence(IsolatedAsyncioTestCase):
         self.assertIsNone(meter.active_job(AsyncMock()))
         job = make_job("generate")
         self.assertIs(meter.active_job(SimpleNamespace(direct_job=job)), job)
+
+
+class TestOpenRouterModelNames(IsolatedAsyncioTestCase):
+    """LiteLLM requests openrouter/<vendor>/<model>; responses omit openrouter/."""
+
+    def test_only_the_same_vendor_and_model_match(self):
+        for requested, served, expected in OPENROUTER_MODEL_PAIRS:
+            with self.subTest(requested=requested, served=served):
+                self.assertIs(meter.models_match(requested, served), expected)
+
+    def test_names_that_differ_are_rejected_at_an_equal_price(self):
+        with patch.object(meter, "_pricing_signature", return_value=(1, 2)):
+            for requested, served in (
+                ("openrouter/openai/gpt-4o", "openai/gpt-4o-mini"),
+                ("openrouter/openai/gpt-4o", "openai/gpt-4o-2024-08-06-preview"),
+                ("openrouter/openai/gpt-4o-mini", "anthropic/gpt-4o-mini"),
+                ("openrouter/gpt-4o-mini", "openai/gpt-4o-mini"),
+                ("openai/gpt-4o-mini", "openrouter/openai/gpt-4o-mini"),
+                ("vertex_ai/openai/gpt-4o-mini", "openai/gpt-4o-mini"),
+            ):
+                with self.subTest(requested=requested, served=served):
+                    self.assertIs(meter.models_match(requested, served), False)
+
+    def test_vendor_name_and_dated_name_need_known_equal_prices(self):
+        requested = "openrouter/openai/gpt-4o"
+        for served in ("openai/gpt-4o", "openai/gpt-4o-2024-08-06"):
+            for requested_price, served_price, expected in (
+                ((2.5, 10), (2.5, 10), True),
+                ((2.5, 10), (5, 15), False),
+                ((2.5, 10), None, False),
+                (None, (2.5, 10), False),
+                (None, None, False),
+            ):
+                prices = {
+                    f"openrouter/{served}": served_price,
+                    served: served_price,
+                    requested: requested_price,
+                }
+                with (
+                    self.subTest(served=served, prices=prices),
+                    patch.object(meter, "_pricing_signature", side_effect=prices.get),
+                ):
+                    self.assertIs(meter.models_match(requested, served), expected)
+
+    async def test_streamed_run_accepts_the_vendor_name_only(self):
+        payload = {
+            "messages": [{"role": "user", "content": "input fixture"}],
+            "model": "openrouter/openai/gpt-4o-mini",
+        }
+        usage = SimpleNamespace(prompt_tokens=10, completion_tokens=2)
+        for kind in ("generate", "improve"):
+            for served, accepted in (
+                ("openai/gpt-4o-mini", True),
+                ("anthropic/claude-sonnet-4-6", False),
+            ):
+                with self.subTest(kind=kind, served=served):
+                    job = make_job(kind)
+
+                    async def stream(served=served):
+                        last = chunk("done", final_usage=usage)
+                        last.model = served
+                        yield last
+
+                    manager = SimpleNamespace(
+                        **{f"send_{kind}_prompt_activity_message": AsyncMock()}
+                    )
+                    with patch.object(meter, "_count", return_value=1):
+                        run = meter.dispatch(
+                            job,
+                            payload,
+                            AsyncMock(return_value=stream()),
+                            consume=partial(
+                                meter.consume_stream, Mock(), manager, "final"
+                            ),
+                        )
+                        if accepted:
+                            self.assertEqual(await run, "done")
+                            self.assertGreater(job.calls[0]["actual_cost"], 0)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "substituted"):
+                                await run
+
+
+class TestProviderReportedModel(IsolatedAsyncioTestCase):
+    """LiteLLM puts the requested name on every stream chunk. The provider's own
+    name is in ``_hidden_params``, except on the last chunk, which has the usage."""
+
+    requested = "openrouter/openai/gpt-4o"
+    same_price = "openai/gpt-4o-2024-08-06"
+    other_price = "openai/gpt-4o-2024-05-13"
+    usage = SimpleNamespace(prompt_tokens=10, completion_tokens=2)
+
+    def setUp(self):
+        self.payload = {
+            "messages": [{"role": "user", "content": "input fixture"}],
+            "model": self.requested,
+        }
+        self.enterContext(patch.object(meter, "_count", return_value=1))
+
+    def litellm_chunk(self, text=None, served=None, final_usage=None):
+        response = chunk(text, final_usage=final_usage)
+        response.model = "openai/gpt-4o"
+        response._hidden_params = {"model_id": None}
+        if served is not None:
+            response._hidden_params["provider_response_model"] = served
+        return response
+
+    async def run_stream(self, kind, chunks):
+        """Returns the job, the text sent to the user, and the result or error."""
+        job = make_job(kind)
+
+        async def stream():
+            for item in chunks:
+                yield item
+
+        send = AsyncMock()
+        manager = SimpleNamespace(**{f"send_{kind}_prompt_activity_message": send})
+        try:
+            result = await meter.dispatch(
+                job,
+                self.payload,
+                AsyncMock(return_value=stream()),
+                consume=partial(meter.consume_stream, Mock(), manager, "final"),
+            )
+        except ValueError as exc:
+            result = exc
+        sent = [f.kwargs["chunk"] for f in send.await_args_list if "chunk" in f.kwargs]
+        return job, sent, result
+
+    async def test_substituted_first_chunk_is_rejected_before_its_text_is_sent(self):
+        for kind in ("generate", "improve"):
+            for served in (
+                self.other_price,
+                "openai/gpt-4o-mini",
+                "anthropic/claude-sonnet-4-6",
+            ):
+                with self.subTest(kind=kind, served=served):
+                    job, sent, result = await self.run_stream(
+                        kind,
+                        [
+                            self.litellm_chunk("hidden", served=served),
+                            self.litellm_chunk(final_usage=self.usage),
+                        ],
+                    )
+                    self.assertIsInstance(result, ValueError)
+                    self.assertIn(f"substituted model {served!r}", str(result))
+                    self.assertEqual(sent, [])
+                    self.assertIsNone(job.calls[0]["actual_cost"])
+
+    async def test_same_price_name_passes_when_the_usage_chunk_omits_it(self):
+        for kind in ("generate", "improve"):
+            with self.subTest(kind=kind):
+                job, sent, result = await self.run_stream(
+                    kind,
+                    [
+                        self.litellm_chunk("first", served=self.same_price),
+                        self.litellm_chunk(" last", served=self.same_price),
+                        self.litellm_chunk(final_usage=self.usage),
+                    ],
+                )
+                self.assertEqual(result, "first last")
+                self.assertEqual(sent, ["first", " last"])
+                self.assertGreater(job.calls[0]["actual_cost"], 0)
+
+    async def test_name_that_changes_during_the_stream_is_rejected(self):
+        for kind in ("generate", "improve"):
+            with self.subTest(kind=kind):
+                _job, sent, result = await self.run_stream(
+                    kind,
+                    [
+                        self.litellm_chunk("first", served=self.same_price),
+                        self.litellm_chunk("hidden", served=self.other_price),
+                        self.litellm_chunk(final_usage=self.usage),
+                    ],
+                )
+                self.assertIsInstance(result, ValueError)
+                self.assertIn(f"substituted model {self.other_price!r}", str(result))
+                self.assertEqual(sent, ["first"])
+
+    async def test_plain_response_with_a_substituted_name_is_rejected(self):
+        for kind in ("generate", "improve"):
+            with self.subTest(kind=kind):
+                job = make_job(kind)
+                response = self.litellm_chunk(
+                    "done", served="openai/gpt-4o-mini", final_usage=self.usage
+                )
+                with self.assertRaisesRegex(
+                    ValueError, "substituted model 'openai/gpt-4o-mini'"
+                ):
+                    await meter.dispatch(
+                        job, self.payload, AsyncMock(return_value=response)
+                    )
+                # Recorded at the price of the model that answered.
+                self.assertEqual(
+                    job.calls[0]["actual_cost"],
+                    meter._actual("openai/gpt-4o-mini", response),
+                )
+
+    def test_a_later_chunk_does_not_replace_the_provider_name(self):
+        for served, substituted in ((self.same_price, False), (self.other_price, True)):
+            with self.subTest(served=served):
+                call = meter.DirectCall(make_job("generate"), self.payload)
+                call.observe_usage(self.litellm_chunk("first", served=served))
+                call.observe_usage(self.litellm_chunk(final_usage=self.usage))
+                self.assertEqual(call.served_model, served)
+                self.assertIs(call.model_substituted, substituted)
+
+    def test_only_a_name_in_a_dict_counts_as_the_provider_name(self):
+        for hidden in (
+            None,
+            Mock(),
+            {},
+            {"provider_response_model": None},
+            {"provider_response_model": " "},
+            {"provider_response_model": 1},
+        ):
+            with self.subTest(hidden=hidden):
+                response = SimpleNamespace(model="openai/gpt-4o", _hidden_params=hidden)
+                self.assertEqual(meter._response_models(response), ["openai/gpt-4o"])
+        response = self.litellm_chunk(served=f" {self.same_price} ")
+        self.assertEqual(
+            meter._response_models(response), [self.same_price, "openai/gpt-4o"]
+        )
 
 
 class TestDirectProviderIntegration(IsolatedAsyncioTestCase):

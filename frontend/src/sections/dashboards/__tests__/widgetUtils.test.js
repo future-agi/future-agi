@@ -2453,6 +2453,40 @@ describe("buildHorizontalBarRows", () => {
     expect(maxVal).toBe(60);
   });
 
+  it.each([
+    { values: [0.008549, 0.00324, 0.000404, 0], max: 0.008549 },
+    { values: [1e-9, 1e-9], max: 1e-9 },
+    { values: [-0.4, 0.05, -0.002], max: 0.4 },
+    { values: [1, 250_000, 1_000_000_000], max: 1_000_000_000 },
+  ])("scales $values by $max and keeps signed totals", ({ values, max }) => {
+    const { rows, maxVal } = buildHorizontalBarRows(
+      values.map((y) => ({ data: [{ x: 1, y }] })),
+    );
+    expect(maxVal).toBe(max);
+    expect(rows.map((row) => row.total)).toEqual(values);
+  });
+
+  it.each([false, true])("handles zero data (stacked=%s)", (stacked) => {
+    expect(buildHorizontalBarRows([], { stacked }).maxVal).toBe(1);
+    const { rows, maxVal } = buildHorizontalBarRows(
+      [{ aggregateValue: 0 }, { aggregateValue: null }],
+      { stacked },
+    );
+    expect(maxVal).toBe(1);
+    expect(rows.every((row) => row.numericTotal === 0)).toBe(true);
+  });
+
+  it("sums magnitudes in mixed-sign fractional stacks", () => {
+    const values = [0.125, -0.25, 0.25];
+    const series = multiBreakdown.map((entry, i) => ({
+      ...entry,
+      aggregateValue: values[i],
+    }));
+    const { rows, maxVal } = buildHorizontalBarRows(series, { stacked: true });
+    expect(maxVal).toBe(0.375);
+    expect(rows.map((row) => row.total)).toEqual([-0.125, 0.25]);
+  });
+
   it("groups breakdown series by metric into segmented rows for stacked_bar charts", () => {
     const { rows, maxVal } = buildHorizontalBarRows(multiBreakdown, {
       stacked: true,
