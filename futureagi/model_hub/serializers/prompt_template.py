@@ -36,6 +36,31 @@ logger = structlog.get_logger(__name__)
 PROMPT_NAME_MAX_LENGTH = cast(int, PromptTemplate._meta.get_field("name").max_length)
 
 
+def normalize_prompt_variable_names(variable_names: Any) -> Any:
+    """Every prompt variable as a list with one value per row.
+
+    A plain text, number, boolean or null is the value of one row. Its characters
+    are not rows: each row is a billed model call. Older prompts are stored with
+    such values, so this is applied when they are read as well as when they are sent.
+    """
+    if not isinstance(variable_names, dict):
+        return variable_names or {}
+    return {
+        key: value if isinstance(value, list) else [value]
+        for key, value in variable_names.items()
+    }
+
+
+def prompt_variable_names_answer(variable_names: Any) -> Any:
+    """The stored values as an answer shows them: only a plain value changes.
+
+    An empty value and the list that old prompts hold go out as stored.
+    """
+    if not isinstance(variable_names, dict):
+        return variable_names
+    return normalize_prompt_variable_names(variable_names)
+
+
 def prompt_name_taken(
     request: Any, organization: Any, name: str, *, exclude_id: Any = None
 ) -> bool:
@@ -771,7 +796,7 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
 
     @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_variable_names(self, obj):
-        var_names = obj.variable_names.copy()
+        var_names = normalize_prompt_variable_names(obj.variable_names)
         if isinstance(var_names, list):
             var_names = {}
         for key in list(var_names):
@@ -782,6 +807,8 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
             value = og_temp_var_names.get(key)
             if value is not None:
                 var_names[key] = value
+        # The template can hold a plain value too.
+        var_names = normalize_prompt_variable_names(var_names)
         max_len = max((len(values) for values in var_names.values()), default=1)
         for _key, value in var_names.items():
             if len(value) < max_len:

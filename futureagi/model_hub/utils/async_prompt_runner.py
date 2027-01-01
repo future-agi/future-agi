@@ -15,6 +15,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from evaluations.usage_step import single_run_event_id
 from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.models.run_prompt import PromptVersion
+from model_hub.serializers.prompt_template import normalize_prompt_variable_names
 from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
@@ -135,7 +136,12 @@ async def run_template_async(
         1
         if run_index is not None
         else max(
-            (len(values) for values in (execution.variable_names or {}).values()),
+            (
+                len(values)
+                for values in normalize_prompt_variable_names(
+                    execution.variable_names
+                ).values()
+            ),
             default=1,
         )
     )
@@ -156,7 +162,8 @@ async def run_template_async(
     session_stack = AsyncExitStack()
     try:
         await session_stack.enter_async_context(managed_litellm_async_session())
-        variable_names = execution.variable_names or {}
+        # A stored plain value is one row. Its characters are not: each row is billed.
+        variable_names = normalize_prompt_variable_names(execution.variable_names)
         max_len = max((len(values) for values in variable_names.values()), default=1)
 
         if run_index is not None and (run_index < 0 or run_index >= max_len):
@@ -168,6 +175,9 @@ async def run_template_async(
 
         responses = _prepare_result_slots(execution.output, max_len)
         value_infos = _prepare_result_slots(execution.metadata, max_len)
+        if run_index is None and max_len:
+            # A run of all rows leaves no answer of an earlier, longer run behind.
+            del responses[max_len:], value_infos[max_len:]
 
         run_version = version_to_run or execution.template_version
         finished_rows: list[int] = []

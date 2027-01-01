@@ -308,6 +308,43 @@ def sanitize_operation_metadata(column):
     return sanitized
 
 
+# What an agent may read of a column that sends a request or runs code: how it
+# works. The other settings are for the edit form in the web app.
+_AGENT_REQUEST_FIELDS = {
+    SourceChoices.API_CALL.value: ("method", "output_type", "concurrency"),
+    SourceChoices.VECTOR_DB.value: (
+        "sub_type",
+        "collection_name",
+        "index_name",
+        "namespace",
+        "top_k",
+        "limit",
+        "column_id",
+        "concurrency",
+    ),
+    SourceChoices.CONDITIONAL.value: ("concurrency",),
+    SourceChoices.PYTHON_CODE.value: ("concurrency",),
+}
+
+
+def agent_operation_metadata(column):
+    """A column's metadata for an agent (MCP or in-app): which host the column
+    calls and how, never what it sends. The web app reads the saved request through
+    ``sanitize_operation_metadata`` to show it in the edit form."""
+    metadata = column.metadata
+    fields = _AGENT_REQUEST_FIELDS.get(column.source)
+    if fields is None or not isinstance(metadata, dict):
+        return metadata
+    shown = {key: metadata[key] for key in fields if key in metadata}
+    try:
+        host = urlsplit(str(metadata.get("url") or "")).hostname
+    except ValueError:
+        host = None
+    if host:
+        shown["host"] = host
+    return shown
+
+
 def vector_db_config_error(config):
     """The 400 message for a vector-DB column config, or None. Qdrant and
     Weaviate columns are not available: their config gets

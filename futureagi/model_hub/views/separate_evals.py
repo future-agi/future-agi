@@ -10886,15 +10886,35 @@ class TestEvaluationTemplateAPIView(APIView):
                         return self._gm.bad_request(
                             "Evaluation template is not accessible in this workspace"
                         )
+                elif eval_id == "CustomCodeEval":
+                    # Every code evaluation has this engine, so the engine alone
+                    # names none of them: only the code in the request can run.
+                    function_template = None
+                    function_config = dict(config.get("config") or {})
+                    nested_config = dict(function_config.get("config") or {})
+                    code = nested_config.get("code") or raw_config.get("code")
+                    if not isinstance(code, str) or not code.strip():
+                        return self._gm.bad_request(
+                            "Send the code to test in config.config.code, or "
+                            "template_id to run a saved evaluation."
+                        )
+                    nested_config["code"] = code
+                    config["config"] = {**function_config, "config": nested_config}
                 else:
-                    function_template = EvalTemplate.no_workspace_objects.filter(
-                        config__eval_type_id=eval_id,
-                        deleted=False,
-                    ).filter(Q(organization=org) | Q(organization__isnull=True))
-
-                    function_template = function_template.order_by(
-                        "-updated_at"
-                    ).first()
+                    # A built-in function, for its parameter rules. An evaluation
+                    # somebody saved is run only by its template_id. "system" is
+                    # also the default owner, so the scope is named as well.
+                    function_template = (
+                        EvalTemplate.no_workspace_objects.filter(
+                            owner=OwnerChoices.SYSTEM.value,
+                            organization__isnull=True,
+                            workspace__isnull=True,
+                            config__eval_type_id=eval_id,
+                            deleted=False,
+                        )
+                        .order_by("-updated_at")
+                        .first()
+                    )
                 eval_template = function_template
 
                 if function_template and has_function_params_schema(
