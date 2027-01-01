@@ -155,6 +155,23 @@ export const NUDGE_COPY = {
     environment: "Rebuild the environment?",
     suite: "Rebuild the scenarios?",
   },
+  // Whether a changed prompt rule is a fix or a policy change, asked once.
+  changeKind: {
+    question:
+      "The prompt changed rules your scenarios test. Is this a fix or a policy change?",
+    rulesLabel: "Changed rules",
+    kinds: { added: "Added", removed: "Removed", edited: "Edited" },
+    subGoals: (names) => `Sub-goals: ${names.join(", ")}`,
+    fix: "It's a fix",
+    fixHint: "A fix records the answer and skips the rebuild.",
+    policy: "It's a policy change",
+    policyHint:
+      "A policy change rebuilds and updates the sub-goals that grade these rules.",
+    recorded: {
+      fix: "Recorded as a fix.",
+      policy: "Recorded as a policy change.",
+    },
+  },
   rebuild: "Rebuild",
   rebuildAgain: "Rebuild again",
   rebuildAnyway: "Rebuild anyway",
@@ -183,6 +200,7 @@ export const NUDGE_COPY = {
   // An answer the server refused, by error code.
   errors: {
     nudge_closed: "This update was already answered or closed.",
+    change_kind_not_asked: "This change was already answered.",
     nudge_not_found: "This update no longer exists.",
     nudges_disabled: "Rebuild isn't available yet.",
     rebuild_running: "An update is running; try again when it finishes",

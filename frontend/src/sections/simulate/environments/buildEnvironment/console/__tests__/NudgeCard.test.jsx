@@ -349,6 +349,103 @@ describe("NudgeCard", () => {
   });
 });
 
+describe("NudgeCard fix or policy question", () => {
+  const RULE_CHANGES = [
+    {
+      rule_id: "rule-abc",
+      rule: "Ask for the OTP before charging a saved card.",
+      kind: "edited",
+      sub_goals: ["asks_for_otp", "charges_card"],
+    },
+  ];
+  const asking = (over = {}, extra = {}) =>
+    turnFor(
+      {
+        facts: { ...FACTS, rule_changes: RULE_CHANGES },
+        asks_change_kind: true,
+        change_kind: null,
+        ...over,
+      },
+      {
+        onRebuild: vi.fn(),
+        onMarkChange: vi.fn(),
+        nudgesEnabled: true,
+        ...extra,
+      },
+    );
+  const QUESTION =
+    "The prompt changed rules your scenarios test. Is this a fix or a policy change?";
+
+  it("asks, with the changed rules and their sub-goals, beside Rebuild and Skip", () => {
+    render(<NudgeCard turn={asking()} />);
+    const view = within(card());
+    expect(view.getByText(QUESTION)).toBeInTheDocument();
+    const rules = view.getByRole("list", { name: "Changed rules" });
+    expect(
+      within(rules).getByText(
+        "Edited: Ask for the OTP before charging a saved card.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(rules).getByText("Sub-goals: asks_for_otp, charges_card"),
+    ).toBeInTheDocument();
+    expect(
+      view.getByRole("button", { name: "Rebuild: Agent v3 changed" }),
+    ).toBeEnabled();
+    expect(
+      view.getByRole("button", { name: "Skip: Agent v3 changed" }),
+    ).toBeEnabled();
+  });
+
+  it("asks nothing when the server does not ask, even with rule changes", () => {
+    render(<NudgeCard turn={asking({ asks_change_kind: false })} />);
+    expect(screen.queryByText(QUESTION)).toBeNull();
+    expect(screen.queryByRole("button", { name: "It's a fix" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "It's a policy change" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Rebuild: Agent v3 changed" }),
+    ).toBeInTheDocument();
+  });
+
+  it("records a fix or a policy change", async () => {
+    const user = userEvent.setup();
+    const turn = asking();
+    render(<NudgeCard turn={turn} />);
+    await user.click(screen.getByRole("button", { name: "It's a fix" }));
+    expect(turn.onMarkChange).toHaveBeenCalledWith("fix");
+    await user.click(
+      screen.getByRole("button", { name: "It's a policy change" }),
+    );
+    expect(turn.onMarkChange).toHaveBeenLastCalledWith("policy");
+    expect(turn.onMarkChange).toHaveBeenCalledTimes(2);
+    expect(turn.onRebuild).not.toHaveBeenCalled();
+    expect(turn.onSkipNudge).not.toHaveBeenCalled();
+  });
+
+  it("holds both answers while one is in flight", () => {
+    render(<NudgeCard turn={asking({}, { answering: true })} />);
+    expect(screen.getByRole("button", { name: "It's a fix" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "It's a policy change" }),
+    ).toBeDisabled();
+  });
+
+  it.each([
+    ["fix", "answered_no", "Recorded as a fix."],
+    ["policy", "queued", "Recorded as a policy change."],
+  ])("shows a recorded %s", (kind, state, line) => {
+    render(
+      <NudgeCard
+        turn={asking({ asks_change_kind: false, change_kind: kind, state })}
+      />,
+    );
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText(QUESTION)).toBeNull();
+  });
+});
+
 describe("Turn with a system turn", () => {
   it("renders a nudge card and a plain system line, neither with steps", () => {
     const { rerender } = render(<Turn turn={turnFor()} />);

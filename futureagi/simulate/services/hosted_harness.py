@@ -2808,7 +2808,7 @@ def sub_goal_catalogue(sub_goals: object) -> frozenset[str]:
     )
 
 
-def _goal_names(sub_goals: object) -> list[str] | None:
+def goal_names(sub_goals: object) -> list[str] | None:
     """The goal names a scenario's ``sub_goals`` field gives: a list of goal objects,
     or of bare names as legacy members wrote them. None for a missing field or any
     other shape, which predates sub-goals."""
@@ -2867,7 +2867,7 @@ def grades_nothing(
     cannot score it. A scenario without the field predates sub-goals and a pre-catalogue
     environment (``has_catalogue`` false) grades anything: neither is refused. The
     catalogue is any collection of task goal names, a mapping keyed by name included."""
-    names = _goal_names(sub_goals)
+    names = goal_names(sub_goals)
     if has_catalogue is None:
         has_catalogue = bool(catalogue)
     if not has_catalogue or names is None:

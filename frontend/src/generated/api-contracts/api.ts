@@ -127223,7 +127223,7 @@ export const getSimulateApiHarnessEnvironmentsNudgesAnswerNudgeUrl = (
 };
 
 /**
- * Skip ("no") or Rebuild ("yes") a pending nudge; returns the nudge.
+ * Skip ("no") or Rebuild ("yes") a pending nudge, or mark its rule changes a fix or a policy change; returns the nudge.
  */
 export const simulateApiHarnessEnvironmentsNudgesAnswerNudge = async (
   id: string,

@@ -355,6 +355,7 @@ export function useWorkspaceChat(
   const {
     rebuild: rebuildNudge,
     skip: skipNudge,
+    markChange: markNudgeChange,
     stop: stopNudgeById,
     reset: resetNudgeActions,
     flagsFor,
@@ -473,6 +474,8 @@ export function useWorkspaceChat(
           draft: nudge ? drafts?.[nudge.target] || null : null,
           onRebuild: () => rebuildNudge(turn.nudgeId),
           onSkipNudge: () => skipNudge(turn.nudgeId),
+          onMarkChange: (changeKind) =>
+            markNudgeChange(turn.nudgeId, changeKind),
           onStopNudge: () => stopNudgeById(turn.nudgeId),
           answering: flags.answering,
           rebuilding: flags.rebuilding,
@@ -546,6 +549,7 @@ export function useWorkspaceChat(
     drafts,
     rebuildNudge,
     skipNudge,
+    markNudgeChange,
     stopNudgeById,
     flagsFor,
     resetNudgeActions,

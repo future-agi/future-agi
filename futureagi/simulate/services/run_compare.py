@@ -11,10 +11,12 @@ from __future__ import annotations
 import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from itertools import permutations
 from typing import Any
 
 from simulate.models import (
     HarnessEnvironmentVersion,
+    HarnessNudge,
     HarnessSuiteMember,
     HarnessSuiteVersion,
 )
@@ -305,13 +307,70 @@ def changed_sub_goals(
     names: Iterable[str],
     digests: Mapping[str, Any] | None,
     other_digests: Mapping[str, Any] | None,
+    *,
+    policy: Collection[str] = (),
 ) -> list[str]:
-    """The named sub-goals defined differently in the two environment versions."""
-    if not isinstance(digests, Mapping) or not isinstance(other_digests, Mapping):
-        return []
-    return sorted(
-        name for name in names if digests.get(name) != other_digests.get(name)
-    )
+    """The named sub-goals defined differently in the two environment versions, and
+    those a policy rebuild between them changed the criteria of (``policy``)."""
+    names = list(names)
+    changed = {name for name in names if name in policy}
+    if isinstance(digests, Mapping) and isinstance(other_digests, Mapping):
+        changed |= {
+            name for name in names if digests.get(name) != other_digests.get(name)
+        }
+    return sorted(changed)
+
+
+def policy_changes_between(
+    environment_version_ids: Iterable[Any],
+) -> dict[frozenset[str], dict[str, set[str]]]:
+    """For each pair of these environment versions on one ``parent`` line: the
+    sub-goals, by scenario key, whose criteria a policy rebuild on the path between
+    them changed (each version from the newer back to, not including, the older)."""
+    ids = {str(one) for one in environment_version_ids if one}
+    if len(ids) < 2:
+        return {}
+    rows = HarnessEnvironmentVersion.no_workspace_objects.filter(
+        job_id__in=HarnessEnvironmentVersion.no_workspace_objects.filter(
+            id__in=ids
+        ).values("job_id")
+    ).values_list("id", "parent_id", "nudge__change_kind", "nudge__facts__rule_changes")
+    parents: dict[str, str | None] = {}
+    touched: dict[str, dict[str, set[str]]] = {}
+    for version_id, parent_id, kind, changes in rows:
+        parents[str(version_id)] = str(parent_id) if parent_id else None
+        if kind != HarnessNudge.ChangeKind.POLICY or not isinstance(changes, list):
+            continue
+        own = touched.setdefault(str(version_id), {})
+        for change in changes:
+            if not isinstance(change, Mapping):
+                continue
+            for key in change.get("scenario_keys") or []:
+                own.setdefault(str(key), set()).update(
+                    str(name) for name in change.get("sub_goals") or []
+                )
+    found: dict[frozenset[str], dict[str, set[str]]] = {}
+    for newer, older in permutations(sorted(ids), 2):
+        chain = _lineage(parents, newer, older)
+        union: dict[str, set[str]] = {}
+        for one in chain or ():
+            for key, names in touched.get(one, {}).items():
+                union.setdefault(key, set()).update(names)
+        if union:
+            found[frozenset({newer, older})] = union
+    return found
+
+
+def policy_sub_goals(
+    policy: Mapping[frozenset[str], Mapping[str, Collection[str]]],
+    environment_version_id: Any,
+    other_id: Any,
+    scenario_key: str,
+) -> Collection[str]:
+    """The sub-goals of one scenario that a policy rebuild between these two
+    environment versions changed, in either order, from ``policy_changes_between``."""
+    pair = frozenset({str(environment_version_id), str(other_id)})
+    return (policy.get(pair) or {}).get(scenario_key, ())
 
 
 def scenario_pairs(

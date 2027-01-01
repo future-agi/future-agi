@@ -614,6 +614,10 @@ class HarnessNudge(BaseModel):
         REPLACED = "replaced", "Replaced"
         FAILED = "failed", "Failed"
 
+    class ChangeKind(models.TextChoices):
+        FIX = "fix", "Fix"
+        POLICY = "policy", "Policy change"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(
         "simulate.HostedHarnessJob", on_delete=models.CASCADE, related_name="+"
@@ -701,6 +705,10 @@ class HarnessNudge(BaseModel):
     answered_at = models.DateTimeField(null=True, blank=True)
     # The piece's draft before the rebuild; restored on any outcome that does not land.
     draft_snapshot = models.JSONField(null=True, blank=True)
+    # Whether this offer's changed prompt rules fix the agent or change its policy; set only by the answer.
+    change_kind = models.CharField(
+        max_length=8, choices=ChangeKind.choices, null=True, blank=True
+    )
 
     class Meta:
         db_table = "simulate_harness_nudge"
