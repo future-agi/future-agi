@@ -215,6 +215,11 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	}
 	messages := models.MessagesFor(models.RouteMessages, req)
 	for i, msg := range messages {
+		// Checked after MessagesFor: it turns function messages into tool results and
+		// leaves audio out of those.
+		if err := rejectInputAudio(msg); err != nil {
+			return nil, err
+		}
 		if msg.Role == "system" || msg.Role == "developer" {
 			if err := rejectOpaqueFileIDs(msg.Content); err != nil {
 				return nil, err
@@ -519,7 +524,6 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 // translateVisionContent converts OpenAI vision content parts to Anthropic format.
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
-// OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
 // OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
 // Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
@@ -533,6 +537,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // with an http(s) file_url onto a document block with that address. Any other
 // file part keeps the file_id handling: an http(s) address is sent as one, and
 // an id of the caller's OpenAI account, which Anthropic cannot read, is refused.
+// An input_audio part has no form here: rejectInputAudio refuses it beforehand.
 func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, error) {
 	if len(content) == 0 {
 		return nil, nil
@@ -546,10 +551,6 @@ func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, e
 			URL    string `json:"url"`
 			Detail string `json:"detail,omitempty"`
 		} `json:"image_url"`
-		InputAudio *struct {
-			Data   string `json:"data"`
-			Format string `json:"format"`
-		} `json:"input_audio"`
 		File *struct {
 			FileID   string `json:"file_id"`
 			FileData string `json:"file_data"`
@@ -561,11 +562,10 @@ func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, e
 		return nil, nil
 	}
 
-	// Only process if we find multimodal content parts (image_url, input_audio, or file).
+	// Only process if we find multimodal content parts (image_url or file).
 	hasMultimodal := false
 	for _, p := range parts {
 		if (p.Type == "image_url" && p.ImageURL != nil) ||
-			(p.Type == "input_audio" && p.InputAudio != nil) ||
 			(p.Type == "file" && p.File != nil) {
 			hasMultimodal = true
 			break
@@ -590,14 +590,6 @@ func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, e
 				block.CacheControl = cc
 				blocks = append(blocks, *block)
 			}
-		case "input_audio":
-			// Anthropic does not support audio input — skip and warn rather
-			// than sending audio as type:"image" which will always be rejected.
-			if p.InputAudio != nil {
-				slog.Warn("anthropic: input_audio content type not supported, skipping part",
-					"format", p.InputAudio.Format)
-			}
-			continue
 		case "file":
 			if p.File == nil {
 				continue
@@ -643,6 +635,24 @@ func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, e
 func rejectOpaqueFileIDs(content json.RawMessage) error {
 	_, err := translateVisionContent(content)
 	return err
+}
+
+// rejectInputAudio is the refusal of a message with an input_audio part, which the
+// Messages API has no place for, whatever the part holds. A tool result is not refused
+// for one: MessagesFor leaves it out. Nothing was sent, so the refusal says nothing about
+// the provider's health.
+func rejectInputAudio(msg models.Message) error {
+	if msg.Role == "tool" || !models.HasMedia(msg) {
+		return nil
+	}
+	for _, part := range msg.ParsedContent().Parts {
+		if part.Type == "input_audio" { // names no provider: MiniMax gets this form, too
+			err := models.ErrBadRequest("unsupported_content", "input_audio content parts are not supported by this provider")
+			err.NotSent = true
+			return err
+		}
+	}
+	return nil
 }
 
 // inlineFileBlock maps a file part's inline file_data onto an Anthropic base64
