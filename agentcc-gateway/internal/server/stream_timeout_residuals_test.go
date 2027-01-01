@@ -386,6 +386,138 @@ func TestWaitForStreamStartHonorsStartedThinkingStream(t *testing.T) {
 	})
 }
 
+func TestWaitForStreamStartLiveEndsBeforeSiblingBegin(t *testing.T) {
+	t.Run("live deadline expires before sibling begin propagates returns DeadlineExceeded and preserves metadata usage", func(t *testing.T) {
+		begin, cancelBegin := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelBegin()
+		live, cancelLive := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancelLive()
+
+		chunks := make(chan models.StreamChunk, 2)
+		errs := make(chan error, 1)
+		chunks <- models.StreamChunk{
+			ID:      "msg_meta",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Role: "assistant"}}},
+			Usage:   &models.Usage{PromptTokens: 7},
+		}
+		close(chunks)
+		close(errs)
+
+		got, _, _, err := waitForStreamStart(begin, live, time.Now(), chunks, errs, false)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded (not 502)", err)
+		}
+		if got == nil || got.Usage == nil || got.Usage.PromptTokens != 7 {
+			t.Fatalf("got usage = %+v, want PromptTokens=7 preserved", got)
+		}
+	})
+
+	t.Run("live deadline expires while chunks stays open returns DeadlineExceeded via live.Done", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			begin, cancelBegin := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancelBegin()
+			live, cancelLive := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancelLive()
+
+			chunks := make(chan models.StreamChunk, 1)
+			errs := make(chan error, 1)
+			began := time.Now()
+			_, _, _, err := waitForStreamStart(begin, live, began, chunks, errs, false)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if took := time.Since(began); took != 30*time.Second {
+				t.Errorf("elapsed = %v, want 30s", took)
+			}
+		})
+	})
+
+	t.Run("live client cancel before sibling begin propagates returns Canceled instead of 502", func(t *testing.T) {
+		begin, cancelBegin := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelBegin()
+		live, cancelLive := context.WithCancel(context.Background())
+		cancelLive()
+
+		chunks := make(chan models.StreamChunk)
+		errs := make(chan error, 1)
+		close(chunks)
+		close(errs)
+
+		_, _, _, err := waitForStreamStart(begin, live, time.Now(), chunks, errs, false)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled (not 502)", err)
+		}
+	})
+
+	t.Run("live deadline expires with buffered provider 429 preserves 429", func(t *testing.T) {
+		begin, cancelBegin := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelBegin()
+		live, cancelLive := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancelLive()
+
+		chunks := make(chan models.StreamChunk)
+		errs := make(chan error, 1)
+		errs <- &models.APIError{
+			Status:         http.StatusTooManyRequests,
+			Type:           models.ErrTypeRateLimit,
+			Code:           "rate_limit_exceeded",
+			Message:        "upstream rate limited",
+			ProviderStatus: http.StatusTooManyRequests,
+		}
+		close(chunks)
+		close(errs)
+
+		_, _, _, err := waitForStreamStart(begin, live, time.Now(), chunks, errs, false)
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
+			t.Fatalf("err = %v, want preserved 429 APIError", err)
+		}
+	})
+
+	t.Run("live deadline expires with buffered real output still starts stream", func(t *testing.T) {
+		begin, cancelBegin := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelBegin()
+		live, cancelLive := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancelLive()
+
+		chunks := make(chan models.StreamChunk, 1)
+		errs := make(chan error, 1)
+		text := "hello"
+		chunks <- models.StreamChunk{
+			ID:      "msg_ok",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: &text}}},
+		}
+		close(chunks)
+		close(errs)
+
+		got, _, _, err := waitForStreamStart(begin, live, time.Now(), chunks, errs, false)
+		if err != nil {
+			t.Fatalf("err = %v, want nil (buffered output must win)", err)
+		}
+		if got == nil || len(got.Choices) == 0 || got.Choices[0].Delta.Content == nil || *got.Choices[0].Delta.Content != "hello" {
+			t.Fatalf("unexpected chunk: %+v", got)
+		}
+	})
+
+	t.Run("premature upstream EOF while begin and live are still active still returns 502", func(t *testing.T) {
+		begin, cancelBegin := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelBegin()
+		live, cancelLive := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelLive()
+
+		chunks := make(chan models.StreamChunk)
+		errs := make(chan error, 1)
+		close(chunks)
+		close(errs)
+
+		_, _, _, err := waitForStreamStart(begin, live, time.Now(), chunks, errs, false)
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadGateway || !strings.Contains(apiErr.Message, "upstream stream closed before model output") {
+			t.Fatalf("err = %v, want 502 upstream stream closed before model output", err)
+		}
+	})
+}
+
 func newSynctestAnthropicFallbackHandlers(
 	t *testing.T,
 	primaryClientTimeout, fallbackClientTimeout, defaultTimeout, maxTimeout time.Duration,
