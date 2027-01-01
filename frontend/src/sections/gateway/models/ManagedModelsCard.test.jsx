@@ -408,4 +408,11 @@ describe("the data-collection switch", () => {
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Turn o/ })).toBeNull();
   });
+
+  it("does not expose underlying gateway vendor names in user-facing copy", () => {
+    const { container } = renderCard({
+      status: { ...STATUS, allow_data_collection: false },
+    });
+    expect(container.textContent).not.toMatch(/vercel/i);
+  });
 });

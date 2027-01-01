@@ -177,6 +177,21 @@ describe("WidgetEditor preview reads aggregate_value", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("previews small and zero bars at their true widths", async () => {
+    await openWithPreview("bar", [
+      { name: "large", data: buckets(100), aggregate_value: 200 },
+      { name: "small", data: buckets(1), aggregate_value: 1 },
+      { name: "empty", data: buckets(0), aggregate_value: 0 },
+    ]);
+
+    const bars = screen.getAllByTestId("horizontal-bar-segment");
+    expect(bars.map((bar) => getComputedStyle(bar).width)).toEqual([
+      "100%",
+      "0.5%",
+      "0%",
+    ]);
+  });
+
   it("shows and sorts the series table by the whole-window value", async () => {
     // Bucket means put claude (2) above gpt (1); the window values put gpt
     // (7) above claude (5).

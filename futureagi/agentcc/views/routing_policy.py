@@ -24,6 +24,10 @@ from agentcc.services.guardrail_sync import (
     org_config_versions,
     push_active_org_config,
 )
+from agentcc.services.routing_key_rules import (
+    routing_policy_key_warnings,
+    with_rejection_param,
+)
 from agentcc.services.routing_policy_merge import (
     RoutingPolicyRejected,
     merge_routing_policies,
@@ -93,7 +97,10 @@ class AgentccRoutingPolicyViewSet(
         try:
             serializer = AgentccRoutingPolicySerializer(data=request.data)
             if not serializer.is_valid():
-                return self._gm.bad_request(serializer.errors)
+                response = self._gm.bad_request(serializer.errors)
+                if serializer.unsupported_key is not None:
+                    return with_rejection_param(response, serializer.unsupported_key)
+                return response
 
             org = getattr(request, "organization", None)
             if org is None:
@@ -126,6 +133,9 @@ class AgentccRoutingPolicyViewSet(
 
             data = AgentccRoutingPolicySerializer(policy).data
             data.update(self._sync_fields(synced))
+            # Keys the policy sets that the gateway stores but does not run yet.
+            if warnings := routing_policy_key_warnings(policy.config):
+                data["warnings"] = warnings
             return self._gm.success_response(data)
         except Exception as e:
             logger.exception("routing_policy_create_error", error=str(e))

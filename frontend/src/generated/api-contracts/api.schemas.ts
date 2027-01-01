@@ -5516,6 +5516,23 @@ export interface AgentccDecisionModelPricingApi {
   output_per_mtok: number;
 }
 
+export type AgentccDecisionModelApiCredentialMode =
+  (typeof AgentccDecisionModelApiCredentialMode)[keyof typeof AgentccDecisionModelApiCredentialMode];
+
+export const AgentccDecisionModelApiCredentialMode = {
+  byok: "byok",
+  managed: "managed",
+  unavailable: "unavailable",
+} as const;
+
+export type AgentccDecisionModelApiPayer =
+  (typeof AgentccDecisionModelApiPayer)[keyof typeof AgentccDecisionModelApiPayer];
+
+export const AgentccDecisionModelApiPayer = {
+  own_provider_key: "own_provider_key",
+  future_agi_credits: "future_agi_credits",
+} as const;
+
 export interface AgentccDecisionModelApi {
   /** @minLength 1 */
   id: string;
@@ -5529,6 +5546,8 @@ export interface AgentccDecisionModelApi {
   /** @minLength 1 */
   format: string;
   pricing?: AgentccDecisionModelPricingApi;
+  credential_mode?: AgentccDecisionModelApiCredentialMode;
+  payer?: AgentccDecisionModelApiPayer;
 }
 
 export interface AgentccDecisionModelListApi {
@@ -16699,6 +16718,23 @@ export interface LiteLLMModelVoicesResponseApi {
   result: LiteLLMModelVoicesResultApi;
 }
 
+export type DecisionConnectionApiCredentialMode =
+  (typeof DecisionConnectionApiCredentialMode)[keyof typeof DecisionConnectionApiCredentialMode];
+
+export const DecisionConnectionApiCredentialMode = {
+  byok: "byok",
+  managed: "managed",
+  unavailable: "unavailable",
+} as const;
+
+export type DecisionConnectionApiPayer =
+  (typeof DecisionConnectionApiPayer)[keyof typeof DecisionConnectionApiPayer];
+
+export const DecisionConnectionApiPayer = {
+  own_provider_key: "own_provider_key",
+  future_agi_credits: "future_agi_credits",
+} as const;
+
 export interface DecisionConnectionApi {
   /** @minLength 1 */
   model_name: string;
@@ -16707,6 +16743,8 @@ export interface DecisionConnectionApi {
   /** @minLength 1 */
   label: string;
   is_available: boolean;
+  credential_mode?: DecisionConnectionApiCredentialMode;
+  payer?: DecisionConnectionApiPayer;
 }
 
 /**
@@ -80171,6 +80209,23 @@ export interface InstantEvalSampleErrorApi {
   sample_size: number;
 }
 
+export type InstantEvalEstimateApiCredentialMode =
+  (typeof InstantEvalEstimateApiCredentialMode)[keyof typeof InstantEvalEstimateApiCredentialMode];
+
+export const InstantEvalEstimateApiCredentialMode = {
+  byok: "byok",
+  managed: "managed",
+  unavailable: "unavailable",
+} as const;
+
+export type InstantEvalEstimateApiPayer =
+  (typeof InstantEvalEstimateApiPayer)[keyof typeof InstantEvalEstimateApiPayer];
+
+export const InstantEvalEstimateApiPayer = {
+  own_provider_key: "own_provider_key",
+  future_agi_credits: "future_agi_credits",
+} as const;
+
 export type InstantEvalEstimateApiWindow = { [key: string]: unknown };
 
 export interface InstantEvalEstimateApi {
@@ -80191,6 +80246,8 @@ export interface InstantEvalEstimateApi {
   credit_max_sample: number;
   window: InstantEvalEstimateApiWindow;
   sample_error: InstantEvalSampleErrorApi;
+  credential_mode?: InstantEvalEstimateApiCredentialMode;
+  payer?: InstantEvalEstimateApiPayer;
 }
 
 export interface InstantEvalEstimateResponseApi {

@@ -702,7 +702,7 @@ def test_an_unknown_id_names_the_tool_that_gives_ids(agent, stored, tool):
 # ------------------------------------------------------------------ one span
 
 
-def test_get_span_returns_plain_text_and_the_web_app_what_it_got(
+def test_get_span_returns_plain_text_to_the_agent_and_to_the_web_app(
     agent, stored, auth_client
 ):
     root = stored["spans"][0]
@@ -712,7 +712,7 @@ def test_get_span_returns_plain_text_and_the_web_app_what_it_got(
     assert span["span_attributes"]["noise.3"] == "value 3"
 
     web = auth_client.get(f"/tracer/observation-span/{root['id']}/").json()["result"]
-    assert web["observation_span"]["input"] == {}
+    assert web["observation_span"]["input"] == QUESTION
 
 
 def test_get_span_takes_the_trace_beside_the_id(agent, stored, auth_client):

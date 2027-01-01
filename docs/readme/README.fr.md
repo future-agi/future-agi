@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud :
+
 ```bash
 fi-instrument python app.py      # fonctionne aussi avec uvicorn, celery et d’autres commandes
+```
+
+En auto-hébergement, configurez le traçage dans `app.py` avec `register()` au lieu d’utiliser `fi-instrument`, `init()` ou `FI_AUTO_INSTRUMENT`, puis lancez `python app.py` :
+
+```python
+# app.py : le même appel OpenAI, tracé avec register()
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 Ouvrez **Tracing** dans la barre latérale et sélectionnez `my-agent` pour voir l’appel, son entrée, sa sortie, le nombre de tokens et sa durée. Ensuite, [évaluez cet appel](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next) ou [créez un environnement de test](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next) pour votre agent.
 
 <details>
 <summary><b>Vous préférez ajouter une ligne dans votre code ?</b></summary>
+
+Ces options sont destinées à Future AGI Cloud. En auto-hébergement, utilisez `register()` comme à l’étape 3 tant qu’elles ne prennent pas en charge `FI_TRACES_URL`.
 
 ```python
 import fi_instrumentation

@@ -243,10 +243,11 @@ func (a *InternalServiceAuth) Authenticate(next http.Handler) http.Handler {
 			refuseInternalService(w, attempt, http.StatusUnauthorized, "internal_service_unauthorized")
 			return
 		}
-		// Only managed inference and the org-scoped eligibility handler accept
-		// this identity. This is an allowlist, not route registration.
+		// Only managed inference (chat, Messages, native Jev System One) and
+		// the org-scoped eligibility handler accept this identity. This is an
+		// allowlist, not route registration.
 		eligibilityOrg, eligibility := internalServiceEligibilityOrg(r.URL.Path)
-		if r.Method != http.MethodPost || (r.URL.Path != "/v1/chat/completions" && r.URL.Path != "/v1/messages" && !eligibility) {
+		if r.Method != http.MethodPost || (r.URL.Path != "/v1/chat/completions" && r.URL.Path != "/v1/messages" && r.URL.Path != "/v1/systemone" && !eligibility) {
 			refuseInternalService(w, attempt, http.StatusUnauthorized, "internal_service_unauthorized")
 			return
 		}

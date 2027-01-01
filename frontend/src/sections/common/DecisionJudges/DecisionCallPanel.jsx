@@ -4,7 +4,12 @@ import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import KeysDrawer from "src/components/custom-model-dropdown/KeysDrawer";
 import {
+  CREDENTIAL_MODE,
+  PAYER,
+} from "src/sections/develop-detail/Common/modelAccess";
+import {
   FORMAT_LABEL,
+  decisionModelOf,
   evalPathCodeOf,
   formatDecisionUsd,
 } from "./decisionModels";
@@ -80,6 +85,25 @@ export default function DecisionCallPanel({ decision, error }) {
     : [];
   const topP = entries.length ? Math.max(...entries.map(([, p]) => p)) : null;
   const usage = decision.usage ?? {};
+  const isManagedJevCall =
+    (decision.provider === "typesafe" ||
+      ((decision.provider === "decision_model" ||
+        decision.provider === "vercel") &&
+        decisionModelOf(decision.model)?.provider === "typesafe")) &&
+    (decision.billing_mode === CREDENTIAL_MODE.MANAGED ||
+      decision.credential_mode === CREDENTIAL_MODE.MANAGED ||
+      decision.payer === PAYER.FUTURE_AGI_CREDITS);
+  const evalCode = refused ? evalPathCodeOf(refused) : null;
+  const evalCodeCopy =
+    evalCode === "JEV_KEY_MISSING"
+      ? "Eval path code: JEV_KEY_MISSING (no key saved; raised before any gateway call)"
+      : evalCode === "JEV_CREDITS_EXHAUSTED"
+        ? "Eval path code: JEV_CREDITS_EXHAUSTED (managed Future AGI credits exhausted or paused)"
+        : evalCode === "JEV_MANAGED_DENIED"
+          ? "Eval path code: JEV_MANAGED_DENIED (managed access not enabled for this workspace)"
+          : evalCode
+            ? `Eval path code: ${evalCode} (the vendor rejected the saved key)`
+            : null;
   return (
     <Box
       data-testid="decision-call-panel"
@@ -109,15 +133,13 @@ export default function DecisionCallPanel({ decision, error }) {
             {`${refused.status} ${refused.code}`}
           </Typography>
           <Typography typography="s3">{refused.message}</Typography>
-          {evalPathCodeOf(refused) ? (
+          {evalCodeCopy ? (
             <Typography
               typography="s3"
               color="text.secondary"
               data-testid="decision-eval-code"
             >
-              {evalPathCodeOf(refused) === "JEV_KEY_MISSING"
-                ? "Eval path code: JEV_KEY_MISSING (no key saved; raised before any gateway call)"
-                : `Eval path code: ${evalPathCodeOf(refused)} (the vendor rejected the saved key)`}
+              {evalCodeCopy}
             </Typography>
           ) : null}
           {refused.code === "decision_provider_not_configured" && (
@@ -175,7 +197,9 @@ export default function DecisionCallPanel({ decision, error }) {
               .join(" · ")}
           </Typography>
           <Typography typography="s3" color="text.secondary">
-            {`Billed to your ${decision.provider_name ?? decision.provider} key · 0 Future AGI credits`}
+            {isManagedJevCall
+              ? "Billed to your Future AGI credits"
+              : `Billed to your ${decision.provider_name ?? decision.provider} key · 0 Future AGI credits`}
           </Typography>
         </>
       )}

@@ -216,11 +216,28 @@ def build_usage_events(
     actual = evaluator.last_jev or {}
     extra = dict(extra_properties) if extra_properties else {}
     resolved_charge_id = charge_event_id or usage_event_id(cell_or_run_id, None)
+    is_managed = getattr(evaluator.client, "is_managed", False) is True
     events = []
     for record in evaluator.client.attempts:
         attempt = record["attempt"]
         success = record["outcome"] == "success"
         usage = record.get("usage") or {}
+        properties = {
+            **extra,
+            "provider": getattr(evaluator, "connection", JEV_PROVIDER),
+            "service": JEV_SERVICE,
+            "requested_model": evaluator._model,
+            "actual_model": actual.get("actual_model") if success else None,
+            "mapping_revision": mapping_revision(evaluator.mapping),
+            "input_tokens": usage.get("input_tokens", 0),
+            "output_tokens": usage.get("output_tokens", 0),
+            "attempt": attempt,
+            "outcome": record["outcome"],
+        }
+        if is_managed or record.get("billing_mode") == "managed":
+            properties["billing_mode"] = "managed"
+            if success and record.get("gateway_cost_usd") is not None:
+                properties["gateway_cost_usd"] = record["gateway_cost_usd"]
         events.append(
             UsageEvent(
                 event_id=(
@@ -231,18 +248,7 @@ def build_usage_events(
                 org_id=str(org_id),
                 event_type=BillingEventType.JEV_EVALUATOR.value,
                 amount=amount if success else 0,
-                properties={
-                    **extra,
-                    "provider": getattr(evaluator, "connection", JEV_PROVIDER),
-                    "service": JEV_SERVICE,
-                    "requested_model": evaluator._model,
-                    "actual_model": actual.get("actual_model") if success else None,
-                    "mapping_revision": mapping_revision(evaluator.mapping),
-                    "input_tokens": usage.get("input_tokens", 0),
-                    "output_tokens": usage.get("output_tokens", 0),
-                    "attempt": attempt,
-                    "outcome": record["outcome"],
-                },
+                properties=properties,
             )
         )
     return events

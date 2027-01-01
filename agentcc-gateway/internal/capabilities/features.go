@@ -33,7 +33,8 @@ var (
 //     fields included, so every feature reaches the upstream.
 //   - anthropic: tools, output_config.format, image blocks and cache_control
 //     are built, and an effort for the models that have one; input_audio is
-//     dropped with a warning; no thinking config is sent.
+//     refused (400 unsupported_content), but in a tool result it is left out
+//     (input_audio_unsupported); no thinking config is sent.
 //   - gemini: tools, the answer's schema, inline image and audio data, and
 //     thinkingConfig from reasoning_effort; no explicit cache control.
 //   - bedrock: tools, an output_config JSON schema and images, on both the

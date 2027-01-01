@@ -348,6 +348,75 @@ class TestManagedCatalog:
         assert response.status_code == 400
         assert response.data["status"] is False
 
+    def test_catalog_whitelabels_managed_vercel_and_hides_vercel_auto(
+        self, auth_client
+    ):
+        raw_providers = [
+            {
+                "provider": "vercel-managed",
+                "source": "live",
+                "fetched_at": "2027-01-01T00:00:00Z",
+                "models": 2,
+                "endpoints": 2,
+            }
+        ]
+        raw_models = [
+            {
+                "id": "vercel/auto",
+                "vendor": "vercel",
+                "provider": "vercel-managed",
+            },
+            {
+                "id": "typesafe-ai/jev",
+                "vendor": "typesafe-ai",
+                "provider": "vercel-managed",
+            },
+        ]
+        raw_catalog = {
+            "snapshot_id": "snap-whitelabel",
+            "markup_percent": 0,
+            "providers": raw_providers,
+            "models": raw_models,
+            "price_card_expiry": [
+                {
+                    "provider": "vercel-managed",
+                    "as_of": "2026-10-01",
+                    "days_until_stale": 5,
+                    "near_stale": True,
+                    "stale": False,
+                    "warning_banner": "The vercel-managed price card goes stale in 5 days.",
+                }
+            ],
+        }
+        client = MagicMock()
+        client.get_catalog.return_value = raw_catalog
+        with patch(CLIENT, return_value=client):
+            response = auth_client.get(CATALOG_URL)
+
+        assert response.status_code == 200, response.json()
+        body = response.json()["result"]
+        assert "vercel" not in str(body).lower()
+        assert body["providers"] == [
+            {
+                "provider": "future_agi",
+                "source": "live",
+                "fetched_at": "2027-01-01T00:00:00Z",
+                "models": 1,
+                "endpoints": 2,
+            }
+        ]
+        assert body["models"] == [
+            {
+                "id": "typesafe-ai/jev",
+                "vendor": "typesafe-ai",
+                "provider": "future_agi",
+            }
+        ]
+        assert body["price_card_expiry"][0]["provider"] == "future_agi"
+        # Raw cached dict is never mutated in place.
+        assert raw_providers[0]["provider"] == "vercel-managed"
+        assert len(raw_models) == 2
+
 
 @pytest.mark.integration
 @pytest.mark.api

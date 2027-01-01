@@ -94,10 +94,23 @@ async function fulfillEdited(route: Route, response: APIResponse, json: unknown)
 async function stubTypesafeKeyOnFile(page: Page): Promise<void> {
   await page.route(url => url.pathname === DECISION_CATALOG && url.searchParams.get('model_type') === 'decision', async route => {
     const response = await fetchRoute(route);
-    const body = await response.json() as { results: { connections: { provider: string; is_available: boolean }[] }[] };
+    const body = await response.json() as {
+      results: {
+        connections: {
+          provider: string;
+          is_available: boolean;
+          credential_mode?: string;
+          payer?: string | null;
+        }[];
+      }[];
+    };
     for (const group of body.results) {
       for (const connection of group.connections) {
-        if (connection.provider === 'typesafe') connection.is_available = true;
+        if (connection.provider === 'typesafe') {
+          connection.is_available = true;
+          connection.credential_mode = 'byok';
+          connection.payer = 'own_provider_key';
+        }
       }
     }
     await fulfillEdited(route, response, body);

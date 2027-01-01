@@ -320,13 +320,31 @@ export class AskRefused extends Error {
   }
 }
 
-// Jev runs on the organization's own TypeSafe key; key problems point to the
-// AI Providers settings where it is added or replaced, filtered to TypeSafe.
+// Jev runs BYOK-first on the organization's own TypeSafe key, or via managed
+// gateway credits on Cloud; missing-key refusals point to AI Providers
+// filtered to TypeSafe, while credit/budget refusals point to Billing.
 export const AI_PROVIDERS_SETTINGS_PATH =
   "/dashboard/settings/ai-providers?provider=typesafe";
 export const JEV_KEY_NEEDED =
   "Jev runs on your own TypeSafe key. Add it in Settings → AI Providers to start.";
 const JEV_KEY_MISSING = "JEV_KEY_MISSING";
+const JEV_MANAGED_DENIED = "JEV_MANAGED_DENIED";
+const JEV_CREDIT_REFUSAL_CODES = new Set([
+  "JEV_CREDITS_EXHAUSTED",
+  "MANAGED_CREDITS_EXHAUSTED",
+  "MANAGED_CREDITS_INSUFFICIENT",
+  "INSUFFICIENT_CREDITS",
+  "BALANCE_EXHAUSTED",
+  "AGENT_BUDGET_EXHAUSTED",
+  "BUDGET_PAUSED",
+  "BUDGET_LIMIT",
+  "BUDGET_EXCEEDED",
+  "ORG_BUDGET_EXCEEDED",
+  "USAGE_PAUSED",
+  "DEVELOPER_CREDITS_EXHAUSTED",
+  "FREE_TIER_LIMIT",
+  "PAYMENT_REQUIRED",
+]);
 
 /**
  * A start, read more, resume or retry refused because the questions run on
@@ -355,10 +373,28 @@ const errorDetail = (error) => {
 export function askError(error) {
   const status = errorStatus(error);
   const detail = errorDetail(error);
+  const rawCode = detail.error_code || detail.code || error?.code || "";
+  const upperCode = String(rawCode).toUpperCase();
   if (status === 409 && detail.error_code === "INSTANT_EVAL_CONFIRM")
     return new AskNeedsConfirm(detail);
-  if ((status === 402 || status === 403) && detail.credits_estimate != null)
-    return new AskNoCredits(detail);
+  if (
+    (status === 402 ||
+      status === 403 ||
+      (status === 429 && upperCode === "USAGE_PAUSED")) &&
+    (detail.credits_estimate != null || JEV_CREDIT_REFUSAL_CODES.has(upperCode))
+  )
+    return new AskNoCredits({
+      ...detail,
+      error_code: detail.error_code || detail.code || error?.code || null,
+    });
+  if (status === 403 && upperCode === JEV_MANAGED_DENIED)
+    return new AskRefused({
+      ...detail,
+      error_code: JEV_MANAGED_DENIED,
+      message:
+        detail.message ||
+        "Managed access for Jev isn't enabled in this workspace. Enable Future AGI credits or add your own TypeSafe key in Settings → AI Providers.",
+    });
   if (
     status === 400 &&
     [detail.error_code, detail.code, error?.code].includes(JEV_KEY_MISSING)

@@ -3,10 +3,11 @@
 import io
 import json
 import socket
+import urllib.error
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import clickhouse_connect
 import psycopg
@@ -642,6 +643,114 @@ def test_inventory_failure_never_becomes_empty_success(monkeypatch, body):
             "GET", "/v1/mirrors/list"
         )
     opener.open.assert_called_once()
+
+
+@pytest.fixture
+def peerdb_mocks(monkeypatch):
+    opener = Mock()
+    monkeypatch.setattr(cli.urllib.request, "build_opener", Mock(return_value=opener))
+    sleep = Mock()
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    return opener.open, sleep
+
+
+@pytest.mark.parametrize("code", [408, 499, 502, 503, 504])
+def test_status_retries_transient_gateway_errors(peerdb_mocks, code):
+    send, sleep = peerdb_mocks
+    body = io.BytesIO(b"secret")
+    failure = urllib.error.HTTPError("http://flow", code, "secret", {}, body)
+    send.side_effect = [failure, io.BytesIO(b'{"flowJobName": "mirror"}')]
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(90))
+    payload = {"flowJobName": "mirror"}
+    assert request("POST", "/v1/mirrors/status", payload) == payload
+    assert body.closed
+    assert send.call_count == 2
+    for args in send.call_args_list:
+        assert args.kwargs["timeout"] == 30
+        assert json.loads(args.args[0].data) == payload
+    sleep.assert_called_once_with(0.5)
+
+
+def test_status_retries_open_and_read_timeouts_with_remaining_budget(peerdb_mocks):
+    send, sleep = peerdb_mocks
+    now = [0.0]
+
+    def advance(seconds):
+        now[0] += seconds
+
+    class SlowResponse(io.BytesIO):
+        def read(self, size=-1):
+            raise TimeoutError("secret")
+
+    sleep.side_effect = advance
+    stream = SlowResponse()
+    send.side_effect = [
+        urllib.error.URLError(TimeoutError("secret")),
+        stream,
+        io.BytesIO(b'{"flowJobName": "mirror"}'),
+    ]
+    deadline = cli.Deadline(12, clock=lambda: now[0])
+    request = cli.peerdb_transport("http://flow:8113", deadline)
+    assert request("POST", "/v1/mirrors/status") == {"flowJobName": "mirror"}
+    assert stream.closed
+    assert sleep.call_args_list == [call(0.5), call(1)]
+    assert [args.kwargs["timeout"] for args in send.call_args_list] == [12, 11.5, 10.5]
+
+
+def test_status_stops_at_whole_job_deadline(peerdb_mocks):
+    send, sleep = peerdb_mocks
+    send.side_effect = TimeoutError("secret")
+    clock = Mock(side_effect=[0, 0, 0.75, 1])
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(1, clock=clock))
+    with pytest.raises(cli.InstallError, match="deadline"):
+        request("POST", "/v1/mirrors/status")
+    send.assert_called_once()
+    sleep.assert_called_once_with(0.25)
+
+
+def test_status_retry_exhaustion_is_bounded_and_sanitized(peerdb_mocks, capsys):
+    send, sleep = peerdb_mocks
+    send.side_effect = ConnectionResetError("secret")
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(90))
+    with pytest.raises(cli.InstallError, match="mirror status attempt 3/3") as exc:
+        request("POST", "/v1/mirrors/status", {"flowJobName": "secret"})
+    assert send.call_count == 3
+    assert sleep.call_args_list == [call(0.5), call(1)]
+    err = capsys.readouterr().err
+    assert "connection interrupted" in err
+    assert "secret" not in err + str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.HTTPError("http://flow", 403, "secret", {}, io.BytesIO()),
+        io.BytesIO(b"invalid JSON"),
+        io.BytesIO(b"x" * 1048577),
+    ],
+)
+def test_status_permanent_failure_is_terminal(peerdb_mocks, failure):
+    send, sleep = peerdb_mocks
+    send.side_effect = [failure]
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(90))
+    with pytest.raises(cli.InstallError, match="mirror status attempt 1/3"):
+        request("POST", "/v1/mirrors/status")
+    send.assert_called_once()
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/v1/peers/create", "/v1/flows/cdc/create"])
+def test_create_timeout_never_replays_writes(peerdb_mocks, path):
+    send, sleep = peerdb_mocks
+    send.side_effect = TimeoutError("secret")
+    request = cli.peerdb_transport(
+        "http://flow:8113", cli.Deadline(90), allow_create=True
+    )
+    with pytest.raises(cli.InstallError, match="inventory request failed"):
+        request("POST", path, {"password": "secret"})
+    send.assert_called_once()
+    assert send.call_args.kwargs["timeout"] == 10
+    sleep.assert_not_called()
 
 
 def test_inventory_transport_uses_no_proxy_or_redirect(monkeypatch):

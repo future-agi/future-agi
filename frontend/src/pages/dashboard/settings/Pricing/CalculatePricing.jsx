@@ -28,7 +28,8 @@ import {
   traceDropdown,
 } from "./constant";
 import SvgColor from "src/components/svg-color";
-import { HubspotMeetingModalWrapper } from "./HubspotMeetingModalWrapper";
+import { ENTERPRISE_SALES_URL } from "src/sections/settings/PricingV3/salesPlan";
+
 const enterPriseFeatures = [
   "Unlimited everything",
   "Dedicated support engineer",
@@ -39,7 +40,7 @@ const enterPriseFeatures = [
   "SLA guarantees (private slack channel)",
 ];
 
-const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
+const CalculatePricing = ({ redirect }) => {
   const theme = useTheme();
   const { data } = useQuery({
     queryKey: ["get-latest-prices"],
@@ -231,10 +232,10 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                 Work with our sales team to design the perfect plan for your
                 business. Ready to begin? Click on{" "}
                 <ButtonBase
-                  component="span"
-                  onClick={() => {
-                    setMeetModalOpen(true);
-                  }}
+                  component="a"
+                  href={ENTERPRISE_SALES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   sx={{
                     color: "primary.main",
                     font: "inherit",
@@ -566,9 +567,10 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                   sx={{
                     width: "100%",
                   }}
-                  onClick={() => {
-                    setMeetModalOpen(true);
-                  }}
+                  component="a"
+                  href={ENTERPRISE_SALES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   startIcon={
                     <SvgColor
                       width={18}
@@ -772,12 +774,6 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
           )}
         </Box>
       </Box>
-      <HubspotMeetingModalWrapper
-        onClose={() => {
-          setMeetModalOpen(false);
-        }}
-        open={meetModalOpen}
-      />
     </Box>
   );
 };
@@ -786,6 +782,4 @@ export default CalculatePricing;
 
 CalculatePricing.propTypes = {
   redirect: PropTypes.func,
-  setMeetModalOpen: PropTypes.func,
-  meetModalOpen: PropTypes.bool,
 };

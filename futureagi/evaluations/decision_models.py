@@ -10,6 +10,7 @@ are deliberately different. A chat model with the same name stays a chat model.
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
+from typing import Literal
 
 from evaluations.types import DecisionModelGroup
 
@@ -260,6 +261,7 @@ def has_decision_prefix(model: object) -> bool:
 
 def model_groups(
     configured_providers: Collection[str] = (),
+    managed_models: Collection[str] = (),
 ) -> list[DecisionModelGroup]:
     """One picker row per model, with explicit (never automatic) connections."""
     groups: dict[str, DecisionModelGroup] = {}
@@ -281,12 +283,31 @@ def model_groups(
                 "type": "decision",
             },
         )
+        byok = model.connection in configured_providers
+        # Only native TypeSafe Jev connections can fall back to Future AGI credits.
+        managed = model.connection == "typesafe" and model.id in managed_models
+        credential_mode: Literal["byok", "managed", "unavailable"]
+        payer: Literal["own_provider_key", "future_agi_credits"] | None
+        if byok:
+            credential_mode = "byok"
+            payer = "own_provider_key"
+            is_available = True
+        elif managed:
+            credential_mode = "managed"
+            payer = "future_agi_credits"
+            is_available = True
+        else:
+            credential_mode = "unavailable"
+            payer = None
+            is_available = False
         group["connections"].append(
             {
                 "model_name": model.id,
                 "provider": model.connection,
                 "label": CONNECTION_LABELS[model.connection],
-                "is_available": model.connection in configured_providers,
+                "is_available": is_available,
+                "credential_mode": credential_mode,
+                "payer": payer,
             }
         )
     for group in groups.values():

@@ -1189,6 +1189,16 @@ class AgentccDecisionModelSerializer(serializers.Serializer):
         required=False,
         help_text="Absent when the gateway has no price for the model.",
     )
+    credential_mode = serializers.ChoiceField(
+        choices=("byok", "managed", "unavailable"),
+        required=False,
+        allow_null=True,
+    )
+    payer = serializers.ChoiceField(
+        choices=("own_provider_key", "future_agi_credits"),
+        required=False,
+        allow_null=True,
+    )
 
 
 class AgentccDecisionModelListSerializer(serializers.Serializer):

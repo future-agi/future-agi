@@ -1,9 +1,11 @@
 """A company that pays by a contract is not stopped by the subscription it had before."""
 
+import os
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings as _settings
 
 from ee.usage.models.custom_billing import OrganizationBillingContract
 from ee.usage.models.usage import (
@@ -14,7 +16,22 @@ from ee.usage.models.usage import (
 from ee.usage.services import metering
 from ee.usage.services.entitlements import invalidate_plan_caches
 
-pytestmark = pytest.mark.django_db
+# billing.yaml ships only with the private cloud overlay; these tests resolve a
+# real call type and plan from it. Without it check_usage knows no call type and
+# allows the call.
+pytestmark = [
+    pytest.mark.django_db,
+    pytest.mark.skipif(
+        not os.path.exists(
+            getattr(
+                _settings,
+                "BILLING_CONFIG_PATH",
+                os.path.join(_settings.BASE_DIR, "billing.yaml"),
+            )
+        ),
+        reason="billing.yaml ships only with the private cloud overlay",
+    ),
+]
 
 EVALUATION = "turing_large_evaluator"
 

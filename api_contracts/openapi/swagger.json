@@ -193076,6 +193076,25 @@
                 },
                 "pricing": {
                     "$ref": "#/definitions/AgentccDecisionModelPricing"
+                },
+                "credential_mode": {
+                    "title": "Credential mode",
+                    "type": "string",
+                    "enum": [
+                        "byok",
+                        "managed",
+                        "unavailable"
+                    ],
+                    "x-nullable": true
+                },
+                "payer": {
+                    "title": "Payer",
+                    "type": "string",
+                    "enum": [
+                        "own_provider_key",
+                        "future_agi_credits"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -227808,6 +227827,24 @@
                 "is_available": {
                     "title": "Is available",
                     "type": "boolean"
+                },
+                "credential_mode": {
+                    "title": "Credential mode",
+                    "type": "string",
+                    "enum": [
+                        "byok",
+                        "managed",
+                        "unavailable"
+                    ]
+                },
+                "payer": {
+                    "title": "Payer",
+                    "type": "string",
+                    "enum": [
+                        "own_provider_key",
+                        "future_agi_credits"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -384564,6 +384601,25 @@
                 },
                 "sample_error": {
                     "$ref": "#/definitions/InstantEvalSampleError"
+                },
+                "credential_mode": {
+                    "title": "Credential mode",
+                    "type": "string",
+                    "enum": [
+                        "byok",
+                        "managed",
+                        "unavailable"
+                    ],
+                    "x-nullable": true
+                },
+                "payer": {
+                    "title": "Payer",
+                    "type": "string",
+                    "enum": [
+                        "own_provider_key",
+                        "future_agi_credits"
+                    ],
+                    "x-nullable": true
                 }
             }
         },

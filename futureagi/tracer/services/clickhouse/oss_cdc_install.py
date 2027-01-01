@@ -11,8 +11,8 @@ Uses the existing PG_*, CH_*, SRC_PG_*, DST_CH_* connection settings. No Django
 startup hooks, source-table migration replay, mirror creation/resync, or operator
 epoch/revision. The same PG advisory lock serializes cooperating installers; the
 caller must also keep source schema/deployment changes out of this window.
-No operation is automatically retried after applying starts. Partial results are
-retained and independently re-inspected on the next explicit invocation.
+Mirror status reads can retry transient transport failures. Writes are never
+retried. Partial results are retained for the next explicit invocation.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import os
 import signal
 import sys
 import time
+import urllib.error
 import urllib.request
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -241,6 +242,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise InstallError("PeerDB redirects are not accepted")
 
 
+def _status_failure(error):
+    """Return a safe diagnostic and whether the status read can be retried."""
+    if isinstance(error, urllib.error.HTTPError):
+        # The gateway maps CANCELLED, UNAVAILABLE and DEADLINE_EXCEEDED to
+        # 499, 503 and 504. Never inspect or log the error body.
+        return f"HTTP {error.code}", error.code in (408, 499, 502, 503, 504)
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, TimeoutError):
+        return "timeout", True
+    if isinstance(error, ConnectionError):
+        return "connection interrupted", True
+    return "request failed", False
+
+
 def peerdb_transport(origin, deadline, *, allow_create=False):
     _origin(origin)
     if type(allow_create) is not bool:
@@ -249,14 +265,14 @@ def peerdb_transport(origin, deadline, *, allow_create=False):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def request(method, path, body=None):
+        status = method == "POST" and path == "/v1/mirrors/status"
         if not (
             method == "GET"
             and (
                 path in ("/v1/mirrors/list", "/v1/peers/list")
                 or path.startswith("/v1/peers/info/")
             )
-            or method == "POST"
-            and path == "/v1/mirrors/status"
+            or status
             or allow_create
             and method == "POST"
             and path in ("/v1/peers/create", "/v1/flows/cdc/create")
@@ -268,15 +284,35 @@ def peerdb_transport(origin, deadline, *, allow_create=False):
             data=None if body is None else json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        try:
-            with opener.open(req, timeout=deadline.remaining()) as response:
-                data = response.read(1048577)
+        # Of the POST routes, only mirror status is read-only. All attempts and
+        # delays share the job deadline, including during apply.
+        attempts = 3 if status else 1
+        for attempt in range(1, attempts + 1):
+            timeout = deadline.remaining(30 if status else 10)
+            try:
+                with opener.open(req, timeout=timeout) as response:
+                    data = response.read(1048577)
                 deadline.remaining()
                 if len(data) > 1048576:
-                    raise InstallError("PeerDB response exceeds inventory bound")
+                    raise ValueError("PeerDB response exceeds inventory bound")
                 return json.loads(data)
-        except Exception:
-            raise InstallError("PeerDB inventory request failed") from None
+            except InstallError:
+                raise
+            except Exception as error:  # noqa: BLE001
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                if not status:
+                    raise InstallError("PeerDB inventory request failed") from None
+                reason, transient = _status_failure(error)
+                # Inventory validation masks transport exceptions at the CLI.
+                message = (
+                    f"PeerDB mirror status attempt {attempt}/{attempts} "
+                    f"failed ({reason})"
+                )
+                sys.stderr.write(f"{message}\n")
+                if not transient or attempt == attempts:
+                    raise InstallError(message) from None
+            time.sleep(deadline.remaining(0.5 * attempt))
 
     return request
 

@@ -547,6 +547,14 @@ class ManagedCreditSummarySerializer(serializers.Serializer):
     currency = serializers.CharField()
 
 
+def _public_managed_provider(provider: object) -> str:
+    """White-label internal managed-gateway upstream vendor names."""
+    raw = str(provider or "")
+    if "vercel" in raw.lower():
+        return "future_agi"
+    return raw
+
+
 def entry_values(entry) -> dict:
     """A ledger entry's API fields, amounts as exact USD. Upstream and landed
     cost, fees, upstream key ids, the note and the author are internal
@@ -564,7 +572,7 @@ def entry_values(entry) -> dict:
         "amount_usd": usd(entry.amount_micros),
         "request_id": entry.request_id,
         "model": entry.model,
-        "provider": entry.provider,
+        "provider": _public_managed_provider(entry.provider),
         "markup_usd": usd(entry.markup_micros),
         "markup_bps": entry.markup_bps,
         "cost_source": entry.cost_source,

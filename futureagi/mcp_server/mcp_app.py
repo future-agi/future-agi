@@ -765,6 +765,9 @@ async def call_generated_tool(name: str, arguments: dict):
         )
 
     latency_ms = int((time.time() - started_at) * 1000)
+    # Bookkeeping must never turn a finished tool call into an error, and
+    # each piece is guarded separately (as in views/transport.py) so a
+    # usage-recording failure does not also drop the session counters.
     try:
         await sync_to_async(record_usage)(
             session=session,
@@ -776,9 +779,12 @@ async def call_generated_tool(name: str, arguments: dict):
             latency_ms=latency_ms,
             error_code=error_code,
         )
-        await sync_to_async(update_session_counters)(session, is_error)
     except Exception:
         logger.exception("usage_recording_failed", tool=name)
+    try:
+        await sync_to_async(update_session_counters)(session, is_error)
+    except Exception:
+        logger.exception("mcp_session_counter_update_failed", tool=name)
     return result
 
 

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import DatetimeCellRenderer from "../DatetimeCellRenderer";
 import JsonCellRenderer from "../JsonCellRenderer";
+import TextArrayJsonCellRenderer from "../TextArrayJsonCellRenderer";
 
 vi.mock("@textea/json-viewer", () => ({
   defineDataType: (config) => config,
@@ -21,6 +22,49 @@ const rendererProps = {
   formattedValueReason: () => "",
   valueReason: [],
 };
+
+describe("Prompt text cells", () => {
+  const promptCell = (value) => (
+    <TextArrayJsonCellRenderer
+      {...rendererProps}
+      originType="run_prompt"
+      value={value}
+    />
+  );
+
+  it("shows a lone double quote between ordinary answers", () => {
+    const values = ["before", '"', "after"];
+    render(
+      <table>
+        <tbody>
+          <tr>
+            {values.map((value) => (
+              <td key={value}>{promptCell(value)}</td>
+            ))}
+          </tr>
+        </tbody>
+      </table>,
+    );
+
+    const cells = screen.getAllByRole("cell");
+    expect(cells.map((cell) => cell.textContent)).toEqual(values);
+  });
+
+  it.each([
+    ['a "quoted" word', 'a "quoted" word'],
+    ['say "yes"', 'say "yes"'],
+    [String.raw`\"yes\"`, '"yes"'],
+    [String.raw`"say \"yes\""`, 'say "yes"'],
+    ['"wrapped"', "wrapped"],
+    ['  "  ', '"'],
+    ["", ""],
+    ["   ", "–"],
+    [null, ""],
+  ])("renders %j as %j", (value, expected) => {
+    const { container } = render(promptCell(value));
+    expect(container.textContent).toBe(expected);
+  });
+});
 
 describe("DatetimeCellRenderer", () => {
   it("renders blank date values as blank cells instead of Invalid Date", () => {

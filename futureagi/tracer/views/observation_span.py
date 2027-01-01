@@ -2039,6 +2039,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             except (ValueError, TypeError):
                 return default
 
+        def _parse_content(val):
+            """Parse JSON payloads while preserving plain-text strings as-is."""
+            if not isinstance(val, str) or not val:
+                return _parse_json(val)
+            try:
+                return _json.loads(val)
+            except (ValueError, TypeError):
+                return val
+
         # Build span_attributes from the raw JSON string or decomposed maps
         span_attrs_raw = row.get("span_attributes") or "{}"
         try:
@@ -2088,14 +2097,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "observation_type": row.get("observation_type"),
             "start_time": row.get("start_time"),
             "end_time": row.get("end_time"),
-            # Plain text is not JSON. The web app keeps its historical {} for it;
-            # an agent would read {} as "the call had no input".
-            "input": _parse_json(
-                row.get("input"), default=row.get("input") if agent else None
-            ),
-            "output": _parse_json(
-                row.get("output"), default=row.get("output") if agent else None
-            ),
+            "input": _parse_content(row.get("input")),
+            "output": _parse_content(row.get("output")),
             "model": row.get("model"),
             "model_parameters": _parse_json(row.get("model_parameters")),
             "latency_ms": row.get("latency_ms"),
@@ -2150,15 +2153,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 # This payload is also an eval context, not a rounded display.
                 # An agent gets no cost for a span without a known price, as in get_trace.
                 cost=None if agent and cost is None else row.get("cost"),
-                # A scalar/plain-text payload is valid content, not malformed
-                # JSON to replace with {}. Keep bare GET's existing behavior.
+                # Preserve None when input/output is absent on an eval context.
                 input=(
-                    _parse_json(row["input"], default=row["input"])
+                    _parse_content(row["input"])
                     if row.get("input") is not None
                     else None
                 ),
                 output=(
-                    _parse_json(row["output"], default=row["output"])
+                    _parse_content(row["output"])
                     if row.get("output") is not None
                     else None
                 ),
