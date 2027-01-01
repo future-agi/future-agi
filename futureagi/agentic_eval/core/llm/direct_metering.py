@@ -22,6 +22,56 @@ def check_live(job):
         raise asyncio.CancelledError
 
 
+_KNOWN_MODEL_PREFIXES = frozenset(
+    {
+        "vertex_ai",
+        "openai",
+        "anthropic",
+        "groq",
+        "xai",
+        "bedrock",
+        "openrouter",
+        "google",
+    }
+)
+
+
+def _strip_known_prefixes(model_name: str) -> str:
+    cleaned = model_name.strip().lower()
+    while "/" in cleaned:
+        prefix, rest = cleaned.split("/", 1)
+        if prefix in _KNOWN_MODEL_PREFIXES and rest:
+            cleaned = rest
+        else:
+            break
+    return cleaned
+
+
+def models_match(requested: str, served: str | None) -> bool:
+    """Return True when ``served`` identifies the same model as ``requested``.
+
+    Allows stripping provider prefixes (e.g., ``vertex_ai/gemini-3.8-flash`` vs
+    ``gemini-3.8-flash``) or numeric/date snapshot suffixes (e.g.,
+    ``gpt-4o`` vs ``gpt-4o-2024-08-06``), while rejecting cross-model
+    substitutions such as ``vertex_ai/gemini-4-neon`` -> ``gemini-3.7-flash``.
+    """
+    if not isinstance(served, str) or not served.strip():
+        return True
+    req_raw = (requested or "").strip().lower()
+    srv_raw = served.strip().lower()
+    if not req_raw or req_raw == srv_raw:
+        return True
+    req_base = _strip_known_prefixes(req_raw)
+    srv_base = _strip_known_prefixes(srv_raw)
+    if req_base == srv_base:
+        return True
+    if srv_base.startswith(f"{req_base}-"):
+        suffix = srv_base[len(req_base) + 1 :]
+        if suffix and all(ch.isdigit() or ch == "-" for ch in suffix):
+            return True
+    return False
+
+
 def has_unresolved_call(job) -> bool:
     """True when a direct job already recorded an attempt with unknown cost."""
     return job is not None and any(
@@ -112,6 +162,8 @@ class DirectCall:
         check_live(job)
         self.job = job
         self.has_usage = False
+        self.served_model: str | None = None
+        self.model_substituted = False
         self.parts = []  # Never copied into log configuration.
         model = payload["model"]
         input_rate, output_rate = _rates(model)
@@ -136,9 +188,19 @@ class DirectCall:
         job.calls.append(self.row)
 
     def observe_usage(self, response):
+        served = getattr(response, "model", None)
+        if isinstance(served, str) and served.strip():
+            self.served_model = served.strip()
+            if not models_match(self.row["model"], self.served_model):
+                self.model_substituted = True
         if getattr(response, "usage", None) is not None:
             self.has_usage = True
-            self.row["actual_cost"] = _actual(self.row["model"], response)
+            pricing_model = (
+                self.served_model
+                if self.model_substituted and self.served_model
+                else self.row["model"]
+            )
+            self.row["actual_cost"] = _actual(pricing_model, response)
 
     def interrupt(self):
         if self.job.stop_requested:
@@ -165,6 +227,11 @@ async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
             return await consume(call, response)
         call.observe_usage(response)
         check_live(job)
+        if call.model_substituted:
+            raise ValueError(
+                f"Prompt provider substituted model {call.served_model!r} "
+                f"for requested {call.row['model']!r}"
+            )
         choice = response.choices[0] if getattr(response, "choices", None) else None
         if getattr(choice, "finish_reason", None) != "stop":
             raise ValueError("Prompt provider did not confirm completion")
@@ -190,6 +257,15 @@ async def consume_stream(llm, manager, activity, call, stream):
         await send(job.job_id, activity, status="started")
         check_live(job)
         async for chunk in stream:
+            chunk_model = getattr(chunk, "model", None)
+            if isinstance(chunk_model, str) and chunk_model.strip():
+                if not models_match(call.row["model"], chunk_model):
+                    call.served_model = chunk_model.strip()
+                    call.model_substituted = True
+                    raise ValueError(
+                        f"Prompt provider substituted model {call.served_model!r} "
+                        f"for requested {call.row['model']!r}"
+                    )
             if getattr(chunk, "usage", None) is not None:
                 usage_chunk = chunk
                 call.observe_usage(chunk)

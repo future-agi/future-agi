@@ -478,7 +478,10 @@ async def test_gateway_streaming_works_for_direct_prompt_and_records_cost(monkey
     assert captured_kwargs["model"] == "vertex_ai/gemini-3.8-flash"
     assert captured_kwargs["stream"] is True
     assert captured_kwargs["stream_options"] == {"include_usage": True}
-    assert captured_kwargs["extra_headers"] is None
+    assert "X-Org-Id" not in (captured_kwargs["extra_headers"] or {})
+    assert captured_kwargs["extra_headers"] == {
+        "x-agentcc-config": '{"fallback":{"enabled":false}}'
+    }
     expected_cost = calculate_total_cost(
         "vertex_ai/gemini-3.8-flash",
         {"prompt_tokens": 1000, "completion_tokens": 500},
@@ -1975,6 +1978,219 @@ async def test_cloud_gateway_null_json_200_never_escapes_to_litellm(monkeypatch)
 
     sync_client.close()
     await async_client.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_analyze_prompt_cloud_fails_before_inference_when_billing_dependency_missing(
+    auth_client, monkeypatch
+):
+    """On Cloud, missing billing dependencies (e.g., UsageEvent unavailable)
+    must fail with HTTP 503 BEFORE any LLM inference runs."""
+    import sys
+    import types
+
+    from ee.usage.models.usage import APICallLog
+
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm._is_cloud_deployment", lambda: True
+    )
+
+    called = False
+
+    class _MustNotRunAgent:
+        def __init__(self):
+            self.organization_id = None
+            self.llm = None
+
+        def _prompt_suggestion(self, payload):
+            nonlocal called
+            called = True
+            return "Should never execute"
+
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.PromptSuggestionGenerator",
+        _MustNotRunAgent,
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm.configure_prompt_generator_llm",
+        lambda agent, organization_id=None, workspace_id=None: setattr(
+            agent, "organization_id", organization_id
+        ),
+    )
+    # Simulate ee.usage.schemas.events failing to expose UsageEvent at runtime.
+    broken_events_mod = types.ModuleType("ee.usage.schemas.events")
+    monkeypatch.setitem(sys.modules, "ee.usage.schemas.events", broken_events_mod)
+
+    resp = auth_client.post(
+        "/model-hub/prompt-templates/analyze-prompt/",
+        {"prompt": "Hello", "explanation": "Be clearer"},
+        format="json",
+    )
+    assert resp.status_code == 503
+    assert called is False
+    assert not APICallLog.objects.filter(
+        source="analyze_prompt", status="success"
+    ).exists()
+
+
+@pytest.mark.asyncio
+async def test_gateway_disables_fallback_and_rejects_model_substitution(monkeypatch):
+    """Metered prompt calls send x-agentcc-config fallback disabled and reject
+    both x-agentcc-fallback-used: true and silent cross-model substitutions."""
+    import httpx
+    from openai import AsyncOpenAI, OpenAI
+
+    from agentic_eval.core.llm.llm import LLM
+
+    _clear_provider_env(monkeypatch)
+    seen_configs: list[str] = []
+
+    def _make_handler(*, fallback_header: bool):
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen_configs.append(request.headers.get("x-agentcc-config", ""))
+            headers: dict[str, str] = {}
+            if fallback_header:
+                headers["x-agentcc-fallback-used"] = "true"
+            if (
+                b'"stream":true' in request.content
+                or b'"stream": true' in request.content
+            ):
+                headers["content-type"] = "text/event-stream"
+                body = (
+                    b'data: {"id":"1","object":"chat.completion.chunk","created":1,'
+                    b'"model":"vertex_ai/gemini-3.7-flash","choices":[{"index":0,'
+                    b'"delta":{"content":"fallback text"},"finish_reason":"stop"}],'
+                    b'"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}\n\n'
+                    b"data: [DONE]\n\n"
+                )
+                return httpx.Response(200, headers=headers, content=body)
+            return httpx.Response(
+                200,
+                headers=headers,
+                json={
+                    "id": "chatcmpl-fb",
+                    "object": "chat.completion",
+                    "created": 1700000000,
+                    "model": "vertex_ai/gemini-3.7-flash",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "fallback"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 1000,
+                        "completion_tokens": 500,
+                        "total_tokens": 1500,
+                    },
+                },
+            )
+
+        return _handler
+
+    for fallback_header in (True, False):
+        sync_client = OpenAI(
+            base_url="http://gateway.test/v1",
+            api_key="gw-internal-test-key",
+            max_retries=0,
+            http_client=httpx.Client(
+                transport=httpx.MockTransport(
+                    _make_handler(fallback_header=fallback_header)
+                )
+            ),
+        )
+        async_client = AsyncOpenAI(
+            base_url="http://gateway.test/v1",
+            api_key="gw-internal-test-key",
+            max_retries=0,
+            http_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    _make_handler(fallback_header=fallback_header)
+                )
+            ),
+        )
+        with (
+            patch(
+                "ee.usage.services.gateway_llm_client.get_gateway_client",
+                return_value=sync_client,
+            ),
+            patch(
+                "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+                return_value=async_client,
+            ),
+        ):
+            llm = LLM(
+                provider="vertex_ai",
+                model_name="vertex_ai/gemini-4-neon",
+                api_key=None,
+                org_id=None,
+                require_gateway=True,
+            )
+
+        direct_job = SimpleNamespace(
+            kind="generate",
+            job_id=f"generate_{uuid.uuid4()}",
+            calls=[],
+            partial_text=None,
+            partial_activity=None,
+            partial_position=None,
+            denied=False,
+            stop_requested=False,
+            outcome=None,
+        )
+        ws_manager = AsyncMock(direct_job=direct_job)
+        with (
+            patch.object(LLM, "_is_cloud_deployment", return_value=True),
+            patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        ):
+            with pytest.raises(ValueError, match="substituted"):
+                llm._get_completion_content(
+                    messages=[{"role": "user", "content": "hi"}]
+                )
+            with pytest.raises(ValueError, match="substituted"):
+                await llm._get_completion_content_async(
+                    messages=[{"role": "user", "content": "Plan"}],
+                    streaming=False,
+                    ws_manager=ws_manager,
+                )
+            direct_job_stream = SimpleNamespace(
+                kind="generate",
+                job_id=f"generate_{uuid.uuid4()}",
+                calls=[],
+                partial_text=None,
+                partial_activity=None,
+                partial_position=None,
+                denied=False,
+                stop_requested=False,
+                outcome=None,
+            )
+            ws_stream = AsyncMock(direct_job=direct_job_stream)
+            with pytest.raises(ValueError, match="substituted"):
+                await llm._get_completion_content_async(
+                    messages=[{"role": "user", "content": "Write"}],
+                    streaming=True,
+                    type="generation_id",
+                    uuid=direct_job_stream.job_id,
+                    current_activity="generate_initial_prompt",
+                    ws_manager=ws_stream,
+                )
+            if fallback_header:
+                ws_stream.send_generate_prompt_activity_message.assert_not_awaited()
+            else:
+                statuses = [
+                    c.kwargs["status"]
+                    for c in ws_stream.send_generate_prompt_activity_message.await_args_list
+                ]
+                assert "running" not in statuses and "completed" not in statuses
+
+        sync_client.close()
+        await async_client.close()
+
+    assert len(seen_configs) == 6
+    assert all(cfg == '{"fallback":{"enabled":false}}' for cfg in seen_configs)
 
 
 @pytest.mark.asyncio

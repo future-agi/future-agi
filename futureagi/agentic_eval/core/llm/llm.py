@@ -1222,6 +1222,98 @@ class LLM:
             return client.with_options(max_retries=0)
         return client
 
+    def _gateway_request_headers(self, *, disable_fallback: bool) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if getattr(self, "org_id", None):
+            headers["X-Org-Id"] = self.org_id
+        if disable_fallback:
+            headers["x-agentcc-config"] = '{"fallback":{"enabled":false}}'
+        return headers
+
+    @staticmethod
+    def _validate_gateway_served_model(
+        response: Any,
+        *,
+        requested_model: str,
+        reject_fallback: bool,
+        is_stream: bool = False,
+    ) -> None:
+        if not reject_fallback or response is None or is_stream:
+            return
+        served = getattr(response, "model", None)
+        if isinstance(served, str) and served.strip():
+            if not direct_metering.models_match(requested_model, served):
+                raise ValueError(
+                    f"Internal AI Gateway substituted model {served!r} "
+                    f"for requested {requested_model!r}"
+                )
+
+    @classmethod
+    def _gateway_create_sync(
+        cls,
+        client: Any,
+        kwargs: dict[str, Any],
+        *,
+        requested_model: str,
+        reject_fallback: bool,
+    ) -> Any:
+        if reject_fallback and isinstance(client, OpenAI):
+            raw_resp = client.chat.completions.with_raw_response.create(**kwargs)
+            if (
+                str(raw_resp.headers.get("x-agentcc-fallback-used") or "")
+                .strip()
+                .lower()
+                == "true"
+            ):
+                try:
+                    raw_resp.http_response.close()
+                except Exception:
+                    pass
+                raise ValueError("Internal AI Gateway substituted a fallback model")
+            response = raw_resp.parse()
+        else:
+            response = client.chat.completions.create(**kwargs)
+        cls._validate_gateway_served_model(
+            response,
+            requested_model=requested_model,
+            reject_fallback=reject_fallback,
+            is_stream=bool(kwargs.get("stream")),
+        )
+        return response
+
+    @classmethod
+    async def _gateway_create_async(
+        cls,
+        client: Any,
+        kwargs: dict[str, Any],
+        *,
+        requested_model: str,
+        reject_fallback: bool,
+    ) -> Any:
+        if reject_fallback and isinstance(client, AsyncOpenAI):
+            raw_resp = await client.chat.completions.with_raw_response.create(**kwargs)
+            if (
+                str(raw_resp.headers.get("x-agentcc-fallback-used") or "")
+                .strip()
+                .lower()
+                == "true"
+            ):
+                try:
+                    await raw_resp.http_response.aclose()
+                except Exception:
+                    pass
+                raise ValueError("Internal AI Gateway substituted a fallback model")
+            response = raw_resp.parse()
+        else:
+            response = await client.chat.completions.create(**kwargs)
+        cls._validate_gateway_served_model(
+            response,
+            requested_model=requested_model,
+            reject_fallback=reject_fallback,
+            is_stream=bool(kwargs.get("stream")),
+        )
+        return response
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -1276,9 +1368,10 @@ class LLM:
                 )
             return None
 
-        extra_headers = {}
-        if getattr(self, "org_id", None):
-            extra_headers["X-Org-Id"] = self.org_id
+        disable_retries = getattr(self, "_require_gateway", False) or getattr(
+            self, "_disable_gateway_sdk_retries", False
+        )
+        extra_headers = self._gateway_request_headers(disable_fallback=disable_retries)
         kwargs = self._build_gateway_request_kwargs(
             payload=payload,
             extra_headers=extra_headers or None,
@@ -1288,9 +1381,7 @@ class LLM:
 
         from agentcc.services.platform_key import is_gateway_policy_refusal
 
-        disable_retries = getattr(self, "_require_gateway", False) or getattr(
-            self, "_disable_gateway_sdk_retries", False
-        )
+        requested_model = str(kwargs.get("model") or self.model_name)
         max_attempts = 1 if disable_retries else self.GATEWAY_MAX_ATTEMPTS
         last_error: BaseException | None = None
         all_transport = True
@@ -1323,7 +1414,12 @@ class LLM:
                     gateway_client, disable_retries=disable_retries
                 )
             try:
-                response = gateway_client.chat.completions.create(**kwargs)
+                response = self._gateway_create_sync(
+                    gateway_client,
+                    kwargs,
+                    requested_model=requested_model,
+                    reject_fallback=disable_retries,
+                )
             except Exception as gw_err:
                 if isinstance(
                     gw_err, ProviderRequestRefusalError
@@ -1498,9 +1594,12 @@ class LLM:
                 )
             return None
 
-        extra_headers = {}
-        if getattr(self, "org_id", None):
-            extra_headers["X-Org-Id"] = self.org_id
+        disable_retries = (
+            direct_job is not None
+            or getattr(self, "_require_gateway", False)
+            or getattr(self, "_disable_gateway_sdk_retries", False)
+        )
+        extra_headers = self._gateway_request_headers(disable_fallback=disable_retries)
         kwargs = self._build_gateway_request_kwargs(
             payload=payload,
             extra_headers=extra_headers or None,
@@ -1510,14 +1609,19 @@ class LLM:
 
         from agentcc.services.platform_key import is_gateway_policy_refusal
 
-        disable_retries = (
-            direct_job is not None
-            or getattr(self, "_require_gateway", False)
-            or getattr(self, "_disable_gateway_sdk_retries", False)
-        )
+        requested_model = str(kwargs.get("model") or self.model_name)
         call_client = self._no_retry_gateway_client(
             gateway_client, disable_retries=disable_retries
         )
+
+        async def _call_gateway(**call_kwargs: Any) -> Any:
+            return await self._gateway_create_async(
+                call_client,
+                call_kwargs,
+                requested_model=requested_model,
+                reject_fallback=disable_retries,
+            )
+
         max_attempts = 1 if disable_retries else self.GATEWAY_MAX_ATTEMPTS
         last_gw_err: Exception | None = None
         for attempt in range(max_attempts):
@@ -1525,7 +1629,7 @@ class LLM:
                 response = await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    call_client.chat.completions.create,
+                    _call_gateway,
                     **kwargs,
                 )
                 if response is None and self._should_fail_closed_on_cloud_gateway(
@@ -1601,13 +1705,12 @@ class LLM:
         stream_payload["stream"] = True
         stream_payload["stream_options"] = {"include_usage": True}
 
-        extra_headers = {}
-        if getattr(self, "org_id", None):
-            extra_headers["X-Org-Id"] = self.org_id
+        extra_headers = self._gateway_request_headers(disable_fallback=True)
         kwargs = self._build_gateway_request_kwargs(
             payload=stream_payload,
             extra_headers=extra_headers or None,
         )
+        requested_model = str(kwargs.get("model") or self.model_name)
 
         from agentcc.services.platform_key import is_gateway_policy_refusal
 
@@ -1622,6 +1725,14 @@ class LLM:
         call_client = self._no_retry_gateway_client(
             gateway_client, disable_retries=True
         )
+
+        async def _open_gateway_stream(**call_kwargs: Any) -> Any:
+            return await self._gateway_create_async(
+                call_client,
+                call_kwargs,
+                requested_model=requested_model,
+                reject_fallback=True,
+            )
 
         if direct_job is not None:
             stream_started = False
@@ -1639,7 +1750,7 @@ class LLM:
                 return await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    call_client.chat.completions.create,
+                    _open_gateway_stream,
                     consume=_consume_gateway_stream,
                     **kwargs,
                 )
@@ -1659,7 +1770,7 @@ class LLM:
                 return None
 
         try:
-            stream = await call_client.chat.completions.create(**kwargs)
+            stream = await _open_gateway_stream(**kwargs)
             if stream is None and self._should_fail_closed_on_cloud_gateway(
                 direct_job=direct_job, streaming=True, ws_manager=ws_manager
             ):
@@ -1688,6 +1799,7 @@ class LLM:
         current_activity: str | None,
         on_stream_start=None,
         require_completion_and_usage: bool = False,
+        requested_model: str | None = None,
     ) -> str:
         """Consume an async OpenAI-compatible stream and forward chunks to ``ws_manager``."""
         import inspect
@@ -1728,6 +1840,19 @@ class LLM:
             i = 0
             async for chunk in response:
                 try:
+                    if require_completion_and_usage and requested_model:
+                        chunk_model = getattr(chunk, "model", None)
+                        if (
+                            isinstance(chunk_model, str)
+                            and chunk_model.strip()
+                            and not direct_metering.models_match(
+                                requested_model, chunk_model
+                            )
+                        ):
+                            raise ValueError(
+                                f"Internal AI Gateway substituted model {chunk_model.strip()!r} "
+                                f"for requested {requested_model!r}"
+                            )
                     if getattr(chunk, "usage", None) is not None:
                         usage_chunk = chunk
                     if chunk.choices:
@@ -2746,6 +2871,9 @@ class LLM:
                                 current_activity=current_activity,
                                 on_stream_start=_mark_stream_committed,
                                 require_completion_and_usage=True,
+                                requested_model=str(
+                                    payload.get("model") or self.model_name
+                                ),
                             )
                         if use_gateway_only:
                             raise ValueError(

@@ -4703,6 +4703,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             from model_hub.utils.prompt_generate_llm import (
                 PromptGenerateCredentialsError,
+                _is_cloud_deployment,
                 configure_prompt_generator_llm,
             )
 
@@ -4746,6 +4747,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             except ImportError:
                 pass
+
+            is_cloud = _is_cloud_deployment()
+            if is_cloud and (
+                not callable(_check_usage)
+                or _BillingEventType is None
+                or _UsageEvent is None
+                or _BillingConfig is None
+                or not callable(_emit)
+                or log_and_deduct_cost_for_api_request is None
+            ):
+                logger.error(
+                    "analyze_prompt_billing_dependencies_unavailable",
+                    organization_id=org_id,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    {
+                        "message": "Prompt suggestion billing is temporarily unavailable."
+                    },
+                )
 
             if (
                 callable(_check_usage)
@@ -4871,6 +4892,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 **usage_props,
                             },
                         )
+
+                if is_cloud and (usage_event is None or call_log_row is None):
+                    raise RuntimeError(
+                        "Prompt suggestion billing event could not be recorded on Cloud"
+                    )
 
                 # Match direct_prompt_settlement's canonical PG/Redis boundary:
                 # durably persist config["usage_event"] and SUCCESS inside
