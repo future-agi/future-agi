@@ -6,6 +6,7 @@ import re
 import time
 import traceback
 import uuid
+from copy import deepcopy
 from typing import Any, cast
 from urllib.parse import unquote, urlparse
 from uuid import UUID
@@ -887,6 +888,34 @@ def _create_next_prompt_draft(template, organization_id, *, is_draft=True, **fie
         if "unique" not in str(exc).lower() and "duplicate" not in str(exc).lower():
             raise
     return create()
+
+
+def _find_reusable_committed_fork(
+    source: PromptVersion,
+    snapshot: dict,
+    *,
+    run_index: int | None,
+    inputs: dict,
+) -> PromptVersion | None:
+    """Find a matching version with no labels, commit message or saved scores."""
+    candidates = PromptVersion.objects.select_for_update(
+        of=("self",), no_key=True
+    ).filter(
+        original_template_id=source.original_template_id,
+        prompt_config_snapshot=snapshot,
+        deleted=False,
+        is_default=False,
+        is_draft=False,
+        # A manual commit writes a string even when its message is blank.
+        commit_message__isnull=True,
+        evaluation_results={},
+        labels__isnull=True,
+        label_heads__isnull=True,
+    )
+    # An indexed run keeps the other rows of the previous output.
+    if run_index is not None:
+        candidates = candidates.filter(**inputs)
+    return candidates.exclude(pk=source.pk).order_by("-created_at").first()
 
 
 class UserResponseSchemaViewSet(
@@ -2012,7 +2041,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     original_template=parent_template,
                     original_template__organization=org,
                     deleted=False,
-                ).order_by("created_at")
+                )
+                .defer("output", "metadata", "evaluation_results")
+                .order_by("created_at")
             )
             parent_bindings = stored_binding_map(parent_template.placeholders)
             version_bindings = [
@@ -2049,6 +2080,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if is_run:
                     try:
                         is_sdk_run = request.headers.get("X-Api-Key") is not None
+                        is_api_or_sdk_run = is_sdk_run or bool(
+                            request.validated_data.get("is_sdk")
+                        )
                         if is_sdk_run:
                             properties = get_mixpanel_properties(
                                 user=request.user,
@@ -2058,75 +2092,109 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             track_mixpanel_event(
                                 MixpanelEvents.SDK_PROMPT_RUN.value, properties
                             )
+                        if prompt_updates and _contains_truncation_marker(
+                            prompt_updates
+                        ):
+                            return self._gm.bad_request(
+                                "prompt_config contains truncated preview text; "
+                                "provide the complete prompt configuration."
+                            )
                         update_fields = ["updated_at"]
                         forked_from_committed = False
-                        if prompt_updates:
-                            if _contains_truncation_marker(prompt_updates):
-                                return self._gm.bad_request(
-                                    "prompt_config contains truncated preview text; "
-                                    "provide the complete prompt configuration."
-                                )
+                        pending_run_id = None
+                        with transaction.atomic():
+                            parent_template = PromptTemplate.objects.select_for_update(
+                                of=("self",), no_key=True
+                            ).get(pk=parent_template.pk)
+                            execution = PromptVersion.objects.select_for_update(
+                                of=("self",), no_key=True
+                            ).get(pk=execution.pk, original_template=parent_template)
                             if (
-                                not is_sdk_run
-                                and not execution.is_draft
+                                not execution.is_draft
+                                and prompt_updates
                                 and prompt_updates[0]
                                 != execution.prompt_config_snapshot
                             ):
-                                with transaction.atomic():
-                                    PromptTemplate.objects.select_for_update(
-                                        of=("self",), no_key=True
-                                    ).get(pk=parent_template.pk)
+                                snapshot = deepcopy(prompt_updates[0])
+                                inputs = {
+                                    "variable_names": variable_names
+                                    or prompt_variable_names_answer(
+                                        execution.variable_names
+                                    ),
+                                    "placeholders": placeholders
+                                    or execution.placeholders,
+                                    "evaluation_configs": evaluation_configs
+                                    or execution.evaluation_configs,
+                                }
+                                fork = None
+                                if is_api_or_sdk_run:
+                                    fork = _find_reusable_committed_fork(
+                                        execution,
+                                        snapshot,
+                                        run_index=run_index,
+                                        inputs=inputs,
+                                    )
+                                if fork is None:
                                     execution = _create_next_prompt_draft(
                                         parent_template,
                                         _request_organization_id(request),
                                         is_draft=True,
-                                        prompt_config_snapshot=prompt_updates[0],
-                                        variable_names=(
-                                            variable_names
-                                            or prompt_variable_names_answer(
-                                                execution.variable_names
-                                            )
+                                        prompt_config_snapshot=snapshot,
+                                        commit_message=(
+                                            None if is_api_or_sdk_run else ""
                                         ),
-                                        placeholders=(
-                                            placeholders or execution.placeholders
-                                        ),
-                                        evaluation_configs=(
-                                            evaluation_configs
-                                            or execution.evaluation_configs
-                                        ),
+                                        **inputs,
                                     )
+                                else:
+                                    execution = fork
+                                    for field, value in inputs.items():
+                                        setattr(execution, field, value)
+                                    update_fields.extend(inputs)
                                 version_to_run = execution.template_version
                                 forked_from_committed = True
-                            elif execution.is_draft or is_sdk_run:
-                                execution.prompt_config_snapshot = prompt_updates[0]
-                                update_fields.append("prompt_config_snapshot")
-                        if not forked_from_committed:
-                            if variable_names:
-                                execution.variable_names = variable_names
-                                update_fields.append("variable_names")
-                            if placeholders:
-                                execution.placeholders = placeholders
-                                update_fields.append("placeholders")
-                            if evaluation_configs:
-                                execution.evaluation_configs = evaluation_configs
-                                update_fields.append("evaluation_configs")
-                        pending_run_id = None
-                        if is_run == "prompt" and run_index is None:
-                            execution.output = []
-                            execution.metadata = []
-                            pending_run_id = uuid.uuid4().hex
-                        parent_template.variable_names = all_variables
-                        parent_template.placeholders = all_placeholders
-                        parent_template.save(
-                            update_fields=[
-                                "variable_names",
-                                "placeholders",
-                                "updated_at",
-                            ]
-                        )
-                        execution.save(update_fields=update_fields)
-                        if run_index is None:
-                            _mark_prompt_run_started(execution)
+                            else:
+                                if execution.is_draft and prompt_updates:
+                                    execution.prompt_config_snapshot = prompt_updates[0]
+                                    update_fields.append("prompt_config_snapshot")
+                                if variable_names:
+                                    execution.variable_names = variable_names
+                                    update_fields.append("variable_names")
+                                if placeholders:
+                                    execution.placeholders = placeholders
+                                if evaluation_configs:
+                                    execution.evaluation_configs = evaluation_configs
+                                if execution.is_draft or not is_api_or_sdk_run:
+                                    if placeholders:
+                                        update_fields.append("placeholders")
+                                    if evaluation_configs:
+                                        update_fields.append("evaluation_configs")
+
+                            if is_run == "prompt" and run_index is None:
+                                execution.output = []
+                                execution.metadata = []
+                                pending_run_id = uuid.uuid4().hex
+
+                            # Polling counts template rows, while evaluations pair
+                            # version rows with the output saved by the worker.
+                            template_fields = ["variable_names", "updated_at"]
+                            if (
+                                is_api_or_sdk_run
+                                and not execution.is_draft
+                                and not forked_from_committed
+                            ):
+                                # Keep placeholder and evaluator overrides local
+                                # to this run. Older columns must not add rows.
+                                parent_template.variable_names = (
+                                    execution.variable_names
+                                )
+                            else:
+                                parent_template.variable_names = all_variables
+                                parent_template.placeholders = all_placeholders
+                                template_fields.append("placeholders")
+                            parent_template.save(update_fields=template_fields)
+                            execution.save(update_fields=update_fields)
+                            if run_index is None:
+                                _mark_prompt_run_started(execution)
 
                         pending_key = (
                             f"prompt_template_{parent_template.id}_{version_to_run}_pending_run"
