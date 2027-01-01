@@ -1,6 +1,6 @@
 import React from "react";
 import { HelmetProvider } from "react-helmet-async";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
 
 import BudgetRBACSection from "../BudgetRBACSection";
@@ -101,8 +101,12 @@ function cell(id, header) {
 const follows = (a, b) =>
   Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
 describe("Budgets page layout", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     state.config = {
       budgets: DEMO_BUDGETS,
       org_sections_enforced: ["budgets"],
@@ -110,6 +114,8 @@ describe("Budgets page layout", () => {
     state.orgLevel = 15;
     state.spend = { monthly: { total_spend: 12.5 } };
   });
+
+  afterEach(() => vi.useRealTimers());
 
   it("opens with a one-line purpose under the title", () => {
     renderPage();

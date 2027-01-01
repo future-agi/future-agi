@@ -50,6 +50,9 @@ _SPACY_MISSING_MODEL_CODE = "E050"
 _SPACY_TEXT_TOO_LONG_CODE = "E088"
 # What a value of a PII-enabled project becomes when it can never be scanned.
 UNSCANNABLE_VALUE = "[REDACTED: could not be scanned]"
+# Replaces a content value of a project whose redaction mode is ``hide_io``
+# (``pii_hide_io``). The collector and the shared trace view write the same text.
+HIDDEN_IO = "[hidden: io]"
 
 
 def _is_permanent_init_error(exc: BaseException) -> bool:
@@ -1114,7 +1117,10 @@ _ScrubCache = ScrubCache
 
 def _scrub_text(text: str, strict: bool, cache: _ScrubCache | None) -> str:
     """``scrub_pii_in_string`` for *text*, taken from *cache* when the same text
-    was already scrubbed with the same *strict*. A failure is never cached."""
+    was already scrubbed with the same *strict*. A failure is never cached.
+    ``HIDDEN_IO`` already stands for hidden content, so it is not scanned."""
+    if text == HIDDEN_IO:
+        return text
     if cache is None:
         return scrub_pii_in_string(text, strict=strict)
     key = (text, strict)

@@ -417,8 +417,23 @@ def sliding_window_count(
         return len(_prune_window(window_key, duration, resolved_now))
 
 
+def _plan_rate_limit_applies() -> bool:
+    """True on Cloud, the only deployment with per-plan MCP call quotas."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return False
+    return bool(DeploymentMode.is_cloud())
+
+
 def check_rate_limit(organization_id: str, tier: str) -> None:
-    """Check sliding window rate limits. Raises RateLimitExceededError if exceeded."""
+    """Check sliding window rate limits. Raises RateLimitExceededError if exceeded.
+
+    Per-plan MCP call quotas apply only on Cloud deployments; OSS and
+    self-hosted EE installs are uncapped.
+    """
+    if not _plan_rate_limit_applies():
+        return
     limits = RATE_LIMITS.get(tier, RATE_LIMITS["free"])
     now = time.time()
     now_dt = datetime.datetime.now(datetime.UTC)
