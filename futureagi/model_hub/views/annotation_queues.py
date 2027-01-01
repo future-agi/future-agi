@@ -154,6 +154,10 @@ from model_hub.serializers.annotation_queues import (
     SubmitPairwiseSerializer,
 )
 from model_hub.serializers.scores import ScoreSerializer
+from model_hub.services.annotation_review_reopen import (
+    is_changed_answer,
+    reopen_approved_item,
+)
 from model_hub.services.bulk_selection import (
     resolve_filtered_call_execution_ids,
     resolve_filtered_session_ids,
@@ -8053,6 +8057,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             }
             now = timezone.now()
             to_create, to_update = [], []
+            changed_any = False
             for ann_data, label, value in annotations_to_save:
                 per_label_notes = (
                     ann_data.get("notes", label_notes_fallback)
@@ -8061,6 +8066,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 )
                 score = existing_by_label.get(label.pk)
                 if score is None:
+                    changed_any = True
                     to_create.append(
                         Score(
                             **{f"{source_fk_field}_id": source_id},
@@ -8092,9 +8098,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         tracer_project_id
                         and str(score.tracer_project_id or "") != str(tracer_project_id)
                     )
-                    value_changed = score.value != value or type(
-                        score.value
-                    ) is not type(value)
+                    value_changed = is_changed_answer([score.value], value)
                     unchanged = (
                         not value_changed
                         and (score.notes or "") == (per_label_notes or "")
@@ -8110,6 +8114,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     # it. The row just read IS the previous version, so the entry
                     # is built here rather than re-reading it as save() must.
                     if value_changed:
+                        changed_any = True
                         score.value_history = Score.appended_value_history(
                             score.value,
                             score.value_history,
@@ -8166,6 +8171,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                             "updated_at",
                         ],
                     )
+                if changed_any:
+                    reopen_approved_item(item)
             # Labels accepted for this item. Every one of them ends up with a
             # live Score row, so this is not inflated by the ignore_conflicts
             # drop above — but in that race the surviving row holds the
@@ -10566,7 +10573,24 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                             [label.pk for label, _, _ in validated_entries],
                             project_id=import_tracer_project_id,
                         )
+                    original_values_by_label: dict[Any, Any] = (
+                        dict(
+                            Score.no_workspace_objects.filter(
+                                **{f"{source_fk_field}_id": source_id},
+                                label_id__in=[
+                                    label.pk for label, _, _ in validated_entries
+                                ],
+                                annotator_id=annotator.pk,
+                                queue_item=item,
+                                deleted=False,
+                            ).values_list("label_id", "value")
+                        )
+                        if item.review_status == "approved"
+                        else {}
+                    )
+                    final_values_by_label: dict[Any, Any] = {}
                     for label, value, notes in validated_entries:
+                        final_values_by_label[label.pk] = value
                         # Scope the upsert by queue_item so an import lands in this
                         # queue's review context. Without queue_item in the lookup
                         # we'd hit the per-queue uniqueness constraint as soon as
@@ -10599,6 +10623,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                                 ),
                             },
                         )
+                    if item.review_status == "approved" and any(
+                        is_changed_answer(
+                            [original_values_by_label[label_id]]
+                            if label_id in original_values_by_label
+                            else [],
+                            final_value,
+                        )
+                        for label_id, final_value in final_values_by_label.items()
+                    ):
+                        reopen_approved_item(item)
                     if item.status == QueueItemStatus.PENDING.value:
                         item.status = QueueItemStatus.IN_PROGRESS.value
                         item.save(update_fields=["status", "updated_at"])
