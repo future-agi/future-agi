@@ -4703,18 +4703,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             from model_hub.utils.prompt_generate_llm import (
                 PromptGenerateCredentialsError,
+                _is_cloud_deployment,
                 configure_prompt_generator_llm,
             )
 
-            org_obj = getattr(request, "organization", None) or getattr(
-                request.user, "organization", None
-            )
-            org_id = str(org_obj.id) if org_obj is not None else None
-            ws_id = (
-                str(request.workspace.id)
-                if getattr(request, "workspace", None) is not None
-                else None
-            )
+            org_obj = request_organization(request)
+            if org_obj is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            org_id = str(org_obj.id)
+            workspace = getattr(request, "workspace", None)
+            ws_id = str(workspace.id) if workspace is not None else None
             prompt_agent = PromptSuggestionGenerator()
             try:
                 configure_prompt_generator_llm(
@@ -4724,7 +4722,239 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             except PromptGenerateCredentialsError as exc:
                 return self._gm.bad_request(str(exc))
-            optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
+
+            # Admit and meter Prompt Suggestions against AI credits.
+            _check_usage: Any = None
+            _BillingEventType: Any = None
+            _UsageEvent: Any = None
+            _BillingConfig: Any = None
+            _emit: Any = None
+            _refund: Any = None
+            _llm_usage_properties: Any = None
+            try:
+                from ee.usage.schemas.event_types import (
+                    BillingEventType as _BillingEventType,
+                )
+                from ee.usage.schemas.events import UsageEvent as _UsageEvent
+                from ee.usage.services.config import BillingConfig as _BillingConfig
+                from ee.usage.services.emitter import emit as _emit
+                from ee.usage.services.metering import check_usage as _check_usage
+                from ee.usage.utils.event_properties import (
+                    llm_usage_properties as _llm_usage_properties,
+                )
+                from ee.usage.utils.usage_entries import (
+                    refund_cost_for_api_call as _refund,
+                )
+            except ImportError:
+                pass
+
+            is_cloud = _is_cloud_deployment()
+            if is_cloud and (
+                not callable(_check_usage)
+                or _BillingEventType is None
+                or _UsageEvent is None
+                or _BillingConfig is None
+                or not callable(_emit)
+                or log_and_deduct_cost_for_api_request is None
+            ):
+                logger.error(
+                    "analyze_prompt_billing_dependencies_unavailable",
+                    organization_id=org_id,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    {
+                        "message": "Prompt suggestion billing is temporarily unavailable."
+                    },
+                )
+
+            if (
+                callable(_check_usage)
+                and _BillingEventType is not None
+                and org_obj is not None
+            ):
+                usage_check = _check_usage(
+                    str(org_obj.id),
+                    _BillingEventType.AI_PROMPT_IMPROVEMENT,
+                )
+                if not usage_check.allowed:
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
+                        {
+                            "message": usage_check.reason or "Usage limit exceeded",
+                            "error_code": "USAGE_LIMIT_EXCEEDED",
+                        },
+                    )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
+
+            call_log_row = None
+            if log_and_deduct_cost_for_api_request is not None and org_obj is not None:
+                input_text = f"{prompt}\n{explanation}"
+                call_log_row = log_and_deduct_cost_for_api_request(
+                    org_obj,
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    config={
+                        "input_tokens": (
+                            count_text_tokens(input_text)
+                            if callable(count_text_tokens)
+                            else 0
+                        )
+                    },
+                    source="analyze_prompt",
+                    workspace=workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
+                ):
+                    return self._gm.bad_request(
+                        get_error_message("INSUFFICIENT_CREDITS")
+                    )
+
+            try:
+                optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
+                if (
+                    not isinstance(optimized_suggestion, str)
+                    or not optimized_suggestion.strip()
+                ):
+                    raise ValueError("Prompt suggestion returned empty output")
+
+                # Validate complete billing evidence before settling.
+                agent_llm = getattr(prompt_agent, "llm", None)
+                usage_event = None
+                if agent_llm is not None:
+                    import math
+
+                    from agentic_eval.core_evals.fi_utils.token_count_helper import (
+                        cost_is_unknown,
+                    )
+
+                    call_counts = getattr(agent_llm, "_call_counts", None)
+                    raw_missing = (
+                        call_counts.get("missing_usage", 0)
+                        if isinstance(call_counts, dict)
+                        else 0
+                    )
+                    missing_usage = (
+                        raw_missing
+                        if isinstance(raw_missing, int)
+                        and not isinstance(raw_missing, bool)
+                        else 0
+                    )
+                    llm_cost = getattr(agent_llm, "cost", None) or {}
+                    actual_cost = llm_cost.get("total_cost")
+                    valid_cost = (
+                        actual_cost is not None
+                        and isinstance(actual_cost, (int, float))
+                        and not isinstance(actual_cost, bool)
+                        and math.isfinite(float(actual_cost))
+                        and float(actual_cost) >= 0
+                    )
+                    if missing_usage > 0 or cost_is_unknown(llm_cost) or not valid_cost:
+                        logger.error(
+                            "analyze_prompt_billing_reconciliation",
+                            organization_id=str(org_id or ""),
+                            missing_usage=missing_usage,
+                        )
+                        raise ValueError(
+                            "Prompt suggestion provider did not report complete billable usage"
+                        )
+
+                    if (
+                        org_obj is not None
+                        and _UsageEvent is not None
+                        and _BillingEventType is not None
+                        and _BillingConfig is not None
+                    ):
+                        usage_props = (
+                            _llm_usage_properties(prompt_agent)
+                            if callable(_llm_usage_properties)
+                            else {}
+                        )
+                        raw_log_id = (
+                            getattr(call_log_row, "log_id", None)
+                            if call_log_row is not None
+                            else None
+                        )
+                        event_id = (
+                            str(
+                                uuid.uuid5(
+                                    UUID("6f3f2d70-48e0-4d39-993d-8d808c3b9f5b"),
+                                    f"analyze:{raw_log_id}",
+                                )
+                            )
+                            if isinstance(raw_log_id, (str, uuid.UUID))
+                            and str(raw_log_id).strip()
+                            else single_run_event_id()
+                        )
+                        usage_event = _UsageEvent(
+                            event_id=event_id,
+                            org_id=str(org_obj.id),
+                            event_type=_BillingEventType.AI_PROMPT_IMPROVEMENT,
+                            amount=_BillingConfig.get().calculate_ai_credits(
+                                actual_cost
+                            ),
+                            properties={
+                                "source": "analyze_prompt",
+                                "workspace_id": str(ws_id or ""),
+                                "raw_cost_usd": str(actual_cost),
+                                **usage_props,
+                            },
+                        )
+
+                if is_cloud and (usage_event is None or call_log_row is None):
+                    raise RuntimeError(
+                        "Prompt suggestion billing event could not be recorded on Cloud"
+                    )
+
+                # Match direct_prompt_settlement's canonical PG/Redis boundary:
+                # durably persist config["usage_event"] and SUCCESS inside
+                # transaction.atomic() and emit only via transaction.on_commit
+                # so a DB failure never emits an orphaned charge, while a lost
+                # Redis ack retries idempotently via emitter's unsent queue
+                # without falsely marking a charged run as ERROR.
+                from functools import partial
+
+                if call_log_row is not None:
+                    with transaction.atomic():
+                        existing_cfg = call_log_row.config or {}
+                        if isinstance(existing_cfg, str):
+                            try:
+                                existing_cfg = json.loads(existing_cfg)
+                            except ValueError:
+                                existing_cfg = {}
+                        existing_cfg["output_tokens"] = (
+                            count_text_tokens(str(optimized_suggestion or ""))
+                            if callable(count_text_tokens)
+                            else 0
+                        )
+                        if usage_event is not None:
+                            existing_cfg["usage_event"] = usage_event.model_dump(
+                                mode="json"
+                            )
+                        call_log_row.config = json.dumps(existing_cfg, default=str)
+                        call_log_row.status = APICallStatusChoices.SUCCESS.value
+                        call_log_row.save(update_fields=["config", "status"])
+                        if usage_event is not None and callable(_emit):
+                            transaction.on_commit(
+                                partial(_emit, usage_event), robust=True
+                            )
+                elif usage_event is not None and callable(_emit):
+                    _emit(usage_event)
+            except Exception:
+                if call_log_row is not None:
+                    call_log_row.status = APICallStatusChoices.ERROR.value
+                    try:
+                        call_log_row.save(update_fields=["status"])
+                    except Exception:
+                        logger.exception("analyze_prompt_error_log_save_failed")
+                    if (
+                        callable(_refund)
+                        and getattr(call_log_row, "deducted_cost", 0) > 0
+                    ):
+                        _refund(call_log_row)
+                raise
 
             # Return the analysis results
             return self._gm.success_response(

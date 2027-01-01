@@ -370,6 +370,11 @@ def test_a_direct_prompt_recovers_on_an_env_key_and_logs_only_error_types(monkey
     )
     warning = MagicMock()
     monkeypatch.setattr(llm_mod.logger, "warning", warning)
+    monkeypatch.setattr(
+        llm_mod.direct_metering.DirectCall,
+        "observe_usage",
+        lambda call, _response: call.row.update(actual_cost=0.1),
+    )
 
     result, calls = _run_fallback(
         _stub_llm(),
