@@ -801,13 +801,13 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
     def get_variable_names(self, obj):
         var_names = normalize_prompt_variable_names(obj.variable_names)
         var_names = {key: list(value) for key, value in var_names.items()}
+        stored = obj.original_template.variable_names
+        stored = stored if isinstance(stored, dict) else {}
         for key in list(var_names):
-            og_temp_var_names = normalize_prompt_variable_names(
-                obj.original_template.variable_names
-            )
-            value = og_temp_var_names.get(key)
+            # An empty value on the template does not hide the one of the version.
+            value = stored.get(key)
             if value is not None:
-                var_names[key] = list(value)
+                var_names[key] = list(value) if isinstance(value, list) else [value]
         max_len = max((len(values) for values in var_names.values()), default=1)
         for _key, value in var_names.items():
             if len(value) < max_len:
