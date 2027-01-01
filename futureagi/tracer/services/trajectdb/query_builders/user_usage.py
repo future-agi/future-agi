@@ -156,9 +156,13 @@ def repeating_ctes(scope: str) -> str:
           AND start_ns >= (SELECT if(count() = 0, {_NEVER_NS}, min(first_ns)) {between})
           AND trace_id IN (SELECT wrapped_trace FROM wrapped)
     ), listed_parents AS (
+        -- ZoneMap start_ns guard prunes 100% of .ctseg segments when ``wrapped``
+        -- is empty (note: a bare ``(SELECT count() FROM wrapped) > 0`` folds to
+        -- ``false`` on custom tables in v1.14.2 and disables .ctseg pushdown).
         SELECT trace_id AS of_trace, span_id AS of_span, parent_span_id AS parent
         FROM {SEARCH_INDEX_TABLE}
-        WHERE {idx_scope} AND trace_id IN (SELECT wrapped_trace FROM wrapped)
+        WHERE start_ns >= (SELECT if(count() = 0, {_NEVER_NS}, 0) FROM wrapped)
+          AND {idx_scope} AND trace_id IN (SELECT wrapped_trace FROM wrapped)
     ), unlisted AS (
         SELECT chosen.trace AS trace, chosen.span AS span, chosen.start_ns AS first_ns,
             chosen.start_ns AS last_ns
@@ -184,7 +188,8 @@ def repeating_ctes(scope: str) -> str:
             WHERE name = '{SUMMARY_NAME}' AND t IN (SELECT wrapped_trace FROM wrapped)
             UNION ALL
             SELECT trace_id AS trace FROM spans
-            WHERE {scope} AND {_WRAPPER} AND {_NO_PRICE}
+            WHERE (SELECT count() FROM wrapped) > 0
+              AND {scope} AND {_WRAPPER} AND {_NO_PRICE}
               AND trace_id IN (SELECT wrapped_trace FROM wrapped)
         ) AS dt GROUP BY trace
     ), live AS (

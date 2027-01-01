@@ -213,7 +213,8 @@ def test_one_attribute_is_read_as_a_column(scope):
 )
 def test_a_predicate_on_traces_asks_about_their_spans(scope, predicate):
     statement = compile_atql(f"SELECT t.id FROM traces AS t WHERE {predicate} AND t.span_count > 1", scope).statement
-    assert "t.id IN (SELECT trace_id FROM (SELECT span_id AS id" in statement
+    assert "t.id IN (SELECT trace_id FROM (SELECT " in statement
+    assert "span_id AS id" not in statement
     assert statement.count(f"project_id = '{scope.project_id}'") == 2
 
 

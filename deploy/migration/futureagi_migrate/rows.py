@@ -15,7 +15,93 @@ from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
+try:
+    import orjson as _orjson
+except ImportError:  # pragma: no cover - stdlib fallback when orjson is absent
+    _orjson = None
+
+HAS_ORJSON = _orjson is not None
 _EPOCH = datetime(1970, 1, 1)
+
+
+def _assert_finite(value: Any) -> None:
+    """Reject non-finite floats before ``orjson.dumps``, which otherwise emits ``null``."""
+    kind = type(value)
+    if kind is str or kind is int or kind is bool or value is None:
+        return
+    if kind is float:
+        if not math.isfinite(value):
+            raise ValueError("Out of range float values are not JSON compliant")
+        return
+    if kind is dict:
+        for item in value.values():
+            ik = type(item)
+            if ik is str or ik is int or ik is bool or item is None:
+                continue
+            _assert_finite(item)
+        return
+    if kind is list or kind is tuple:
+        for item in value:
+            ik = type(item)
+            if ik is str or ik is int or ik is bool or item is None:
+                continue
+            _assert_finite(item)
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Out of range float values are not JSON compliant")
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            _assert_finite(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _assert_finite(item)
+
+
+def json_loads(raw: str | bytes | bytearray | memoryview) -> Any:
+    """Fast JSON decode using ``orjson`` when available, falling back to stdlib ``json``
+    so valid-UTF-8 lone surrogate escapes (``\\ud800``) and unquoted ``NaN``/``Infinity``
+    decode identically to stdlib and quarantine per-row instead of aborting the stream."""
+    if _orjson is not None:
+        try:
+            return _orjson.loads(raw)
+        except ValueError:
+            pass
+    return json.loads(raw)
+
+
+def json_dumps_bytes(
+    value: Any, *, sort_keys: bool = False, allow_nan: bool = False, newline: bool = False
+) -> bytes:
+    """Fast compact UTF-8 JSON encode using ``orjson`` when available, with stdlib fallback."""
+    if _orjson is not None:
+        if not allow_nan:
+            _assert_finite(value)
+        opt = 0
+        if sort_keys:
+            opt |= _orjson.OPT_SORT_KEYS
+        if newline:
+            opt |= _orjson.OPT_APPEND_NEWLINE
+        try:
+            return _orjson.dumps(value, option=opt)
+        except TypeError:
+            # Fall back for >64-bit ints, non-str keys, or surrogates (which must raise ValueError).
+            pass
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys, allow_nan=allow_nan)
+    return (text + "\n").encode("utf-8") if newline else text.encode("utf-8")
+
+
+def json_dumps(value: Any, *, sort_keys: bool = False, allow_nan: bool = True) -> str:
+    """Fast compact JSON string encode using ``orjson`` when available, with stdlib fallback."""
+    if _orjson is not None:
+        if not allow_nan:
+            _assert_finite(value)
+        opt = _orjson.OPT_SORT_KEYS if sort_keys else 0
+        try:
+            return _orjson.dumps(value, option=opt).decode("utf-8")
+        except TypeError:
+            pass
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys, allow_nan=allow_nan)
 
 # Keep these in lockstep with tracer/services/trajectdb/writers/adapter.py.
 SEARCH_INDEX_TABLE = "span_search_index"
@@ -49,7 +135,19 @@ _TRACE_TEXT = {
 }
 
 
-def _renamed(attributes: Mapping[str, Any]) -> dict[str, Any]:
+def _has_reserved(attributes: Mapping[str, Any]) -> bool:
+    for key in attributes:
+        name = key if isinstance(key, str) else str(key)
+        if name in RESERVED_SPAN_ATTRIBUTES or (not name.islower() and name.lower() in RESERVED_SPAN_ATTRIBUTES):
+            return True
+    return False
+
+
+def _renamed(attributes: Mapping[str, Any], *, copy_clean: bool = True) -> dict[str, Any]:
+    if not attributes:
+        return {} if copy_clean or not isinstance(attributes, dict) else attributes
+    if not _has_reserved(attributes):
+        return dict(attributes) if copy_clean or not isinstance(attributes, dict) else attributes
     kept = {k: v for k, v in attributes.items() if str(k).lower() not in RESERVED_SPAN_ATTRIBUTES}
     for key, value in attributes.items():
         if key not in kept:
@@ -81,19 +179,30 @@ def protect_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(value, Mapping):
             row[column] = _renamed(value)
         elif isinstance(value, str) and value.strip().startswith("{"):
+            if value == "{}":
+                continue
             try:
-                decoded = json.loads(value)
+                decoded = json_loads(value)
             except ValueError as exc:
                 raise ValueError(f"{column} is not JSON") from exc
-            row[column] = json.dumps(_renamed(decoded), ensure_ascii=False)
+            if isinstance(decoded, Mapping) and _has_reserved(decoded):
+                row[column] = json_dumps(_renamed(decoded))
+            elif not isinstance(decoded, Mapping):
+                row[column] = json_dumps(_renamed(decoded))
     row["is_deleted"] = int(bool(row.get("is_deleted")))
     row["_version"] = int(row.get("_version") or 0)
     row["ingested_at_ns"] = int(row.get("ingested_at_ns") or 0)
     row.setdefault("id", row.get("span_id", ""))
     guards = {name: "" if row.get(name) is None else str(row[name]) for name in _GUARDED}
+    raw_tags = row.get("tags")
+    if isinstance(raw_tags, list) and all(isinstance(t, str) and t for t in raw_tags):
+        tags_json = "[]" if not raw_tags else json_dumps(raw_tags)
+    else:
+        resolved_tags = tag_list(raw_tags)
+        tags_json = "[]" if not resolved_tags else json_dumps(resolved_tags)
     marks = {
         ROOT_MARK: "1" if _is_root_parent(row.get("parent_span_id")) else "0",
-        TAGS_MARK: json.dumps(tag_list(row.get("tags")), ensure_ascii=False, separators=(",", ":")),
+        TAGS_MARK: tags_json,
     }
     row["attrs_string"] = {**(row.get("attrs_string") or {}), **guards, **marks}
     if isinstance(row.get("attributes"), Mapping) and row["attributes"]:
@@ -134,17 +243,29 @@ def epoch_ns(value: Any) -> int:
     whole, _, fraction = text.partition(".")
     if fraction and not fraction.isdigit():
         raise ValueError(f"not a UTC time: {value!r}")
-    moment = datetime.strptime(whole if " " in whole else whole + " 00:00:00", "%Y-%m-%d %H:%M:%S")
-    return ((moment - _EPOCH) // timedelta(seconds=1)) * 10**9 + int((fraction + "0" * 9)[:9])
+    if (
+        len(whole) == 19
+        and whole[4] == "-"
+        and whole[7] == "-"
+        and whole[10] == " "
+        and whole[13] == ":"
+        and whole[16] == ":"
+    ):
+        moment = datetime.fromisoformat(whole)
+    elif len(whole) == 10 and whole[4] == "-" and whole[7] == "-":
+        moment = datetime.fromisoformat(whole + " 00:00:00")
+    else:
+        moment = datetime.strptime(whole if " " in whole else whole + " 00:00:00", "%Y-%m-%d %H:%M:%S")
+    return ((moment - _EPOCH) // timedelta(seconds=1)) * 10**9 + (int((fraction + "0" * 9)[:9]) if fraction else 0)
 
 
 def _decoded(value: Any, column: str) -> Any:
     if not isinstance(value, str):
         return value
-    if not value.strip():
+    if not value or not value.strip():
         return None
     try:
-        return json.loads(value)
+        return json_loads(value)
     except ValueError as exc:
         raise ValueError(f"{column} is not JSON") from exc
 
@@ -159,6 +280,21 @@ def dotted(value: Any, prefix: str = "") -> dict[str, Any]:
         else:
             found[prefix + str(key)] = item
     return found
+
+
+def _dotted_checked(value: Any) -> tuple[dict[str, Any], bool]:
+    """Flatten nested objects as ``dotted`` does, and report whether any key was flattened."""
+    if not value:
+        return {}, False
+    flattened = False
+    found: dict[str, Any] = {}
+    for key, item in value.items():
+        if isinstance(item, Mapping) and item:
+            flattened = True
+            found.update(dotted(item, f"{key}."))
+        else:
+            found[str(key)] = item
+    return found, flattened
 
 
 _ANY_VALUE_KEYS = frozenset({
@@ -203,6 +339,8 @@ def _raw_tags(value: Any) -> tuple[list[str], dict[str, Any] | None]:
     unwrapped ``values`` list when extra keys are also present) and preserves
     the raw non-empty object for ``fi.legacy``.
     """
+    if value in (None, "", "[]", "{}") or value == []:
+        return [], None
     tags = _decoded(value, "tags")
     if tags is None:
         return [], None
@@ -288,6 +426,8 @@ def event_list(value: Any) -> list[dict[str, Any]]:
     """Span events as ``events`` takes them: a name, a time and attributes.
     Anything else an event has moves into its attributes, as TrajectDB would
     drop it."""
+    if value in (None, "", "[]") or value == []:
+        return []
     events = _decoded(value, "span_events")
     if events is None:
         return []
@@ -319,7 +459,7 @@ def merged_metadata(column: Mapping[str, Any], attribute: Any) -> tuple[dict[str
     sent = attribute
     if isinstance(sent, str):
         try:
-            sent = json.loads(sent)
+            sent = json_loads(sent)
         except ValueError:
             pass
     if not isinstance(sent, Mapping):
@@ -371,71 +511,140 @@ SPAN_COLUMNS = frozenset(_SPAN_TEXT) | _SPAN_CONVERTED | frozenset(_SPAN_RENAMES
 _TOTAL_TOKENS = "gen_ai.usage.total_tokens"
 
 
-def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    """The ``spans`` row of a legacy ClickHouse one, whose content is whole
-    (``content.with_full_content``).
+def legacy_span_parts(row: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Single-pass legacy-to-TrajectDB span conversion returning ``(row, extra_map)``.
 
-    TrajectDB answers OK and stores nothing for a column it does not know, so
-    every column must be one named above.
+    Protects reserved attribute names, stamps guards and ``fi.is_root`` / ``fi.tags``,
+    reuses unchanged JSON text without re-serializing, and returns the decoded
+    ``attributes_extra`` mapping so ``shard_span_row`` avoids parsing it again.
     """
     if unknown := set(row) - SPAN_COLUMNS:
         raise ValueError(f"spans has columns this tool does not know: {sorted(unknown)}")
     if not row.get("trace_id") or not row.get("id") or not row.get("start_time"):
         raise ValueError("a span needs a trace_id, an id and a start_time")
-    if not str(row["id"]).strip("0"):
+    if not str(row.get("project_id") or "").strip():
+        raise ValueError("a span row needs a project_id")
+    span_id = str(row["id"])
+    if not span_id.strip("0"):
         # OpenTelemetry's invalid id: TrajectDB would store the span under another.
         raise ValueError(f"a span of trace {row['trace_id']} has the id {row['id']}, which TrajectDB replaces; delete it at the source")
-    if epoch_ns(row["start_time"]) <= 0:
+    start_ns = epoch_ns(row["start_time"])
+    if start_ns <= 0:
         raise ValueError("a span that starts at or before 1970-01-01 00:00:00, which TrajectDB refuses")
     out: dict[str, Any] = {name: str(row.get(name) or "") for name in _SPAN_TEXT}
     prompt, completion, total = (max(int(row.get(name) or 0), 0) for name in ("prompt_tokens", "completion_tokens", "total_tokens"))
     if not out["parent_span_id"].strip("0"):
         out["parent_span_id"] = ""
-    strings = {str(k): v for k, v in (row.get("attrs_string") or {}).items()}
-    numbers = {str(k): v for k, v in (row.get("attrs_number") or {}).items() if is_finite(v)}
-    # nan and inf, which no JSON number can say: ClickHouse writes them as text or null.
-    not_finite = {str(k): "nan or inf" if v is None else str(v) for k, v in (row.get("attrs_number") or {}).items() if not is_finite(v)}
-    booleans = {str(k): bool(v) for k, v in (row.get("attrs_bool") or {}).items()}
+    raw_strings = row.get("attrs_string")
+    strings = {str(k): v for k, v in raw_strings.items()} if raw_strings else {}
+    numbers: dict[str, Any] = {}
+    not_finite: dict[str, str] = {}
+    if raw_numbers := row.get("attrs_number"):
+        for k, v in raw_numbers.items():
+            sk = str(k)
+            if is_finite(v):
+                numbers[sk] = v
+            else:
+                # nan and inf, which no JSON number can say: ClickHouse writes them as text or null.
+                not_finite[sk] = "nan or inf" if v is None else str(v)
+    raw_booleans = row.get("attrs_bool")
+    booleans = {str(k): bool(v) for k, v in raw_booleans.items()} if raw_booleans else {}
     if total != prompt + completion and _TOTAL_TOKENS not in strings and _TOTAL_TOKENS not in booleans:
         numbers.setdefault(_TOTAL_TOKENS, total)  # The server stores the sum of the two.
-    extra = dict(_decoded(row.get("attributes_extra"), "attributes_extra") or {})
-    resource = dotted(_decoded(row.get("resource_attrs"), "resource_attrs"))
-    metadata = _decoded(row.get("metadata"), "metadata")
-    if metadata:
-        for sent in (strings, numbers, booleans, resource, extra):
-            if "metadata" in sent:
-                metadata, unmerged = merged_metadata(metadata, sent.pop("metadata"))
-                if unmerged is not None:
-                    extra["metadata"] = unmerged
-                break
+
+    raw_extra = row.get("attributes_extra")
+    extra_mutated = False
+    if raw_extra in (None, "", "{}") or raw_extra == {}:
+        extra: dict[str, Any] = {}
+        extra_str: str | None = "{}"
+    else:
+        decoded_extra = _decoded(raw_extra, "attributes_extra")
+        if decoded_extra is None:
+            extra = {}
+            extra_str = "{}"
+        else:
+            extra = dict(decoded_extra)
+            extra_str = raw_extra if isinstance(raw_extra, str) else None
+
+    raw_resource = row.get("resource_attrs")
+    resource_mutated = False
+    if raw_resource in (None, "", "{}") or raw_resource == {}:
+        resource: dict[str, Any] = {}
+        resource_str: str | None = "{}"
+    else:
+        decoded_resource = _decoded(raw_resource, "resource_attrs")
+        resource, resource_mutated = _dotted_checked(decoded_resource)
+        resource_str = raw_resource if isinstance(raw_resource, str) and not resource_mutated else None
+
+    raw_metadata = row.get("metadata")
+    metadata_mutated = False
+    if raw_metadata in (None, "", "{}") or raw_metadata == {}:
+        metadata = None
+        metadata_str: str | None = None
+    else:
+        metadata = _decoded(raw_metadata, "metadata")
+        metadata_str = raw_metadata if isinstance(raw_metadata, str) else None
+        if metadata:
+            for sent_idx, sent in enumerate((strings, numbers, booleans, resource, extra)):
+                if "metadata" in sent:
+                    metadata, unmerged = merged_metadata(metadata, sent.pop("metadata"))
+                    metadata_mutated = True
+                    if sent_idx == 3:
+                        resource_mutated = True
+                    elif sent_idx == 4:
+                        extra_mutated = True
+                    if unmerged is not None:
+                        extra["metadata"] = unmerged
+                        extra_mutated = True
+                    break
+
     kept = {name: row[name] for name in _SPAN_KEPT if row.get(name)}
     tags, legacy_tags = _raw_tags(row.get("tags"))
     if legacy_tags is not None:
         kept["tags"] = legacy_tags
-    if row.get("end_time") and epoch_ns(row["end_time"]) < epoch_ns(row["start_time"]):
-        kept["end_time"] = row["end_time"]  # The server stores the start instead.
+    end_time = row.get("end_time") or None
+    if end_time and epoch_ns(end_time) < start_ns:
+        kept["end_time"] = end_time  # The server stores the start instead.
     if not_finite:
         kept["not_finite"] = not_finite
     if kept:
         extra[LEGACY_ATTRIBUTE] = kept
+        extra_mutated = True
     if "environment" not in row:
         out["environment"] = _first_named((strings, resource), _ENVIRONMENT_KEYS) or "default"
     if "release" not in row:
         out["release"] = _first_named((strings, resource), _RELEASE_KEYS)
     created, updated = epoch_ns(row.get("created_at")), epoch_ns(row.get("updated_at"))
+    cost_raw = row.get("cost")
+    cost_unknown = int(strings.get("fi.cost.kind") == "unknown")
+
+    # Rename reserved keys in-place in one pass (avoids protect_span_row's JSON re-decode/re-encode).
+    strings = _renamed(strings, copy_clean=False)
+    numbers = _renamed(numbers, copy_clean=False)
+    booleans = _renamed(booleans, copy_clean=False)
+    if _has_reserved(extra):
+        extra = _renamed(extra, copy_clean=False)
+        extra_mutated = True
+    if _has_reserved(resource):
+        resource = _renamed(resource, copy_clean=False)
+        resource_mutated = True
+
+    extra_json = extra_str if (extra_str is not None and not extra_mutated) else ("{}" if not extra else json_dumps(extra))
+    resource_json = resource_str if (resource_str is not None and not resource_mutated) else ("{}" if not resource else json_dumps(resource))
+
     out |= {
         "status": canonical_status(out["status"]),
         "observation_type": out["observation_type"] or "unknown",
-        "id": str(row["id"]),
-        "span_id": str(row["id"]),
+        "id": span_id,
+        "span_id": span_id,
         "start_time": row["start_time"],
-        "end_time": row.get("end_time") or None,
+        "end_time": end_time,
         "duration_ms": max(int(row.get("latency_ms") or 0), 0),
         "input_tokens": prompt,
         "output_tokens": completion,
         "total_tokens": total,
-        "cost_usd": float(row.get("cost") or 0) if is_finite(row.get("cost")) else 0.0,
-        "cost_unknown": int(strings.get("fi.cost.kind") == "unknown"),
+        "cost_usd": float(cost_raw or 0) if is_finite(cost_raw) else 0.0,
+        "cost_unknown": cost_unknown,
         "prompt_version": str(row.get("prompt_version_id") or ""),
         "tags": tags,
         "events": event_list(row.get("span_events")),
@@ -443,16 +652,32 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "attrs_string": strings,
         "attrs_number": numbers,
         "attrs_bool": booleans,
-        "attributes_extra": json.dumps(extra, ensure_ascii=False),
-        "resource_attrs": json.dumps(resource, ensure_ascii=False),
-        "is_deleted": row.get("is_deleted") or 0,
+        "attributes_extra": extra_json,
+        "resource_attrs": resource_json,
+        "is_deleted": int(bool(row.get("is_deleted"))),
         "_version": int(row.get("_version") or 0) or updated or created,
         # When it reached the store: a rollback's reverse delta selects on it.
         "ingested_at_ns": created or updated,
     }
     if metadata:  # An empty one would replace the sender's metadata attribute.
-        out["metadata"] = json.dumps(metadata, ensure_ascii=False)
-    return protect_span_row(out)
+        out["metadata"] = metadata_str if (metadata_str is not None and not metadata_mutated) else json_dumps(metadata)
+
+    # Stamp guards and fast-path attribute marks directly into attrs_string.
+    for name in _GUARDED:
+        strings[name] = out[name]
+    strings[ROOT_MARK] = "1" if _is_root_parent(out["parent_span_id"]) else "0"
+    strings[TAGS_MARK] = "[]" if not tags else json_dumps(tags)
+    return out, extra
+
+
+def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``spans`` row of a legacy ClickHouse one, whose content is whole
+    (``content.with_full_content``).
+
+    TrajectDB answers OK and stores nothing for a column it does not know, so
+    every column must be one named above.
+    """
+    return legacy_span_parts(row)[0]
 
 
 # The columns of ``spans`` that the application's schema adds
@@ -464,7 +689,7 @@ _ADDED_TEXT = (
 _ADDED_JSON = ("metadata", "resource_attrs", "attributes_extra")
 
 
-def shard_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
+def shard_span_row(row: Mapping[str, Any], *, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """A row of ``legacy_span_row`` for ``bulk-convert``.
 
     The converter knows no added column: it takes ``metadata``, ``resource_attrs``
@@ -472,6 +697,7 @@ def shard_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     each as empty afterwards. An insert keeps such a column as the attribute of
     its name, and the top-level scalars of the three JSON ones as well. This says
     the same in attributes, so a shard holds what an insert would have stored.
+    Pass ``extra`` when already decoded to avoid re-parsing ``attributes_extra``.
     """
     # The converter shows the keys of the other two as an insert does; of this
     # one an insert only shows the scalars.
@@ -497,7 +723,12 @@ def shard_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     for name in _ADDED_JSON:
         if name in row:
             add(name, row[name])
-    for key, value in json.loads(row.get("attributes_extra") or "{}").items():
+    if extra is None:
+        raw_extra = row.get("attributes_extra")
+        extra_map = {} if raw_extra in (None, "", "{}") else json_loads(raw_extra)
+    else:
+        extra_map = extra
+    for key, value in extra_map.items():
         add(key, value)
     return {**out, "attrs_string": strings, "attrs_number": numbers, "attrs_bool": booleans}
 
@@ -512,15 +743,19 @@ def _indexed_text(text: Any) -> str | None:
     """
     if not isinstance(text, str):
         text = str(text or "")
-    if text.startswith('"') and text.endswith('"'):
+    if not text:
+        return ""
+    if text[0] == '"' and text[-1] == '"':
+        if len(text) > MAX_INDEXED_BYTES * 6 + 2:
+            return None
         try:
-            decoded = json.loads(text)
+            decoded = json_loads(text)
         except ValueError:
             return None
         if not isinstance(decoded, str):
             return None
         text = decoded
-    if "\x00" in text:
+    if len(text) > MAX_INDEXED_BYTES or "\x00" in text:
         return None
     try:
         return text if len(text.encode()) <= MAX_INDEXED_BYTES else None
@@ -598,7 +833,8 @@ def prepare_rows(source: str, rows: Iterable[Mapping[str, Any]]) -> Iterator[dic
 
 
 __all__ = [
-    "MAX_INDEXED_BYTES", "PAYLOAD_INDEXED", "RESERVED_PREFIX", "RESERVED_SPAN_ATTRIBUTES", "SEARCH_INDEX_TABLE",
-    "_indexed_text", "canonical_status", "coerced", "curated_trace_row", "epoch_ns", "event_list", "legacy_span_row",
-    "mark_indexed", "prepare_rows", "protect_span_row", "search_index_row", "shard_span_row", "tag_list",
+    "HAS_ORJSON", "MAX_INDEXED_BYTES", "PAYLOAD_INDEXED", "RESERVED_PREFIX", "RESERVED_SPAN_ATTRIBUTES", "SEARCH_INDEX_TABLE",
+    "_indexed_text", "canonical_status", "coerced", "curated_trace_row", "epoch_ns", "event_list", "json_dumps", "json_dumps_bytes",
+    "json_loads", "legacy_span_parts", "legacy_span_row", "mark_indexed", "prepare_rows", "protect_span_row", "search_index_row",
+    "shard_span_row", "tag_list",
 ]

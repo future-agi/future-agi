@@ -123,11 +123,14 @@ _NEVER_NS = 9_000_000_000_000_000_000
 _BY_ID_SHARE = 4
 
 
-def _live_usage_columns() -> str:
-    """``LIVE_USAGE_COLUMNS`` over the plain read, a trace keyed by its project."""
+def _live_usage_columns(*, single_project: bool = False) -> str:
+    """``LIVE_USAGE_COLUMNS`` over the plain read, a trace keyed by its project
+    (or plain ``trace_id`` when ``single_project``)."""
     columns = LIVE_USAGE_COLUMNS
     for attribute, name in _PROOF_ATTRIBUTES.items():
         columns = columns.replace(attribute, name)
+    if single_project:
+        return columns
     return columns.replace("trace_id,", "concat(project_id, '|', trace_id) AS trace_id,", 1)
 
 
@@ -139,7 +142,13 @@ _PROVEN = {
 }
 
 
-def trace_totals_sql(columns: Sequence[str], scope: str) -> str:
+def trace_totals_sql(
+    columns: Sequence[str],
+    scope: str,
+    *,
+    single_project: bool = False,
+    plain_scope: str | None = None,
+) -> str:
     """``(u_project_id, u_trace_id, u_<column>..., unpriced)`` of every trace of
     ``scope``, a predicate over ``spans``: the sum of each of ``columns``, which
     are ``USAGE_COLUMNS``, over the spans whose usage counts, and whether the
@@ -154,23 +163,43 @@ def trace_totals_sql(columns: Sequence[str], scope: str) -> str:
     ``usage_ctes``, and only their spans are read for it, or the time they cover
     when they are a good part of the scope (``_BY_ID_SHARE``). A span of another
     trace among them changes nothing: only the traces between take the proof.
+
+    When ``single_project`` is true, ``scope`` covers one project and every
+    ``GROUP BY`` collapses to single-key ``GROUP BY u_trace_id`` so TrajectDB
+    stays on its Path 4.6 adjacent-run-cached TraceId aggregator.
     """
     if not columns or not set(columns) <= set(USAGE_COLUMNS):
         raise ValueError(f"not usage columns: {columns!r}")
     sums = ", ".join(f"sum({column}) AS m_{column}" for column in columns)
+    has_total_tokens = "total_tokens" in columns
+    group_by = "u_trace_id" if single_project else "u_project_id, u_trace_id"
 
-    def grouped(columns: str, where: str = "") -> str:
+    def grouped(
+        cols: str,
+        where: str = "",
+        *,
+        with_project: bool = False,
+        lead: str = "",
+    ) -> str:
+        if single_project:
+            keys = "any(project_id) AS u_project_id, trace_id AS u_trace_id" if with_project else "trace_id AS u_trace_id"
+        else:
+            keys = _USAGE_KEYS
+        head = f"{lead} AND " if lead else ""
         extra = f" AND {where}" if where else ""
         return (
-            f"SELECT {_USAGE_KEYS}, {columns} FROM spans "  # noqa: S608
-            f"WHERE {scope}{extra} GROUP BY u_project_id, u_trace_id"
+            f"SELECT {keys}, {cols} FROM spans "  # noqa: S608
+            f"WHERE {head}{scope}{extra} GROUP BY {group_by}"
         )
 
+    def join_on(left: str, right: str) -> str:
+        cond = f"{right}.u_trace_id = {left}.u_trace_id"
+        if not single_project:
+            cond += f" AND {right}.u_project_id = {left}.u_project_id"
+        return cond
+
     def joined(relation: str, alias: str) -> str:
-        return (
-            f"LEFT JOIN {relation} AS {alias} ON {alias}.u_trace_id = a.u_trace_id "
-            f"AND {alias}.u_project_id = a.u_project_id"
-        )
+        return f"LEFT JOIN {relation} AS {alias} ON {join_on('a', alias)}"
 
     same = " AND ".join(
         f"w.{edge}_{part} = c.{part}"
@@ -182,7 +211,7 @@ def trace_totals_sql(columns: Sequence[str], scope: str) -> str:
         for edge in ("low", "high")
     )
     proven = ", ".join(f"{_PROVEN[column]} AS m_{column}" for column in columns)
-    reported = REPORTED_TOKENS_SUM if "total_tokens" in columns else "0"
+    reported_col = f", {REPORTED_TOKENS_SUM} AS reported" if has_total_tokens else ""
 
     def total(column: str) -> str:
         fast = f"a.m_{column} - ifNull(n.m_{column}, 0)"
@@ -201,28 +230,55 @@ def trace_totals_sql(columns: Sequence[str], scope: str) -> str:
         f"AND {_COUNTS}",
     )
     raw = ", ".join(f"{sql} AS {name}" for sql, name in _PROOF_ATTRIBUTES.items())
+    # Never place ``trace_id IN (...)`` next to ``parent_span_id`` in ``plain``:
+    # TrajectDB scans every span against the set when a non-columnar column is
+    # read alongside ``trace_id IN``. Callers narrowing ``scope`` by candidate
+    # traces pass ``plain_scope`` without ``trace_id IN`` and always fetch the
+    # small candidate set by ``span_id IN`` (skipping the full-range arm).
+    read_scope = plain_scope or scope
     plain = (
         "SELECT project_id, trace_id, span_id, parent_span_id, name, kind, "  # noqa: S608
         f"start_ns, cost_usd, input_tokens, output_tokens, cost_unknown, {raw} "
-        f"FROM spans WHERE {scope}"
+        f"FROM spans WHERE {read_scope}"
     )
     unsettled = "FROM judged WHERE repeats_calls = 'some'"
     # One of the two reads below starts after every span. The ids are looked up
     # in a read of their own: ``trace_id IN`` next to the parent compares every
     # span with every trace, one after the other.
-    by_id = f"{_BY_ID_SHARE} * sum(spans) <= (SELECT sum(spans) FROM every)"
+    by_id = (
+        "1 = 1"
+        if plain_scope is not None
+        else f"{_BY_ID_SHARE} * sum(spans) <= (SELECT sum(spans) FROM every)"
+    )
     # The key is taken apart again: a join ON something computed compares every
     # trace with every proven one.
-    by_key = (
-        "SELECT substring(used_trace, 1, position(used_trace, '|') - 1) "  # noqa: S608
-        "AS u_project_id, substring(used_trace, position(used_trace, '|') + 1) "
-        f"AS u_trace_id, {proven}, cost_unknown AS unpriced FROM trace_usage"
+    if single_project:
+        by_key = (
+            f"SELECT used_trace AS u_trace_id, {proven}, cost_unknown AS unpriced "  # noqa: S608
+            "FROM trace_usage"
+        )
+        judged_keys = "w.u_trace_id AS u_trace_id"
+    else:
+        by_key = (
+            "SELECT substring(used_trace, 1, position(used_trace, '|') - 1) "  # noqa: S608
+            "AS u_project_id, substring(used_trace, position(used_trace, '|') + 1) "
+            f"AS u_trace_id, {proven}, cost_unknown AS unpriced FROM trace_usage"
+        )
+        judged_keys = "w.u_project_id AS u_project_id, w.u_trace_id AS u_trace_id"
+    # Gate ``calls`` on ``wrappers`` non-empty so projects with zero agent
+    # wrappers never scan LLM spans at all.
+    calls_lead = "(SELECT count() FROM wrappers) > 0"
+    calls_where = (
+        "kind = 'LLM' "
+        f"AND start_ns >= (SELECT if(count() = 0, {_NEVER_NS}, 0) FROM wrappers) "
+        "AND trace_id IN (SELECT u_trace_id FROM wrappers)"
     )
     return f"""(
         WITH every AS (
             {grouped(f"{sums}, sum(input_tokens) AS input, "
                      "sum(output_tokens) AS output, min(start_ns) AS first_ns, "
-                     f"max(start_ns) AS last_ns, count() AS spans, {reported} AS reported")}
+                     f"max(start_ns) AS last_ns, count() AS spans{reported_col}",
+                     with_project=True)}
         ), wrappers AS (
             {grouped(f"{sums}, min(input_tokens) AS low_input, "
                      "max(input_tokens) AS high_input, min(output_tokens) AS low_output, "
@@ -230,29 +286,27 @@ def trace_totals_sql(columns: Sequence[str], scope: str) -> str:
                      "max(cost_usd) AS high_cost", _WRAPPER)}
         ), calls AS (
             {grouped("sum(input_tokens) AS input, sum(output_tokens) AS output, "
-                     "sum(cost_usd) AS cost", "kind = 'LLM'")}
+                     "sum(cost_usd) AS cost", calls_where, lead=calls_lead)}
         ), judged AS (
-            SELECT w.u_project_id AS u_project_id, w.u_trace_id AS u_trace_id,
+            SELECT {judged_keys},
                 {", ".join(f"w.m_{column} AS m_{column}" for column in columns)},
                 a.first_ns AS first_ns, a.last_ns AS last_ns, a.spans AS spans,
                 multiIf(ifNull({same} AND {near}, false), 'all',
                     2 * w.low_input > a.input OR 2 * w.low_output > a.output, 'none',
                     'some') AS repeats_calls
             FROM wrappers AS w
-            INNER JOIN every AS a ON a.u_trace_id = w.u_trace_id
-                AND a.u_project_id = w.u_project_id
-            LEFT JOIN calls AS c ON c.u_trace_id = w.u_trace_id
-                AND c.u_project_id = w.u_project_id
+            INNER JOIN every AS a ON {join_on("w", "a")}
+            LEFT JOIN calls AS c ON {join_on("w", "c")}
         ), live AS (
-            SELECT {_live_usage_columns()} FROM (
+            SELECT {_live_usage_columns(single_project=single_project)} FROM (
                 {plain}
-                    AND start_ns >= (SELECT if(count() = 0 OR NOT {by_id},
+                    AND start_ns >= (SELECT if(count() = 0 OR NOT ({by_id}),
                         {_NEVER_NS}, min(first_ns)) {unsettled})
                     AND span_id IN (SELECT span_id FROM spans WHERE {scope}
                         AND trace_id IN (SELECT u_trace_id {unsettled}))
                 UNION ALL
                 {plain}
-                    AND start_ns >= (SELECT if(count() = 0 OR {by_id},
+                    AND start_ns >= (SELECT if(count() = 0 OR ({by_id}),
                         {_NEVER_NS}, min(first_ns)) {unsettled})
                     AND start_ns <= (SELECT if(count() = 0, 0, max(last_ns))
                         {unsettled})

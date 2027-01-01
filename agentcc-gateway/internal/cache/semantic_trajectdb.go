@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -254,13 +255,13 @@ func (b *TrajectDBBackend) queryRows(query string, params map[string]string) ([]
 		return nil, err
 	}
 	var rows [][]json.RawMessage
-	if err := json.Unmarshal(body, &rows); err == nil {
+	if err := answer.Unmarshal(context.Background(), body, &rows); err == nil {
 		return rows, nil
 	}
 	var envelope struct {
 		Data [][]json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(body, &envelope); err != nil {
+	if err := answer.Unmarshal(context.Background(), body, &envelope); err != nil {
 		return nil, err
 	}
 	return envelope.Data, nil
@@ -305,7 +306,7 @@ func (b *TrajectDBBackend) exec(query string, params map[string]string, body []b
 		return nil, err
 	}
 	defer resp.Body.Close()
-	result, readErr := io.ReadAll(io.LimitReader(resp.Body, maxTrajectDBResponse+1))
+	result, readErr := answer.Read(ctx, resp, maxTrajectDBResponse+1)
 	if readErr != nil {
 		return nil, readErr
 	}

@@ -225,30 +225,6 @@ INTERACTIVE_READ_SETTING_SPECS = {
             ("INTERACTIVE_READ_DEFAULT_MAX_PAGE_SIZE", 100, 1, 500),
             ("ANALYTICS_DEFAULT_LOOKBACK_DAYS", 30, 1, 3_660),
             ("PG_CONNECT_TIMEOUT_SECONDS", 1, 1, 5),
-            (
-                "CLICKHOUSE_APPLICATION_READ_MAX_MEMORY_BYTES",
-                36 * 1024**3,
-                64 * 1024**2,
-                128 * 1024**3,
-            ),
-            (
-                "CLICKHOUSE_APPLICATION_READ_MAX_BYTES",
-                1024**4,
-                64 * 1024**2,
-                2 * 1024**4,
-            ),
-            ("CLICKHOUSE_APPLICATION_READ_DEFAULT_THREADS", 4, 1, 16),
-            ("CLICKHOUSE_APPLICATION_READ_MAX_THREADS", 8, 1, 32),
-            ("CLICKHOUSE_APPLICATION_READ_MAX_RESULT_ROWS", 1_000_000, 1, 10_000_000),
-            (
-                "CLICKHOUSE_APPLICATION_READ_MAX_RESULT_BYTES",
-                512 * 1024**2,
-                64 * 1024,
-                2 * 1024**3,
-            ),
-            ("CLICKHOUSE_READ_ADMISSION_RETRY_FIRST_MS", 25, 0, 10_000),
-            ("CLICKHOUSE_READ_ADMISSION_RETRY_SECOND_MS", 75, 0, 10_000),
-            ("CLICKHOUSE_READ_ADMISSION_RETRY_THIRD_MS", 150, 0, 10_000),
             ("EXACT_GRAPH_MAX_BUCKETS_PER_PARTITION", 31, 1, 366),
             ("EXACT_GRAPH_MIN_REMAINING_MS", 25, 1, 1_000),
             ("EXACT_GRAPH_MEMBERSHIP_BATCH_SIZE", 1_000, 1, 100_000),
@@ -381,7 +357,6 @@ INTERACTIVE_READ_SETTING_SPECS = {
                 128 * 1024**3,
             ),
             ("OBSERVABILITY_LIST_MAX_RESULT_ROWS", 5_001, 1, 100_000),
-            ("CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS", 180_000, 100, 180_000),
             ("MONITOR_GRAPH_CH_TIMEOUT_CAP_MS", 6_000, 100, 60_000),
             ("MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS", 1_000, 100, 10_000),
             ("GRAPH_BACKGROUND_WALL_MS", 180_000, 1_000, 180_000),
@@ -972,22 +947,22 @@ def validate_property_catalog_settings(values: Mapping[str, Numeric]) -> None:
     _require_at_most(
         value("READ_MAX_THREADS"),
         value("READ_POOL_SIZE"),
-        "ClickHouse read threads cannot exceed the read pool size",
+        "property catalog read threads cannot exceed the read pool size",
     )
     _require_at_most(
         value("READ_MAX_RESULT_BYTES"),
         min(value("READ_MAX_BYTES"), value("READ_MAX_MEMORY_BYTES")),
-        "ClickHouse result bytes cannot exceed read or memory bytes",
+        "property catalog result bytes cannot exceed read or memory bytes",
     )
     _require_at_most(
         value("READ_EXTERNAL_GROUP_BY_BYTES"),
         value("READ_MAX_MEMORY_BYTES"),
-        "ClickHouse external group-by threshold cannot exceed read memory",
+        "property catalog external group-by threshold cannot exceed read memory",
     )
     _require_at_most(
         value("READ_EXTERNAL_SORT_BYTES"),
         value("READ_MAX_MEMORY_BYTES"),
-        "ClickHouse external sort threshold cannot exceed read memory",
+        "property catalog external sort threshold cannot exceed read memory",
     )
 
 
@@ -1025,27 +1000,6 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
     """Validate cross-field relationships for interactive read controls."""
 
     _require_at_most(
-        values["INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS"],
-        values["CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS"],
-        "interactive analytics wall cannot exceed the reviewed ClickHouse ceiling",
-    )
-    _require_at_most(
-        values["INTERACTIVE_READ_DEFAULT_WALL_MS"],
-        values["CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS"],
-        "interactive read wall cannot exceed the reviewed ClickHouse ceiling",
-    )
-    _require_at_most(
-        values["CLICKHOUSE_APPLICATION_READ_DEFAULT_THREADS"],
-        values["CLICKHOUSE_APPLICATION_READ_MAX_THREADS"],
-        "default ClickHouse read threads cannot exceed the application maximum",
-    )
-    if not (
-        values["CLICKHOUSE_READ_ADMISSION_RETRY_FIRST_MS"]
-        <= values["CLICKHOUSE_READ_ADMISSION_RETRY_SECOND_MS"]
-        <= values["CLICKHOUSE_READ_ADMISSION_RETRY_THIRD_MS"]
-    ):
-        raise ValueError("ClickHouse read-admission retry delays must be ordered")
-    _require_at_most(
         values["EXACT_GRAPH_TRACE_CANDIDATE_MAX_ROWS"],
         values["EXACT_GRAPH_TRACE_SELECTOR_PAGE_SIZE"],
         "exact-graph candidate rows cannot exceed the selector page size",
@@ -1072,16 +1026,6 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["EXACT_GRAPH_SPAN_INITIAL_PARTITION_HOURS"],
         values["EXACT_GRAPH_SPAN_MAX_PARTITION_HOURS"],
         "exact-graph initial span partition cannot exceed its maximum width",
-    )
-    _require_at_most(
-        values["EXACT_GRAPH_TRACE_CLASSIFIER_MAX_THREADS"],
-        values["CLICKHOUSE_APPLICATION_READ_MAX_THREADS"],
-        "exact-graph classifier threads cannot exceed the application maximum",
-    )
-    _require_at_most(
-        values["EXACT_GRAPH_SESSION_READ_MAX_THREADS"],
-        values["CLICKHOUSE_APPLICATION_READ_MAX_THREADS"],
-        "exact-graph session threads cannot exceed the application maximum",
     )
     _require_at_most(
         values["ANALYTICS_DEFAULT_LOOKBACK_DAYS"],
@@ -1161,11 +1105,6 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["INTERACTIVE_READ_DEFAULT_WALL_MS"],
         "filter-value read timeout cannot exceed the interactive request wall",
     )
-    _require_at_most(
-        values["GRAPH_BACKGROUND_WALL_MS"],
-        values["CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS"],
-        "background graph wall cannot exceed the reviewed ClickHouse ceiling",
-    )
     if (
         values["EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS"]
         >= values["GRAPH_BACKGROUND_WALL_MS"]
@@ -1187,11 +1126,6 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["DASHBOARD_FILTER_VALUE_LEGACY_MAX"],
         values["DASHBOARD_FILTER_VALUE_FINITE_MAX"],
         "legacy filter-value maximum cannot exceed the finite-value maximum",
-    )
-    _require_at_most(
-        values["DASHBOARD_TRACE_MAX_CONCURRENT_METRICS"],
-        values["CLICKHOUSE_APPLICATION_READ_MAX_THREADS"],
-        "dashboard metric concurrency cannot exceed ClickHouse read threads",
     )
     _require_at_most(
         values["SMART_FILTER_VALUE_READ_WALL_MS"],

@@ -15,6 +15,7 @@ Two independent passes guard every query:
 
 import re
 from collections import Counter
+from collections.abc import Collection
 
 import sqlglot
 from sqlglot import exp
@@ -29,6 +30,7 @@ SQLGLOT_DIALECT = "".join(("click", "house"))
 
 from .catalog import (
     COLUMNS,
+    EMPTY_AS_NULL_SPAN_COLUMNS,
     SOURCE_CTES,
     SPAN_COLUMNS,
     CatalogUnavailable,
@@ -1092,6 +1094,893 @@ def _lift_set_modifiers(tree):
     return tree
 
 
+def _own_nodes(root: exp.Expression):
+    """Nodes of one query level, without descending into nested queries."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        for child in node.iter_expressions():
+            if not isinstance(child, exp.Query):
+                stack.append(child)
+
+
+def _scope_output_names(scope: QueryScope) -> set[str] | None:
+    """Column names exposed by a derived QueryScope, or None if starred."""
+    expr = scope.expression
+    if isinstance(expr, exp.SetOperation):
+        expr = _branches(expr)[0]
+    if not isinstance(expr, exp.Select):
+        return None
+    names: set[str] = set()
+    for item in expr.expressions:
+        if _star(item) is not None:
+            return None
+        if item.output_name:
+            names.add(item.output_name.lower())
+    holder = scope.expression.parent
+    alias = holder.args.get("alias") if holder is not None else None
+    if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
+        names |= {col.name.lower() for col in alias.args["columns"]}
+    return names
+
+
+def _used_columns_by_table(tree, references) -> dict[int, set[str] | None]:
+    """Per-table catalog columns referenced by the query.
+
+    Computing ``used`` per table reference prevents an unrelated table's column
+    (such as ``users.id``) from pulling unused columns (such as ``span_id``)
+    into ``spans`` aggregations.
+    """
+    ref_ids = {id(table) for table in references}
+    used: dict[int, set[str] | None] = {id(table): set() for table in references}
+
+    def mark_all(table: exp.Table) -> None:
+        used[id(table)] = None
+
+    def mark_col(table: exp.Table, col_name: str) -> None:
+        cols = used[id(table)]
+        if cols is not None and col_name in COLUMNS.get(table.name, ()):
+            cols.add(col_name)
+
+    for scope in traverse_scope(tree):
+        expr = scope.expression
+        sources_by_alias = {
+            alias.lower(): source
+            for alias, (_, source) in scope.selected_sources.items()
+        }
+        local_aliases = (
+            {
+                node.alias.lower()
+                for node in _own_nodes(expr)
+                if isinstance(node, exp.Alias)
+            }
+            if isinstance(expr, exp.Select)
+            else set()
+        )
+        for node in _own_nodes(expr):
+            if isinstance(node, exp.Star) and not isinstance(node.parent, exp.Count):
+                if isinstance(node.parent, exp.Column) and node.parent.table:
+                    target = node.parent.table.lower()
+                    cur = scope
+                    while cur is not None:
+                        cur_map = {
+                            a.lower(): s for a, (_, s) in cur.selected_sources.items()
+                        }
+                        if target in cur_map:
+                            src = cur_map[target]
+                            if isinstance(src, exp.Table) and id(src) in ref_ids:
+                                mark_all(src)
+                            break
+                        cur = cur.parent
+                else:
+                    for src in sources_by_alias.values():
+                        if isinstance(src, exp.Table) and id(src) in ref_ids:
+                            mark_all(src)
+            elif isinstance(node, exp.Column) and not isinstance(node.this, exp.Star):
+                col_name = node.name.lower()
+                if node.table:
+                    target = node.table.lower()
+                    cur = scope
+                    while cur is not None:
+                        cur_map = {
+                            a.lower(): s for a, (_, s) in cur.selected_sources.items()
+                        }
+                        if target in cur_map:
+                            src = cur_map[target]
+                            if isinstance(src, exp.Table) and id(src) in ref_ids:
+                                mark_col(src, col_name)
+                            break
+                        cur = cur.parent
+                else:
+                    cur = scope
+                    while cur is not None:
+                        matched = False
+                        for _, src in cur.selected_sources.values():
+                            if isinstance(src, exp.Table) and id(src) in ref_ids:
+                                if col_name in COLUMNS.get(src.name, ()):
+                                    mark_col(src, col_name)
+                                    matched = True
+                            elif isinstance(src, QueryScope):
+                                out = _scope_output_names(src)
+                                if out is None or col_name in out:
+                                    matched = True
+                        if matched or (cur is scope and col_name in local_aliases):
+                            break
+                        cur = cur.parent
+        for join in (
+            (expr.args.get("joins") or ()) if isinstance(expr, exp.Select) else ()
+        ):
+            for ident in join.args.get("using") or ():
+                col_name = ident.name.lower()
+                for src in sources_by_alias.values():
+                    if isinstance(src, exp.Table) and id(src) in ref_ids:
+                        mark_col(src, col_name)
+    return used
+
+
+_CONDITIONAL_AGG_NAMES = frozenset(
+    {"countif", "sumif", "avgif", "minif", "maxif", "uniqexactif"}
+)
+
+
+def _unwrap_parens(node: exp.Expression) -> exp.Expression:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return node
+
+
+def _non_empty_string_literal(node: exp.Expression) -> bool:
+    inner = _unwrap_parens(node)
+    return isinstance(inner, exp.Literal) and inner.is_string and inner.this != ""
+
+
+def _is_plain_group_by(select: exp.Select) -> bool:
+    group = select.args.get("group")
+    return (
+        group is not None
+        and bool(group.expressions)
+        and not any(value for key, value in group.args.items() if key != "expressions")
+    )
+
+
+def _is_aggregate_node(node: exp.Expression) -> bool:
+    return (
+        isinstance(node, exp.AggFunc | exp.ParameterizedAgg | exp.Filter)
+        or (
+            isinstance(node, exp.Func)
+            and _function_name(node).lower() in AGGREGATE_NAMES
+        )
+    ) and not (isinstance(node.parent, exp.Window) and node.arg_key == "this")
+
+
+def _has_ancestor(node: exp.Expression, stop: exp.Expression, predicate) -> bool:
+    cur = node.parent
+    while cur is not None and cur is not stop:
+        if predicate(cur):
+            return True
+        cur = cur.parent
+    return False
+
+
+def _in_positive_bool_context(node: exp.Expression, select: exp.Select) -> bool:
+    """True if ``node`` sits in a WHERE or *If predicate connected only by AND/OR."""
+    cur = node
+    while cur is not None and cur is not select:
+        parent = cur.parent
+        if isinstance(parent, exp.Where) and parent.parent is select:
+            return True
+        if isinstance(parent, exp.And | exp.Or | exp.Paren):
+            cur = parent
+            continue
+        if (
+            isinstance(parent, exp.Func)
+            and _function_name(parent).lower() in _CONDITIONAL_AGG_NAMES
+        ):
+            cond = parent.expressions[-1] if parent.expressions else None
+            if cond is cur:
+                return True
+        return False
+    return False
+
+
+def _is_null_wrapper(col: exp.Column) -> tuple[exp.Expression, bool] | None:
+    """If ``col`` is tested with IS [NOT] NULL, return ``(outer_node, is_not_null)``."""
+    cur: exp.Expression = col
+    while isinstance(cur.parent, exp.Paren):
+        cur = cur.parent
+    parent = cur.parent
+    if not (
+        isinstance(parent, exp.Is)
+        and parent.this is cur
+        and isinstance(parent.expression, exp.Null)
+    ):
+        return None
+    outer: exp.Expression = parent
+    while isinstance(outer.parent, exp.Paren):
+        if isinstance(outer.parent.parent, exp.Not):
+            outer = outer.parent
+            break
+        outer = outer.parent
+    if isinstance(outer.parent, exp.Not) and outer.parent.this is outer:
+        return outer.parent, True
+    return parent, False
+
+
+def _spans_table_of(select: exp.Select, ref_ids: set[int]) -> exp.Table | None:
+    from_ = select.args.get("from_")
+    table = from_.this if from_ is not None else None
+    if (
+        isinstance(table, exp.Table)
+        and table.name == "spans"
+        and id(table) in ref_ids
+        and not select.args.get("joins")
+    ):
+        return table
+    return None
+
+
+def _reserved_inner_columns(select: exp.Select) -> set[str]:
+    """Span columns that an inner SELECT alias must not shadow."""
+    span_cols = set(COLUMNS["spans"]) | {PROJECT_COLUMN, "is_deleted"}
+    reserved = {PROJECT_COLUMN, "is_deleted", "start_time"}
+    clauses: list[exp.Expression] = []
+    for key in ("where", "group", "having", "order"):
+        if (clause := select.args.get(key)) is not None:
+            clauses.append(clause)
+    if (lim := select.args.get("limit")) is not None and lim.args.get("expressions"):
+        clauses.extend(lim.args["expressions"])
+    for clause in clauses:
+        for node in _own_nodes(clause):
+            if (
+                isinstance(node, exp.Column)
+                and not isinstance(node.this, exp.Star)
+                and node.name.lower() in span_cols
+            ):
+                reserved.add(node.name.lower())
+    return reserved
+
+
+def _can_alias_wrap_select(
+    select: exp.Select,
+    *,
+    allow_unnamed: bool,
+    nullif_aliases: Collection[str] = (),
+    extra_reserved: Collection[str] = (),
+) -> bool:
+    """True when ``select`` can be wrapped in ``AS __sql_grp(col0, ..., project_id)``."""
+    if any(_star(item) is not None for item in select.expressions):
+        return False
+    reserved = _reserved_inner_columns(select) | {
+        name.lower() for name in extra_reserved
+    }
+    allowed_renames = {name.lower() for name in nullif_aliases}
+    seen: set[str] = set()
+    for item in select.expressions:
+        name = item.output_name
+        if not name or not IDENTIFIER.fullmatch(name):
+            if not allow_unnamed:
+                return False
+            continue
+        low = name.lower()
+        if low == PROJECT_COLUMN or low in seen:
+            return False
+        seen.add(low)
+        expr = _unwrap_parens(item.this if isinstance(item, exp.Alias) else item)
+        is_identity = (
+            isinstance(expr, exp.Column)
+            and not isinstance(expr.this, exp.Star)
+            and expr.name.lower() == low
+        )
+        if not is_identity and low in reserved and low not in allowed_renames:
+            return False
+    return True
+
+
+def _rewrite_empty_as_null(
+    tree, references, used_by_table: dict[int, set[str] | None]
+) -> tuple[dict[int, set[str]], set[int], dict[int, set[str]]]:
+    """Rewrite empty-as-NULL span columns (``user_id``, ``session_id``) so
+    TrajectDB stays on its vectorized ``SpanColumnarAgg`` fast path.
+
+    For single-table ``FROM spans`` SELECTs where every occurrence of an
+    empty-as-NULL column can be rewritten soundly:
+    - ``col IS NULL`` / ``IS NOT NULL`` -> ``col = ''`` / ``col <> ''``
+    - ``COUNT(DISTINCT col)`` / ``uniqExact(col)`` -> ``uniqExactIf(col, col <> '')``
+    - ``uniqExactIf(col, cond)`` -> ``uniqExactIf(col, col <> '' AND (cond))``
+    - ``COUNT(col)`` -> ``countIf(col <> '')``
+    - ``GROUP BY`` stays on bare ``col``; post-aggregation output wraps ``col``
+      in ``nullIf(col, '')`` to preserve exact SQL NULL output.
+
+    Returns ``(raw_empty_by_table, grp_wrap_select_ids, nullif_aliases_by_select)``.
+    """
+    ref_ids = {id(table) for table in references}
+    raw_empty: dict[int, set[str]] = {}
+    grp_wrap_ids: set[int] = set()
+    nullif_aliases_by_select: dict[int, set[str]] = {}
+    empty_cols = set(EMPTY_AS_NULL_SPAN_COLUMNS)
+
+    for select in list(tree.find_all(exp.Select)):
+        table = _spans_table_of(select, ref_ids)
+        if table is None or select.args.get("distinct"):
+            continue
+        if any(isinstance(n, exp.Window) for n in _own_nodes(select)):
+            continue
+        used_cols = used_by_table.get(id(table))
+        if used_cols is None:
+            continue
+        candidates = used_cols & empty_cols
+        if not candidates:
+            continue
+        group = select.args.get("group")
+        plain_group = _is_plain_group_by(select)
+        if group is not None and not plain_group:
+            continue
+
+        # Never rewrite a column that a nested correlated subquery references.
+        nested_cols = {
+            col.name.lower()
+            for child in select.find_all(exp.Query)
+            if child is not select
+            for col in child.find_all(exp.Column)
+            if not isinstance(col.this, exp.Star)
+        }
+        candidates -= nested_cols
+        if not candidates:
+            continue
+
+        t_alias = table.alias_or_name.lower()
+
+        def is_col(node: exp.Expression, target: str) -> bool:
+            return (
+                isinstance(node, exp.Column)
+                and not isinstance(node.this, exp.Star)
+                and node.name.lower() == target
+                and (not node.table or node.table.lower() == t_alias)
+            )
+
+        def unwrap_is_col(node: exp.Expression, target: str) -> bool:
+            return is_col(_unwrap_parens(node), target)
+
+        span_cols = set(COLUMNS["spans"]) | {PROJECT_COLUMN, "is_deleted"}
+        # Track bare projections of candidate columns (for GROUP BY alias/ordinal),
+        # and discard any candidate shadowed by a non-bare SELECT alias or
+        # aliased to another physical span column.
+        bare_proj_by_idx: dict[int, str] = {}
+        bare_proj_by_alias: dict[str, tuple[int, str]] = {}
+        bare_identity_cols: set[str] = set()
+        shadowed_candidates: set[str] = set()
+        for idx, item in enumerate(select.expressions):
+            inner = _unwrap_parens(item.this if isinstance(item, exp.Alias) else item)
+            out_name = item.output_name.lower() if item.output_name else ""
+            matched_bare: str | None = None
+            for c in candidates:
+                if is_col(inner, c):
+                    matched_bare = c
+                    bare_proj_by_idx[idx] = c
+                    if out_name:
+                        bare_proj_by_alias[out_name] = (idx, c)
+                    if out_name == c:
+                        bare_identity_cols.add(c)
+                    break
+            if out_name in candidates and matched_bare != out_name:
+                shadowed_candidates.add(out_name)
+            if (
+                matched_bare is not None
+                and out_name
+                and out_name != matched_bare
+                and out_name in span_cols
+            ):
+                shadowed_candidates.add(matched_bare)
+        candidates -= shadowed_candidates
+        if not candidates:
+            continue
+
+        # If WHERE references a non-trivial SELECT alias for a candidate, skip it.
+        where = select.args.get("where")
+        if where is not None:
+            where_bare = {
+                n.name.lower()
+                for n in _own_nodes(where)
+                if isinstance(n, exp.Column) and not n.table
+            }
+            for alias_name, (_, col_name) in bare_proj_by_alias.items():
+                if alias_name != col_name and alias_name in where_bare:
+                    candidates.discard(col_name)
+        if not candidates:
+            continue
+
+        # Identify which candidate columns are GROUP BY keys.
+        group_key_cols: set[str] = set()
+        group_key_rewrites: list[tuple[exp.Expression, str]] = []
+        if plain_group:
+            for ge in group.expressions:
+                matched_c = next(
+                    (c for c in candidates if unwrap_is_col(ge, c)), None
+                )
+                if matched_c is not None:
+                    group_key_cols.add(matched_c)
+                    continue
+                if isinstance(ge, exp.Column) and not ge.table:
+                    hit = bare_proj_by_alias.get(ge.name.lower())
+                    if hit is not None and hit[1] in candidates:
+                        group_key_cols.add(hit[1])
+                        group_key_rewrites.append((ge, hit[1]))
+                        continue
+                if (
+                    isinstance(ge, exp.Literal)
+                    and not ge.is_string
+                    and ge.this.isdigit()
+                ):
+                    pos = int(ge.this) - 1
+                    col_name = bare_proj_by_idx.get(pos)
+                    if col_name in candidates:
+                        group_key_cols.add(col_name)
+                        group_key_rewrites.append((ge, col_name))
+
+        # Top-level WHERE AND-conjuncts proving a column is non-empty.
+        proven_non_empty: set[str] = set()
+        if where is not None:
+            stack = [where.this]
+            while stack:
+                term = _unwrap_parens(stack.pop())
+                if isinstance(term, exp.And):
+                    stack.extend((term.this, term.expression))
+                    continue
+                if isinstance(term, exp.Not):
+                    inner = _unwrap_parens(term.this)
+                    if isinstance(inner, exp.Is) and isinstance(
+                        inner.expression, exp.Null
+                    ):
+                        for c in candidates:
+                            if unwrap_is_col(inner.this, c):
+                                proven_non_empty.add(c)
+                elif isinstance(term, exp.EQ):
+                    for c in candidates:
+                        if (
+                            unwrap_is_col(term.this, c)
+                            and _non_empty_string_literal(term.expression)
+                        ) or (
+                            unwrap_is_col(term.expression, c)
+                            and _non_empty_string_literal(term.this)
+                        ):
+                            proven_non_empty.add(c)
+                elif (
+                    isinstance(term, exp.In)
+                    and not term.args.get("query")
+                    and term.expressions
+                    and all(_non_empty_string_literal(v) for v in term.expressions)
+                ):
+                    for c in candidates:
+                        if unwrap_is_col(term.this, c):
+                            proven_non_empty.add(c)
+
+        has_any_agg = plain_group or any(
+            _is_aggregate_node(n) for n in _own_nodes(select)
+        )
+        reserved_wg = _reserved_inner_columns(select) | group_key_cols
+
+        # Validate every occurrence of each candidate column and collect actions.
+        eligible: set[str] = set()
+        all_actions: dict[str, list[tuple[str, exp.Expression, exp.Column]]] = {}
+        needs_wrap = False
+
+        for c in sorted(candidates):
+            cols = [n for n in _own_nodes(select) if is_col(n, c)]
+            if not cols:
+                continue
+            actions: list[tuple[str, exp.Expression, exp.Column]] = []
+            ok = True
+            col_needs_nullif_alias = False
+            for col in cols:
+                # (S1) IS NULL / IS NOT NULL
+                if (null_hit := _is_null_wrapper(col)) is not None:
+                    outer_node, is_not_null = null_hit
+                    actions.append(
+                        ("neq_empty" if is_not_null else "eq_empty", outer_node, col)
+                    )
+                    continue
+                # (S2) COUNT(DISTINCT col)
+                up = col
+                while isinstance(up.parent, exp.Paren):
+                    up = up.parent
+                if (
+                    isinstance(up.parent, exp.Distinct)
+                    and len(up.parent.expressions) == 1
+                    and isinstance(up.parent.parent, exp.Count)
+                    and not isinstance(up.parent.parent.parent, exp.Window | exp.Filter)
+                ):
+                    actions.append(("uniq_exact_if", up.parent.parent, col))
+                    continue
+                # (S3) uniqExact(col)
+                if (
+                    isinstance(up.parent, exp.AnonymousAggFunc | exp.Anonymous)
+                    and _function_name(up.parent).lower() == "uniqexact"
+                    and len(up.parent.expressions) == 1
+                    and not isinstance(up.parent.parent, exp.Window | exp.Filter)
+                ):
+                    actions.append(("uniq_exact_if", up.parent, col))
+                    continue
+                # (S4) uniqExactIf(col, cond)
+                if (
+                    isinstance(
+                        up.parent,
+                        exp.CombinedAggFunc | exp.AnonymousAggFunc | exp.Anonymous,
+                    )
+                    and _function_name(up.parent).lower() == "uniqexactif"
+                    and len(up.parent.expressions) == 2
+                    and up.parent.expressions[0] is up
+                    and not isinstance(up.parent.parent, exp.Window | exp.Filter)
+                ):
+                    actions.append(("uniq_exact_if_and", up.parent, col))
+                    continue
+                # (S5) COUNT(col)
+                if (
+                    isinstance(up.parent, exp.Count)
+                    and up.parent.this is up
+                    and not isinstance(up.parent.parent, exp.Window | exp.Filter)
+                ):
+                    actions.append(("count_if", up.parent, col))
+                    continue
+                # (S6) Positive boolean comparison with non-empty string literal(s)
+                if isinstance(up.parent, exp.EQ) and _in_positive_bool_context(
+                    up.parent, select
+                ):
+                    other = (
+                        up.parent.expression
+                        if up.parent.this is up
+                        else up.parent.this
+                    )
+                    if _non_empty_string_literal(other):
+                        continue
+                if isinstance(up.parent, exp.NEQ) and _in_positive_bool_context(
+                    up.parent, select
+                ):
+                    other = (
+                        up.parent.expression
+                        if up.parent.this is up
+                        else up.parent.this
+                    )
+                    if _non_empty_string_literal(other):
+                        actions.append(("guard_non_empty", up.parent, col))
+                        continue
+                if (
+                    isinstance(up.parent, exp.In)
+                    and up.parent.this is up
+                    and not up.parent.args.get("query")
+                    and up.parent.expressions
+                    and all(_non_empty_string_literal(v) for v in up.parent.expressions)
+                ):
+                    if _in_positive_bool_context(up.parent, select):
+                        continue
+                    in_outer: exp.Expression = up.parent
+                    while isinstance(in_outer.parent, exp.Paren):
+                        in_outer = in_outer.parent
+                    if isinstance(in_outer.parent, exp.Not) and _in_positive_bool_context(
+                        in_outer.parent, select
+                    ):
+                        actions.append(("guard_non_empty", in_outer.parent, col))
+                        continue
+                # (S7) Bare GROUP BY key
+                if plain_group and up.parent is group:
+                    continue
+                # (S8) Post-aggregation expression on a GROUP BY key
+                if c in group_key_cols and not _has_ancestor(
+                    col, select, _is_aggregate_node
+                ):
+                    in_select_list = any(
+                        col is item or _has_ancestor(col, item, lambda _: False) or item.find(exp.Column) is not None and any(x is col for x in _own_nodes(item))
+                        for item in select.expressions
+                    )
+                    in_having = (
+                        (h := select.args.get("having")) is not None
+                        and any(x is col for x in _own_nodes(h))
+                    )
+                    in_order = (
+                        (o := select.args.get("order")) is not None
+                        and any(x is col for x in _own_nodes(o))
+                    )
+                    in_limit_by = (
+                        (lim := select.args.get("limit")) is not None
+                        and bool(lim.args.get("expressions"))
+                        and any(
+                            x is col
+                            for expr in lim.args["expressions"]
+                            for x in _own_nodes(expr)
+                        )
+                    )
+                    if in_select_list or in_having or in_order or in_limit_by:
+                        actions.append(("nullif_post", col, col))
+                        if in_select_list:
+                            # Find the owning projection item.
+                            owner = next(
+                                item
+                                for item in select.expressions
+                                if any(x is col for x in _own_nodes(item))
+                            )
+                            out_name = owner.output_name.lower()
+                            if out_name in reserved_wg:
+                                col_needs_nullif_alias = True
+                        continue
+                # (S9) Non-aggregate query where WHERE proves column non-empty
+                if not has_any_agg and c in proven_non_empty:
+                    in_select_or_order = any(
+                        any(x is col for x in _own_nodes(item))
+                        for item in select.expressions
+                    ) or (
+                        (o := select.args.get("order")) is not None
+                        and any(x is col for x in _own_nodes(o))
+                    )
+                    if in_select_or_order:
+                        continue
+                ok = False
+                break
+
+            if ok and col_needs_nullif_alias and not _can_alias_wrap_select(
+                select, allow_unnamed=True, extra_reserved=group_key_cols
+            ):
+                ok = False
+            if ok:
+                eligible.add(c)
+                all_actions[c] = actions
+                if col_needs_nullif_alias:
+                    needs_wrap = True
+
+        if not eligible:
+            continue
+
+        # Rewrite GROUP BY aliases/ordinals for eligible keys to bare columns.
+        for ge, col_name in group_key_rewrites:
+            if col_name in eligible:
+                ge.replace(exp.column(col_name))
+
+        # Apply validated AST rewrites innermost-first so outer wrappers (such
+        # as uniqExactIf(..., cond)) copy already-rewritten inner predicates.
+        pending = [
+            action
+            for c in sorted(eligible)
+            for action in all_actions[c]
+        ]
+        pending.sort(key=lambda item: -item[1].depth)
+        seen_targets: set[int] = set()
+        for kind, target, col in pending:
+            if id(target) in seen_targets:
+                continue
+            seen_targets.add(id(target))
+            if kind == "eq_empty":
+                target.replace(
+                    exp.EQ(this=col.copy(), expression=exp.Literal.string(""))
+                )
+            elif kind == "neq_empty":
+                target.replace(
+                    exp.NEQ(this=col.copy(), expression=exp.Literal.string(""))
+                )
+            elif kind == "uniq_exact_if":
+                target.replace(
+                    exp.Anonymous(
+                        this="uniqExactIf",
+                        expressions=[
+                            col.copy(),
+                            exp.NEQ(
+                                this=col.copy(),
+                                expression=exp.Literal.string(""),
+                            ),
+                        ],
+                    )
+                )
+            elif kind == "uniq_exact_if_and":
+                cond = target.expressions[1].copy()
+                target.replace(
+                    exp.Anonymous(
+                        this="uniqExactIf",
+                        expressions=[
+                            col.copy(),
+                            exp.and_(
+                                exp.NEQ(
+                                    this=col.copy(),
+                                    expression=exp.Literal.string(""),
+                                ),
+                                exp.paren(cond),
+                            ),
+                        ],
+                    )
+                )
+            elif kind == "count_if":
+                target.replace(
+                    exp.Anonymous(
+                        this="countIf",
+                        expressions=[
+                            exp.NEQ(
+                                this=col.copy(),
+                                expression=exp.Literal.string(""),
+                            )
+                        ],
+                    )
+                )
+            elif kind == "guard_non_empty":
+                target.replace(
+                    exp.paren(
+                        exp.and_(
+                            exp.NEQ(
+                                this=col.copy(),
+                                expression=exp.Literal.string(""),
+                            ),
+                            target.copy(),
+                        )
+                    )
+                )
+            elif kind == "nullif_post":
+                wrapped = exp.Nullif(
+                    this=col.copy(), expression=exp.Literal.string("")
+                )
+                if target.parent is select and target.arg_key == "expressions":
+                    target.replace(exp.alias_(wrapped, col.name))
+                else:
+                    target.replace(wrapped)
+
+        raw_empty[id(table)] = eligible
+        select_nullif = eligible & group_key_cols & bare_identity_cols
+        if select_nullif:
+            nullif_aliases_by_select[id(select)] = select_nullif
+        if needs_wrap:
+            grp_wrap_ids.add(id(select))
+
+    return raw_empty, grp_wrap_ids, nullif_aliases_by_select
+
+
+def _wrap_grouped_spans(
+    select: exp.Select,
+    project_id: str,
+    *,
+    carry_project: bool,
+    allow_unnamed: bool,
+    labels: dict[str, str],
+    nullif_aliases: Collection[str] = (),
+) -> exp.Select | None:
+    """Wrap a grouped single-table ``spans`` SELECT in ``AS __sql_grp(...)``.
+
+    TrajectDB's derived-table merger refuses to flatten a subquery whenever an
+    outer non-identity alias (such as ``nullIf(user_id, '') AS user_id`` or
+    ``'<proj>' AS project_id``) collides with a bare column in WHERE/GROUP BY,
+    and ``resolve_group_by_exprs`` expands bare GROUP BY names to matching
+    SELECT aliases. Only compiler-synthesized ``nullIf(col, '') AS col``
+    projections are aliased to internal names (restored on ``AS __sql_grp(...)``);
+    any user-authored non-identity alias colliding with ``reserved_inner``
+    declines wrapping so ``GROUP BY`` / ``HAVING`` never rebind to physical
+    columns.
+    """
+    if not _can_alias_wrap_select(
+        select, allow_unnamed=allow_unnamed, nullif_aliases=nullif_aliases
+    ):
+        return None
+    from_ = select.args.get("from_")
+    table = from_.this if from_ is not None else None
+    t_alias = table.alias_or_name.lower() if isinstance(table, exp.Table) else ""
+
+    explicit_lower = {
+        item.output_name.lower()
+        for item in select.expressions
+        if item.output_name and IDENTIFIER.fullmatch(item.output_name)
+    }
+    out_names: list[str] = []
+    seen_lower: set[str] = set()
+    for idx, item in enumerate(select.expressions):
+        name = item.output_name
+        if name and IDENTIFIER.fullmatch(name) and name.lower() not in seen_lower:
+            out_names.append(name)
+            seen_lower.add(name.lower())
+        else:
+            synth = f"__sql_col_{idx}"
+            suffix = 0
+            while (
+                synth in seen_lower
+                or synth in explicit_lower
+                or synth == PROJECT_COLUMN
+            ):
+                synth = f"__sql_col_{idx}_{suffix}"
+                suffix += 1
+            out_names.append(synth)
+            seen_lower.add(synth)
+            if not carry_project:
+                labels[synth] = item.sql(dialect=SQLGLOT_DIALECT)
+
+    reserved_inner = _reserved_inner_columns(select)
+    allowed_renames = {name.lower() for name in nullif_aliases}
+
+    renamed: dict[str, str] = {}
+    for idx, (item, out_name) in enumerate(
+        zip(list(select.expressions), out_names, strict=True)
+    ):
+        expr = item.this if isinstance(item, exp.Alias) else item
+        unwrapped = _unwrap_parens(expr)
+        low = out_name.lower()
+        is_identity = (
+            isinstance(unwrapped, exp.Column)
+            and not isinstance(unwrapped.this, exp.Star)
+            and unwrapped.name.lower() == low
+        )
+        if not is_identity and low in reserved_inner and low in allowed_renames:
+            safe = f"__sql_col_{idx}"
+            suffix = 0
+            while safe in reserved_inner or safe in seen_lower:
+                safe = f"__sql_col_{idx}_{suffix}"
+                suffix += 1
+            item.replace(exp.alias_(expr.copy(), safe))
+            seen_lower.add(safe)
+            renamed[low] = safe
+
+    if renamed:
+        # Rewrite ORDER BY / LIMIT BY post-aggregation nullIf(...) references
+        # to the renamed projection so NULL sorting follows the projected value
+        # while raw (S1) predicates (col = '' / col <> '') keep the bare column.
+        clauses: list[exp.Expression] = []
+        if (order := select.args.get("order")) is not None:
+            clauses.append(order)
+        if (lim := select.args.get("limit")) is not None and lim.args.get("expressions"):
+            clauses.extend(lim.args["expressions"])
+        for clause in clauses:
+            for node in list(_own_nodes(clause)):
+                if (
+                    isinstance(node, exp.Nullif)
+                    and isinstance(node.this, exp.Column)
+                    and isinstance(node.expression, exp.Literal)
+                    and node.expression.is_string
+                    and node.expression.this == ""
+                    and node.this.name.lower() in renamed
+                    and (not node.this.table or node.this.table.lower() == t_alias)
+                    and not _has_ancestor(node, clause, _is_aggregate_node)
+                ):
+                    node.replace(exp.column(renamed[node.this.name.lower()]))
+
+    proj_alias = "__sql_project_id"
+    suffix = 0
+    while proj_alias in seen_lower or proj_alias in reserved_inner:
+        proj_alias = f"__sql_project_id_{suffix}"
+        suffix += 1
+    seen_lower.add(proj_alias)
+    select.append(
+        "expressions",
+        exp.alias_(exp.Literal.string(project_id), proj_alias),
+    )
+
+    moved_with = select.args.get("with_")
+    if moved_with is not None:
+        select.set("with_", None)
+
+    outer_limit: int | None = None
+    if not carry_project:
+        cap = MAX_RESULT_ROWS + 1
+        inner_limit = _row_limit(select)
+        if inner_limit is not None and inner_limit > 0:
+            bounded_limit = min(inner_limit, cap)
+            if inner_limit > cap:
+                select.limit(bounded_limit, copy=False)
+            outer_limit = bounded_limit
+
+    alias_cols = [exp.to_identifier(name) for name in out_names] + [
+        exp.to_identifier(PROJECT_COLUMN)
+    ]
+    outer_exprs = [exp.column(name) for name in out_names]
+    if carry_project:
+        outer_exprs.append(exp.column(PROJECT_COLUMN))
+    outer = exp.select(*outer_exprs)
+    if select.parent is not None:
+        select.replace(outer)
+    sub = exp.Subquery(
+        this=select,
+        alias=exp.TableAlias(
+            this=exp.to_identifier("__sql_grp"),
+            columns=alias_cols,
+        ),
+    )
+    outer.from_(sub, copy=False)
+    if moved_with is not None:
+        outer.set("with_", moved_with)
+    if outer_limit is not None:
+        outer.limit(outer_limit, copy=False)
+    return outer
+
+
 class _ProjectColumn:
     """Gives every derived relation of a query the tenant's ``project_id``.
 
@@ -1103,10 +1992,27 @@ class _ProjectColumn:
     still decided by the scoped sources and by the server's filter on the tables.
     """
 
-    def __init__(self, tree, project_id):
+    def __init__(
+        self,
+        tree,
+        project_id,
+        span_ref_ids: set[int] = frozenset(),
+        grp_wrap_ids: set[int] | None = None,
+        nullif_aliases_by_select: dict[int, set[str]] | None = None,
+        labels: dict[str, str] | None = None,
+        has_unexpanded_star: bool = False,
+    ):
         self.project_id = project_id
         self.ctes = {cte.alias: cte.this for cte in tree.find_all(exp.CTE)}
         self.known = {}
+        self.span_ref_ids = span_ref_ids
+        self.grp_wrap_ids = grp_wrap_ids if grp_wrap_ids is not None else set()
+        self.nullif_aliases_by_select = (
+            nullif_aliases_by_select if nullif_aliases_by_select is not None else {}
+        )
+        self.labels = labels if labels is not None else {}
+        self.has_unexpanded_star = has_unexpanded_star
+        self.replaced: dict[int, exp.Select] = {}
 
     def named(self, select):
         """The ``(position, projection)`` pairs through which a SELECT already
@@ -1168,7 +2074,26 @@ class _ProjectColumn:
             ):
                 raise UnsafeQuery(PROJECT_COLUMN_MESSAGE)
             return False
+        holder = query.parent
+        alias = holder.args.get("alias") if holder is not None else None
         for select in selects:
+            if (
+                _spans_table_of(select, self.span_ref_ids) is not None
+                and _is_plain_group_by(select)
+                and not any(isinstance(n, exp.Window) for n in _own_nodes(select))
+            ):
+                wrapped = _wrap_grouped_spans(
+                    select,
+                    self.project_id,
+                    carry_project=True,
+                    allow_unnamed=not self.has_unexpanded_star,
+                    labels=self.labels,
+                    nullif_aliases=self.nullif_aliases_by_select.get(id(select), ()),
+                )
+                if wrapped is not None:
+                    self.grp_wrap_ids.discard(id(select))
+                    self.replaced[id(select)] = wrapped
+                    continue
             if _passes_its_project_on(select):
                 # A constant makes TrajectDB read every column of the source (20
                 # ms becomes 900 for 20,000 spans). All rows here are of one
@@ -1181,8 +2106,6 @@ class _ProjectColumn:
                 "expressions",
                 exp.alias_(exp.Literal.string(self.project_id), PROJECT_COLUMN),
             )
-        holder = query.parent
-        alias = holder.args.get("alias") if holder is not None else None
         if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
             alias.append("columns", exp.to_identifier(PROJECT_COLUMN))
         return True
@@ -1237,7 +2160,14 @@ def _row_limit(select):
     return int(value.this)
 
 
-def _bound_and_carry_project(tree, project_id):
+def _bound_and_carry_project(
+    tree,
+    project_id,
+    references=(),
+    grp_wrap_ids: set[int] | None = None,
+    nullif_aliases_by_select: dict[int, set[str]] | None = None,
+    labels: dict[str, str] | None = None,
+):
     """The query with its row cap, readable under a project token.
 
     The cap goes on the query itself. A wrapper around it would be one more
@@ -1253,7 +2183,21 @@ def _bound_and_carry_project(tree, project_id):
         last = last.expression
     limit = _row_limit(last) if isinstance(last, exp.Select) else -1
     wrap = limit == -1 or (last is not tree and bool(tree.args.get("with_")))
-    project = _ProjectColumn(tree, project_id)
+    span_ref_ids = {id(t) for t in references if t.name == "spans"}
+    pending_wraps = set(grp_wrap_ids or ())
+    nullif_map = nullif_aliases_by_select or {}
+    has_unexpanded_star = any(
+        not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)
+    )
+    project = _ProjectColumn(
+        tree,
+        project_id,
+        span_ref_ids=span_ref_ids,
+        grp_wrap_ids=pending_wraps,
+        nullif_aliases_by_select=nullif_map,
+        labels=labels,
+        has_unexpanded_star=has_unexpanded_star,
+    )
     relations = [cte.this for cte in tree.find_all(exp.CTE)] + [
         part.this.this
         for part in tree.find_all(exp.From, exp.Join)
@@ -1275,12 +2219,32 @@ def _bound_and_carry_project(tree, project_id):
     added = False
     for query in relations:
         added = project.carry(query)
+        if query is tree and id(tree) in project.replaced:
+            tree = project.replaced[id(tree)]
     for star in hidden:
         if not any(
             column.name.lower() == PROJECT_COLUMN
             for column in star.args.get("except_") or ()
         ):
             star.append("except_", exp.column(PROJECT_COLUMN))
+    if pending_wraps:
+        for select in list(tree.find_all(exp.Select)):
+            if id(select) not in pending_wraps:
+                continue
+            wrapped = _wrap_grouped_spans(
+                select,
+                project_id,
+                carry_project=False,
+                allow_unnamed=True,
+                labels=labels if labels is not None else {},
+                nullif_aliases=nullif_map.get(id(select), ()),
+            )
+            if wrapped is not None and select is tree:
+                tree = wrapped
+        last = tree
+        while isinstance(last, exp.SetOperation):
+            last = last.expression
+        limit = _row_limit(last) if isinstance(last, exp.Select) else -1
     if wrap:
         star = exp.Star(except_=[exp.column(PROJECT_COLUMN)] if added else None)
         return (
@@ -1434,33 +2398,53 @@ def compile_query(sql: str, scope: Scope) -> CompiledSQL:
     tree, references, cte_links, names = _analyze(sql)
     _expand_stars(names)
     read, labels = _read_attributes(tree, names)
-    # A source computes the columns that are named anywhere in the query and no
-    # others: TrajectDB would compute them all, for every span. COUNT(*) reads
-    # none. A star that is still there may stand for any of them.
-    starred = any(
-        not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)
-    )
-    used = (
-        None
-        if starred
-        else {str(name.this).lower() for name in tree.find_all(exp.Identifier)}
-    )
-    scoped_sources = sources(scope, used)
-    for table in references:
-        if table.name not in scoped_sources:
-            raise CatalogUnavailable(
-                "Derived metrics are unavailable. Apply the metrics schema, reader grants and enable SQL_WORKBENCH_DERIVED_METRICS_ENABLED."
-            )
-    # Bound parser work before building anything from large source templates.
-    if sum(len(scoped_sources[table.name]) for table in references) > (
-        MAX_COMPILED_BYTES * 11 // 10
-    ):
-        raise UnsafeQuery(TOO_LARGE)
+    # Compute referenced columns per table so unrelated columns (e.g. users.id)
+    # do not pull unused columns (e.g. span_id) into spans sources.
+    used_by_table = _used_columns_by_table(tree, references)
     _rewrite_names(names)
     _rename_ctes(tree, cte_links)
     _rewrite_windows(tree)
     _rewrite_functions(tree)
-    bounded = _bound_and_carry_project(tree, str(scope.project_id))
+    raw_empty_by_table, grp_wrap_ids, nullif_aliases_by_select = _rewrite_empty_as_null(
+        tree, references, used_by_table
+    )
+
+    source_cache: dict[tuple, str] = {}
+
+    def table_source_sql(table: exp.Table) -> str:
+        table_used = used_by_table[id(table)]
+        used_key = None if table_used is None else tuple(sorted(table_used))
+        attributes = read.get(id(table), {})
+        raw_empty = tuple(sorted(raw_empty_by_table.get(id(table), ())))
+        key = (table.name, used_key, tuple(sorted(attributes.items())), raw_empty)
+        if key not in source_cache:
+            if table.name == "spans":
+                source_cache[key] = span_source(
+                    scope, table_used, attributes, raw_empty=raw_empty
+                )
+            else:
+                table_sources = sources(scope, table_used)
+                if table.name not in table_sources:
+                    raise CatalogUnavailable(
+                        "Derived metrics are unavailable. Apply the metrics schema, reader grants and enable SQL_WORKBENCH_DERIVED_METRICS_ENABLED."
+                    )
+                source_cache[key] = table_sources[table.name]
+        return source_cache[key]
+
+    source_texts = {id(table): table_source_sql(table) for table in references}
+    # Bound parser work before building anything from large source templates.
+    if sum(len(text) for text in source_texts.values()) > (
+        MAX_COMPILED_BYTES * 11 // 10
+    ):
+        raise UnsafeQuery(TOO_LARGE)
+    bounded = _bound_and_carry_project(
+        tree,
+        str(scope.project_id),
+        references=references,
+        grp_wrap_ids=grp_wrap_ids,
+        nullif_aliases_by_select=nullif_aliases_by_select,
+        labels=labels,
+    )
     parsed, canonical = {}, Counter()
     for table in references:
         alias = table.args.get("alias")
@@ -1469,22 +2453,16 @@ def compile_query(sql: str, scope: Scope) -> CompiledSQL:
             if alias
             else exp.TableAlias(this=exp.to_identifier(table.name))
         )
-        attributes = read.get(id(table), {})
-        wanted = (table.name, *attributes)
-        if wanted not in parsed:
-            source = sqlglot.parse_one(
-                span_source(scope, used, attributes)
-                if attributes
-                else scoped_sources[table.name],
-                read=SQLGLOT_DIALECT,
-            )
+        raw_sql = source_texts[id(table)]
+        if raw_sql not in parsed:
+            source = sqlglot.parse_one(raw_sql, read=SQLGLOT_DIALECT)
             _rewrite_functions(source)
             # Qualification prevents user CTE names from shadowing physical sources.
             for physical in source.find_all(exp.Table):
                 if physical.name not in SOURCE_CTES:
                     physical.set("db", exp.to_identifier(scope.database))
-            parsed[wanted] = (source, source.sql(dialect=SQLGLOT_DIALECT))
-        source, text = parsed[wanted]
+            parsed[raw_sql] = (source, source.sql(dialect=SQLGLOT_DIALECT))
+        source, text = parsed[raw_sql]
         canonical[text] += 1
         table.replace(exp.Subquery(this=source.copy(), alias=alias))
     try:

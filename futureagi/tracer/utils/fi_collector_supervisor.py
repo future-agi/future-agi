@@ -41,7 +41,7 @@ _log_thread: Optional[threading.Thread] = None
 def start(
     *,
     binary_path: str,
-    ch_url: str,
+    trajectdb_url: str,
     grpc_addr: str = ":4317",
     admin_addr: str = ":9464",
     dead_letter_dir: str = "/var/lib/fi-collector",
@@ -80,7 +80,8 @@ def start(
     try:
         env = os.environ.copy()
         env.pop("SECRET_KEY", None)
-        env["FI_CH_URL"] = ch_url
+        env.pop("FI_CH_URL", None)
+        env["FI_TRAJECTDB_URL"] = trajectdb_url
         env["FI_GRPC_ADDR"] = grpc_addr
         env["FI_ADMIN_ADDR"] = admin_addr
         env["FI_DEAD_LETTER_FILE"] = os.path.join(dead_letter_dir, "dead_letter.jsonl")

@@ -383,6 +383,15 @@ class FakeStack:
             ),
             "tracer": package("tracer"),
             "tracer.services": package("tracer.services"),
+            "tracer.services.derived_metrics": package("tracer.services.derived_metrics"),
+            "tracer.services.derived_metrics.feature_flag": package(
+                "tracer.services.derived_metrics.feature_flag",
+                metrics_enabled=lambda: False,
+            ),
+            "tracer.services.derived_metrics.schema_install": package(
+                "tracer.services.derived_metrics.schema_install",
+                main=lambda argv=None: None,
+            ),
             TRAJECTDB: package(TRAJECTDB),
             **{
                 f"{TRAJECTDB}.{name}": package(f"{TRAJECTDB}.{name}", **attrs)

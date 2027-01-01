@@ -24,6 +24,7 @@ from tracer.services.trajectdb.query_builders.base import (
     _filter_config,
 )
 from tracer.services.trajectdb.query_builders.filters import (
+    ROOT_MARK_SQL,
     normalize_filter_op,
     root_arms,
     union_sql,
@@ -529,10 +530,17 @@ class EligibleRows:
             return int(read(*page.count())[0][0])
         builder = self.list_builder()
         column = "span_id" if self.row_type == RowType.SPANS else "trace_id"
-        sql, params = builder.spans_query((column,))
-        total = int(
-            read(f"SELECT uniqExact(c0) AS total FROM ({sql}) AS listed", params)[0][0]  # noqa: S608
-        )
+        if self.row_type != RowType.SPANS:
+            # Direct vectorized uniqExact(trace_id) on marked spans (with
+            # exact legacy unmarked fallback) instead of materializing every
+            # root span through UNION ALL.
+            sql, params = builder.count_query()
+            total = int(read(sql, params)[0][0])
+        else:
+            sql, params = builder.spans_query((column,))
+            total = int(
+                read(f"SELECT uniqExact(c0) AS total FROM ({sql}) AS listed", params)[0][0]  # noqa: S608
+            )
         if several := self._with_several_roots(deadline):
             # The statement took each of these by any of its roots.
             taken: set[str] = set()
@@ -572,11 +580,30 @@ class EligibleRows:
             f"project_id = {{project:String}} AND {LIVE_SQL} "
             "AND start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
         )
-        arms = [f"{scope} AND {arm}" for arm in root_arms(scope)]
-        every = union_sql("trace_id", arms)
+        # Direct Path 4.6 single-key GROUP BY trace_id when all spans are marked,
+        # falling back cleanly to the UNION ALL of marked + legacy unmarked roots.
+        sql = f"""WITH unmarked_check AS (
+            SELECT count() AS n FROM spans WHERE {scope} AND {ROOT_MARK_SQL} IS NULL
+        )
+        SELECT trace_id, roots FROM (
+            SELECT trace_id, count() AS roots FROM spans
+            WHERE (SELECT n FROM unmarked_check) = 0
+              AND {scope} AND {ROOT_MARK_SQL} = '1'
+            GROUP BY trace_id HAVING count() > 1
+            UNION ALL
+            SELECT trace_id, count() AS roots FROM (
+                SELECT trace_id FROM spans
+                WHERE (SELECT n FROM unmarked_check) > 0
+                  AND {scope} AND {ROOT_MARK_SQL} = '1'
+                UNION ALL
+                SELECT trace_id FROM spans
+                WHERE (SELECT n FROM unmarked_check) > 0
+                  AND {scope} AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL
+            ) AS every_root
+            GROUP BY trace_id HAVING count() > 1
+        ) AS multi"""  # noqa: S608
         rows = self._reads(deadline)(
-            f"SELECT trace_id, count() AS roots FROM ({every}) AS every_root "  # noqa: S608
-            "GROUP BY trace_id HAVING roots > 1",
+            sql,
             {
                 "project": self.project_id,
                 "low_ns": to_ns(builder.start_date) - EARLIER_ROOT_NS,

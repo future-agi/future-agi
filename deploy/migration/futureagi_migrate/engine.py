@@ -25,7 +25,9 @@ from .content import item_reader, with_full_content
 from .journal import StateJournal
 from .quarantine import ROW_ERRORS, Quarantine, reason_of, row_identity, span_identity
 from .routing import PEERDB_PREFIX, REBUILT_METRIC_TABLES, ROUTING_MAP, SAVED_METRIC_TABLES
-from .rows import SEARCH_INDEX_TABLE, SPAN_COLUMNS, coerced, epoch_ns, legacy_span_row, mark_indexed, search_index_row
+from .rows import (
+    SEARCH_INDEX_TABLE, SPAN_COLUMNS, coerced, epoch_ns, legacy_span_parts, legacy_span_row, mark_indexed, search_index_row,
+)
 from .tables import SPANS, TableSpec, spec_for
 from .vector_etl import vector_sha256
 
@@ -40,6 +42,8 @@ _TABLE_WATERMARK_COLUMNS = (
     "last_seen", "updated_at", "last_updated", "committed_at", "as_of", "completed_at", "started_at", "created_at", "persisted_at",
 )
 _SUBSTR_SPLIT_SUFFIXES = ("_fingerprint", "_hash", "_id")
+_SPAN_BYTE_COLUMNS = ("input", "output", "attributes_extra", "span_events", "tags", "status_message", "name", "metadata", "resource_attrs")
+_SPAN_ROW_OVERHEAD_BYTES = 1024
 Report = Callable[[dict[str, Any]], None]
 
 
@@ -80,16 +84,22 @@ def source_tables(source: ClickHouseSource) -> dict[str, Table]:
 
     columns: dict[str, dict[str, str]] = {}
     derived: dict[str, set[str]] = {}
-    for row in source.query(
-        f"SELECT database, `table`, name, type, default_kind FROM system.columns WHERE database IN ({databases}) ORDER BY database, `table`, position"
+    for row in _retry_transient(
+        source,
+        lambda: list(source.query(
+            f"SELECT database, `table`, name, type, default_kind FROM system.columns WHERE database IN ({databases}) ORDER BY database, `table`, position"
+        )),
     ):
         if row["default_kind"] in ("MATERIALIZED", "ALIAS"):
             derived.setdefault(name(row), set()).add(row["name"])
         else:
             columns.setdefault(name(row), {})[row["name"]] = row["type"]
     found = {}
-    for row in source.query(
-        f"SELECT database, name, engine, sorting_key, total_rows, total_bytes FROM system.tables WHERE database IN ({databases}) ORDER BY database, name"
+    for row in _retry_transient(
+        source,
+        lambda: list(source.query(
+            f"SELECT database, name, engine, sorting_key, total_rows, total_bytes FROM system.tables WHERE database IN ({databases}) ORDER BY database, name"
+        )),
     ):
         if any(kind in row["engine"] for kind in _NOT_DATA) or row["name"].startswith((".inner", PEERDB_PREFIX)):
             continue
@@ -241,20 +251,26 @@ class Superseded:
 
     def __init__(self, source: ClickHouseSource):
         table = sql_name(SPANS)
-        twice = [
-            (row["trace_id"], row["id"])
-            for row in source.query(
-                "SELECT toString(project_id) AS project, trace_id, id, count() AS n"
-                f" FROM {table} FINAL WHERE is_deleted = 0 GROUP BY project, trace_id, id HAVING n > 1"
-            )
-        ]
+        twice = _retry_transient(
+            source,
+            lambda: [
+                (row["trace_id"], row["id"])
+                for row in source.query(
+                    "SELECT toString(project_id) AS project, trace_id, id, count() AS n"
+                    f" FROM {table} FINAL WHERE is_deleted = 0 GROUP BY project, trace_id, id HAVING n > 1"
+                )
+            ],
+        )
         self._newest: dict[tuple[str, str, str], tuple[int, str]] = {}
         copies: list[dict[str, Any]] = []
         for part in batches(dict.fromkeys(twice), 500):
             ids = ", ".join(f"({sql_text(trace)}, {sql_text(span)})" for trace, span in part)
-            for row in source.query(
-                "SELECT project_id, trace_id, id, start_time, _version, model, status, prompt_tokens, completion_tokens"
-                f" FROM {table} FINAL WHERE is_deleted = 0 AND (trace_id, id) IN ({ids})"
+            for row in _retry_transient(
+                source,
+                lambda ids=ids: list(source.query(
+                    "SELECT project_id, trace_id, id, start_time, _version, model, status, prompt_tokens, completion_tokens"
+                    f" FROM {table} FINAL WHERE is_deleted = 0 AND (trace_id, id) IN ({ids})"
+                )),
             ):
                 copies.append(row)
                 span, copy = self._parts(row)
@@ -295,14 +311,62 @@ def span_units(source: ClickHouseSource, superseded: Superseded) -> dict[Unit, d
     """Every unit with the number of its spans and a sum over their versions,
     which changes whenever one of them does."""
     units = {}
-    for row in source.query(
-        f"SELECT toString(project_id) AS project, toString(toDate(start_time)) AS day, count() AS n, sum(_version % {_FINGERPRINT}) AS f"
-        f" FROM {sql_name(SPANS)} FINAL WHERE is_deleted = 0 GROUP BY project, day ORDER BY project, day"
+    for row in _retry_transient(
+        source,
+        lambda: list(source.query(
+            f"SELECT toString(project_id) AS project, toString(toDate(start_time)) AS day, count() AS n, sum(_version % {_FINGERPRINT}) AS f"
+            f" FROM {sql_name(SPANS)} FINAL WHERE is_deleted = 0 GROUP BY project, day ORDER BY project, day"
+        )),
     ):
         dropped = superseded.dropped.get((row["project"], row["day"]), [])
         mark = {"n": int(row["n"]) - len(dropped), "f": int(row["f"]) - sum(v % _FINGERPRINT for v in dropped)}
         units[Unit(row["project"], row["day"])] = mark
     return units
+
+
+def _span_bytes_expr(table: Table) -> str:
+    cols = [
+        name for name in _SPAN_BYTE_COLUMNS
+        if name in table.columns and _unwrap_type(table.columns[name])[0] == "String"
+    ]
+    base = f"count() * {_SPAN_ROW_OVERHEAD_BYTES}"
+    if not cols:
+        return base
+    return base + " + sum(" + " + ".join(f"length(coalesce(`{name}`, ''))" for name in cols) + ")"
+
+
+def span_unit_bytes(source: ClickHouseSource, table: Table) -> dict[Unit, int]:
+    """Estimated uncompressed bytes per project-day (streamed without ``FINAL``)."""
+    expr = _span_bytes_expr(table)
+    rows = _retry_transient(
+        source,
+        lambda: list(source.query(
+            f"SELECT toString(project_id) AS project, toString(toDate(start_time)) AS day, {expr} AS b"
+            f" FROM {sql_name(SPANS)} WHERE is_deleted = 0 GROUP BY project, day"
+        )),
+    )
+    return {Unit(row["project"], row["day"]): max(int(row["b"] or 0), 0) for row in rows}
+
+
+def span_unit_hours(source: ClickHouseSource, table: Table, unit: Unit) -> dict[int, tuple[int, int]]:
+    """Estimated ``(rows, uncompressed_bytes)`` per UTC hour for one heavy unit."""
+    expr = _span_bytes_expr(table)
+    rows = _retry_transient(
+        source,
+        lambda: list(source.query(
+            f"SELECT substr(toString(start_time), 12, 2) AS hour, count() AS n, {expr} AS b"
+            f" FROM {sql_name(SPANS)} WHERE is_deleted = 0 AND {unit.source_where()} GROUP BY hour ORDER BY hour"
+        )),
+    )
+    found: dict[int, tuple[int, int]] = {}
+    for row in rows:
+        try:
+            hour = int(row["hour"])
+        except (TypeError, ValueError):
+            continue
+        if 0 <= hour < 24:
+            found[hour] = (int(row["n"] or 0), max(int(row["b"] or 0), 0))
+    return found
 
 
 def target_count(target: TrajectDBTarget, unit: Unit) -> int:
@@ -382,11 +446,10 @@ def span_ids(row: Mapping[str, Any]) -> dict[str, Any]:
     return {name: row.get(name) for name in ("project_id", "trace_id", "id", "start_time", "_version")}
 
 
-def converted_spans(
+def converted_span_parts(
     rows: Iterable[Mapping[str, Any]], fetch: Callable, bad: Callable[[Mapping[str, Any], Exception], None]
-) -> Iterator[tuple[Mapping[str, Any], dict[str, Any]]]:
-    """Each legacy span and its row for TrajectDB. One that has none goes to
-    ``bad`` with the reason."""
+) -> Iterator[tuple[Mapping[str, Any], dict[str, Any], dict[str, Any]]]:
+    """Each legacy span, its TrajectDB row, and its decoded ``attributes_extra`` map."""
     readable = []
     for row in rows:
         if isinstance(row, Undecodable):
@@ -395,11 +458,20 @@ def converted_spans(
             readable.append(row)
     for row in with_full_content(readable, fetch, bad):
         try:
-            shaped = legacy_span_row(row)
+            shaped, extra = legacy_span_parts(row)
         except ROW_ERRORS as exc:
             bad(row, exc)
             continue
-        yield row, shaped
+        yield row, shaped, extra
+
+
+def converted_spans(
+    rows: Iterable[Mapping[str, Any]], fetch: Callable, bad: Callable[[Mapping[str, Any], Exception], None]
+) -> Iterator[tuple[Mapping[str, Any], dict[str, Any]]]:
+    """Each legacy span and its row for TrajectDB. One that has none goes to
+    ``bad`` with the reason."""
+    for raw, shaped, _ in converted_span_parts(rows, fetch, bad):
+        yield raw, shaped
 
 
 def span_id_digest(trace: str, span: str) -> bytes:
@@ -495,9 +567,10 @@ class Copier:
         drifted = set(self.journal.get_watermark("spans:drifted", []) or [])
         aside = self.quarantine.scopes(SPANS)
         totals = {"units": len(units), "units_copied": 0, "rows": 0, "tombstones": 0, "superseded": superseded.count}
+        seen_map = {name: val for name, val in self.journal.watermarks("spans:") if isinstance(val, dict)}
         waiting = []
         for unit, mark in units.items():
-            seen = self.journal.get_watermark(f"spans:{unit.name}", {}) or {}
+            seen = seen_map.get(unit.name, {})
             if resume and seen.get("done") == mark and unit.name not in drifted and unit.name not in aside:
                 continue
             after = tuple(seen["after"]) if resume and seen.get("copying") == mark and seen.get("after") else None
@@ -591,65 +664,89 @@ class Copier:
         if after is None:  # Else those before it were judged by the run that broke off.
             self.quarantine.clear(SPANS, unit.name)
         stored = self._stored(unit) if target_count(self.target, unit) else {}
-        dropped, fetch = superseded.reader(), item_reader(self.source)
+        fetch = item_reader(self.source)
         loader = Loader(self.target, SPANS, self.batch_rows, refused=set_aside)
         index_loader = Loader(self.target, SEARCH_INDEX_TABLE, self.batch_rows) if self.has_search_index else None
         cursor = tuple(after) if after else None
         retries = max(int(getattr(self.source, "retries", 0) or 0), 0)
+        max_total_retries = max(retries * 10, 50)
         sleep = getattr(self.source, "_sleep", time.sleep)
-        attempt = 0
+        chunk_size = min(self.batch_rows, 500)
+        attempt = total_retries = 0
         while True:
             waiting = 0
             last_seen = cursor
+            dropped = superseded.reader()
+            chunk: list[dict[str, Any]] = []
+
+            def flush_chunk(batch: list[dict[str, Any]], *, force: bool = False) -> None:
+                nonlocal waiting, last_seen, cursor, attempt
+                if not batch:
+                    return
+                self._go_on()
+                wanted = [
+                    row for row in batch
+                    if stored.get(span_id_digest(row["trace_id"], row["id"]), -1) < int(row["_version"])
+                ]
+                converted = list(converted_spans(wanted, fetch, set_aside))
+                if index_loader is not None and converted:
+                    indexed: list[tuple[dict[str, Any], bool]] = []
+                    for _, row in converted:
+                        index_row, whole = search_index_row(row)
+                        index_loader.add(index_row)
+                        indexed.append((row, whole))
+                    # The derived row is durable before a span claims that its
+                    # payload is indexed. A failed index insert leaves spans
+                    # untouched and preserves the full-span fallback.
+                    index_loader.flush()
+                    for row, whole in indexed:
+                        if whole:
+                            mark_indexed(row)
+                for raw, row in converted:
+                    loader.add(row, raw)
+                last_seen = (batch[-1]["trace_id"], batch[-1]["id"])
+                waiting += len(batch)
+                if force or (index_loader is not None and converted) or waiting >= self.batch_rows:
+                    loader.flush()
+                    waiting = 0
+                    cursor = last_seen
+                    attempt = 0
+                    self.journal.set_watermark(state, {"copying": dict(mark), "after": list(cursor)})
+
             try:
-                rows = (row for row in read_spans(self.source, table, unit, after=cursor) if not dropped(row))
-                # Small enough that the content of a batch stays in memory. They are sent
-                # together: TrajectDB takes larger inserts at more rows a second.
-                for batch in batches(rows, min(self.batch_rows, 500)):
-                    self._go_on()
-                    wanted = [
-                        row for row in batch
-                        if stored.get(span_id_digest(row["trace_id"], row["id"]), -1) < int(row["_version"])
-                    ]
-                    converted = list(converted_spans(wanted, fetch, set_aside))
-                    if index_loader is not None and converted:
-                        indexed: list[tuple[dict[str, Any], bool]] = []
-                        for _, row in converted:
-                            index_row, whole = search_index_row(row)
-                            index_loader.add(index_row)
-                            indexed.append((row, whole))
-                        # The derived row is durable before a span claims that its
-                        # payload is indexed. A failed index insert leaves spans
-                        # untouched and preserves the full-span fallback.
-                        index_loader.flush()
-                        for row, whole in indexed:
-                            if whole:
-                                mark_indexed(row)
-                    for raw, row in converted:
-                        loader.add(row, raw)
-                    last_seen = (batch[-1]["trace_id"], batch[-1]["id"])
-                    waiting += len(batch)
-                    if index_loader is not None and converted:
-                        loader.flush()
-                        waiting = 0
-                        cursor = last_seen
-                        self.journal.set_watermark(state, {"copying": dict(mark), "after": list(cursor)})
-                    elif waiting >= self.batch_rows:
-                        loader.flush()
-                        waiting = 0
-                        cursor = last_seen
-                        self.journal.set_watermark(state, {"copying": dict(mark), "after": list(cursor)})
+                for row in read_spans(self.source, table, unit, after=cursor):
+                    if dropped(row):
+                        continue
+                    chunk.append(row)
+                    if len(chunk) >= chunk_size:
+                        flush_chunk(chunk)
+                        chunk = []
+                if chunk:
+                    flush_chunk(chunk)
+                    chunk = []
                 loader.flush()
                 break
             except AdapterError as exc:
-                if not exc.transient or attempt >= retries:
+                if not exc.transient or total_retries >= max_total_retries:
                     raise
-                # Flush what was already converted before restarting from the exact cursor.
-                loader.flush()
-                if last_seen is not None and last_seen != cursor:
-                    cursor = last_seen
-                    self.journal.set_watermark(state, {"copying": dict(mark), "after": list(cursor)})
+                # Commit any already-received partial chunk before restarting from the exact cursor,
+                # so even sub-batch drops guarantee forward progress.
+                prev_cursor = cursor
+                if chunk:
+                    flush_chunk(chunk, force=True)
+                    chunk = []
+                else:
+                    loader.flush()
+                    if last_seen is not None and last_seen != cursor:
+                        cursor = last_seen
+                        self.journal.set_watermark(state, {"copying": dict(mark), "after": list(cursor)})
+                        attempt = 0
+                if cursor != prev_cursor:
+                    attempt = 0
+                if attempt >= retries:
+                    raise
                 attempt += 1
+                total_retries += 1
                 sleep(min(0.25 * 2**attempt, 10.0))
         return loader.stored, self._tombstones(table, unit, stored) + self._withdraw(stale)
 
@@ -787,7 +884,10 @@ class Copier:
             return 0
         # An older copy of a row that is set aside now goes as well.
         aside = self.quarantine.known(reader.spec.source)
-        there = {reader.digest(row) for raw, row in reader.live_rows() if not aside or row_identity(raw) not in aside}
+        there = _retry_transient(
+            self.source,
+            lambda: {reader.digest(row) for raw, row in reader.live_rows() if not aside or row_identity(raw) not in aside},
+        )
         keys = ", ".join(f"`{name}`" for name in target.key)
         live = " WHERE is_deleted = 0" if "is_deleted" in target.columns else ""
         gone = [
@@ -1086,7 +1186,11 @@ class Copier:
             skipped_parts = []
 
         deletions = Loader(self.target, spec.target, self.batch_rows)
-        for batch in batches(reader.deleted(), 500) if table.deleted and "is_deleted" in target.columns else ():
+        deleted_rows = (
+            _retry_transient(self.source, lambda: list(reader.deleted()))
+            if table.deleted and "is_deleted" in target.columns else ()
+        )
+        for batch in batches(deleted_rows, 500):
             self._go_on()
             stored = reader.lookup(self.target, batch)
             for row in batch:
@@ -1437,14 +1541,20 @@ def _table_parts(
         by = ", ".join(aliases)
         where_parts = [c for c in (live_prefix, parent_where) if c]
         where_sql = " WHERE " + " AND ".join(where_parts) if where_parts else ""
-        live_rows = list(source.query(
-            f"SELECT {sel}, {live_agg} FROM {sql_name(table.name)}{table.final}{where_sql} GROUP BY {by} ORDER BY {by}"
-        ))
+        live_rows = _retry_transient(
+            source,
+            lambda: list(source.query(
+                f"SELECT {sel}, {live_agg} FROM {sql_name(table.name)}{table.final}{where_sql} GROUP BY {by} ORDER BY {by}"
+            )),
+        )
         deleted_by_key: dict[tuple[str, ...], Mapping[str, Any]] = {}
         if flag and live_rows:
             del_parts = [c for c in (del_prefix, parent_where) if c]
             del_where = " WHERE " + " AND ".join(del_parts)
-            for row in source.query(f"SELECT {sel}, {del_agg} FROM {sql_name(table.name)}{del_where} GROUP BY {by}"):
+            for row in _retry_transient(
+                source,
+                lambda: list(source.query(f"SELECT {sel}, {del_agg} FROM {sql_name(table.name)}{del_where} GROUP BY {by}")),
+            ):
                 deleted_by_key[tuple(str(row[a] or "") for a in aliases)] = row
         out: list[tuple[tuple[str, ...], dict[str, Any]]] = []
         for row in live_rows:
@@ -1560,6 +1670,7 @@ def _content(row: Mapping[str, Any]) -> bytes:
 
 __all__ = [
     "TABLE_CHUNK_THRESHOLD", "TABLE_PART_ROWS", "AdapterError", "Copier", "MigrationError", "Plan", "Superseded", "Table", "TablePart",
-    "TableReader", "Unit", "canonical", "converted_spans", "differences", "keys_listed", "make_plan", "read_spans", "source_tables",
-    "span_units", "target_count", "target_marks", "target_tables",
+    "TableReader", "Unit", "_partition_columns", "_retry_transient", "_table_parts", "canonical", "converted_span_parts",
+    "converted_spans", "differences", "keys_listed", "make_plan", "read_spans", "source_tables", "span_unit_bytes",
+    "span_unit_hours", "span_units", "target_count", "target_marks", "target_tables",
 ]

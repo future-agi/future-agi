@@ -24,7 +24,7 @@ from .journal import (
 )
 from .live_verify import LEVELS
 from .oss import cutover_steps, topology_plan
-from .parallel import process_count
+from .parallel import FILE_BYTES, PART_BYTES, process_count
 from .phases import (
     Context, Refused, apply, bulk, copy, cutover, freeze, populate, preflight, rollback, rollback_apply, smoke, verify,
 )
@@ -77,6 +77,8 @@ def _parser() -> argparse.ArgumentParser:
     copying.add_argument("--bulk-arg", action="append", default=[], metavar="OPTION", help="bulk: one more option of `trajectdb bulk-convert`, as --bulk-arg=--segment-rows=65536 or --bulk-arg=--gcs-use-gcloud-auth")
     copying.add_argument("--broadcast-tables", help="bulk: convert the tables every shard needs as well (TrajectDB 1.14.10)")
     copying.add_argument("--bulk-compress", choices=("none", "zstd"), default="none", help="bulk: compress staged span and search-index files as .jsonl.zst (default: %(default)s)")
+    copying.add_argument("--bulk-part-bytes", type=int, default=PART_BYTES, help="bulk: estimated uncompressed byte budget per ClickHouse span read slice (default: %(default)s)")
+    copying.add_argument("--bulk-file-bytes", type=int, default=FILE_BYTES, help="bulk: estimated uncompressed byte budget per staged bulk task and output file (default: %(default)s)")
     copying.add_argument("--resume", action="store_true", help="bulk: resume an interrupted staging run in --bulk-out-dir using the journal checkpoints")
     search_index = copying.add_mutually_exclusive_group()
     search_index.set_defaults(with_search_index=True)
@@ -248,7 +250,7 @@ def _run(args: argparse.Namespace, journal: StateJournal) -> int:
         result = bulk(
             ctx, out_dir=args.bulk_out_dir, shards=args.shards, cutoff_ts=args.cutoff_ts, broadcast_tables=args.broadcast_tables,
             binary=args.trajectdb_binary, object_store=args.object_store, extra=args.bulk_arg, with_search_index=args.with_search_index,
-            compress=args.bulk_compress, resume=args.resume,
+            compress=args.bulk_compress, resume=args.resume, part_bytes=args.bulk_part_bytes, file_bytes=args.bulk_file_bytes,
         )
     else:
         result = {

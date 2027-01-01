@@ -114,14 +114,37 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         tdb = _by_kind_and_suffix(docs, "StatefulSet", "-trajectdb")
         tdb_container = tdb["spec"]["template"]["spec"]["containers"][0]
         self.assertEqual(tdb_container["image"], "ghcr.io/future-agi/trajectdb:v1.14.2")
-        self.assertEqual(tdb_container["readinessProbe"]["httpGet"]["path"], "/readyz")
+        self.assertEqual(
+            tdb_container["readinessProbe"]["exec"]["command"],
+            [
+                "sh",
+                "-c",
+                "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
+            ],
+        )
         self.assertEqual(tdb_container["livenessProbe"]["httpGet"]["path"], "/healthz")
+        self.assertEqual(tdb_container["startupProbe"]["httpGet"]["path"], "/readyz")
+        cold_docs = _render(
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "-f",
+            str(CHART / "ci" / "trajectdb-cold-storage.yaml"),
+        )
+        cold_tdb = _by_kind_and_suffix(cold_docs, "StatefulSet", "-trajectdb")
+        cold_container = cold_tdb["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(
+            cold_container["readinessProbe"]["exec"]["command"],
+            ["sh", "-c", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"],
+        )
         mirror = _by_kind_and_suffix(docs, "Deployment", "-pg-mirror")
         self.assertEqual(mirror["spec"]["replicas"], 1)
         self.assertEqual(mirror["spec"]["strategy"]["type"], "Recreate")
         mirror_container = mirror["spec"]["template"]["spec"]["containers"][0]
         self.assertEqual(mirror_container["image"], "ghcr.io/future-agi/trajectdb:v1.14.2")
-        self.assertEqual(mirror_container["readinessProbe"]["httpGet"]["path"], "/readyz")
+        # Bundled installs run bootstrap as a post-install hook, so pg-mirror probes
+        # /healthz until bootstrap creates the 17 PostgreSQL tables.
+        self.assertEqual(mirror_container["readinessProbe"]["httpGet"]["path"], "/healthz")
+        self.assertEqual(mirror_container["livenessProbe"]["httpGet"]["path"], "/healthz")
         self.assertIn("--auto-create-publication", mirror_container["args"])
         self.assertIn("0.0.0.0:8082", mirror_container["args"])
 

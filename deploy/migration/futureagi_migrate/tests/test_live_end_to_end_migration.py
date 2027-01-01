@@ -336,7 +336,7 @@ def check_stored_rows():
     assert json.loads(both["metadata"])["plan"] == "pro" and json.loads(both["resource_attrs"])["attr.project_id"] == P2
     plain = one(1)
     assert plain["tags"] == ["a", "b"] and plain["events"][0]["timestamp_ns"] == 1_796_119_200_000_001_000
-    assert plain["start_ns"] == "1796205601123456000" and plain["resource_attrs"] == '{"service.name": "svc"}'
+    assert plain["start_ns"] == "1796205601123456000" and json.loads(plain["resource_attrs"]) == {"service.name": "svc"}
     assert plain["ingested_at_ns"] == "1796774400000000000"
     # A time became the number the column holds, not text in a number column.
     assert rows(f"SELECT version FROM saved_tags FINAL WHERE entity_id = '{trace_id(1)}'") == [{"version": "1796169601000005000"}]

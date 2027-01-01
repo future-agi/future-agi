@@ -80,6 +80,7 @@ from tracer.services.trajectdb.query_builders.filters import (
 from tracer.services.trajectdb.query_builders.merged_ids import (
     SESSION_REMAP,
     USER_REMAP,
+    has_id_sql,
     stored_id,
     survivor_map_sql,
 )
@@ -352,6 +353,19 @@ AGGREGATIONS: dict[str, str] = {
     "count": "count()",
     "count_distinct": "uniqExact({col})",
     "sum": "sum({col})",
+}
+# Streaming DdSketch quantiles used by trace dashboard queries above
+# ``DashboardQueryBuilder._EXACT_QUANTILE_ROW_LIMIT`` to avoid the 32 MiB
+# exact-quantile sort/spill cliff at 10M-50M spans while keeping small and
+# medium windows bit-exact.
+_APPROX_QUANTILES: Final[dict[str, str]] = {
+    "median": "quantile(0.5)({col})",
+    "p25": "quantile(0.25)({col})",
+    "p50": "quantile(0.5)({col})",
+    "p75": "quantile(0.75)({col})",
+    "p90": "quantile(0.9)({col})",
+    "p95": "quantile(0.95)({col})",
+    "p99": "quantile(0.99)({col})",
 }
 AVERAGING_AGGREGATIONS = frozenset(
     {"avg", "median", "p25", "p50", "p75", "p90", "p95", "p99"}
@@ -1269,6 +1283,9 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
     # Adds one whole-window row per series (``is_period_aggregate = 1``), which
     # ``format_results`` publishes as the series' ``aggregate_value``.
     include_period_aggregate = False
+    # Above this sample count, dashboard quantiles switch from ``quantileExact``
+    # (8 B/sample, spills at 32 MiB) to ``quantile`` (O(1) ~4 KiB DdSketch).
+    _EXACT_QUANTILE_ROW_LIMIT: int = 500_000
 
     def __init__(self, query_config: Mapping[str, Any]) -> None:
         super().__init__(query_config)
@@ -1515,19 +1532,24 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             elif stored == _NUMERIC_COLUMNS["error_rate"]:
                 if aggregation in ("min", "max"):
                     return None
-                facts |= {"total": "countIf(status = 'ERROR')", "held": "count()"}
+                facts = {
+                    "avg": {"total": "countIf(status = 'ERROR')", "held": "count()"},
+                    "sum": {"total": "countIf(status = 'ERROR')"},
+                    "count": {"n": "count()"},
+                }[aggregation]
                 # Times 1.0: the sum of a 0/1 rate is no whole number to its reader.
                 merged = self._MERGED[aggregation].format(by=" * 1.0")
             elif stored in self._SUMMED or stored in _MEASURED_SQL:
                 timed = stored in _MEASURED_SQL
                 number = _TTFT if timed else stored
                 by = f" * {source.over_stored(_TTFT_FACTOR, key)}" if timed else ""
-                facts |= {
-                    "total": f"sum({number})",
-                    "held": f"count({number})",
-                    "low": f"min({number})",
-                    "high": f"max({number})",
-                }
+                facts = {
+                    "avg": {"total": f"sum({number})", "held": f"count({number})"},
+                    "sum": {"total": f"sum({number})"},
+                    "count": {"n": "count()"},
+                    "min": {"low": f"min({number})"},
+                    "max": {"high": f"max({number})"},
+                }[aggregation]
                 merged = self._MERGED[aggregation].format(by=by)
                 if aggregation == "sum" and stored.endswith("_tokens"):
                     merged = f"toInt64({merged})"  # a sum of sums is a float
@@ -1549,11 +1571,20 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         if outside or source.tag_tests or not (plain or counted):
             return None
         aggregate = f"uniqExact({stored})" if counted else aggregate_sql(aggregation, stored)
+        approx_template = None if counted else _APPROX_QUANTILES.get(aggregation)
+        approx_aggregate = approx_template.format(col=stored) if approx_template else None
         if source.roots:
             return self._of_roots(
-                aggregate, value, aggregation, source, keys, shown, inside
+                aggregate,
+                stored,
+                counted,
+                aggregation,
+                keys,
+                shown,
+                inside,
+                approx_aggregate,
             )
-        return self._from_spans(aggregate, keys, shown, inside)
+        return self._from_spans(aggregate, keys, shown, inside, approx_aggregate)
 
     def _from_groups(
         self,
@@ -1592,23 +1623,26 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
     def _of_roots(
         self,
         aggregate: str,
-        value: str,
+        stored: str,
+        counted: bool,
         aggregation: str,
-        source: _SpanSource,
         keys: Mapping[str, str],
         shown: str | None,
         inside: Sequence[str],
+        approx_aggregate: str | None = None,
     ) -> str | None:
         """A quantile (or distinct count) of the roots.
 
-        Marked roots are read via ``ROOT_MARK_SQL = '1'`` and unmarked legacy
-        roots via their ``(span_id, trace_id)`` from ``unmarked_roots`` inside a
-        single columnar scan. Because ``span_id IN S AND trace_id IN T`` is a
-        superset of the exact pairs ``U`` when two unmarked spans in different
-        traces share a ``span_id``, ``exact_ok`` checks ``|C| = |U|``; on a
-        collision it falls back to the exact ``SEMI LEFT JOIN`` arm.
+        When every span in scope carries ``ROOT_MARK_SQL`` (the production
+        fast path), a pure single-table vectorized scan (no ``OR``, no
+        ``span_id IN (...)``) runs on Path 4.7, switching from
+        ``quantileExact`` to streaming ``quantile`` (DdSketch) above
+        ``_EXACT_QUANTILE_ROW_LIMIT``. When legacy unmarked spans are present,
+        a mathematically disjoint two-branch ``UNION ALL`` reads marked and
+        unmarked roots without touching non-root spans.
         """
         reads = [("", "")]
+        column = ""
         if shown:
             if len(keys) != 1:
                 return None
@@ -1621,94 +1655,132 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             ]
         inside_sql = " AND ".join(inside)
         bucket = self._BUCKETS.get(self.granularity, self._BUCKETS["day"])
-        is_root_fast = (
-            f"({ROOT_MARK_SQL} = '1' OR ({ROOT_MARK_SQL} IS NULL "
-            "AND span_id IN (SELECT span_id FROM unmarked_roots) "
-            "AND trace_id IN (SELECT trace_id FROM unmarked_roots)))"
-        )
+        limit = int(self._EXACT_QUANTILE_ROW_LIMIT)
         ctes = (
-            "WITH unmarked_roots AS ("
-            "SELECT trace_id, span_id FROM spans "
-            f"WHERE {inside_sql} AND {unmarked_sql(ROOT_MARK_SQL, inside_sql)} "
-            "AND parent_span_id IS NULL), "
-            "exact_ok AS ("
-            "SELECT if((SELECT count() FROM unmarked_roots) = 0 "
-            f"OR (SELECT count() FROM spans WHERE {inside_sql} "
-            f"AND {ROOT_MARK_SQL} IS NULL "
-            "AND span_id IN (SELECT span_id FROM unmarked_roots) "
-            "AND trace_id IN (SELECT trace_id FROM unmarked_roots)) "
-            "= (SELECT count() FROM unmarked_roots), 1, 0) AS ok)"
+            "WITH root_gate AS ("
+            f"SELECT countIf({ROOT_MARK_SQL} IS NULL) AS unmarked_cnt, "
+            f"countIf({ROOT_MARK_SQL} = '1') AS marked_roots "
+            f"FROM spans WHERE {inside_sql})"
         )
-        fast_rows: list[str] = []
-        for text, test in reads:
-            predicates = [*inside, is_root_fast, "(SELECT ok FROM exact_ok) = 1"]
-            if test:
-                predicates.append(test)
-            where = " AND ".join(predicates)
-            for period in (0, 1) if self.include_period_aggregate else (0,):
-                read = {"time_bucket": "" if period else bucket, "breakdown_value": text}
-                names = [name for name, sql in read.items() if sql]
-                made = "".join(f"{read[name]} AS {name}, " for name in names)
-                by = f" GROUP BY {', '.join(names)}" if names else ""
-                some = " HAVING count() > 0" if shown and not names else ""
-                gate = " WHERE (SELECT ok FROM exact_ok) = 1" if not names else ""
-                fast_rows.append(
-                    f"SELECT {'0 AS ' if period else ''}time_bucket"
-                    + ((", " if text else ", '' AS ") + "breakdown_value" if shown else "")
-                    + ", value"
-                    + (f", {period} AS is_period_aggregate" if self.include_period_aggregate else "")
-                    + f" FROM (SELECT {made}{aggregate} AS value "
-                    f"FROM spans WHERE {where}{by}{some}) AS fast_{len(fast_rows)}{gate}"
-                )
 
-        counted = value.startswith("nullIf(")
-        stored = str(source.sql_of(value.removeprefix("nullIf(").removesuffix(", '')")))
-        joined = _SpanSource([*inside, "(SELECT ok FROM exact_ok) = 0"], roots=True)
+        # Pure marked vectorized arms (no OR, no span_id IN).
+        marked_arms: list[tuple[str, str]]
+        if approx_aggregate is not None:
+            marked_arms = [
+                (
+                    aggregate,
+                    f"(SELECT unmarked_cnt FROM root_gate) = 0 "
+                    f"AND (SELECT marked_roots FROM root_gate) <= {limit}",
+                ),
+                (
+                    approx_aggregate,
+                    f"(SELECT unmarked_cnt FROM root_gate) = 0 "
+                    f"AND (SELECT marked_roots FROM root_gate) > {limit}",
+                ),
+            ]
+        else:
+            marked_arms = [(aggregate, "(SELECT unmarked_cnt FROM root_gate) = 0")]
+
+        rows: list[str] = []
+        for agg_sql, gate_cond in marked_arms:
+            for text, test in reads:
+                predicates = [*inside, f"{ROOT_MARK_SQL} = '1'", gate_cond]
+                if test:
+                    predicates.append(test)
+                where = " AND ".join(predicates)
+                for period in (0, 1) if self.include_period_aggregate else (0,):
+                    read = {
+                        "time_bucket": "" if period else bucket,
+                        "breakdown_value": text,
+                    }
+                    names = [name for name, sql in read.items() if sql]
+                    made = "".join(f"{read[name]} AS {name}, " for name in names)
+                    by = f" GROUP BY {', '.join(names)}" if names else ""
+                    some = " HAVING count() > 0" if shown and not names else ""
+                    gate = f" WHERE {gate_cond}" if not names else ""
+                    rows.append(
+                        f"SELECT {'0 AS ' if period else ''}time_bucket"
+                        + (
+                            (", " if text else ", '' AS ") + "breakdown_value"
+                            if shown
+                            else ""
+                        )
+                        + ", value"
+                        + (
+                            f", {period} AS is_period_aggregate"
+                            if self.include_period_aggregate
+                            else ""
+                        )
+                        + f" FROM (SELECT {made}{agg_sql} AS value "
+                        f"FROM spans WHERE {where}{by}{some}) AS fast_{len(rows)}{gate}"
+                    )
+
+        # Mixed legacy arm: marked roots UNION ALL unmarked roots (disjoint!).
         start, end = self.parse_time_range()
-        slow_value = joined.column(stored)
-        slow_expr = (
-            f"uniqExact(nullIf({slow_value}, ''))"
+        mixed_bucket = bucket_sql(self.granularity, "start_ns", start, end)
+        col_sel = f", {column} AS __k" if shown else ""
+        mixed_exact_agg = (
+            "uniqExact(nullIf(__v, ''))"
             if counted
-            else aggregate_sql(aggregation, slow_value)
+            else aggregate_sql(aggregation, "__v")
         )
-        slow_selected = [
-            bucket_sql(self.granularity, joined.column("start_ns"), start, end),
-            slow_expr,
-        ]
-        if shown:
-            ((column, _),) = keys.items()
-            slow_selected.append(joined.column(f"ifNull({column}, '')"))
-        rendered, body = joined.render(*slow_selected)
-        slow_bucket, slow_agg = rendered[0], rendered[1]
-        slow_label = rendered[2] if shown else ""
-        slow_rows: list[str] = []
-        for period in (0, 1) if self.include_period_aggregate else (0,):
-            if period:
-                if shown:
-                    slow_rows.append(
-                        f"SELECT 0 AS time_bucket, {slow_label} AS breakdown_value, "
-                        f"{slow_agg} AS value, 1 AS is_period_aggregate {body} "
-                        "GROUP BY breakdown_value"
-                    )
+        mixed_arms: list[tuple[str, str]]
+        if approx_aggregate is not None:
+            mixed_approx_agg = _APPROX_QUANTILES[aggregation].format(col="__v")
+            mixed_arms = [
+                (
+                    mixed_exact_agg,
+                    f"(SELECT unmarked_cnt FROM root_gate) > 0 "
+                    f"AND (SELECT marked_roots + unmarked_cnt FROM root_gate) <= {limit}",
+                ),
+                (
+                    mixed_approx_agg,
+                    f"(SELECT unmarked_cnt FROM root_gate) > 0 "
+                    f"AND (SELECT marked_roots + unmarked_cnt FROM root_gate) > {limit}",
+                ),
+            ]
+        else:
+            mixed_arms = [
+                (mixed_exact_agg, "(SELECT unmarked_cnt FROM root_gate) > 0")
+            ]
+
+        for agg_sql, gate_cond in mixed_arms:
+            mixed_src = (
+                f"(SELECT start_ns, {stored} AS __v{col_sel} FROM spans "
+                f"WHERE {inside_sql} AND {ROOT_MARK_SQL} = '1' AND {gate_cond} "
+                f"UNION ALL "
+                f"SELECT start_ns, {stored} AS __v{col_sel} FROM spans "
+                f"WHERE {inside_sql} AND {ROOT_MARK_SQL} IS NULL "
+                f"AND parent_span_id IS NULL AND {gate_cond}) AS mixed_{len(rows)}"
+            )
+            for period in (0, 1) if self.include_period_aggregate else (0,):
+                if period:
+                    if shown:
+                        rows.append(
+                            "SELECT 0 AS time_bucket, ifNull(__k, '') AS breakdown_value, "
+                            f"{agg_sql} AS value, 1 AS is_period_aggregate "
+                            f"FROM {mixed_src} GROUP BY breakdown_value"
+                        )
+                    else:
+                        rows.append(
+                            "SELECT 0 AS time_bucket, value, 1 AS is_period_aggregate "
+                            f"FROM (SELECT {agg_sql} AS value FROM {mixed_src}) "
+                            f"AS mixed_whole_{len(rows)} WHERE {gate_cond}"
+                        )
                 else:
-                    slow_rows.append(
-                        "SELECT 0 AS time_bucket, value, 1 AS is_period_aggregate "
-                        f"FROM (SELECT {slow_agg} AS value {body}) AS slow_whole "
-                        "WHERE (SELECT ok FROM exact_ok) = 0"
+                    show = ", ifNull(__k, '') AS breakdown_value" if shown else ""
+                    group = "time_bucket, breakdown_value" if shown else "time_bucket"
+                    flag = (
+                        ", 0 AS is_period_aggregate"
+                        if self.include_period_aggregate
+                        else ""
                     )
-            else:
-                show = f", {slow_label} AS breakdown_value" if shown else ""
-                group = "time_bucket, breakdown_value" if shown else "time_bucket"
-                flag = ", 0 AS is_period_aggregate" if self.include_period_aggregate else ""
-                slow_rows.append(
-                    f"SELECT {slow_bucket} AS time_bucket{show}, {slow_agg} AS value{flag} "
-                    f"{body} GROUP BY {group}"
-                )
-        return (
-            f"{ctes} SELECT * FROM ("
-            + " UNION ALL ".join([*fast_rows, *slow_rows])
-            + ") AS of_roots"
-        )
+                    rows.append(
+                        f"SELECT {mixed_bucket} AS time_bucket{show}, "
+                        f"{agg_sql} AS value{flag} FROM {mixed_src} GROUP BY {group}"
+                    )
+
+        return f"{ctes} SELECT * FROM ({' UNION ALL '.join(rows)}) AS of_roots"
 
     def _from_spans(
         self,
@@ -1716,6 +1788,7 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         keys: Mapping[str, str],
         shown: str | None,
         inside: Sequence[str],
+        approx_aggregate: str | None = None,
     ) -> str | None:
         """``aggregate`` over the spans of each bucket and label themselves. A
         label is one stored text, whose NULL and '' are one label: two reads."""
@@ -1728,27 +1801,47 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
                 return None
             reads = [(column, f"{column} != ''"), ("", f"({column} IS NULL OR {column} = '')")]
         bucket = self._BUCKETS.get(self.granularity, self._BUCKETS["day"])
+        ctes = ""
+        if approx_aggregate is not None:
+            limit = int(self._EXACT_QUANTILE_ROW_LIMIT)
+            ctes = (
+                f"WITH span_gate AS (SELECT count() AS span_cnt FROM spans "
+                f"WHERE {' AND '.join(inside)}) "
+            )
+            agg_arms: list[tuple[str, str]] = [
+                (aggregate, f"(SELECT span_cnt FROM span_gate) <= {limit}"),
+                (approx_aggregate, f"(SELECT span_cnt FROM span_gate) > {limit}"),
+            ]
+        else:
+            agg_arms = [(aggregate, "")]
         rows = []
-        for text, test in reads:
-            where = " AND ".join([*inside, test] if test else inside)
-            for period in (0, 1) if self.include_period_aggregate else (0,):
-                # A constant next to ``FROM spans`` reads every span whole, so what
-                # is one is said outside.
-                read = {"time_bucket": "" if period else bucket, "breakdown_value": text}
-                names = [name for name, sql in read.items() if sql]
-                made = "".join(f"{read[name]} AS {name}, " for name in names)
-                by = f" GROUP BY {', '.join(names)}" if names else ""
-                # Without a group there is a row also when there are no spans.
-                some = " HAVING count() > 0" if shown and not names else ""
-                rows.append(
-                    f"SELECT {'0 AS ' if period else ''}time_bucket"
-                    + ((", " if text else ", '' AS ") + "breakdown_value" if shown else "")
-                    + ", value"
-                    + (f", {period} AS is_period_aggregate" if self.include_period_aggregate else "")
-                    + f" FROM (SELECT {made}{aggregate} AS value "
-                    f"FROM spans WHERE {where}{by}{some}) AS read_{len(rows)}"
-                )
-        return f"SELECT * FROM ({' UNION ALL '.join(rows)}) AS every_row"
+        for agg_sql, gate_cond in agg_arms:
+            for text, test in reads:
+                predicates = [*inside]
+                if gate_cond:
+                    predicates.append(gate_cond)
+                if test:
+                    predicates.append(test)
+                where = " AND ".join(predicates)
+                for period in (0, 1) if self.include_period_aggregate else (0,):
+                    # A constant next to ``FROM spans`` reads every span whole, so what
+                    # is one is said outside.
+                    read = {"time_bucket": "" if period else bucket, "breakdown_value": text}
+                    names = [name for name, sql in read.items() if sql]
+                    made = "".join(f"{read[name]} AS {name}, " for name in names)
+                    by = f" GROUP BY {', '.join(names)}" if names else ""
+                    # Without a group there is a row also when there are no spans.
+                    some = " HAVING count() > 0" if shown and not names else ""
+                    gate = f" WHERE {gate_cond}" if gate_cond and not names else ""
+                    rows.append(
+                        f"SELECT {'0 AS ' if period else ''}time_bucket"
+                        + ((", " if text else ", '' AS ") + "breakdown_value" if shown else "")
+                        + ", value"
+                        + (f", {period} AS is_period_aggregate" if self.include_period_aggregate else "")
+                        + f" FROM (SELECT {made}{agg_sql} AS value "
+                        f"FROM spans WHERE {where}{by}{some}) AS read_{len(rows)}{gate}"
+                    )
+        return f"{ctes}SELECT * FROM ({' UNION ALL '.join(rows)}) AS every_row"
 
     def _sum_first(
         self, source: _SpanSource, value: str, aggregation: str, others: list[str]
@@ -1772,7 +1865,9 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             value in text for text in [*others, *source.outer]
         ):
             source.distinct_by = coarse_start_sql(self.granularity)
-            source.summed, source.weight = stored, f"count({stored})"
+            source.summed = stored
+            if aggregation == "avg":
+                source.weight = f"count({stored})"
             total = f"sum({value})"
         else:
             return plain
@@ -1868,20 +1963,39 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         name, whichever of its ids the span or the stored user has."""
         projects = self._projects(bind)
         user = source.column("ifNull(user_id, '')")
-        project = source.column("project_id")
+        single = len(self.project_ids) == 1
+        project = "" if single else source.column("project_id")
         ids = self._survivor_map(USER_REMAP, bind)
+        has_remaps = (
+            f"(SELECT count() FROM {USER_REMAP} "
+            f"WHERE project_id IN {projects} OR project_id = '')"
+        )
+        p_col = "" if single else "project_id AS p, "
+        p_out = "" if single else "named.p AS p, "
+        p_live = "" if single else "live.p AS p, "
+        p_group = "k" if single else "p, k"
+        p_join = "" if single else f" AND u.p = {project}"
         source.join(
             "users",
-            "LEFT JOIN (SELECT named.p AS p, ifNull(every.any_id, named.k) AS k, "
+            f"LEFT JOIN ("
+            f"SELECT {p_col}end_user_id AS k, max(user_id) AS label, "
+            f"max(user_id_type) AS kind FROM curated_end_users "
+            f"WHERE project_id IN {projects} AND {has_remaps} = 0 "
+            f"GROUP BY {p_group} "
+            f"UNION ALL "
+            f"SELECT {p_out}ifNull(every.any_id, named.k) AS k, "
             "named.label AS label, named.kind AS kind FROM ("
-            "SELECT live.p AS p, ifNull(ids.survivor, live.k) AS k, "
+            f"SELECT {p_live}ifNull(ids.survivor, live.k) AS k, "
             "max(live.label) AS label, max(live.kind) AS kind FROM ("
-            "SELECT project_id AS p, end_user_id AS k, user_id AS label, "
+            f"SELECT {p_col}end_user_id AS k, user_id AS label, "
             "user_id_type AS kind "
-            f"FROM curated_end_users WHERE project_id IN {projects}) AS live "
-            f"LEFT JOIN {ids} AS ids ON ids.any_id = live.k GROUP BY p, k) AS named "
-            f"LEFT JOIN {ids} AS every ON every.survivor = named.k) AS u "
-            f"ON u.k = {user} AND u.p = {project}",
+            f"FROM curated_end_users WHERE project_id IN {projects} "
+            f"AND {has_remaps} > 0) AS live "
+            f"LEFT JOIN {ids} AS ids ON ids.any_id = live.k "
+            f"GROUP BY {p_group}) AS named "
+            f"LEFT JOIN {ids} AS every ON every.survivor = named.k "
+            f"WHERE {has_remaps} > 0) AS u "
+            f"ON u.k = {user}{p_join}",
         )
 
     def _text_dimension(self, name: str, source: _SpanSource, bind: Bind) -> str:
@@ -1958,6 +2072,7 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             elif name.lower() in _TEXT_NAMES:
                 label = self._text_dimension(name.lower(), source, bind)
                 if name.lower() == "user":
+                    source.where.append(has_id_sql("user_id"))
                     source.outer.append(f"{label} != ''")
             elif name.lower() in _NUMERIC_COLUMNS:
                 label = source.column(_NUMERIC_COLUMNS[name.lower()])
@@ -5126,6 +5241,144 @@ class ObserveChartReader:
 
     _HELD_ATTRIBUTE: Final = re.compile(r"attributes\['[^']+'\]")
 
+    def _is_simulation_exclusion_only(self) -> bool:
+        """Whether ``narrowing`` is solely ``TRACE_SIMULATION_EXCLUSION_FILTER``
+        on a trace-grain chart (the default Observe Traces chart)."""
+        if self.grain != "trace" or getattr(self, "context", "trace") != "trace":
+            return False
+        if len(self.narrowing) != 1:
+            return False
+        item = self.narrowing[0]
+        if item.get("_eval_task_trace_root") is not True:
+            return False
+        column = item.get("column_id") or item.get("columnId")
+        if column != "simulation_marked":
+            return False
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        op = str(config.get("filter_op") or config.get("filterOp") or "equals").strip().lower()
+        if op not in ("equals", "is"):
+            return False
+        raw = config.get("filter_value", config.get("filterValue"))
+        return raw is False
+
+    def _excluded_sim_ctes(
+        self, params: dict[str, Any], *, only_where: str | None = None
+    ) -> tuple[str, str]:
+        """CTEs + ``trace_id NOT IN (...)`` predicate equivalent to
+        ``TRACE_SIMULATION_EXCLUSION_FILTER`` on a trace chart: excludes
+        simulated traces (any span with a canonical mark from ``start - 8d``)
+        and traces with no root span in ``[start - 1d, end + 1d)``.
+
+        Avoids ``GROUP BY trace_id, day`` + multi-million-row ``SEMI LEFT JOIN``s
+        by running the outer chart query directly on Path 4.7 with
+        ``VecPred::CoreTraceIdIn { negated: true }``.
+        """
+        from tracer.services.simulation_visibility import marked_row_sql
+        from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+            CHILD_START_FLOOR,
+        )
+
+        first = self.start - _CHART_TRACE_MARGIN
+        last = self.end + _CHART_TRACE_MARGIN
+        params.update(
+            project_id=self.project_id,
+            excl_near_ns=to_ns(first - CHILD_START_FLOOR),
+            excl_trace_start_ns=to_ns(first),
+            excl_trace_end_ns=to_ns(last),
+        )
+        near_scope = (
+            "project_id = {project_id:String} AND is_deleted = 0 "
+            "AND start_ns >= {excl_near_ns:Int64}"
+        )
+        trace_scope = (
+            "project_id = {project_id:String} AND is_deleted = 0 "
+            "AND start_ns >= {excl_trace_start_ns:Int64} "
+            "AND start_ns < {excl_trace_end_ns:Int64}"
+        )
+        ctes: list[str] = []
+        only_guard = ""
+        if only_where:
+            ctes.append(
+                f"sim_only_gate AS (SELECT count() AS n FROM spans WHERE {only_where})"
+            )
+            only_guard = " AND (SELECT n FROM sim_only_gate) > 0"
+        ctes.extend(
+            [
+                "sim_traces AS ("
+                f"SELECT trace_id AS t FROM spans WHERE {near_scope} "
+                f"AND {marked_row_sql()}{only_guard} GROUP BY t)",
+                "sim_unmarked AS ("
+                f"SELECT countIf({ROOT_MARK_SQL} IS NULL) AS n FROM spans "
+                f"WHERE {trace_scope}{only_guard})",
+                "sim_rooted_mixed AS ("
+                f"SELECT trace_id AS t FROM spans WHERE {trace_scope} "
+                f"AND {ROOT_MARK_SQL} = '1' "
+                f"AND (SELECT n FROM sim_unmarked) > 0{only_guard} GROUP BY t "
+                "UNION ALL "
+                f"SELECT trace_id AS t FROM spans WHERE {trace_scope} "
+                f"AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL "
+                f"AND (SELECT n FROM sim_unmarked) > 0{only_guard} GROUP BY t)",
+                "sim_rootless AS ("
+                "SELECT t FROM ("
+                f"SELECT trace_id AS t, countIf({ROOT_MARK_SQL} = '1') AS r "
+                f"FROM spans WHERE {trace_scope} "
+                f"AND (SELECT n FROM sim_unmarked) = 0{only_guard} GROUP BY t"
+                ") AS rc WHERE r = 0 "
+                "UNION ALL "
+                f"SELECT trace_id AS t FROM spans WHERE {trace_scope} "
+                f"AND (SELECT n FROM sim_unmarked) > 0{only_guard} "
+                "AND trace_id NOT IN (SELECT t FROM sim_rooted_mixed) GROUP BY t)",
+                "sim_excluded AS ("
+                "SELECT t FROM sim_traces UNION ALL SELECT t FROM sim_rootless)",
+            ]
+        )
+        return ", ".join(ctes), "trace_id NOT IN (SELECT t FROM sim_excluded)"
+
+    def _drawn_spans_with_ctes(
+        self, only: str, flags: str
+    ) -> tuple[str, str, str, dict[str, Any]]:
+        """Like ``_drawn_spans``, returning an optional leading CTE list for
+        the pure simulation-exclusion fast path. Uses a hash ``LEFT ANTI JOIN``
+        against ``sim_excluded`` (never ungrouped ``trace_id NOT IN (...)``,
+        which scans the excluded set linearly per row)."""
+        if self._is_simulation_exclusion_only():
+            params: dict[str, Any] = {
+                "project_id": self.project_id,
+                "chart_start_ns": to_ns(self.start),
+                "chart_end_ns": to_ns(self.end),
+            }
+            base_where = [self._WINDOW, only, *self._apart(params)]
+            ctes, _ = self._excluded_sim_ctes(
+                params, only_where=" AND ".join(base_where)
+            )
+            held: dict[str, str] = {}
+            rewritten = self._HELD_ATTRIBUTE.sub(
+                lambda found: held.setdefault(found[0], f"held_{len(held)}"), flags
+            )
+            shown = (
+                "trace_id span_id name kind status duration_ms cost_usd total_tokens "
+                "input_tokens output_tokens"
+            ).split()
+            kept = [*shown, "start_ns"]
+            read = ", ".join(
+                [*kept, *(f"{sql} AS {name}" for sql, name in held.items())]
+            )
+            passed = ", ".join(
+                f"every_span.{name} AS {name}" for name in [*kept, *held.values()]
+            )
+            relation = (
+                f"SELECT {bucket_sql(self.interval, 'start_ns', self.start, self.end)} "
+                f"AS time_bucket, {', '.join(shown)}{rewritten} FROM ("
+                f"SELECT {passed} FROM (SELECT {read} FROM spans "
+                f"WHERE {' AND '.join(base_where)}) AS every_span "
+                "LEFT ANTI JOIN (SELECT t AS excl_trace FROM sim_excluded "
+                "GROUP BY excl_trace) AS excl "
+                "ON excl.excl_trace = every_span.trace_id) AS of_traces"
+            )
+            return ctes, relation, "1 = 1", params
+        relation, tests, params = self._drawn_spans(only, flags)
+        return "", relation, tests, params
+
     def _drawn_spans(
         self, only: str, flags: str
     ) -> tuple[str, str, dict[str, Any]]:
@@ -5239,7 +5492,14 @@ class ObserveChartReader:
             "chart_start_ns": to_ns(self.start),
             "chart_end_ns": to_ns(self.end),
         }
-        where = " AND ".join([self._WINDOW, *self._apart(params)])
+        where_parts = [self._WINDOW, *self._apart(params)]
+        prefix = ""
+        if of_traces and self._is_simulation_exclusion_only():
+            ctes, keep = self._excluded_sim_ctes(params)
+            prefix = f"WITH {ctes} "
+            where_parts.append(keep)
+            of_traces = False
+        where = " AND ".join(where_parts)
         facts = {
             "n": "count()",
             "took": "sum(duration_ms)",
@@ -5269,7 +5529,7 @@ class ObserveChartReader:
             return summed if name == "cost_sum" else f"toInt64({summed})"
 
         return (
-            f"SELECT {bucket_sql(self.interval, 'summed.b', self.start, self.end)} "
+            f"{prefix}SELECT {bucket_sql(self.interval, 'summed.b', self.start, self.end)} "
             f"AS time_bucket, sum(summed.n) AS spans, "
             "sum(summed.took) / nullIf(sum(summed.timed), 0) AS latency, "
             f"sum(summed.failed) AS failures, {total('cost_sum')} AS cost, "
@@ -5317,15 +5577,16 @@ class ObserveChartReader:
             f"OR ({unused} AND kind != 'LLM' AND ({self._TURN} OR {self._PRICED})))"
         )
         flags = f"{self._FLAGS}, ifNull({self._WRAPPER}, false) AS is_wrapper"
-        relation, tests, params = self._drawn_spans(marked, flags)
+        ctes, relation, tests, params = self._drawn_spans_with_ctes(marked, flags)
         params["summary_name"] = SUMMARY_NAME
         plain = self._plain_usage()
         changes = ", ".join(
             f"{sql} - {plain[fact]} AS {fact}"
             for fact, sql in self._marked_usage().items()
         )
+        prefix = f"WITH {ctes} " if ctes else ""
         return (
-            f"SELECT time_bucket, {changes}, "
+            f"{prefix}SELECT time_bucket, {changes}, "
             f"countIf(is_wrapper AND NOT repeats_usage AND ({self._USED} OR cost_usd != 0)) "
             f"AS wrappers FROM ({relation}) AS chosen WHERE {tests} "
             "GROUP BY time_bucket ORDER BY time_bucket",
@@ -5342,15 +5603,18 @@ class ObserveChartReader:
             "project_id = {project_id:String} AND is_deleted = 0 "
             "AND start_ns >= {chart_start_ns:Int64} AND start_ns < {proof_end_ns:Int64}"
         )
-        relation, tests, params = self._drawn_spans(self._WRAPPER, self._FLAGS)
+        ctes, relation, tests, params = self._drawn_spans_with_ctes(
+            self._WRAPPER, self._FLAGS
+        )
         params["summary_name"] = SUMMARY_NAME
         # What a wrapper wraps can start after the window ends.
         params["proof_end_ns"] = to_ns(self.end + _CHART_TRACE_MARGIN)
         usage = ", ".join(
             f"{sql} AS {fact}" for fact, sql in self._marked_usage().items()
         )
+        all_ctes = f"{ctes}, {repeating_ctes(scope)}" if ctes else repeating_ctes(scope)
         return (
-            f"WITH {repeating_ctes(scope)} "
+            f"WITH {all_ctes} "
             f"SELECT time_bucket, {usage} FROM (SELECT * FROM ({relation}) "
             f"AS chosen WHERE {tests}) AS wrapping INNER JOIN repeating "
             "ON repeating.repeat_trace = wrapping.trace_id "
@@ -5464,11 +5728,34 @@ class ObserveChartReader:
         if again:
             relation += f" WHERE {' AND '.join(leaf.exact for leaf in again)}"
         if parts.members:
-            members = " AND ".join(f"({part})" for part in parts.members)
+            joins, plain = [], []
+            for number, member in enumerate(parts.members):
+                if (
+                    hasattr(member, "relation")
+                    and hasattr(member, "negate")
+                    and getattr(member, "columns", "") == "trace_id"
+                ):
+                    kind = "LEFT ANTI" if member.negate else "SEMI LEFT"
+                    joins.append(
+                        f"{kind} JOIN (SELECT trace_id AS member_{number} "
+                        f"FROM ({member.relation}) AS set_{number} "
+                        f"GROUP BY member_{number}) AS kept_{number} "
+                        f"ON kept_{number}.member_{number} = passing.trace_id"
+                    )
+                else:
+                    plain.append(member)
+            if "0 = 1" in plain:
+                return f"SELECT trace_id FROM ({relation}) AS passing WHERE 0 = 1"
+            if plain:
+                members = " AND ".join(f"({part})" for part in plain)
+                joins.append(
+                    f"SEMI LEFT JOIN (SELECT trace_id AS member FROM spans "
+                    f"WHERE {scope} AND {members} GROUP BY member) AS listed "
+                    "ON listed.member = passing.trace_id"
+                )
             relation = (
                 f"SELECT passing.trace_id AS trace_id FROM ({relation}) AS passing "
-                f"SEMI LEFT JOIN (SELECT trace_id AS member FROM spans WHERE {scope} "
-                f"AND {members} GROUP BY member) AS listed ON listed.member = passing.trace_id"
+                + " ".join(joins)
             )
         return relation
 

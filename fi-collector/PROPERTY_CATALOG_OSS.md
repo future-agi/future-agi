@@ -75,48 +75,27 @@ dependencies. The consumer image is built from this checkout and also contains
 The application uses a separate, ordered native-data bootstrap:
 
 ```text
-PG migrations/seeds → native TrajectDB tables → PeerDB initial snapshot/CDC
-                                              → CDC schema checks → backend/workers
+PG migrations/seeds → TrajectDB schema pack (001–008) → trajectdb-pg-mirror initial snapshot/CDC
+                                                      → backend/workers
 ```
 
-The collector waits for PG and native tables; the observation consumer needs only
-Kafka and its two isolated indexes. Native relational sources use PeerDB; they
-are not replaced with periodically rescanned catalog snapshots. New mirrors copy
-existing PostgreSQL rows before switching to CDC. The separate span-backfill
-command below handles historical span observations.
+The collector waits for PG and TrajectDB schema readiness; the observation
+consumer needs only Kafka and its two isolated indexes. Native relational
+sources use `trajectdb-pg-mirror` (PostgreSQL logical replication on slot
+`futureagi_pg_mirror` and publication `futureagi_publication` with
+`--compat-columns peerdb`); they are not replaced with periodically rescanned
+catalog snapshots. `trajectdb-pg-mirror` copies the 17 active PostgreSQL OLTP
+tables before streaming live WAL changes into `pg_*` tables in TrajectDB. The
+separate span-backfill command below handles historical span observations.
 
-All bootstrap jobs use the same backend image as the application. Django's old
-broad TrajectDB migration is skipped; the native initializer creates only its
-explicit native objects, and the CDC initializer owns only derived dependencies.
-Existing peer bindings, destination schemas and source ownership are checked
-before setup. No existing mirror is reset, resynced or silently reconfigured.
-New peers and mirrors use the flow HTTP API, not the PeerDB SQL server. Each new
-mirror explicitly enables nullable source columns and initial snapshotting,
-independent of worker environment defaults. The SQL server and optional UI remain
-available separately; a CREATE acknowledgement is not CDC readiness.
-The new initializer never creates the retired span mirror, regardless of legacy
-drop-flag settings; the collector remains the native span writer. Upgrades accept
-a retained `public.tracer_observation_span` → `tracer_observation_span` mapping
-only after the same endpoint, ownership, mapping and health checks as other
-mirrors. It is left untouched, not counted as a new bootstrap dependency.
-Unknown, transformed, foreign or duplicate mappings still block bootstrap.
-Failed jobs retain partial state and block dependants. Inspect their logs before
-explicitly resuming; do not remove volumes or use the legacy bulk-copy helper to
-hide a setup failure.
+TrajectDB schema bootstrap (`futureagi/tracer/services/trajectdb/apply_schema.py`)
+applies `001`–`008` idempotently before `trajectdb-pg-mirror` starts so every
+mirrored `pg_*` table has the exact column types and companion views the
+application reads. Failed bootstrap jobs retain partial state and block
+dependants; inspect their logs before resuming rather than wiping volumes.
 
-Development and production overlays run these checks without `--apply` and check
-that PostgreSQL migrations are already current. A compatible, already-running
-initial snapshot gets a bounded read-only wait; missing or incompatible setup
-still fails instead of being created or repaired automatically. They do not inherit local
-fresh-install mutations. Native/source/collector databases must currently be
-co-located; incompatible split routing fails validation. Hosted/replicated
-installation still requires its separately qualified deployment path.
-
-The pinned PeerDB/TrajectDB combination mirrors a whole SQL NULL in
-`simulate_agent_definition.languages` as an empty `Array(String)`. PeerDB's
-[nullable mapping excludes arrays](https://github.com/PeerDB-io/peerdb/blob/v0.36.9/flow/model/qvalue/kind.go#L98-L104),
-and TrajectDB does not support
-[`Nullable(Array(...))`](https://trajectdb.com/docs/reference/data-types/nullable).
+Because TrajectDB does not support `Nullable(Array(...))`, a whole SQL NULL in
+`simulate_agent_definition.languages` is mirrored as an empty `Array(String)`.
 Current catalog readers do not consume this column; agent APIs retain their
 PostgreSQL source. This is a specific raw-mirror fidelity limitation, not a
 general equivalence between NULL and empty values. Scalar nullability, JSON eval
@@ -284,21 +263,10 @@ cleanup to migrate.
 ## Schema
 
 Local bootstrap applies
-`futureagi/tracer/services/trajectdb/v2/observed_catalog/schema.sql` directly
-to the isolated database. It grants the writer SELECT/INSERT and the reader
-SELECT on the two new tables only. Before credentials or grants are changed,
-a read-only metadata gate checks the actual column names/types, min/max timestamp
-aggregates, full sorting/primary identity (including `value_json`), partitioning,
-constraints and absence of TTL. An incompatible pre-existing table fails startup;
-`IF NOT EXISTS` does not silently accept it or rewrite existing data.
-No PostgreSQL bootstrap or source-table grant is required for these two isolated
-indexes; application-native data has the separate startup sequence above.
-
-The local bootstrap creates plain AggregatingMergeTree tables. For replicated
-deployments, render the separate schema through the existing
-`apply_schema_rewriter.py` with the deployment's cluster/Keeper topology.
-Do not route it through the source schema runner or modify historical numbered
-SQL files. Existing catalog tables may coexist with the new indexes.
+`futureagi/tracer/services/trajectdb/schema/003_observed_catalog.sql` as part of
+the numbered TrajectDB schema pack (`apply_schema.py`). No PostgreSQL bootstrap
+or source-table grant is required for these two isolated indexes;
+application-native data has the separate startup sequence above.
 
 ## Validate
 

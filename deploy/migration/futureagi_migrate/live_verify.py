@@ -13,19 +13,28 @@ import hashlib
 import json
 import math
 import re
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import engine as mig_engine
 from .adapters import AdapterError, ClickHouseSource, TrajectDBTarget, Undecodable, batches, in_order, sql_name, sql_text
 from .content import item_reader, with_full_content
-from .engine import Plan, Superseded, Table, TableReader, Unit, canonical, differences, keys_listed, read_spans, span_units
+from .engine import (
+    Plan, Superseded, Table, TablePart, TableReader, Unit, _partition_columns, _retry_transient, _table_parts,
+    canonical, differences, keys_listed, read_spans, span_units,
+)
 from .journal import EXIT_DRIFT, EXIT_PASS, EXIT_PREFLIGHT_FAIL
 from .postgres import PostgresError
 from .quarantine import ROW_ERRORS, Quarantine, reason_of, row_identity, span_identity
 from .routing import ROUTING_MAP
-from .rows import LEGACY_ATTRIBUTE, RESERVED_PREFIX, RESERVED_SPAN_ATTRIBUTES, SPAN_COLUMNS, dotted, epoch_ns
-from .tables import SPANS, TENANT_COLUMNS, VECTOR_COLUMNS, VECTORS, spec_for
+from .rows import (
+    LEGACY_ATTRIBUTE, RESERVED_PREFIX, RESERVED_SPAN_ATTRIBUTES, SPAN_COLUMNS, dotted, epoch_ns,
+    json_dumps_bytes, json_loads,
+)
+from .tables import SPANS, TENANT_COLUMNS, VECTOR_COLUMNS, VECTORS, TableSpec, spec_for
 from .vector_etl import vector_sha256
 
 LEVELS = ("V1", "V2", "V3", "V4", "V5", "V6", "V7")
@@ -133,21 +142,21 @@ _TARGET_COLUMNS = (
 
 def _object(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
-        value = json.loads(value) if value.strip() else {}
+        value = json_loads(value) if value.strip() else {}
     return dict(value or {})
 
 
 def _json(value: Any) -> Any:
     """TrajectDB shows the sender's attribute, any text, for an empty column."""
     try:
-        return json.loads(value) if isinstance(value, str) and value.strip() else value or {}
+        return json_loads(value) if isinstance(value, str) and value.strip() else value or {}
     except ValueError:
         return value
 
 
 def _array(value: Any) -> list[Any]:
     if isinstance(value, str):
-        value = json.loads(value) if value.strip() else []
+        value = json_loads(value) if value.strip() else []
     if value is None:
         return []
     if isinstance(value, Mapping):
@@ -160,7 +169,7 @@ def _array(value: Any) -> list[Any]:
 
 def _event_array(value: Any) -> list[Mapping[str, Any]]:
     if isinstance(value, str):
-        value = json.loads(value) if value.strip() else []
+        value = json_loads(value) if value.strip() else []
     if value is None:
         return []
     if not isinstance(value, list) or not all(isinstance(event, Mapping) for event in value):
@@ -246,8 +255,9 @@ def _tag_names(tags: Iterable[Any]) -> list[str]:
 
 
 def _digest(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(text.encode()).hexdigest()
+    if isinstance(value, str):
+        return hashlib.sha256(value.encode()).hexdigest()
+    return hashlib.sha256(json_dumps_bytes(value, sort_keys=True, allow_nan=True)).hexdigest()
 
 
 def _plain(value: Any) -> Any:
@@ -442,12 +452,104 @@ class _Hash:
         self.rows, self.xor, self.sum = 0, 0, 0
 
     def add(self, key: Any, row: Any) -> None:
-        text = json.dumps([key, row], sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
-        number = int.from_bytes(hashlib.sha256(text.encode()).digest(), "big")
+        try:
+            payload = json_dumps_bytes([key, row], sort_keys=True, allow_nan=True)
+        except TypeError:
+            payload = json.dumps([key, row], sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str).encode()
+        number = int.from_bytes(hashlib.sha256(payload).digest(), "big")
         self.rows, self.xor, self.sum = self.rows + 1, self.xor ^ number, (self.sum + number) % (1 << 256)
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, _Hash) and (self.rows, self.xor, self.sum) == (other.rows, other.xor, other.sum)
+
+
+def _merge_level(target: Level, found: Level) -> None:
+    target.checked += found.checked
+    target.mismatches += found.mismatches
+    if found.examples:
+        target.examples.extend(found.examples)
+        target.examples.sort(key=lambda value: json.dumps(value, sort_keys=True, default=str, ensure_ascii=False))
+        del target.examples[_SHOWN:]
+    target.details.update(found.details)
+    if found.error:
+        target.error = found.error
+
+
+def verify_table_slice(
+    source: ClickHouseSource,
+    target: TrajectDBTarget,
+    spec: TableSpec,
+    table: Table,
+    target_table: Table,
+    known: set[str],
+    *,
+    extra_where: str = "",
+    batch_workers: int = 1,
+    go_on: Callable[[], None] = lambda: None,
+) -> tuple[int, int, int, int, int, Level, Level]:
+    """Verify one slice (whole table or disjoint key partition) of a non-span table."""
+    def run_slice() -> tuple[int, int, int, int, int, Level, Level]:
+        v4 = Level("V4", "every column of sampled rows")
+        v7 = Level("V7", "vectors, nearest neighbours and tenants")
+        aside = unreadable = read = wrong = 0
+
+        def cannot(raw: Mapping[str, Any], error: Exception) -> None:
+            nonlocal aside, unreadable
+            if row_identity(raw) in known:
+                aside += 1
+                return
+            unreadable += 1
+            v4.differ(table=spec.source, row=reader.ids(raw), cannot_be_read=reader.reason(error))
+
+        def taken() -> Iterator[dict[str, Any]]:
+            nonlocal aside
+            for raw, row in reader.live_rows(extra_where=extra_where):
+                if known and row_identity(raw) in known:  # TrajectDB refused it.
+                    aside += 1
+                else:
+                    yield row
+
+        reader = TableReader(source, spec, table, target_table, bad=cannot)
+        columns = reader.target.columns
+        vector = VECTOR_COLUMNS.get(spec.target, "vector") if spec.source in VECTORS else ""
+        tenant = TENANT_COLUMNS.get(spec.target, "organization_id")
+
+        def compare_batch(batch: list[dict[str, Any]], stored: Mapping[tuple[str, ...], list[dict[str, Any]]]) -> None:
+            nonlocal read, wrong
+            for row in batch:
+                read += 1
+                found = stored.get(reader.key(row), [])
+                columns_off = min((differences(row, old, columns) for old in found), key=len, default=None)
+                if reader.version and not columns_off and found and not any(int(old[reader.version]) == row[reader.version] for old in found):
+                    columns_off = [reader.version]
+                if columns_off or columns_off is None:
+                    wrong += 1
+                    v4.differ(table=spec.source, key=_digest(repr(reader.key(row)))[:16], missing_in="" if found else "target", columns=columns_off or [])
+                if vector and vector in columns:
+                    v7.checked += 1
+                    if not found:
+                        v7.differ(table=spec.source, reason="missing", key=_digest(repr(reader.key(row)))[:16])
+                    elif all(vector_sha256(old.get(vector) or []) != vector_sha256(row[vector]) for old in found):
+                        v7.differ(table=spec.source, reason="float32 bytes", key=_digest(repr(reader.key(row)))[:16])
+                    elif all(str(old.get(tenant) or "") != str(row.get(tenant) or "") for old in found):
+                        v7.differ(table=spec.source, reason="tenant", key=_digest(repr(reader.key(row)))[:16])
+
+        if batch_workers <= 1:
+            for batch in batches(taken(), 500):
+                go_on()
+                compare_batch(batch, reader.lookup(target, batch))
+        else:
+            def fetch_stored(batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[tuple[str, ...], list[dict[str, Any]]]]:
+                go_on()
+                return batch, reader.lookup(target, batch)
+
+            for batch, stored in in_order(fetch_stored, batches(taken(), 500), batch_workers):
+                go_on()
+                compare_batch(batch, stored)
+
+        return read, wrong, aside, unreadable, reader.same_key, v4, v7
+
+    return _retry_transient(source, run_slice)
 
 
 class Verifier:
@@ -638,9 +740,13 @@ class Verifier:
     def _source_spans(self, table: Table, unit: Unit, superseded: Superseded) -> Iterator[dict[str, Any]]:
         """The unit without the spans that the copy set aside in this version.
         What is wrong with a span is no excuse here: only that list is one."""
-        dropped, fetch = superseded.reader(), item_reader(self.source)
+        fetch = item_reader(self.source)
         known = self.quarantine.known(SPANS, unit.name) if self.quarantine else set()
-        for batch in batches((row for row in read_spans(self.source, table, unit) if not dropped(row)), 500):
+        cursor: tuple[str, str] | None = None
+        retries = max(int(getattr(self.source, "retries", 0) or 0), 0)
+        max_total_retries = max(retries * 10, 50)
+        sleep = getattr(self.source, "_sleep", time.sleep)
+        def emit_batch(batch: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
             read, wrong = [], {}
 
             def cannot(row: Mapping[str, Any], error: Exception, wrong: dict = wrong) -> None:
@@ -664,63 +770,117 @@ class Verifier:
                     row.reason = wrong[key]
                 yield whole.get(key, row)
 
+        attempt = total_retries = 0
+        while True:
+            dropped = superseded.reader()
+            chunk: list[dict[str, Any]] = []
+            try:
+                for row in read_spans(self.source, table, unit, after=cursor):
+                    if dropped(row):
+                        continue
+                    chunk.append(row)
+                    if len(chunk) >= 500:
+                        yield from emit_batch(chunk)
+                        cursor = (chunk[-1]["trace_id"], chunk[-1]["id"])
+                        chunk = []
+                        attempt = 0
+                if chunk:
+                    yield from emit_batch(chunk)
+                    cursor = (chunk[-1]["trace_id"], chunk[-1]["id"])
+                    chunk = []
+                return
+            except AdapterError as exc:
+                if not exc.transient or total_retries >= max_total_retries:
+                    raise
+                if chunk:
+                    yield from emit_batch(chunk)
+                    cursor = (chunk[-1]["trace_id"], chunk[-1]["id"])
+                    chunk = []
+                    attempt = 0
+                if attempt >= retries:
+                    raise
+                attempt += 1
+                total_retries += 1
+                sleep(min(0.25 * 2**attempt, 10.0))
+
     # -- every other table ---------------------------------------------------
 
     def _table(self, spec: Any) -> None:
         v1, v3, v4, v7 = (self.levels[name] for name in ("V1", "V3", "V4", "V7"))
         before = v1.mismatches + v3.mismatches + v4.mismatches + v7.mismatches
         known = self.quarantine.known(spec.source) if self.quarantine else set()
-        aside = unreadable = 0
+        table = self.sources[spec.source]
+        target = self.targets[spec.target]
+        parts: list[TablePart] = []
+        if (self.processes > 1 or self.workers > 1) and table.rows >= mig_engine.TABLE_CHUNK_THRESHOLD:
+            part_cols = _partition_columns(spec, table, target)
+            if part_cols:
+                try:
+                    parts = _table_parts(
+                        self.source, spec, table, target, part_cols, "", False, mig_engine.TABLE_PART_ROWS
+                    )
+                except AdapterError as exc:
+                    if "not UTF-8" not in str(exc):
+                        raise
+                    parts = []
 
-        def cannot(raw: Mapping[str, Any], error: Exception) -> None:
-            nonlocal aside, unreadable
-            if row_identity(raw) in known:
-                aside += 1
-                return
-            unreadable += 1
-            v4.differ(table=spec.source, row=reader.ids(raw), cannot_be_read=reader.reason(error))
+        read = wrong = aside = unreadable = same_key = 0
+        if len(parts) > 1 and self.processes > 1:
+            from .parallel import Work, in_processes, verify_table_part
 
-        def taken() -> Iterator[dict[str, Any]]:
-            nonlocal aside
-            for raw, row in reader.live_rows():
-                if known and row_identity(raw) in known:  # TrajectDB refused it.
-                    aside += 1
-                else:
-                    yield row
+            work = Work(
+                self.source, table, None, self.target, table_spec_source=spec.source, table_target=target,
+                verify_known_table=tuple(sorted(known)),
+            )
+            for _, done in in_processes(verify_table_part, parts, work, self.processes):
+                if not done.finished:
+                    continue
+                read += done.verify_table_read
+                wrong += done.verify_table_wrong
+                aside += done.verify_table_aside
+                unreadable += done.verify_table_unreadable
+                same_key += done.verify_table_same_key
+                if "V4" in done.verify_levels:
+                    _merge_level(v4, done.verify_levels["V4"])
+                if "V7" in done.verify_levels:
+                    _merge_level(v7, done.verify_levels["V7"])
+        elif len(parts) > 1 and self.workers > 1:
+            with ThreadPoolExecutor(max_workers=self.workers) as pool:
+                futures = [
+                    pool.submit(
+                        verify_table_slice, self.source, self.target, spec, table, target, known,
+                        extra_where=part.where_sql, batch_workers=1,
+                    )
+                    for part in parts
+                ]
+                for future in futures:
+                    r_n, w_n, a_n, u_n, sk_n, pv4, pv7 = future.result()
+                    read += r_n
+                    wrong += w_n
+                    aside += a_n
+                    unreadable += u_n
+                    same_key += sk_n
+                    _merge_level(v4, pv4)
+                    _merge_level(v7, pv7)
+        else:
+            batch_workers = self.workers if table.rows >= mig_engine.TABLE_CHUNK_THRESHOLD and self.workers > 1 else 1
+            read, wrong, aside, unreadable, same_key, pv4, pv7 = verify_table_slice(
+                self.source, self.target, spec, table, target, known, extra_where="", batch_workers=batch_workers,
+            )
+            _merge_level(v4, pv4)
+            _merge_level(v7, pv7)
 
-        reader = TableReader(self.source, spec, self.sources[spec.source], self.targets[spec.target], bad=cannot)
-        columns, read, wrong = reader.target.columns, 0, 0
-        vector = VECTOR_COLUMNS.get(spec.target, "vector") if spec.source in VECTORS else ""
-        tenant = TENANT_COLUMNS.get(spec.target, "organization_id")
-        for batch in batches(taken(), 500):
-            stored = reader.lookup(self.target, batch)
-            for row in batch:
-                read += 1
-                found = stored.get(reader.key(row), [])
-                columns_off = min((differences(row, old, columns) for old in found), key=len, default=None)
-                if reader.version and not columns_off and found and not any(int(old[reader.version]) == row[reader.version] for old in found):
-                    columns_off = [reader.version]
-                if columns_off or columns_off is None:
-                    wrong += 1
-                    v4.differ(table=spec.source, key=_digest(repr(reader.key(row)))[:16], missing_in="" if found else "target", columns=columns_off or [])
-                if vector and vector in columns:
-                    v7.checked += 1
-                    if not found:
-                        v7.differ(table=spec.source, reason="missing", key=_digest(repr(reader.key(row)))[:16])
-                    elif all(vector_sha256(old.get(vector) or []) != vector_sha256(row[vector]) for old in found):
-                        v7.differ(table=spec.source, reason="float32 bytes", key=_digest(repr(reader.key(row)))[:16])
-                    elif all(str(old.get(tenant) or "") != str(row.get(tenant) or "") for old in found):
-                        v7.differ(table=spec.source, reason="tenant", key=_digest(repr(reader.key(row)))[:16])
+        columns = target.columns
         live = " WHERE is_deleted = 0" if "is_deleted" in columns else ""
         count = "count()"
         if spec.merged:  # Its rows are partial: one key can have several.
             # One tuple: of several arguments TrajectDB counts the first and
             # says nothing of the others.
-            count = "uniqExact((" + ", ".join(f"`{name}`" for name in reader.target.key) + "))"
-        there = int(self.target.one(f"SELECT {count} AS n FROM {sql_name(spec.target)}{reader.target.final}{live}")["n"])
+            count = "uniqExact((" + ", ".join(f"`{name}`" for name in target.key) + "))"
+        there = int(self.target.one(f"SELECT {count} AS n FROM {sql_name(spec.target)}{target.final}{live}")["n"])
         # Counted by the source itself as well, in case the reader lost a row.
-        flag = f" WHERE `{reader.table.deleted}` = 0" if reader.table.deleted else ""
-        raw = int(self.source.one(f"SELECT count() AS n FROM {sql_name(spec.source)}{reader.table.final}{flag}")["n"]) - reader.same_key - aside
+        flag = f" WHERE `{table.deleted}` = 0" if table.deleted else ""
+        raw = int(self.source.one(f"SELECT count() AS n FROM {sql_name(spec.source)}{table.final}{flag}")["n"]) - same_key - aside
         v1.checked += 1
         if not raw == there == read + unreadable:
             v1.differ(table=spec.source, source=raw, source_read=read + unreadable, target=there)
@@ -770,7 +930,9 @@ class Verifier:
              "SELECT project_id AS k, count() AS n, uniqExact(trace_id) AS a FROM spans GROUP BY project_id ORDER BY project_id"),
         ):
             answers: list[dict[str, tuple[int, int, int]]] = [{}, {}]
-            for side, found in enumerate((self.source.query(legacy, tolerant=True), self.target.query(new))):
+            src_rows = _retry_transient(self.source, lambda legacy=legacy: list(self.source.query(legacy, tolerant=True)))
+            tgt_rows = list(self.target.query(new))
+            for side, found in enumerate((src_rows, tgt_rows)):
                 for row in found:
                     raw_key = str(row["k"] or "")
                     group = _canonical_status(raw_key) if side == 0 and column == "status" else raw_key
@@ -802,7 +964,12 @@ class Verifier:
         for part in batches(gone, 500):
             listed = ", ".join(sorted({sql_text(trace) for _, trace in part}))
             spans: dict[tuple[str, str], set[str]] = {}
-            for row in self.source.query(f"SELECT DISTINCT toString(project_id) AS project, trace_id, id FROM {live} AND trace_id IN ({listed})", tolerant=True):
+            for row in _retry_transient(
+                self.source,
+                lambda listed=listed: list(self.source.query(
+                    f"SELECT DISTINCT toString(project_id) AS project, trace_id, id FROM {live} AND trace_id IN ({listed})", tolerant=True
+                )),
+            ):
                 spans.setdefault((row["project"], row["trace_id"]), set()).add(row["id"])
             lost += [project for project, trace in part if spans.get((project, trace), set()) <= gone[project, trace]]
         return lost
@@ -876,4 +1043,7 @@ def _cosine_distance(a: Iterable[float], b: Iterable[float]) -> float:
     return 1.0 - math.fsum(x * y for x, y in zip(a, b)) / size if size else 1.0
 
 
-__all__ = ["DRIFT", "ERROR", "LEVELS", "NOT_RUN", "PASS", "SKIPPED", "Level", "Verification", "Verifier", "canonical", "source_span", "target_span"]
+__all__ = [
+    "DRIFT", "ERROR", "LEVELS", "NOT_RUN", "PASS", "SKIPPED", "Level", "Verification", "Verifier", "canonical",
+    "source_span", "target_span", "verify_table_slice",
+]

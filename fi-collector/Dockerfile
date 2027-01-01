@@ -17,7 +17,6 @@ ARG GO_IMAGE=golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78
 ARG BUILD_IMAGE=${GO_IMAGE}
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
-ARG TRAJECTDB_IMAGE=ghcr.io/future-agi/trajectdb:v1.14.2
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 # Cross-compile on the build host ($BUILDPLATFORM): the Go toolchain never runs

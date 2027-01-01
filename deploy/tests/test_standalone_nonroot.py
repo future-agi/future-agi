@@ -370,7 +370,15 @@ class ComposePosture(unittest.TestCase):
         # (deploy/update/automatic-layout.json): nothing new there.
         self.assertEqual(
             set(services),
-            {"app", "postgres", "trajectdb", "trajectdb-pg-mirror", "serving", "code-executor"},
+            {
+                "app",
+                "postgres",
+                "trajectdb",
+                "trajectdb-reconcile",
+                "trajectdb-pg-mirror",
+                "serving",
+                "code-executor",
+            },
         )
         self.assertNotIn("tmpfs", app)
         self.assertEqual(len(app["volumes"]), 3)

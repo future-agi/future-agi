@@ -9,6 +9,7 @@ import pathlib
 import socket
 import sqlite3
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 EXIT_PASS = 0
@@ -194,6 +195,18 @@ class StateJournal:
 
     def set_watermark(self, name: str, value: object) -> None:
         self.write("INSERT INTO watermarks(name,value,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", (name, json.dumps(value, sort_keys=True, default=str), utc_now()))
+
+    def set_watermarks(self, items: Iterable[tuple[str, object]]) -> None:
+        now = utc_now()
+        rows = [(name, json.dumps(value, sort_keys=True, default=str), now) for name, value in items]
+        if not rows:
+            return
+        with self.lock:
+            self.db.executemany(
+                "INSERT INTO watermarks(name,value,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                rows,
+            )
+            self.db.commit()
 
     def get_watermark(self, name: str, default: object = None) -> object:
         rows = self.read("SELECT value FROM watermarks WHERE name=?", (name,))

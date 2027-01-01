@@ -138,11 +138,15 @@ def _like_pattern(op: str, value: Any) -> str:
 def unmarked_sql(mark: str, scope: str) -> str:
     """The spans without ``mark``, for an arm whose spans all meet ``scope``.
 
-    Whether there are any is asked first: the server then leaves the arm out.
-    Else its test of a whole column still reads each span that is not on disk
-    yet, 230 ms for the last 20,000."""
-    some = f"SELECT span_id FROM spans WHERE {scope} AND {mark} IS NULL LIMIT 1"  # noqa: S608
-    return f"(SELECT count() FROM ({some}) AS unmarked) > 0 AND {mark} IS NULL"  # noqa: S608
+    Whether there are any is asked first with a single vectorized ``count()``
+    over ``scope`` (multi-threaded, granule-pruned, and LWW-fast-agg
+    compatible, unlike ``SELECT span_id ... LIMIT 1`` which walks every
+    segment single-threaded when none match). When the count is 0, the server
+    folds the predicate to false and leaves the arm out."""
+    return (
+        f"(SELECT count() FROM spans WHERE {scope} AND {mark} IS NULL) > 0 "  # noqa: S608
+        f"AND {mark} IS NULL"
+    )
 
 
 def root_arms(scope: str) -> list[str]:
@@ -170,10 +174,9 @@ def indexed_arms(scope: str, found: Iterable[str], tests: Iterable[str]) -> list
     # every span with every pair.
     listed = f"span_id IN (SELECT span_id {hits}) AND trace_id IN (SELECT trace_id {hits})"
     apart = f"({PAYLOAD_SQL} IS NULL OR {PAYLOAD_SQL} != '{PAYLOAD_INDEXED}')"
-    some = f"SELECT span_id FROM spans WHERE {scope} AND {apart} LIMIT 1"  # noqa: S608
     return [
         f"{PAYLOAD_SQL} = '{PAYLOAD_INDEXED}' AND {listed}",
-        f"(SELECT count() FROM ({some}) AS unindexed) > 0 AND {apart} "  # noqa: S608
+        f"(SELECT count() FROM spans WHERE {scope} AND {apart}) > 0 AND {apart} "  # noqa: S608
         f"AND {' AND '.join(f'({test})' for test in tests)}",
     ]
 

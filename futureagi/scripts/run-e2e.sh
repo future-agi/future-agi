@@ -59,19 +59,19 @@ if [ "$SKIP_INFRA" = false ]; then
     cd "$FUTUREAGI_DIR"
     docker compose -f docker-compose.test.yml -p futureagi-test up -d
 
-    info "Waiting for ClickHouse health..."
+    info "Waiting for TrajectDB health..."
     RETRIES=0
     MAX_RETRIES=30
     until docker compose -f docker-compose.test.yml -p futureagi-test \
-          exec -T test-clickhouse wget --quiet --tries=1 --spider http://localhost:8123/ping 2>/dev/null; do
+          exec -T test-trajectdb trajectdb healthcheck --url http://127.0.0.1:4318/readyz 2>/dev/null; do
         RETRIES=$((RETRIES + 1))
         if [ "$RETRIES" -ge "$MAX_RETRIES" ]; then
-            error "ClickHouse did not become healthy after ${MAX_RETRIES} attempts"
+            error "TrajectDB did not become healthy after ${MAX_RETRIES} attempts"
             exit 1
         fi
         sleep 1
     done
-    info "ClickHouse is healthy."
+    info "TrajectDB is healthy."
 
     info "Waiting for PostgreSQL health..."
     RETRIES=0
@@ -91,7 +91,7 @@ fi
 # 2. Apply schema via Django migrate
 # --------------------------------------------------------------------------
 
-info "Applying Django migrations (includes CH schema)..."
+info "Applying Django migrations and TrajectDB schema pack..."
 cd "$FUTUREAGI_DIR"
 if [ -f ".venv/bin/python" ]; then
     PYTHON=".venv/bin/python"
@@ -103,7 +103,8 @@ fi
 
 export DJANGO_SETTINGS_MODULE="tfc.settings.test"
 $PYTHON manage.py migrate --run-syncdb --no-input 2>&1 | tail -5
-info "Migrations applied."
+$PYTHON tracer/services/trajectdb/apply_schema.py --url "${TRAJECTDB_URL:-http://127.0.0.1:14318}"
+info "Migrations and TrajectDB schema applied."
 
 # --------------------------------------------------------------------------
 # 3. Go integration tests
@@ -116,11 +117,11 @@ if [ "$RUN_GO" = true ]; then
         info "Running Go integration tests..."
         cd "$FI_COLLECTOR_DIR"
 
-        export CH_TEST_HOST="localhost:18123"
-        export CH_TEST_DATABASE="test_tfc"
+        export FI_TRAJECTDB_URL="${TRAJECTDB_URL:-http://127.0.0.1:14318}"
+        export FI_TRAJECTDB_DATABASE="default"
 
         if go test -tags integration -v -count=1 -timeout 120s \
-            ./exporter/clickhouse25exporter/ 2>&1; then
+            ./exporter/trajectdbexporter/ 2>&1; then
             info "Go integration tests PASSED"
         else
             error "Go integration tests FAILED"

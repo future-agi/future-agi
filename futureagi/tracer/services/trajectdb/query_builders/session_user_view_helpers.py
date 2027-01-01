@@ -512,6 +512,144 @@ _USAGE_SOURCES = {
 }
 
 
+_CORE_PRICED: Final = "(kind = 'LLM' OR total_tokens > 0 OR cost_usd != 0)"
+_EXTRA_PRICED: Final = (
+    "(kind != 'LLM' AND total_tokens = 0 AND cost_usd = 0 "
+    f"AND {_BILLABLE} "
+    "AND (attributes['fi.cost.kind'] IS NULL OR attributes['fi.cost.kind'] != 'unknown') "
+    "AND (attributes['fi.usage.scope'] = 'turn' "
+    "OR attributes['fi.cost.kind'] IN ('provider_reported', 'estimated')))"
+)
+
+
+def _usage_delta_ctes(
+    raw_col: str,
+    scope: str,
+    *,
+    per_project: bool,
+    include_priced: bool,
+    include_session_extras: bool,
+) -> str:
+    """Sparse delta CTEs ending in ``usage_delta``, keyed by surviving ``k``.
+
+    Replaces the 15 shredded-attribute ``sumIf``/``countIf`` columns on the main
+    scan so ``base_raw`` reads pure core columns on TrajectDB's single-key
+    Path 4.0 while keeping exact parity for non-billable spans, reported-only
+    tokens, unknown/extra price facts, and repeating summary wrappers.
+    Requires ``rmap`` (``any_id, survivor``) to be in scope.
+    """
+    pid_sel = ", project_id AS pid" if per_project else ""
+    pid_grp = ", pid" if per_project else ""
+    pid_join = " AND sp.pid = sg.pid" if per_project else ""
+    s_priced_sel = f", countIf({_PRICED}) AS s_priced" if include_priced else ""
+
+    priced_nb = f", -countIf({_CORE_PRICED}) AS d_priced" if include_priced else ""
+    priced_zero = ", 0 AS d_priced" if include_priced else ""
+    priced_unk = f", -countIf({_CORE_PRICED}) AS d_priced" if include_priced else ""
+    priced_sum = ", -sum(sg.s_priced) AS d_priced" if include_priced else ""
+
+    sess_nb = (
+        ", -countIf(kind = 'LLM') AS d_model_calls, "
+        "countIf(attributes['fi.usage.scope'] = 'turn') AS d_source_summaries"
+        if include_session_extras
+        else ""
+    )
+    sess_zero = (
+        ", 0 AS d_model_calls, 0 AS d_source_summaries"
+        if include_session_extras
+        else ""
+    )
+
+    branches = [
+        f"""SELECT {raw_col} AS raw,
+                -sum(cost_usd) AS d_cost, -sum(total_tokens) AS d_tokens,
+                -sum(input_tokens) AS d_input, -sum(output_tokens) AS d_output,
+                0 AS d_unpriced{priced_nb}{sess_nb}
+            FROM spans
+            WHERE {scope} AND attributes['fi.usage.contribution'] = 'none'
+            GROUP BY raw""",
+        f"""SELECT {raw_col} AS raw,
+                0 AS d_cost, sum(attributes['gen_ai.usage.total_tokens']) AS d_tokens,
+                0 AS d_input, 0 AS d_output, 0 AS d_unpriced{priced_zero}{sess_zero}
+            FROM spans
+            WHERE {scope} AND total_tokens = 0
+              AND attributes['gen_ai.usage.total_tokens'] IS NOT NULL AND {_BILLABLE}
+            GROUP BY raw""",
+        f"""SELECT {raw_col} AS raw,
+                0 AS d_cost, 0 AS d_tokens, 0 AS d_input, 0 AS d_output,
+                countIf(kind = 'LLM' OR total_tokens > 0
+                    OR attributes['fi.usage.scope'] = 'turn') AS d_unpriced{priced_unk}{sess_zero}
+            FROM spans
+            WHERE {scope} AND {_BILLABLE} AND attributes['fi.cost.kind'] = 'unknown'
+            GROUP BY raw""",
+    ]
+    if include_priced:
+        branches.append(
+            f"""SELECT {raw_col} AS raw,
+                0 AS d_cost, 0 AS d_tokens, 0 AS d_input, 0 AS d_output,
+                0 AS d_unpriced, count() AS d_priced{sess_zero}
+            FROM spans
+            WHERE {scope} AND {_EXTRA_PRICED}
+            GROUP BY raw"""
+        )
+    branches.append(
+        f"""SELECT sg.raw AS raw,
+                -sum(sg.s_cost) AS d_cost, -sum(sg.s_tokens) AS d_tokens,
+                -sum(sg.s_input) AS d_input, -sum(sg.s_output) AS d_output,
+                -sum(sg.s_unpriced) AS d_unpriced{priced_sum}{sess_zero}
+            FROM summary_groups AS sg
+            INNER JOIN summary_paid AS sp
+                ON sp.raw = sg.raw AND sp.tid = sg.tid{pid_join}
+            GROUP BY sg.raw"""
+    )
+
+    extra_sum = ""
+    if include_priced:
+        extra_sum += ", sum(d.d_priced) AS d_priced"
+    if include_session_extras:
+        extra_sum += (
+            ", sum(d.d_model_calls) AS d_model_calls, "
+            "sum(d.d_source_summaries) AS d_source_summaries"
+        )
+
+    return f"""sum_tids AS (
+            SELECT trace_id AS tid
+            FROM spans
+            WHERE {scope} AND {_BILLABLE} AND {_SUMMARY}
+            GROUP BY tid
+        ), summary_groups AS (
+            SELECT {raw_col} AS raw, trace_id AS tid{pid_sel},
+                sum(cost_usd) AS s_cost,
+                sum(total_tokens) + ifNull(sumIf(
+                    attributes['gen_ai.usage.total_tokens'], total_tokens = 0), 0) AS s_tokens,
+                sum(input_tokens) AS s_input, sum(output_tokens) AS s_output,
+                countIf({_UNPRICED}) AS s_unpriced{s_priced_sel}
+            FROM spans
+            WHERE (SELECT count() FROM sum_tids) > 0
+              AND {scope} AND {_BILLABLE} AND {_SUMMARY}
+              AND trace_id IN (SELECT tid FROM sum_tids)
+            GROUP BY raw, tid{pid_grp}
+        ), summary_paid AS (
+            SELECT {raw_col} AS raw, trace_id AS tid{pid_sel}
+            FROM spans
+            WHERE (SELECT count() FROM sum_tids) > 0
+              AND {scope} AND kind = 'LLM' AND {_BILLABLE}
+              AND (total_tokens > 0 OR cost_usd > 0)
+              AND trace_id IN (SELECT tid FROM sum_tids)
+            GROUP BY raw, tid{pid_grp}
+        ), raw_usage_deltas AS (
+            {" UNION ALL ".join(branches)}
+        ), usage_delta AS (
+            SELECT ifNull(active_rmap.survivor, d.raw) AS k,
+                sum(d.d_cost) AS d_cost, sum(d.d_tokens) AS d_tokens,
+                sum(d.d_input) AS d_input, sum(d.d_output) AS d_output,
+                sum(d.d_unpriced) AS d_unpriced{extra_sum}
+            FROM raw_usage_deltas AS d
+            LEFT JOIN active_rmap ON active_rmap.any_id = d.raw
+            GROUP BY k
+        )"""  # noqa: S608 - fixed SQL over bound scope
+
+
 def _usage_columns() -> str:
     """Columns of one ``(owner, trace)`` group, read by ``_usage_sum``."""
     columns = []
@@ -613,15 +751,12 @@ class _Page:
 
     def _marked_roots(self, scope: str) -> str:
         """The marked roots of ``scope`` by ``raw``, trace (``tid``) and minute
-        (``b``): how many (``n``) and their latency together (``took``). Summed
-        over the mark, not one span is kept, which many have no memory for."""
-        marked = f"{ROOT_MARK_SQL} = '1'"
+        (``b``): how many (``n``) and their latency together (``took``)."""
         return f"""
-            SELECT raw, tid, b, n, took FROM (
-                SELECT {self.RAW} AS raw, trace_id AS tid, toStartOfMinute(start_ns) AS b,
-                    countIf({marked}) AS n, sumIf(duration_ms, {marked}) AS took
-                FROM spans WHERE {scope} GROUP BY raw, tid, b
-            ) AS by_minute WHERE n > 0
+            SELECT {self.RAW} AS raw, trace_id AS tid, toStartOfMinute(start_ns) AS b,
+                count() AS n, sum(duration_ms) AS took
+            FROM spans WHERE {scope} AND {ROOT_MARK_SQL} = '1'
+            GROUP BY raw, tid, b
         """  # noqa: S608
 
     def _root_rows(self, where: str) -> str:
@@ -631,14 +766,22 @@ class _Page:
         )
 
     def _roots(self, bound: _Bound) -> str:
-        """``raw``, ``n`` and ``took`` of the owned roots, to be added up. The
-        second read is of spans from before the mark (``filters.root_arms``)."""
+        """``raw``, ``n`` and ``took`` of the owned roots, to be added up.
+
+        Marked roots aggregate directly by ``raw`` on the vectorized Path 4.0
+        fast path; legacy unmarked spans are read only when present.
+        """
         scope = self._scope(bound)
-        older = self._root_rows(f"{scope} AND {root_arms(scope)[1]}")
-        return (
-            f"SELECT raw, n, took FROM ({self._marked_roots(scope)}) AS marked "  # noqa: S608
-            f"UNION ALL SELECT raw, 1 AS n, took FROM ({older}) AS older"
-        )
+        older = root_arms(scope)[1]
+        return f"""
+            SELECT {self.RAW} AS raw, count() AS n, sum(duration_ms) AS took
+            FROM spans WHERE {scope} AND {ROOT_MARK_SQL} = '1'
+            GROUP BY raw
+            UNION ALL
+            SELECT {self.RAW} AS raw, count() AS n, sum(duration_ms) AS took
+            FROM spans WHERE {scope} AND {older}
+            GROUP BY raw
+        """  # noqa: S608
 
     def _first_roots(self, bound: _Bound, only: str = "") -> str:
         """``raw``, ``tid`` and ``took``: the latency of the first owned root of
@@ -653,6 +796,90 @@ class _Page:
                 UNION ALL {self._root_rows(f"{scope} AND trace_id IN ({shared}) AND {marked}")}
                 UNION ALL {self._root_rows(f"{scope} AND {older}")}
             ) AS found GROUP BY raw, tid
+        """  # noqa: S608
+
+    def _latency_by_owner(self, bound: _Bound, only: str = "") -> str:
+        """Per surviving owner ``k``, the mean latency of each trace's first
+        owned root.
+
+        Single-root marked traces (the common case) aggregate directly by
+        ``raw`` on Path 4.0; only multi-root traces (found via Path 4.6
+        ``GROUP BY trace_id HAVING count() > 1``) and legacy unmarked roots are
+        corrected in guarded delta CTEs.
+        """
+        scope = self._scope(bound) + only
+        older = root_arms(scope)[1]
+        return f"""
+            WITH rmap AS (
+                SELECT any_id, survivor FROM ({self._map(self.REMAP)}) AS rm
+            ), marked_agg AS (
+                SELECT {self.RAW} AS raw, count() AS n, sum(duration_ms) AS took
+                FROM spans WHERE {scope} AND {ROOT_MARK_SQL} = '1'
+                GROUP BY raw
+            ), multi_marked AS (
+                SELECT trace_id AS tid
+                FROM spans WHERE {scope} AND {ROOT_MARK_SQL} = '1'
+                GROUP BY tid HAVING count() > 1
+            ), older_roots AS (
+                SELECT {self.RAW} AS raw, trace_id AS tid, start_ns AS st,
+                    span_id AS sid, duration_ms AS took
+                FROM spans WHERE {scope} AND {older}
+            ), mixed_traces AS (
+                SELECT trace_id AS tid
+                FROM spans
+                WHERE (SELECT count() FROM older_roots) > 0
+                  AND {scope} AND {ROOT_MARK_SQL} = '1'
+                  AND trace_id IN (SELECT tid FROM older_roots)
+                GROUP BY tid
+            ), fix_traces AS (
+                SELECT tid FROM multi_marked
+                UNION ALL
+                SELECT tid FROM mixed_traces
+            ), fix_marked AS (
+                SELECT {self.RAW} AS raw, trace_id AS tid, start_ns AS st,
+                    span_id AS sid, duration_ms AS took
+                FROM spans
+                WHERE (SELECT count() FROM fix_traces) > 0
+                  AND {scope} AND {ROOT_MARK_SQL} = '1'
+                  AND trace_id IN (SELECT tid FROM fix_traces)
+            ), fix_drop AS (
+                SELECT raw, -count() AS n, -sum(took) AS took
+                FROM fix_marked GROUP BY raw
+            ), fix_add AS (
+                SELECT raw, count() AS n, sum(first_took) AS took FROM (
+                    SELECT raw, tid, argMin(took, (st, sid)) AS first_took FROM (
+                        SELECT raw, tid, st, sid, took FROM fix_marked
+                        UNION ALL
+                        SELECT raw, tid, st, sid, took FROM older_roots
+                        WHERE (SELECT count() FROM mixed_traces) > 0
+                          AND tid IN (SELECT tid FROM mixed_traces)
+                    ) AS combined GROUP BY raw, tid
+                ) AS firsts GROUP BY raw
+            ), pure_older AS (
+                SELECT raw, count() AS n, sum(first_took) AS took FROM (
+                    SELECT raw, tid, argMin(took, (st, sid)) AS first_took
+                    FROM older_roots
+                    WHERE (SELECT count() FROM mixed_traces) = 0
+                       OR tid NOT IN (SELECT tid FROM mixed_traces)
+                    GROUP BY raw, tid
+                ) AS ofirsts GROUP BY raw
+            ), parts AS (
+                SELECT raw, n, took FROM marked_agg
+                UNION ALL SELECT raw, n, took FROM fix_drop
+                UNION ALL SELECT raw, n, took FROM fix_add
+                UNION ALL SELECT raw, n, took FROM pure_older
+            ), active_rmap AS (
+                SELECT any_id, survivor FROM rmap
+                WHERE any_id IN (SELECT raw FROM parts)
+            )
+            SELECT k, sum(took) / nullIf(sum(n), 0) AS avg_trace_latency FROM (
+                SELECT raw AS k, n, took FROM parts
+                WHERE (SELECT count() FROM active_rmap) = 0
+                UNION ALL
+                SELECT ifNull(active_rmap.survivor, p.raw) AS k, p.n AS n, p.took AS took
+                FROM parts AS p LEFT JOIN active_rmap ON active_rmap.any_id = p.raw
+                WHERE (SELECT count() FROM active_rmap) > 0
+            ) AS merged GROUP BY k HAVING sum(n) > 0
         """  # noqa: S608
 
     @staticmethod
@@ -1427,35 +1654,220 @@ class SessionPage(_Page):
         return ", ".join(parts)
 
     def _base(self, bound: _Bound, raw_ids: Sequence[str] | None = None) -> str:
-        """One row per session: when it ran, what it used, how many traces."""
+        """One row per session: when it ran, what it used, how many traces.
+
+        Core totals aggregate directly by ``session_id`` on TrajectDB's
+        single-key Path 4.0 without reading shredded attributes; usage marks
+        and repeating summary wrappers are adjusted in sparse delta CTEs, and
+        merged sessions (``trace_session_id_remap``) run on a guarded path.
+        """
         only = f" AND session_id IN {bound.texts(raw_ids)}" if raw_ids is not None else ""
-        inner = (
-            "SELECT session_id AS raw, trace_id AS tid, project_id AS pid, "  # noqa: S608
-            f"min(start_ns) AS st, max(end_ns) AS en, {_usage_columns()}, "
-            "count() AS spans_seen, countIf(status = 'ERROR') AS failed "
-            f"FROM spans WHERE {self._scope(bound)}{only} GROUP BY raw, tid, pid"
-        )
-        merged = self._merged(
-            inner,
-            "min(x.pid) AS project_id, uniqExact(x.pid) AS project_count, "
-            "min(x.st) AS first_ns, greatest(max(ifNull(x.en, x.st)), max(x.st)) AS last_ns, "
-            "uniqExact(x.tid) AS traces_count, sum(x.spans_seen) AS spans_count, "
-            f"{_usage_sum('cost')} AS known_cost, {_usage_sum('unpriced')} AS unpriced, "
-            f"{_usage_sum('tokens')} AS total_tokens, "
-            f"{_usage_sum('input_tokens')} AS input_tokens, "
-            f"{_usage_sum('output_tokens')} AS output_tokens, sum(x.failed) AS errors, "
-            "sum(x.source_summaries) AS source_summaries, "
-            "sum(x.model_calls) AS observed_request_count",
+        scope = f"{self._scope(bound)}{only}"
+        single_project = len(self.project_ids) == 1
+        if single_project:
+            project_cte = ""
+            project_join = ""
+            project_cols = f"{bound.value(self.project_ids[0])} AS project_id, 1 AS project_count"
+        else:
+            project_cte = f""", by_project AS (
+                SELECT ifNull(active_rmap.survivor, p.raw) AS k,
+                    min(p.pid) AS project_id, uniqExact(p.pid) AS project_count
+                FROM (
+                    SELECT session_id AS raw, project_id AS pid
+                    FROM spans WHERE {scope} GROUP BY raw, pid
+                ) AS p LEFT JOIN active_rmap ON active_rmap.any_id = p.raw
+                GROUP BY k
+            )"""
+            project_join = "LEFT JOIN by_project AS bp ON bp.k = core.k"
+            project_cols = "bp.project_id AS project_id, bp.project_count AS project_count"
+        deltas = _usage_delta_ctes(
+            "session_id",
+            scope,
+            per_project=not single_project,
+            include_priced=False,
+            include_session_extras=True,
         )
         return f"""
-            SELECT k, project_id, project_count, input_tokens, output_tokens, errors,
-                intDiv(first_ns, 1000) AS session_start_us,
-                intDiv(last_ns, 1000) AS session_end_us,
-                (last_ns - first_ns) / 1000000000 AS duration,
-                if(unpriced > 0, NULL, known_cost) AS total_cost,
-                total_tokens, traces_count, spans_count, source_summaries,
-                observed_request_count
-            FROM ({merged}) AS sums
+            WITH rmap AS (
+                SELECT any_id, survivor FROM ({self._map(SESSION_REMAP)}) AS rm
+            ), base_raw AS (
+                SELECT session_id AS k,
+                    min(start_ns) AS first_ns, max(start_ns) AS last_start,
+                    max(end_ns) AS last_end, uniqExact(trace_id) AS traces_count,
+                    count() AS spans_count, sum(cost_usd) AS raw_cost,
+                    sum(total_tokens) AS raw_tokens, sum(input_tokens) AS raw_input,
+                    sum(output_tokens) AS raw_output,
+                    countIf(status = 'ERROR') AS errors,
+                    countIf(kind = 'LLM') AS raw_model_calls
+                FROM spans WHERE {scope} GROUP BY k
+            ), active_rmap AS (
+                SELECT any_id, survivor FROM rmap
+                WHERE any_id IN (SELECT k FROM base_raw)
+            ), merged_core AS (
+                SELECT k,
+                    min(first_ns) AS first_ns, max(last_start) AS last_start,
+                    max(last_end) AS last_end, count() AS traces_count,
+                    sum(spans_count) AS spans_count, sum(raw_cost) AS raw_cost,
+                    sum(raw_tokens) AS raw_tokens, sum(raw_input) AS raw_input,
+                    sum(raw_output) AS raw_output, sum(errors) AS errors,
+                    sum(raw_model_calls) AS raw_model_calls
+                FROM (
+                    SELECT active_rmap.survivor AS k, m.tid AS tid,
+                        min(m.first_ns) AS first_ns, max(m.last_start) AS last_start,
+                        max(m.last_end) AS last_end, sum(m.spans_count) AS spans_count,
+                        sum(m.raw_cost) AS raw_cost, sum(m.raw_tokens) AS raw_tokens,
+                        sum(m.raw_input) AS raw_input, sum(m.raw_output) AS raw_output,
+                        sum(m.errors) AS errors, sum(m.raw_model_calls) AS raw_model_calls
+                    FROM (
+                        SELECT session_id AS raw, trace_id AS tid,
+                            min(start_ns) AS first_ns, max(start_ns) AS last_start,
+                            max(end_ns) AS last_end, count() AS spans_count,
+                            sum(cost_usd) AS raw_cost, sum(total_tokens) AS raw_tokens,
+                            sum(input_tokens) AS raw_input, sum(output_tokens) AS raw_output,
+                            countIf(status = 'ERROR') AS errors,
+                            countIf(kind = 'LLM') AS raw_model_calls
+                        FROM spans
+                        WHERE (SELECT count() FROM active_rmap) > 0 AND {scope}
+                          AND session_id IN (SELECT any_id FROM active_rmap)
+                        GROUP BY raw, tid
+                    ) AS m INNER JOIN active_rmap ON active_rmap.any_id = m.raw
+                    GROUP BY k, tid
+                ) AS mbt GROUP BY k
+            ), core AS (
+                SELECT * FROM base_raw
+                WHERE (SELECT count() FROM active_rmap) = 0 OR k NOT IN (SELECT any_id FROM active_rmap)
+                UNION ALL
+                SELECT * FROM merged_core
+            ){project_cte}, {deltas}
+            SELECT core.k AS k, {project_cols},
+                core.raw_input + ifNull(d.d_input, 0) AS input_tokens,
+                core.raw_output + ifNull(d.d_output, 0) AS output_tokens,
+                core.errors AS errors,
+                intDiv(core.first_ns, 1000) AS session_start_us,
+                intDiv(greatest(ifNull(core.last_end, core.last_start), core.last_start), 1000)
+                    AS session_end_us,
+                (greatest(ifNull(core.last_end, core.last_start), core.last_start) - core.first_ns)
+                    / 1000000000 AS duration,
+                if(ifNull(d.d_unpriced, 0) > 0, NULL,
+                    round(core.raw_cost + ifNull(d.d_cost, 0), 12)) AS total_cost,
+                core.raw_tokens + ifNull(d.d_tokens, 0) AS total_tokens,
+                core.traces_count AS traces_count, core.spans_count AS spans_count,
+                ifNull(d.d_source_summaries, 0) AS source_summaries,
+                core.raw_model_calls + ifNull(d.d_model_calls, 0) AS observed_request_count
+            FROM core
+            {project_join}
+            LEFT JOIN usage_delta AS d ON d.k = core.k
+        """  # noqa: S608
+
+    def _light_base(
+        self,
+        bound: _Bound,
+        *,
+        need_end: bool = False,
+        need_errors: bool = False,
+        need_traces: bool = False,
+        need_projects: bool = False,
+    ) -> str:
+        """Minimal Path 4.0 session base for ``series`` and ``count`` when no
+        usage columns are needed."""
+        scope = self._scope(bound)
+        raw_cols = ["min(start_ns) AS first_ns", "count() AS spans_count"]
+        reagg_cols = ["min(b.first_ns) AS first_ns", "sum(b.spans_count) AS spans_count"]
+        out_cols = [
+            "core.k AS k",
+            "intDiv(core.first_ns, 1000) AS session_start_us",
+            "core.spans_count AS spans_count",
+        ]
+        if need_end:
+            raw_cols += ["max(start_ns) AS last_start", "max(end_ns) AS last_end"]
+            reagg_cols += ["max(b.last_start) AS last_start", "max(b.last_end) AS last_end"]
+            last_ns = "greatest(ifNull(core.last_end, core.last_start), core.last_start)"
+            out_cols += [
+                f"intDiv({last_ns}, 1000) AS session_end_us",
+                f"({last_ns} - core.first_ns) / 1000000000 AS duration",
+            ]
+        if need_errors:
+            raw_cols.append("countIf(status = 'ERROR') AS errors")
+            reagg_cols.append("sum(b.errors) AS errors")
+            out_cols.append("core.errors AS errors")
+        if need_traces:
+            raw_cols.append("uniqExact(trace_id) AS traces_count")
+            out_cols.append("core.traces_count AS traces_count")
+            m_raw = ["min(start_ns) AS first_ns", "count() AS spans_count"]
+            m_mid = ["min(m.first_ns) AS first_ns", "sum(m.spans_count) AS spans_count"]
+            m_out = [
+                "min(first_ns) AS first_ns",
+                "sum(spans_count) AS spans_count",
+            ]
+            if need_end:
+                m_raw += ["max(start_ns) AS last_start", "max(end_ns) AS last_end"]
+                m_mid += ["max(m.last_start) AS last_start", "max(m.last_end) AS last_end"]
+                m_out += ["max(last_start) AS last_start", "max(last_end) AS last_end"]
+            if need_errors:
+                m_raw.append("countIf(status = 'ERROR') AS errors")
+                m_mid.append("sum(m.errors) AS errors")
+                m_out.append("sum(errors) AS errors")
+            m_out.append("count() AS traces_count")
+            merged_cte = f"""merged_core AS (
+                SELECT k, {", ".join(m_out)} FROM (
+                    SELECT active_rmap.survivor AS k, m.tid AS tid, {", ".join(m_mid)}
+                    FROM (
+                        SELECT session_id AS raw, trace_id AS tid, {", ".join(m_raw)}
+                        FROM spans
+                        WHERE (SELECT count() FROM active_rmap) > 0 AND {scope}
+                          AND session_id IN (SELECT any_id FROM active_rmap)
+                        GROUP BY raw, tid
+                    ) AS m INNER JOIN active_rmap ON active_rmap.any_id = m.raw
+                    GROUP BY k, tid
+                ) AS mbt GROUP BY k
+            )"""
+        else:
+            merged_cte = f"""merged_core AS (
+                SELECT active_rmap.survivor AS k, {", ".join(reagg_cols)}
+                FROM base_raw AS b INNER JOIN active_rmap ON active_rmap.any_id = b.k
+                WHERE (SELECT count() FROM active_rmap) > 0
+                GROUP BY k
+            )"""
+        project_cte = ""
+        project_join = ""
+        if need_projects:
+            if len(self.project_ids) == 1:
+                out_cols += [
+                    f"{bound.value(self.project_ids[0])} AS project_id",
+                    "1 AS project_count",
+                ]
+            else:
+                project_cte = f""", by_project AS (
+                    SELECT ifNull(active_rmap.survivor, p.raw) AS k,
+                        min(p.pid) AS project_id, uniqExact(p.pid) AS project_count
+                    FROM (
+                        SELECT session_id AS raw, project_id AS pid
+                        FROM spans WHERE {scope} GROUP BY raw, pid
+                    ) AS p LEFT JOIN active_rmap ON active_rmap.any_id = p.raw
+                    GROUP BY k
+                )"""
+                project_join = "LEFT JOIN by_project AS bp ON bp.k = core.k"
+                out_cols += [
+                    "bp.project_id AS project_id",
+                    "bp.project_count AS project_count",
+                ]
+        return f"""
+            WITH rmap AS (
+                SELECT any_id, survivor FROM ({self._map(SESSION_REMAP)}) AS rm
+            ), base_raw AS (
+                SELECT session_id AS k, {", ".join(raw_cols)}
+                FROM spans WHERE {scope} GROUP BY k
+            ), active_rmap AS (
+                SELECT any_id, survivor FROM rmap
+                WHERE any_id IN (SELECT k FROM base_raw)
+            ), {merged_cte}, core AS (
+                SELECT * FROM base_raw
+                WHERE (SELECT count() FROM active_rmap) = 0 OR k NOT IN (SELECT any_id FROM active_rmap)
+                UNION ALL
+                SELECT * FROM merged_core
+            ){project_cte}
+            SELECT {", ".join(out_cols)}
+            FROM core {project_join}
         """  # noqa: S608
 
     def _messages(self, bound: _Bound, raw_ids: Sequence[str] | None = None) -> str:
@@ -1475,12 +1887,18 @@ class SessionPage(_Page):
             f"argMax({said}, (x.st, x.tid)) AS last_message",
         )
 
-    def _matching(self, bound: _Bound) -> str:
+    def _matching(
+        self,
+        bound: _Bound,
+        *,
+        base_sql: str | None = None,
+        include_sort: bool = True,
+    ) -> str:
         """``FROM ... WHERE ...`` of the sessions that meet every filter."""
         conditions: list[str] = []
         joins: list[str] = []
         leaves: list[tuple[int, Mapping[str, Any]]] = []
-        needs_messages = any(
+        needs_messages = include_sort and any(
             filter_column(item) in _SESSION_MESSAGES for item in self.sort_params
         )
         for index, item in enumerate(self.filters):
@@ -1518,10 +1936,32 @@ class SessionPage(_Page):
                 f"LEFT JOIN ({self._messages(bound)}) AS messages ON messages.k = base.k"
             )
         where = " AND ".join([*conditions, *leaf_conditions]) or "1 = 1"
+        base = self._base(bound) if base_sql is None else base_sql
         return (
-            f"FROM ({self._base(bound)}) AS base "  # noqa: S608
+            f"FROM ({base}) AS base "  # noqa: S608
             f"{' '.join([*joins, *leaf_joins])} WHERE {where}"
         )
+
+    def _filter_base_needs(self) -> tuple[bool, bool, bool]:
+        """``(need_usage, need_end, need_traces)`` required by ``self.filters``."""
+        need_usage = False
+        need_end = False
+        need_traces = False
+        for item in self.filters:
+            if (
+                is_time_filter(item)
+                or filter_col_type(item) in _NON_NATIVE_TYPES
+                or self._is_custom_attribute(item)
+            ):
+                continue
+            column = filter_column(item)
+            if column in {"total_cost", "total_tokens"}:
+                need_usage = True
+            elif column in {"duration", "end_time"}:
+                need_end = True
+            elif column in {"traces_count", "total_traces_count"}:
+                need_traces = True
+        return need_usage, need_end, need_traces
 
     def _session_ids(self, bound: _Bound, config: Mapping[str, Any]) -> str:
         """The sessions of a session filter, each named by any of its ids."""
@@ -1569,24 +2009,69 @@ class SessionPage(_Page):
         filters, so a chart and the list beside it agree."""
         value = SESSION_SYSTEM_METRICS[metric]
         bound = self._start()
-        matching = self._matching(bound)
+        need_usage, need_end, need_traces = self._filter_base_needs()
+        need_errors = metric == "error_rate"
+        if metric in {
+            "tokens", "total_tokens", "prompt_tokens", "input_tokens",
+            "completion_tokens", "output_tokens", "cost", "total_cost",
+        }:
+            need_usage = True
+        elif metric == "avg_duration":
+            need_end = True
+        elif metric in {"avg_traces_per_session", "total_traces_count"}:
+            need_traces = True
+        base_sql = (
+            None
+            if need_usage
+            else self._light_base(
+                bound,
+                need_end=need_end,
+                need_errors=need_errors,
+                need_traces=need_traces,
+            )
+        )
+        matching = self._matching(bound, base_sql=base_sql, include_sort=False)
+        shown_cols = ["base.k AS k", "base.session_start_us AS session_start_us"]
+        if metric == "avg_duration":
+            shown_cols.append("base.duration AS duration")
+        elif metric == "error_rate":
+            shown_cols.append("base.errors AS errors")
+        elif metric in {"avg_traces_per_session", "total_traces_count"}:
+            shown_cols.append("base.traces_count AS traces_count")
+        elif metric in {"tokens", "total_tokens"}:
+            shown_cols.append("base.total_tokens AS total_tokens")
+        elif metric in {"prompt_tokens", "input_tokens"}:
+            shown_cols.append("base.input_tokens AS input_tokens")
+        elif metric in {"completion_tokens", "output_tokens"}:
+            shown_cols.append("base.output_tokens AS output_tokens")
+        elif metric in {"cost", "total_cost"}:
+            shown_cols.append("base.total_cost AS total_cost")
         join = ""
         if metric == "latency":
-            took = (
-                "SELECT raw, sum(took) AS took, sum(n) AS roots "  # noqa: S608
-                f"FROM ({self._roots(bound)}) AS of_roots GROUP BY raw"
-            )
-            merged = self._merged(took, "sum(x.took) / nullIf(sum(x.roots), 0) AS latency")
-            join = f"LEFT JOIN ({merged}) AS timed ON timed.k = shown.k"
+            timed = f"""
+                WITH rmap AS (
+                    SELECT any_id, survivor FROM ({self._map(SESSION_REMAP)}) AS rm
+                ), of_roots AS (
+                    {self._roots(bound)}
+                ), active_rmap AS (
+                    SELECT any_id, survivor FROM rmap
+                    WHERE any_id IN (SELECT raw FROM of_roots)
+                )
+                SELECT k, sum(took) / nullIf(sum(n), 0) AS latency FROM (
+                    SELECT raw AS k, n, took FROM of_roots
+                    WHERE (SELECT count() FROM active_rmap) = 0
+                    UNION ALL
+                    SELECT ifNull(active_rmap.survivor, r.raw) AS k, r.n AS n, r.took AS took
+                    FROM of_roots AS r LEFT JOIN active_rmap ON active_rmap.any_id = r.raw
+                    WHERE (SELECT count() FROM active_rmap) > 0
+                ) AS rr GROUP BY k
+            """  # noqa: S608
+            join = f"LEFT JOIN ({timed}) AS timed ON timed.k = shown.k"
         bucket = bucket_sql(interval, "shown.session_start_us * 1000")
         sql = f"""
             SELECT {bucket} AS bucket_ns, {value} AS value, count() AS traffic
             FROM (
-                SELECT base.k AS k, base.session_start_us AS session_start_us,
-                    base.duration AS duration, base.total_cost AS total_cost,
-                    base.total_tokens AS total_tokens, base.input_tokens AS input_tokens,
-                    base.output_tokens AS output_tokens,
-                    base.traces_count AS traces_count, base.errors AS errors
+                SELECT {", ".join(shown_cols)}
                 {matching}
             ) AS shown {join}
             GROUP BY bucket_ns ORDER BY bucket_ns
@@ -1637,7 +2122,18 @@ class SessionPage(_Page):
 
     def count(self) -> Statement:
         bound = self._start()
-        matching = self._matching(bound)
+        need_usage, need_end, need_traces = self._filter_base_needs()
+        base_sql = (
+            None
+            if need_usage
+            else self._light_base(
+                bound,
+                need_end=need_end,
+                need_traces=need_traces,
+                need_projects=True,
+            )
+        )
+        matching = self._matching(bound, base_sql=base_sql, include_sort=False)
         sql = (
             "SELECT count() AS total, max(base.project_count) AS max_project_count "  # noqa: S608
             f"{matching}"
@@ -2221,31 +2717,93 @@ class UserPage(_Page):
         return f" AND user_id IN {bound.texts(raw_ids)}" if raw_ids is not None else ""
 
     def _base(self, bound: _Bound) -> str:
-        inner = (
-            "SELECT user_id AS raw, trace_id AS tid, min(start_ns) AS st, "  # noqa: S608
-            f"max(end_ns) AS en, {_usage_columns()}, "
-            "countIf(kind = 'LLM') AS llm_calls, countIf(kind = 'GUARDRAIL') AS guards, "
-            "countIf(status = 'ERROR') AS errors "
-            f"FROM spans WHERE {self._scope(bound)} GROUP BY raw, tid"
-        )
-        merged = self._merged(
-            inner,
-            "greatest(max(ifNull(x.en, x.st)), max(x.st)) AS last_ns, "
-            "uniqExact(x.tid) AS num_traces, "
-            f"{_usage_sum('cost')} AS known_cost, {_usage_sum('priced')} AS priced, "
-            f"{_usage_sum('unpriced')} AS unpriced, {_usage_sum('tokens')} AS total_tokens, "
-            f"{_usage_sum('input_tokens')} AS input_tokens, "
-            f"{_usage_sum('output_tokens')} AS output_tokens, "
-            "sum(x.llm_calls) AS num_llm_calls, "
-            "uniqExactIf(x.tid, x.guards > 0) AS num_guardrails_triggered, "
-            "uniqExactIf(x.tid, x.errors > 0) AS num_traces_with_errors",
+        """One row per user: last active time, traces, usage, and errors.
+
+        Core totals aggregate directly by ``user_id`` on TrajectDB's single-key
+        Path 4.0 without reading shredded attributes; usage marks and repeating
+        summary wrappers are adjusted in sparse delta CTEs, and merged users
+        (``end_user_id_remap``) run on a guarded path.
+        """
+        scope = self._scope(bound)
+        deltas = _usage_delta_ctes(
+            "user_id",
+            scope,
+            per_project=False,
+            include_priced=True,
+            include_session_extras=False,
         )
         return f"""
-            SELECT k, intDiv(last_ns, 1000) AS last_active_us, num_traces, known_cost,
-                priced, unpriced, if(unpriced > 0, NULL, known_cost) AS total_cost,
-                total_tokens, input_tokens, output_tokens, num_llm_calls,
-                num_guardrails_triggered, num_traces_with_errors
-            FROM ({merged}) AS sums
+            WITH rmap AS (
+                SELECT any_id, survivor FROM ({self._map(USER_REMAP)}) AS rm
+            ), base_raw AS (
+                SELECT user_id AS k,
+                    max(start_ns) AS last_start, max(end_ns) AS last_end,
+                    uniqExact(trace_id) AS num_traces,
+                    sum(cost_usd) AS raw_cost, sum(total_tokens) AS raw_tokens,
+                    sum(input_tokens) AS raw_input, sum(output_tokens) AS raw_output,
+                    countIf({_CORE_PRICED}) AS raw_priced,
+                    countIf(kind = 'LLM') AS num_llm_calls,
+                    uniqExactIf(trace_id, kind = 'GUARDRAIL') AS num_guardrails_triggered,
+                    uniqExactIf(trace_id, status = 'ERROR') AS num_traces_with_errors
+                FROM spans WHERE {scope} GROUP BY k
+            ), active_rmap AS (
+                SELECT any_id, survivor FROM rmap
+                WHERE any_id IN (SELECT k FROM base_raw)
+            ), merged_core AS (
+                SELECT k,
+                    max(last_start) AS last_start, max(last_end) AS last_end,
+                    count() AS num_traces, sum(raw_cost) AS raw_cost,
+                    sum(raw_tokens) AS raw_tokens, sum(raw_input) AS raw_input,
+                    sum(raw_output) AS raw_output, sum(raw_priced) AS raw_priced,
+                    sum(num_llm_calls) AS num_llm_calls,
+                    countIf(trace_guards > 0) AS num_guardrails_triggered,
+                    countIf(trace_errors > 0) AS num_traces_with_errors
+                FROM (
+                    SELECT active_rmap.survivor AS k, m.tid AS tid,
+                        max(m.last_start) AS last_start, max(m.last_end) AS last_end,
+                        sum(m.raw_cost) AS raw_cost, sum(m.raw_tokens) AS raw_tokens,
+                        sum(m.raw_input) AS raw_input, sum(m.raw_output) AS raw_output,
+                        sum(m.raw_priced) AS raw_priced, sum(m.num_llm_calls) AS num_llm_calls,
+                        sum(m.guards) AS trace_guards, sum(m.errors) AS trace_errors
+                    FROM (
+                        SELECT user_id AS raw, trace_id AS tid,
+                            max(start_ns) AS last_start, max(end_ns) AS last_end,
+                            sum(cost_usd) AS raw_cost, sum(total_tokens) AS raw_tokens,
+                            sum(input_tokens) AS raw_input, sum(output_tokens) AS raw_output,
+                            countIf({_CORE_PRICED}) AS raw_priced,
+                            countIf(kind = 'LLM') AS num_llm_calls,
+                            countIf(kind = 'GUARDRAIL') AS guards,
+                            countIf(status = 'ERROR') AS errors
+                        FROM spans
+                        WHERE (SELECT count() FROM active_rmap) > 0 AND {scope}
+                          AND user_id IN (SELECT any_id FROM active_rmap)
+                        GROUP BY raw, tid
+                    ) AS m INNER JOIN active_rmap ON active_rmap.any_id = m.raw
+                    GROUP BY k, tid
+                ) AS mbt GROUP BY k
+            ), core AS (
+                SELECT * FROM base_raw
+                WHERE (SELECT count() FROM active_rmap) = 0 OR k NOT IN (SELECT any_id FROM active_rmap)
+                UNION ALL
+                SELECT * FROM merged_core
+            ), {deltas}
+            SELECT core.k AS k,
+                intDiv(greatest(ifNull(core.last_end, core.last_start), core.last_start), 1000)
+                    AS last_active_us,
+                core.num_traces AS num_traces,
+                round(core.raw_cost + ifNull(d.d_cost, 0), 12) AS known_cost,
+                core.raw_priced + ifNull(d.d_priced, 0) AS priced,
+                ifNull(d.d_unpriced, 0) AS unpriced,
+                if(ifNull(d.d_unpriced, 0) > 0, NULL,
+                    round(core.raw_cost + ifNull(d.d_cost, 0), 12)) AS total_cost,
+                core.raw_tokens + ifNull(d.d_tokens, 0) AS total_tokens,
+                core.raw_input + ifNull(d.d_input, 0) AS input_tokens,
+                core.raw_output + ifNull(d.d_output, 0) AS output_tokens,
+                core.num_llm_calls AS num_llm_calls,
+                core.num_guardrails_triggered AS num_guardrails_triggered,
+                core.num_traces_with_errors AS num_traces_with_errors
+            FROM core
+            LEFT JOIN usage_delta AS d ON d.k = core.k
         """  # noqa: S608
 
     def _who(self, bound: _Bound) -> str:
@@ -2271,39 +2829,72 @@ class UserPage(_Page):
         """  # noqa: S608
 
     def _metric(
-        self, bound: _Bound, group: str, raw_ids: Sequence[str] | None = None
+        self,
+        bound: _Bound,
+        group: str,
+        raw_ids: Sequence[str] | None = None,
+        *,
+        only_sql: str = "",
     ) -> str:
         """A relation of ``k`` and the metrics of one of ``_METRIC_GROUPS``."""
-        scope = self._scope(bound) + self._only(bound, raw_ids)
+        only = only_sql or self._only(bound, raw_ids)
+        scope = self._scope(bound) + only
         if group == "by_session":
-            by_session = f"""
-                SELECT ifNull(uids.survivor, pairs.uid) AS raw,
-                    ifNull(sids.survivor, pairs.sid) AS sid,
-                    min(pairs.st) AS st, max(ifNull(pairs.en, pairs.st)) AS en
-                FROM (
+            return f"""
+                WITH umap AS (
+                    SELECT any_id, survivor FROM ({self._map(USER_REMAP)}) AS u
+                ), smap AS (
+                    SELECT any_id, survivor FROM ({self._map(SESSION_REMAP)}) AS s
+                ), pairs AS (
                     SELECT user_id AS uid, session_id AS sid, min(start_ns) AS st,
                         max(end_ns) AS en
                     FROM spans WHERE {scope} AND session_id != ''
                       AND session_id != '{NIL_UUID}' GROUP BY uid, sid
-                ) AS pairs
-                LEFT JOIN ({self._map(USER_REMAP)}) AS uids ON uids.any_id = pairs.uid
-                LEFT JOIN ({self._map(SESSION_REMAP)}) AS sids ON sids.any_id = pairs.sid
-                GROUP BY raw, sid
+                ), active_umap AS (
+                    SELECT any_id, survivor FROM umap WHERE any_id IN (SELECT uid FROM pairs)
+                ), active_smap AS (
+                    SELECT any_id, survivor FROM smap WHERE any_id IN (SELECT sid FROM pairs)
+                )
+                SELECT k, count() AS num_sessions,
+                    avg((en - st) / 1000000000) AS avg_session_duration
+                FROM (
+                    SELECT uid AS k, sid, st, ifNull(en, st) AS en FROM pairs
+                    WHERE (SELECT count() FROM active_umap) = 0
+                      AND (SELECT count() FROM active_smap) = 0
+                    UNION ALL
+                    SELECT ifNull(active_umap.survivor, p.uid) AS k,
+                        ifNull(active_smap.survivor, p.sid) AS sid,
+                        min(p.st) AS st, max(ifNull(p.en, p.st)) AS en
+                    FROM pairs AS p
+                    LEFT JOIN active_umap ON active_umap.any_id = p.uid
+                    LEFT JOIN active_smap ON active_smap.any_id = p.sid
+                    WHERE (SELECT count() FROM active_umap) > 0
+                       OR (SELECT count() FROM active_smap) > 0
+                    GROUP BY k, sid
+                ) AS sessions GROUP BY k
             """  # noqa: S608
-            return (
-                "SELECT raw AS k, count() AS num_sessions, "  # noqa: S608
-                "avg((en - st) / 1000000000) AS avg_session_duration "
-                f"FROM ({by_session}) AS sessions GROUP BY k"
-            )
         if group == "by_latency":
-            inner = self._first_roots(bound, self._only(bound, raw_ids))
-            return self._merged(inner, "avg(x.took) AS avg_trace_latency")
+            return self._latency_by_owner(bound, only)
         if group == "by_day":
-            inner = (
-                "SELECT user_id AS raw, toStartOfDay(start_ns) AS day FROM spans "  # noqa: S608
-                f"WHERE {scope} GROUP BY raw, day"
-            )
-            return self._merged(inner, "uniqExact(x.day) AS num_active_days")
+            return f"""
+                WITH umap AS (
+                    SELECT any_id, survivor FROM ({self._map(USER_REMAP)}) AS u
+                ), days AS (
+                    SELECT user_id AS raw, toStartOfDay(start_ns) AS day FROM spans
+                    WHERE {scope} GROUP BY raw, day
+                ), active_umap AS (
+                    SELECT any_id, survivor FROM umap WHERE any_id IN (SELECT raw FROM days)
+                )
+                SELECT k, num_active_days FROM (
+                    SELECT raw AS k, count() AS num_active_days FROM days
+                    WHERE (SELECT count() FROM active_umap) = 0 GROUP BY k
+                    UNION ALL
+                    SELECT ifNull(active_umap.survivor, d.raw) AS k,
+                        uniqExact(d.day) AS num_active_days
+                    FROM days AS d LEFT JOIN active_umap ON active_umap.any_id = d.raw
+                    WHERE (SELECT count() FROM active_umap) > 0 GROUP BY k
+                ) AS d_all
+            """  # noqa: S608
         configs, home = self._home_of_eval(bound, self.eval_config_ids)
         inner = f"""
             SELECT owned.raw AS raw, evals.passed AS passed, evals.judged AS judged,
@@ -2346,7 +2937,11 @@ class UserPage(_Page):
         conditions: list[str] = []
         if self.end_user_id is not None:
             conditions.append(self._is_one_of(bound, [self.end_user_id]))
-        needed = {USER_COLUMNS[filter_column(item)] for item in self.sort_params}
+        needed = {
+            col
+            for item in self.sort_params
+            if (col := USER_COLUMNS.get(filter_column(item))) is not None
+        }
         needed |= set(metrics)
         leaves: list[tuple[int, Mapping[str, Any]]] = []
         for index, item in enumerate(self.filters):
@@ -2417,6 +3012,23 @@ class UserPage(_Page):
                 dimensions.append(index)
         return attributes + dimensions
 
+    def _early_metric_groups(self) -> set[str]:
+        """Metric groups referenced by filters or sorts (required before paging)."""
+        needed = {
+            col
+            for item in self.sort_params
+            if (col := USER_COLUMNS.get(filter_column(item))) is not None
+        }
+        for item in self.filters:
+            if (
+                not is_user_date_filter(item)
+                and not is_time_filter(item)
+                and is_user_output_filter(item)
+                and (col := USER_COLUMNS.get(filter_column(item))) is not None
+            ):
+                needed.add(col)
+        return {group for group, names in _METRIC_GROUPS.items() if needed & set(names)}
+
     def page(
         self,
         *,
@@ -2431,15 +3043,25 @@ class UserPage(_Page):
         that number. ``ordered_at`` is the time a cursor goes on from, and
         ``total_count`` counts the users that match (below ``before``).
 
-        ``metrics`` adds columns of ``_METRIC_GROUPS`` to the row. They are read
-        for every user, so a long page is cheaper with ``page_metrics``."""
+        ``metrics`` adds columns of ``_METRIC_GROUPS`` to the row. Groups not
+        referenced by a filter or sort are deferred to the paginated rows."""
         bound = self._start()
         known = {name for names in _METRIC_GROUPS.values() for name in names}
         if unknown := set(metrics) - known:
             raise ValueError(f"unknown user metric: {', '.join(sorted(unknown))}")
-        matching = self._matching(bound, metrics)
-        extra = "".join(f"{self._source(name)} AS {name}, " for name in metrics)
-        moment_sql, order = "base.last_active_us", self.order_clause()
+        order = self.order_clause()
+        early_groups = self._early_metric_groups()
+        requested_groups = [
+            group for group, names in _METRIC_GROUPS.items() if set(metrics) & set(names)
+        ]
+        deferred_groups = [group for group in requested_groups if group not in early_groups]
+        early_metrics = [
+            name
+            for name in metrics
+            if any(name in _METRIC_GROUPS[g] for g in early_groups)
+        ]
+        matching = self._matching(bound, early_metrics)
+        moment_sql = "base.last_active_us"
         if activity_leaf is not None:
             moment_sql = f"intDiv(leaf{int(activity_leaf)}.newest, 1000)"
             order = f"{moment_sql} DESC, base.k DESC"
@@ -2451,7 +3073,8 @@ class UserPage(_Page):
                 f" AND ({moment_sql} < {moment} OR ({moment_sql} = {moment} "
                 f"AND base.k < {bound.value(before[1], 'String')}))"
             )
-        sql = f"""
+        early_extra = "".join(f"{self._source(name)} AS {name}, " for name in early_metrics)
+        core_select = f"""
             SELECT base.k AS end_user_id, who.project_id AS project_id,
                 who.user_id AS user_id, who.user_id_type AS user_id_type,
                 who.user_id_hash AS user_id_hash, who.activated_at_us AS activated_at_us,
@@ -2462,10 +3085,63 @@ class UserPage(_Page):
                 base.output_tokens AS output_tokens, base.num_llm_calls AS num_llm_calls,
                 base.num_guardrails_triggered AS num_guardrails_triggered,
                 base.num_traces_with_errors AS num_traces_with_errors,
-                {extra}{moment_sql} AS ordered_at_us, count() OVER () AS total_count
-            {matching}
-            ORDER BY {order}
-            LIMIT {bound.value(int(limit))} OFFSET {bound.value(int(offset))}
+                {early_extra}{moment_sql} AS ordered_at_us, count() OVER () AS total_count"""
+        limit_sql = f"LIMIT {bound.value(int(limit))} OFFSET {bound.value(int(offset))}"
+        if not deferred_groups:
+            sql = f"""
+                {core_select}
+                {matching}
+                ORDER BY {order}
+                {limit_sql}
+            """  # noqa: S608
+            return Statement(sql, bound.params)
+
+        only_paged = (
+            " AND (SELECT count() FROM paged) > 0 "
+            "AND user_id IN (SELECT raw_id FROM page_raw_ids)"
+        )
+        deferred_joins = []
+        for group in deferred_groups:
+            relation = self._metric(bound, group, only_sql=only_paged)
+            deferred_joins.append(
+                f"LEFT JOIN ({relation}) AS {group} ON {group}.k = p.end_user_id"
+            )
+        out_metrics = "".join(
+            f"p.{name} AS {name}, "
+            if name in early_metrics
+            else f"{self._source(name)} AS {name}, "
+            for name in metrics
+        )
+        sql = f"""
+            WITH page_umap AS (
+                SELECT any_id, survivor FROM ({self._map(USER_REMAP)}) AS u
+            ), paged AS (
+                {core_select},
+                    row_number() OVER (ORDER BY {order}) AS __ord
+                {matching}
+                ORDER BY {order}
+                {limit_sql}
+            ), page_raw_ids AS (
+                SELECT end_user_id AS raw_id FROM paged
+                UNION ALL
+                SELECT any_id AS raw_id FROM page_umap
+                WHERE survivor IN (SELECT end_user_id FROM paged)
+            )
+            SELECT p.end_user_id AS end_user_id, p.project_id AS project_id,
+                p.user_id AS user_id, p.user_id_type AS user_id_type,
+                p.user_id_hash AS user_id_hash, p.activated_at_us AS activated_at_us,
+                p.last_active_us AS last_active_us, p.num_traces AS num_traces,
+                p.total_cost AS total_cost,
+                p.known_cost_fact_count AS known_cost_fact_count,
+                p.unknown_cost_fact_count AS unknown_cost_fact_count,
+                p.total_tokens AS total_tokens, p.input_tokens AS input_tokens,
+                p.output_tokens AS output_tokens, p.num_llm_calls AS num_llm_calls,
+                p.num_guardrails_triggered AS num_guardrails_triggered,
+                p.num_traces_with_errors AS num_traces_with_errors,
+                {out_metrics}p.ordered_at_us AS ordered_at_us, p.total_count AS total_count
+            FROM paged AS p
+            {" ".join(deferred_joins)}
+            ORDER BY p.__ord
         """  # noqa: S608
         return Statement(sql, bound.params)
 

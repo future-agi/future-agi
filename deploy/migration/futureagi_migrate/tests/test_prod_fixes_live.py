@@ -562,4 +562,398 @@ def test_live_delta_reader_indexed_span_export_exact_and_fast(stores):  # noqa: 
     assert elapsed_ms < 2000, f"indexed DeltaReader.rows_after took {elapsed_ms:.1f} ms"
 
 
+def test_live_bulk_then_backfill_zero_span_reads_loads_search_index_first_and_catches_deltas(
+    with_schema, tmp_path, capsys, monkeypatch  # noqa: F811
+):
+    """After ``bulk``, ``backfill`` loads staged ``search-index-*.jsonl.zst`` BEFORE
+    ``copy_spans()``, performs 0 ClickHouse span reads for unchanged units, copies
+    non-span tables, and still catches new/changed/deleted units added after ``bulk``."""
+    from futureagi_migrate import phases as mig_phases
+    from futureagi_migrate.journal import StateJournal
+
+    monkeypatch.setenv("CLICKHOUSE_PASSWORD", live.SECRET)
+    for name in ("CLICKHOUSE_URL", "TRAJECTDB_URL", "TRAJECTDB_API_KEY", "TRAJECTDB_ADMIN_API_KEY", "TRAJECTDB_PG_DSN"):
+        monkeypatch.delenv(name, raising=False)
+    mock = live.MockClickHouse(password=live.SECRET)
+    live.seed(mock)
+    bulk_opts = ("--trajectdb-binary", str(BINARY), "--cutoff-ts", "2027-01-01T00:00:00Z")
+
+    def call(state_dir, *args):
+        code = live.main([
+            "--state-dir", str(state_dir), "--source-url", mock.url, "--target-url", f"http://127.0.0.1:{PORT}",
+            "--skip-postgres=test", "--quiet-seconds", "0", *args,
+        ])
+        out, err = capsys.readouterr()
+        return code, json.loads(out) if out.strip() else {}, err
+
+    orig_groups = mig_phases._groups
+    monkeypatch.setattr(mig_phases, "_groups", lambda parts, sizes, rows, **kw: orig_groups(parts, sizes, 25, **kw))
+
+    try:
+        # Part A: unchanged ClickHouse after bulk -> 0 ClickHouse span reads during backfill.
+        state_a, out_a = tmp_path / "state_a", tmp_path / "bulk_a"
+        code, bulk_res, err = call(
+            state_a, *bulk_opts, "--processes", "2", "--bulk-compress", "zstd",
+            "--bulk-out-dir", str(out_a), "--shards", "1", "bulk",
+        )
+        assert code == 0, err
+        assert bulk_res["search_index_pending"] is True and bulk_res["spans"] == 67
+        assert bulk_res["units"] == 6 and len(bulk_res["search_index_files"]) >= 2
+        assert all(p.endswith(".jsonl.zst") for p in bulk_res["search_index_files"])
+        journal = StateJournal(state_a / "migration_state.sqlite", read_only=True)
+        try:
+            saved_units = {name: val for name, val in journal.watermarks("spans:") if isinstance(val, dict)}
+        finally:
+            journal.close()
+        assert len(saved_units) == 6 and all("done" in val for val in saved_units.values())
+
+        live.shutil.rmtree(DATA, ignore_errors=True)
+        live.shutil.copytree(out_a / "shards" / "shard_0", DATA)
+        with trajectdb(tmp_path / "shard_a.log"):
+            assert call(state_a, "schema")[0] == 0
+            mock.queries.clear()
+            code, bf_res, err = call(state_a, "--processes", "2", "--batch-rows", "20", "backfill")
+            assert code == 0, err
+            # Zero per-unit span reads from ClickHouse!
+            span_reads = [q for q in mock.queries if "FROM spans FINAL WHERE is_deleted = 0 AND project_id =" in q]
+            assert span_reads == [], f"unexpected ClickHouse span reads after bulk: {span_reads}"
+            assert bf_res["tables"]["spans"]["units_copied"] == 0 and bf_res["tables"]["spans"]["rows"] == 0
+            assert bf_res["tables"]["traces"]["rows"] == 13 and bf_res["tables"]["feedbacks"]["rows"] == 8
+            indexed = rows("SELECT span_id FROM span_search_index")
+            assert len(indexed) == 67
+            report = call(state_a, "report")[1]
+            bulk_rec = next(item["payload"] for item in report["receipts"] if item["name"] == "bulk")
+            assert bulk_rec["search_index_pending"] is False and bulk_rec["search_index_loaded"]["rows"] == 67
+            code, ver_res, err = call(state_a, "verify")
+            assert code == 0, err + json.dumps(ver_res, indent=1)
+            assert all(level["status"] == "PASS" for name, level in levels(ver_res).items() if name != "V6")
+
+        # Part B: changes in ClickHouse after bulk -> search index loads BEFORE copy_spans,
+        # untouched units do 0 ClickHouse span reads, and delta/new/deleted units are copied cleanly.
+        state_b, out_b = tmp_path / "state_b", tmp_path / "bulk_b"
+        code, bulk_b, err = call(
+            state_b, *bulk_opts, "--processes", "2", "--bulk-compress", "zstd",
+            "--bulk-out-dir", str(out_b), "--shards", "1", "bulk",
+        )
+        assert code == 0 and bulk_b["spans"] == 67, err
+        live.shutil.rmtree(DATA, ignore_errors=True)
+        live.shutil.copytree(out_b / "shards" / "shard_0", DATA)
+
+        # Mutate ClickHouse AFTER bulk: 1 brand-new day (P1/2026-12-09), 1 added span in
+        # P1/2026-12-02, and 1 soft-deleted span in P1/2026-12-03. All P2/* and P1/2026-12-01 stay untouched.
+        mock.insert(
+            "spans",
+            span(410, project_id=P1, start_time="2026-12-09 10:00:00.000000", input="brand-new-day"),
+            span(411, project_id=P1, start_time="2026-12-02 11:00:00.000000", input="added-existing-day"),
+            span(5, is_deleted=1, _version=1_799_000_000_000_005_000),
+        )
+
+        order: list[str] = []
+        orig_load = mig_phases._load_search_index
+        orig_copy_spans = mig_engine.Copier.copy_spans
+
+        def tracked_load(ctx, files):
+            order.append("load_search_index")
+            return orig_load(ctx, files)
+
+        def tracked_copy_spans(self, table, *, resume=True):
+            order.append("copy_spans")
+            return orig_copy_spans(self, table, resume=resume)
+
+        monkeypatch.setattr(mig_phases, "_load_search_index", tracked_load)
+        monkeypatch.setattr(mig_engine.Copier, "copy_spans", tracked_copy_spans)
+
+        with trajectdb(tmp_path / "shard_b.log"):
+            assert call(state_b, "schema")[0] == 0
+            mock.queries.clear()
+            code, bf_b, err = call(state_b, "--processes", "2", "--batch-rows", "20", "backfill")
+            assert code == 0, err
+            assert order == ["load_search_index", "copy_spans"]
+            span_reads = [q for q in mock.queries if "FROM spans FINAL WHERE is_deleted = 0 AND project_id =" in q]
+            # Untouched P2 units and P1/2026-12-01 must NOT be read from ClickHouse.
+            assert not any(P2 in q for q in span_reads), span_reads
+            assert not any("2026-12-01" in q for q in span_reads), span_reads
+            assert bf_b["tables"]["spans"]["units_copied"] == 3
+            assert bf_b["tables"]["spans"]["rows"] == 2 and bf_b["tables"]["spans"]["tombstones"] == 1
+            assert rows(f"SELECT input_text FROM span_search_index WHERE span_id = '{_sid(410)}'") == [{"input_text": "brand-new-day"}]
+            assert rows(f"SELECT input_text FROM span_search_index WHERE span_id = '{_sid(411)}'") == [{"input_text": "added-existing-day"}]
+            assert rows(f"SELECT span_id FROM span_search_index WHERE span_id = '{_sid(5)}'") == []
+            code, ver_b, err = call(state_b, "verify")
+            assert code == 0 and ver_b["tables"]["spans"] == 68, err + json.dumps(ver_b, indent=1)
+            assert all(level["status"] == "PASS" for name, level in levels(ver_b).items() if name != "V6")
+    finally:
+        mock.close()
+        live.shutil.rmtree(DATA, ignore_errors=True)
+
+
+def test_live_load_search_index_batched_and_resumable_per_file_and_batch(stores, tmp_path):  # noqa: F811
+    """Staged search-index loading batches at ``batch_rows`` (never flushing 1 row per
+    request), skips finished files on resume, and resumes partially-flushed files cleanly."""
+    from futureagi_migrate.journal import StateJournal
+    from futureagi_migrate.parallel import _open_stage_write
+    from futureagi_migrate.phases import Context, _load_search_index
+    from futureagi_migrate.schema import DEFAULT_SCHEMA_DIR
+
+    def write_file(path, start_n: int, count: int) -> str:
+        with _open_stage_write(path, "zstd") as handle:
+            for n in range(start_n, start_n + count):
+                row = {
+                    "project_id": P1, "trace_id": trace_id(n), "span_id": _sid(n), "start_ns": 1_798_000_000_000_000_000 + n,
+                    "parent_span_id": "", "is_root": 1, "tags_text": "[]", "input_text": f"in-{n}", "output_text": f"out-{n}",
+                    "_version": 1_798_000_000_000_000_000 + n, "is_deleted": 0,
+                }
+                handle.write((json.dumps(row, separators=(",", ":")) + "\n").encode())
+        return str(path)
+
+    f1 = write_file(tmp_path / "search-index-00000-000.jsonl.zst", 1000, 30)
+    f2 = write_file(tmp_path / "search-index-00001-000.jsonl.zst", 2000, 30)
+
+    class FlakyTarget(TrajectDBTarget):
+        def __init__(self, url: str, fail_on_call: int):
+            super().__init__(url, retries=0)
+            self.fail_on_call = fail_on_call
+            self.batch_sizes: list[int] = []
+
+        def insert(self, table: str, lines):
+            self.batch_sizes.append(len(lines))
+            if len(self.batch_sizes) == self.fail_on_call:
+                raise mig_engine.AdapterError("simulated transient drop", transient=True)
+            return super().insert(table, lines)
+
+    journal = StateJournal(tmp_path / "state" / "migration_state.sqlite")
+    try:
+        # Fail on call 5: file 1 finishes in 3 batches of 10 (30 rows), file 2 flushes
+        # batch 1 (10 rows) and fails on batch 2.
+        flaky = FlakyTarget(f"http://127.0.0.1:{PORT}", fail_on_call=5)
+        ctx = Context(source=None, target=flaky, journal=journal, schema_dir=DEFAULT_SCHEMA_DIR, batch_rows=10, processes=1)
+        with pytest.raises(mig_engine.AdapterError, match="simulated transient drop"):
+            _load_search_index(ctx, [f1, f2])
+        assert flaky.batch_sizes == [10, 10, 10, 10, 10]
+        assert journal.get_watermark(f"search-index:{f1}") == {"done": True, "offset": 30, "rows": 30}
+        assert journal.get_watermark(f"search-index:{f2}") == {"done": False, "offset": 10, "rows": 10}
+
+        # Retry: file 1 is skipped completely (0 inserts), file 2 sends only the remaining 2 batches of 10.
+        healthy = FlakyTarget(f"http://127.0.0.1:{PORT}", fail_on_call=999)
+        ctx2 = Context(source=None, target=healthy, journal=journal, schema_dir=DEFAULT_SCHEMA_DIR, batch_rows=10, processes=1)
+        loaded = _load_search_index(ctx2, [f1, f2])
+        assert healthy.batch_sizes == [10, 10]
+        assert loaded == {"files": 2, "rows": 60, "resumed_files": 1}
+        assert journal.get_watermark(f"search-index:{f2}") == {"done": True, "offset": 30, "rows": 30}
+        assert len(rows("SELECT span_id FROM span_search_index")) == 60
+
+        # Also verify parallel loading across processes=2 on fresh files.
+        f3 = write_file(tmp_path / "search-index-00002-000.jsonl.zst", 3000, 25)
+        f4 = write_file(tmp_path / "search-index-00003-000.jsonl.zst", 4000, 25)
+        ctx3 = Context(source=None, target=_tdb(), journal=journal, schema_dir=DEFAULT_SCHEMA_DIR, batch_rows=10, processes=2)
+        loaded2 = _load_search_index(ctx3, [f3, f4])
+        assert loaded2 == {"files": 2, "rows": 50, "resumed_files": 0}
+        assert len(rows("SELECT span_id FROM span_search_index")) == 110
+    finally:
+        journal.close()
+
+
+def test_live_bulk_byte_aware_chunking_skew_retry_and_resume(stores, run, tmp_path):  # noqa: F811
+    """Finding #7: bulk splits heavy days by estimated uncompressed byte budget
+    (including intra-day hourly skew), rotates staged files by byte budget,
+    retries per-task transient ClickHouse drops, and resumes durably."""
+    from futureagi_migrate.journal import StateJournal
+
+    # Seed a heavy day (P1/2026-12-08) with 20 wide (~24 KB) spans concentrated in hours 10 & 14 (~480 KB total).
+    heavy_spans = [
+        span(
+            500 + i,
+            project_id=P1,
+            start_time=f"2026-12-08 {10 if i < 10 else 14}:{i % 10:02d}:00.000000",
+            end_time=f"2026-12-08 {10 if i < 10 else 14}:{i % 10:02d}:05.000000",
+            input="A" * 12_000,
+            output="B" * 12_000,
+        )
+        for i in range(20)
+    ]
+    stores.insert("spans", *heavy_spans)
+    total_expected = 67 + len(heavy_spans)
+
+    out = tmp_path / "bulk_bytes"
+    bulk_args = (
+        "--trajectdb-binary", str(BINARY), "--cutoff-ts", "2027-01-01T00:00:00Z",
+        "--bulk-out-dir", str(out), "--shards", "1", "--bulk-compress", "zstd",
+        "--bulk-part-bytes", "120000", "--bulk-file-bytes", "180000",
+    )
+
+    # First run: break on hour 14 of the heavy day so earlier byte-bounded tasks commit atomically.
+    stores.break_next = "2026-12-08 14:"
+    code, _, err = run(*bulk_args, "--processes", "1", "bulk")
+    assert code == 1 and "broke off" in err
+    assert list((out / "staged").rglob("*.tmp")) == []
+
+    # Verify bulk:plan split the heavy day into sub-day [start_s, end_s) slices and produced multiple tasks.
+    journal = StateJournal(tmp_path / "state" / "migration_state.sqlite", read_only=True)
+    try:
+        plan = journal.get_watermark("bulk:plan", {})
+    finally:
+        journal.close()
+    assert len(plan["tasks"]) >= 4
+    heavy_parts = [p for _, plist in plan["tasks"] for p in plist if p[0] == P1 and p[1] == "2026-12-08"]
+    assert len(heavy_parts) >= 4 and all(len(p) == 6 for p in heavy_parts)
+    # ClickHouse span reads for the heavy day used sub-day time windows without ORDER BY.
+    heavy_reads = [q for q in stores.queries if "FROM `spans` FINAL" in q and "2026-12-08" in q]
+    assert heavy_reads and all("ORDER BY" not in q for q in heavy_reads)
+    assert any("2026-12-08 10:" in q or "2026-12-08 14:" in q for q in heavy_reads)
+
+    # Mismatched --bulk-part-bytes on --resume must be refused.
+    code, _, err = run(
+        "--trajectdb-binary", str(BINARY), "--cutoff-ts", "2027-01-01T00:00:00Z",
+        "--bulk-out-dir", str(out), "--shards", "1", "--bulk-compress", "zstd",
+        "--bulk-part-bytes", "999999", "--bulk-file-bytes", "180000", "--resume", "bulk",
+    )
+    assert code == 3 and "cannot --resume" in err
+
+    # Resume with transient mid-stream ClickHouse NetException drops on the remaining heavy hour.
+    stores.drop_mid_stream = "2026-12-08 14:"
+    stores.drop_mid_stream_mode = "net_exception"
+    stores.drop_mid_stream_count = 2
+    code, result, err = run(*bulk_args, "--processes", "2", "--resume", "bulk")
+    assert code == 0, err
+    assert result["resumed_tasks"] >= 1 and result["tasks"] >= 4
+    assert result["part_bytes"] == 120_000 and result["file_bytes"] == 180_000
+    assert result["spans"] == sum(result["per_shard"]) == total_expected
+    assert stores.drop_mid_stream_count == 0
+    assert len(list((out / "staged").glob("spans-*.jsonl.zst"))) >= 4
+
+    # Backfill + verify against the live TrajectDB confirm full parity.
+    code, _, err = run("backfill")
+    assert code == 0, err
+    assert len(rows("SELECT span_id FROM span_search_index")) == total_expected
+    code, vres, err = run("verify")
+    assert code == 0 and vres["tables"]["spans"] == total_expected, err + json.dumps(vres, indent=1)
+
+
+def test_live_parallel_oav_verify_parity_workers_and_processes(stores, run, monkeypatch):  # noqa: F811
+    """Finding #8: parallel verify of ``observed_attribute_values`` across both
+    ``--workers`` and ``--processes`` partitions the table and matches single-process
+    verify with 100% parity on clean stores, quarantined rows, and multi-partition drift."""
+    monkeypatch.setattr(mig_engine, "TABLE_CHUNK_THRESHOLD", 20)
+    monkeypatch.setattr(mig_engine, "TABLE_PART_ROWS", 12)
+    orig_init = mig_engine.Copier.__init__
+
+    def patched_init(self, *args, **kwargs):
+        kwargs.setdefault("table_chunk_threshold", 20)
+        kwargs.setdefault("table_part_rows", 12)
+        orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(mig_engine.Copier, "__init__", patched_init)
+
+    _create_oav(stores)
+    oav_rows = [
+        *(_oav_row(P1, "hot_key", f"h{n}", fingerprint=f"{n % 16:x}{n:015x}") for n in range(24)),
+        *(_oav_row(P1, "cold_key", f"c{n}") for n in range(6)),
+        *(_oav_row(P2, "env", f"p2_{n}") for n in range(6)),
+        *(_oav_row(P3, "env", f"p3_{n}") for n in range(6)),
+        _oav_row(P2, "env", f"bad {NOT_UTF8}", fingerprint="badfp00000000000"),
+    ]
+    stores.insert(OAV_TABLE, *oav_rows)
+    code, bf, err = run("--processes", "2", "backfill")
+    assert code == 0 and bf["quarantined"]["tables"] == {OAV_TABLE: 1}, err
+
+    def run_verify(workers: int, processes: int):
+        stores.queries.clear()
+        code, res, err = run("--workers", str(workers), "--processes", str(processes), "verify")
+        return code, res, err, list(stores.queries)
+
+    # 1. Clean pass (with 1 quarantined row): 1/1, 4/1, and 2/2 must match identically.
+    c1, r1, e1, _ = run_verify(1, 1)
+    c_w, r_w, e_w, q_w = run_verify(4, 1)
+    c_p, r_p, e_p, q_p = run_verify(2, 2)
+    assert c1 == c_w == c_p == 0, f"{e1}\n{e_w}\n{e_p}"
+    assert r1 == r_w == r_p
+    assert r1["tables"][OAV_TABLE] == 42
+    # Parallel verify modes actually issued partitioned ClickHouse OAV reads!
+    for queries in (q_w, q_p):
+        part_reads = [q for q in queries if "observed_attribute_values" in q and "WHERE (`organization_id` =" in q]
+        assert len(part_reads) >= 4, part_reads
+
+    # 2. Introduce drift across 3 separate partitions: tampered row in P1, missing row in P2,
+    #    and unquarantined non-UTF-8 row in P3.
+    [tampered] = rows(f"SELECT * FROM fi_observed_attribute_values FINAL WHERE project_id = '{P1}' AND attribute_key = 'hot_key' AND value_json = '\"h0\"'")
+    put("fi_observed_attribute_values", {**tampered, "value_search_text_folded": "tampered", "last_seen": "2026-12-02 00:00:00.000000"})
+    _tdb().execute(f"DELETE FROM fi_observed_attribute_values WHERE project_id = '{P2}' AND value_json = '\"p2_0\"'")
+    stores.insert(OAV_TABLE, _oav_row(P3, "env", f"unquarantined {NOT_UTF8}", fingerprint="badfp99999999999"))
+
+    dc1, dr1, _, _ = run_verify(1, 1)
+    dc_w, dr_w, _, _ = run_verify(4, 1)
+    dc_p, dr_p, _, _ = run_verify(2, 2)
+    assert dc1 == dc_w == dc_p == 2
+    assert dr1 == dr_w == dr_p
+    assert levels(dr1)["V1"]["mismatches"] >= 1 and levels(dr1)["V3"]["mismatches"] >= 1 and levels(dr1)["V4"]["mismatches"] >= 3
+
+
+def test_live_clickhouse_midstream_retry_copier_items_tables_and_verify(stores, run):  # noqa: F811
+    """Finding #4: mid-stream ClickHouse drops (socket drops, Code: 209 NetException,
+    truncated lines) retry cleanly across spans (preserving durable cursor progress
+    and superseded handling even when drops > retries), trajectory_items, tables,
+    deletions, and verify."""
+    _create_oav(stores)
+    stores.insert(OAV_TABLE, *(_oav_row(P1, "env", f"v{n}") for n in range(15)))
+
+    # 1. Five mid-stream Code: 209 NetException drops during backfill with --retries 2 --batch-rows 4:
+    #    forward progress resets the consecutive retry counter and commits every batch cleanly.
+    stores.drop_mid_stream = "ORDER BY trace_id, id"
+    stores.drop_mid_stream_mode = "net_exception"
+    stores.drop_mid_stream_count = 5
+    code, result, err = run("--retries", "2", "--batch-rows", "4", "--workers", "1", "backfill")
+    assert code == 0, err
+    assert result["tables"]["spans"]["rows"] == 67 and result["tables"]["spans"]["superseded"] == 1
+    assert result["tables"][OAV_TABLE]["rows"] == 15
+    assert stores.drop_mid_stream_count == 0
+
+    # 2. Truncated mid-stream drop on trajectory_items during span content reassembly on catchup.
+    item = '{"role":"user","content":"retried item"}'
+    full_input = f"[{item}]"
+    checksum = hashlib.sha256(full_input.encode()).digest()[:16].hex()
+    stores.insert("trajectory_items", {"project_id": P1, "scope_id": "s-retry", "item_hash": "r" * 32, "content": item, "persisted_at": "2026-12-01 00:00:00.000000"})
+    stores.insert(
+        "spans",
+        span(
+            610,
+            input="preview",
+            input_item_hashes=["r" * 32],
+            item_scope_id="s-retry",
+            payload_encoding="items_v1",
+            payload_envelope=json.dumps({"v": 2, "in": {"g": ["[", "]"], "r": "m", "x": checksum}}),
+        ),
+    )
+    stores.drop_mid_stream = "FROM trajectory_items FINAL"
+    stores.drop_mid_stream_mode = "truncated"
+    stores.drop_mid_stream_count = 2
+    code, result, err = run("--retries", "3", "catchup")
+    assert code == 0 and result["tables"]["spans"]["rows"] == 1, err
+    assert stores.drop_mid_stream_count == 0
+    assert rows(f"SELECT input FROM spans WHERE span_id = '{_sid(610)}'") == [{"input": full_input}]
+
+    # 3. Mid-stream drop on table deletion stream (saved_tags) on catchup.
+    stores.insert("saved_tags", {
+        "project_id": P1, "entity_type": "trace", "entity_id": trace_id(1), "tags": '["vip"]',
+        "organization_id": ORG, "workspace_id": None, "updated_by": None,
+        "version": "2026-12-05 00:00:00.000000", "is_deleted": 1,
+    })
+    stores.drop_mid_stream = "FROM `saved_tags` WHERE `is_deleted` = 1"
+    stores.drop_mid_stream_mode = "net_exception"
+    stores.drop_mid_stream_count = 1
+    code, result, err = run("--retries", "3", "catchup")
+    assert code == 0 and result["tables"]["saved_tags"]["tombstones"] == 1, err
+    assert stores.drop_mid_stream_count == 0
+
+    # 4. Mid-stream drops during verify on BOTH spans and OAV recover seamlessly with PASS.
+    stores.drop_mid_stream = "ORDER BY trace_id, id"
+    stores.drop_mid_stream_mode = "socket"
+    stores.drop_mid_stream_count = 2
+    code, vres, err = run("--retries", "3", "verify")
+    assert code == 0 and vres["tables"]["spans"] == 68 and stores.drop_mid_stream_count == 0, err + json.dumps(vres, indent=1)
+
+    stores.drop_mid_stream = "observed_attribute_values"
+    stores.drop_mid_stream_mode = "net_exception"
+    stores.drop_mid_stream_count = 2
+    code, vres2, err = run("--retries", "3", "verify")
+    assert code == 0 and vres2["tables"][OAV_TABLE] == 15 and stores.drop_mid_stream_count == 0, err + json.dumps(vres2, indent=1)
+
 

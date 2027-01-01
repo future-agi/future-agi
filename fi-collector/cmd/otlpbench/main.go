@@ -92,7 +92,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	f.StringVar(&c.Endpoint, "endpoint", c.Endpoint, "collector OTLP endpoint: the full OTLP/HTTP traces URL, or http(s)://host:port for --encoding grpc")
 	f.StringVar(&c.Encoding, "encoding", c.Encoding, "wire path: protobuf (OTLP/HTTP protobuf), json (OTLP/HTTP JSON) or grpc (OTLP/gRPC)")
 	f.BoolVar(&c.Gzip, "gzip", c.Gzip, "gzip-compress request bodies (HTTP) or messages (gRPC), as SDK exporters usually do")
-	f.StringVar(&c.TrajectDBURL, "ch-url", c.TrajectDBURL, "independent read-only TrajectDB HTTP endpoint")
+	f.StringVar(&c.TrajectDBURL, "trajectdb-url", c.TrajectDBURL, "independent read-only TrajectDB HTTP endpoint")
 	f.StringVar(&c.Database, "database", c.Database, "TrajectDB database")
 	f.StringVar(&c.Table, "table", c.Table, "logical spans table (distributed table for a cluster)")
 	f.StringVar(&c.ProjectID, "project-id", "", "dedicated test project UUID")
@@ -120,7 +120,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	f.IntVar(&c.MaxSentinels, "max-sentinels", c.MaxSentinels, "at most this many read-visible lag sentinels (the first span of every k-th request)")
 	f.BoolVar(&c.DurableLag, "durable-lag", c.DurableLag, "measure ingested_at_ns minus the scheduled send for every stored span (one extra query per verification chunk)")
 	f.DurationVar(&c.CollectorPollInterval, "collector-poll-interval", c.CollectorPollInterval, "collector /healthz backlog sampling period (with --collector-health-url)")
-	f.Int64Var(&c.VerifyChunk, "verify-chunk", c.VerifyChunk, "exact distinct verification chunk size in spans (bounded CH memory)")
+	f.Int64Var(&c.VerifyChunk, "verify-chunk", c.VerifyChunk, "exact distinct verification chunk size in spans (bounded TrajectDB memory)")
 	f.DurationVar(&c.VerifyTimeout, "verify-timeout", c.VerifyTimeout, "exact-ID verification budget; 0 derives one from the run size")
 	f.DurationVar(&c.DurableLagTimeout, "durable-lag-timeout", c.DurableLagTimeout, "separate budget of the durable lag queries; 0 means the size of the exact-ID budget")
 	f.DurationVar(&c.VerifyQueryTimeout, "verify-query-timeout", c.VerifyQueryTimeout, "per chunk query limit (server and client); 0 derives one from the chunk size")
@@ -148,7 +148,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	nodes := f.String("nodes", "", "JSON array of named TrajectDB node HTTP URLs for resource measurements")
 	probes := f.String("read-probes", "", "JSON array of actual authenticated read-only application API requests")
 	otlpEnv := f.String("otlp-headers-env", "", "env variable containing JSON header name:value pairs, not written to artifacts")
-	chEnv := f.String("ch-headers-env", "", "env variable containing read-only TrajectDB auth headers")
+	tdbEnv := f.String("trajectdb-headers-env", "", "env variable containing read-only TrajectDB auth headers")
 	out := f.String("out", "", "new result path; also writes .telemetry.jsonl; refuses overwriting")
 	var declared faultFlags
 	f.Var(&declared, "declare-fault", "name@offset+duration of a disruption YOU perform on an isolated stack during the load (e.g. trajectdb-stop@10m+60m); repeatable; recorded as declared, never performed by the tool")
@@ -186,7 +186,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		options.TrajectDBHeaders, err = ingestbench.HeadersFromEnv(*chEnv)
+		options.TrajectDBHeaders, err = ingestbench.HeadersFromEnv(*tdbEnv)
 		if err != nil {
 			return err
 		}
@@ -330,7 +330,7 @@ func verifyCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	f.SetOutput(stdout)
 	checkpoint := f.String("checkpoint", "", "verification checkpoint written by --verify-checkpoint (updated in place as chunks finish)")
 	out := f.String("out", "", "new path for the verification result; refuses overwriting")
-	chEnv := f.String("ch-headers-env", "", "env variable containing read-only TrajectDB auth headers")
+	tdbEnv := f.String("trajectdb-headers-env", "", "env variable containing read-only TrajectDB auth headers")
 	confirmRemote := f.String("confirm-remote", "", "must equal the run ID when the TrajectDB URL is not loopback")
 	timeout := f.Duration("verify-timeout", 0, "exact-ID budget for this resume; 0 keeps the run's budget")
 	durableTimeout := f.Duration("durable-lag-timeout", 0, "durable lag budget for this resume; 0 keeps the run's budget")
@@ -340,12 +340,12 @@ func verifyCommand(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	if *checkpoint == "" || *out == "" || len(f.Args()) != 0 {
-		return fmt.Errorf("usage: otlpbench verify --checkpoint path --out new-result.json [--ch-headers-env NAME]")
+		return fmt.Errorf("usage: otlpbench verify --checkpoint path --out new-result.json [--trajectdb-headers-env NAME]")
 	}
 	if *timeout < 0 || *timeout > 72*time.Hour || *durableTimeout < 0 || *durableTimeout > 72*time.Hour || *queryTimeout < 0 || *queryTimeout > time.Hour || *retries > 10 {
 		return fmt.Errorf("verify-timeout and durable-lag-timeout <= 72h, verify-query-timeout <= 1h, verify-query-retries <= 10")
 	}
-	headers, err := ingestbench.HeadersFromEnv(*chEnv)
+	headers, err := ingestbench.HeadersFromEnv(*tdbEnv)
 	if err != nil {
 		return err
 	}

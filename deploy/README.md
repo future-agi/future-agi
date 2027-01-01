@@ -87,7 +87,7 @@ overlay after Distributed and the production overlay. It adds the explicit
 without changing the zero-configuration default stack.
 
 ```bash
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml \
   -f deploy/docker-compose.production.yml \
   -f deploy/docker-compose.cold-storage.yml up -d --wait

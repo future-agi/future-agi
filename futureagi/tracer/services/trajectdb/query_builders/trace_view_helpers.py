@@ -59,6 +59,7 @@ from tracer.services.trajectdb.query_builders.filters import (
     FilterTranslationError as UnsupportedFilterShapeError,
 )
 from tracer.services.trajectdb.query_builders.filters import (
+    ROOT_MARK_SQL,
     indexed_arms,
     is_large_number,
     large_number_sql,
@@ -2205,6 +2206,127 @@ def _all(parts: Iterable[str]) -> str:
     return " AND ".join(f"({part})" for part in parts)
 
 
+_MAX_I64_NS = (1 << 63) - 1
+_SAFE_ID_SCOPE_RE = re.compile(
+    r"^(?:trace_id|span_id)\s+(?:=\s*\{[a-zA-Z0-9_]+:String\}|IN\s*\{[a-zA-Z0-9_]+:Array\(String\)\})$"
+)
+# Native core numeric/time root columns accelerated by TrajectDB's Top-K
+# ``try_vectorized_span_scan`` (SortCol::DurationNs / StartNs / CostUsd / Tokens).
+_TOPK_ROOT_SORTS: dict[str, str] = {
+    "latency": "duration_ms",
+    "latency_ms": "duration_ms",
+    "created_at": "start_ns",
+    "start_time": "start_ns",
+}
+_TOPK_NON_USAGE_ROOT_SORTS: dict[str, str] = {
+    "cost": "cost_usd",
+    "prompt_tokens": "input_tokens",
+    "completion_tokens": "output_tokens",
+}
+# Usage total columns where raw ``sum(col)`` is a sound upper bound for
+# non-negative spans (``total_tokens`` can add reported tokens so it stays on
+# the full path).
+_TOPK_USAGE_DESC_SORTS: dict[str, str] = {
+    "cost": "cost_usd",
+    "prompt_tokens": "input_tokens",
+    "completion_tokens": "output_tokens",
+}
+
+
+def _strip_outer_parens(expr: str) -> str:
+    text = expr.strip()
+    while text.startswith("(") and text.endswith(")"):
+        depth, in_quote, escaped, wraps = 0, False, False, True
+        for idx, ch in enumerate(text):
+            if in_quote:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == "'":
+                    in_quote = False
+                continue
+            if ch == "'":
+                in_quote = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(text) - 1:
+                    wraps = False
+                    break
+        if not wraps or depth != 0:
+            break
+        text = text[1:-1].strip()
+    return text
+
+
+def _top_level_conjuncts(expr: str) -> list[str]:
+    """Split an SQL predicate on top-level ``AND`` (outside parens/quotes)."""
+    text = _strip_outer_parens(expr)
+    if not text:
+        return []
+    parts: list[str] = []
+    depth, in_quote, escaped, start = 0, False, False, 0
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if in_quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                in_quote = False
+            i += 1
+            continue
+        if ch == "'":
+            in_quote = True
+            i += 1
+        elif ch == "(":
+            depth += 1
+            i += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            i += 1
+        elif (
+            depth == 0
+            and text[i : i + 2].upper() == "OR"
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_"))
+            and (i + 2 == n or not (text[i + 2].isalnum() or text[i + 2] == "_"))
+        ):
+            return [text]
+        elif (
+            depth == 0
+            and text[i : i + 3].upper() == "AND"
+            and (i == 0 or text[i - 1].isspace() or text[i - 1] == ")")
+            and (i + 3 == n or text[i + 3].isspace() or text[i + 3] == "(")
+        ):
+            parts.extend(_top_level_conjuncts(text[start:i]))
+            i += 3
+            start = i
+        else:
+            i += 1
+    tail = _strip_outer_parens(text[start:])
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _narrow_root_scope(base_scope: str, tests: Iterable[str]) -> str:
+    """Narrow ``root_arms`` scope with safe bound ``trace_id`` / ``span_id``
+    equality or ``IN`` conjuncts from ``tests`` so point lookups never scan
+    the full time window checking for legacy unmarked roots."""
+    extras: list[str] = []
+    seen: set[str] = set()
+    for test in tests:
+        for conj in _top_level_conjuncts(test):
+            if _SAFE_ID_SCOPE_RE.match(conj) and conj not in seen:
+                seen.add(conj)
+                extras.append(conj)
+    return " AND ".join([base_scope, *extras]) if extras else base_scope
+
+
 class _ViewListBuilder(BaseQueryBuilder):
     """One list request: its statement, and the fields of its rows."""
 
@@ -2288,7 +2410,15 @@ class _ViewListBuilder(BaseQueryBuilder):
     def nearby_scope(self) -> str:
         """The live spans that can belong to a trace of the window."""
         self.params["near_ns"] = to_ns(self.start_date - CHILD_START_FLOOR)
-        return f"{self.project_where()} AND start_ns >= {{near_ns:Int64}}"
+        try:
+            upper = to_ns(self.end_date + CHILD_START_FLOOR)
+        except OverflowError:
+            upper = _MAX_I64_NS
+        self.params["near_end_ns"] = min(upper, _MAX_I64_NS)
+        return (
+            f"{self.project_where()} AND start_ns >= {{near_ns:Int64}} "
+            "AND start_ns < {near_end_ns:Int64}"
+        )
 
     def usage_sql(self, usage: str) -> str:
         """``(u_project_id, u_trace_id, total)`` of the traces near the window,
@@ -2298,7 +2428,11 @@ class _ViewListBuilder(BaseQueryBuilder):
         shown = f"u_{column}"
         if usage == "cost":
             shown = f"if(unpriced > 0, NULL, {shown})"
-        used = trace_totals_sql([column], self.nearby_scope())
+        used = trace_totals_sql(
+            [column],
+            self.nearby_scope(),
+            single_project=len(self.scope_projects) == 1,
+        )
         return (
             f"SELECT u_project_id, u_trace_id, {shown} AS total "  # noqa: S608
             f"FROM {used} AS used_by_trace"
@@ -2431,7 +2565,14 @@ class _ViewListBuilder(BaseQueryBuilder):
         """One more test of the listed span."""
         return ""
 
-    def rows_sql(self, columns: str, where: Iterable[str], cut: str = "") -> str:
+    def rows_sql(
+        self,
+        columns: str,
+        where: Iterable[str],
+        cut: str = "",
+        *,
+        root_scope: str | None = None,
+    ) -> str:
         """``columns`` of the spans a row can stand for that meet ``where``: any
         span, or a root on a trace list. They start in ``[low_ns, high_ns)``. As
         ``union_sql`` does, ``cut`` is made in each of its reads."""
@@ -2441,7 +2582,8 @@ class _ViewListBuilder(BaseQueryBuilder):
             arms = [" AND ".join([*tests, arm] if arm else tests) for arm in self._parts.arms]
             return union_sql(columns, arms, cut)
         window = "start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
-        arms = root_arms(f"{self.project_where()} AND {window}")
+        base_scope = root_scope or f"{self.project_where()} AND {window}"
+        arms = root_arms(_narrow_root_scope(base_scope, tests))
         return union_sql(columns, [" AND ".join([*tests, arm]) for arm in arms], cut)
 
     def build(self) -> tuple[str, Row]:
@@ -2521,13 +2663,38 @@ class _ViewListBuilder(BaseQueryBuilder):
         }
         row = _all(parts.of_row)
 
-        def roots(first: str, end: str, more: str, members: Iterable[str]) -> str:
+        def roots(
+            first: str,
+            end: str,
+            more: str,
+            members: Iterable[str],
+            *,
+            narrow_scope: str | None = None,
+        ) -> str:
             window = f"start_ns >= {first} AND start_ns < {end}{more}"
-            read = self.rows_sql(names, [self.project_where(), window, row])
+            read = self.rows_sql(
+                names,
+                [self.project_where(), window, row],
+                root_scope=narrow_scope,
+            )
             return f"{_kept_rows(read, names, members)} {cut}"
 
         in_near = _TraceSet.of(of_trace, f"SELECT {of_trace} FROM near")  # noqa: S608
         in_matched = _TraceSet.of(of_trace, f"SELECT {of_trace} FROM matched")  # noqa: S608
+        # Narrow root_arms scope to the near traces (single-project) and rest
+        # sub-window so needle filters (e.g., span_id, tag) never check the
+        # full time window for legacy unmarked roots.
+        first_scope = (
+            f"{self.project_where()} AND start_ns >= (SELECT turn FROM bound) "
+            f"AND start_ns < {{high_ns:Int64}} AND {in_near}"
+            if not self.project_ids
+            else f"{self.project_where()} AND start_ns >= (SELECT turn FROM bound) "
+            "AND start_ns < {high_ns:Int64}"
+        )
+        rest_scope = (
+            f"{self.project_where()} AND start_ns >= {{low_ns:Int64}} "
+            "AND start_ns < (SELECT until FROM rest)"
+        )
         # The slow tests are not made when no rows are left to test.
         if_any = f"start_ns >= (SELECT if(until = {{low_ns:Int64}}, {_NEVER_NS}, 0) FROM rest)"
         sql = f"""
@@ -2543,14 +2710,14 @@ class _ViewListBuilder(BaseQueryBuilder):
             ), near AS (
                 SELECT {of_trace} FROM matched WHERE ended >= (SELECT turn FROM bound)
             ), first_rows AS (
-                {roots("(SELECT turn FROM bound)", "{high_ns:Int64}", f" AND {in_near}", parts.near(in_near))}
+                {roots("(SELECT turn FROM bound)", "{high_ns:Int64}", f" AND {in_near}", parts.near(in_near), narrow_scope=first_scope)}
             ), filled AS (
                 SELECT count() >= {{row_limit:UInt64}} AS whole FROM first_rows
             ), rest AS (
                 SELECT if((SELECT whole FROM filled) OR NOT more,
                     {{low_ns:Int64}}, turn) AS until FROM bound
             ), other_rows AS (
-                {roots("{low_ns:Int64}", "(SELECT until FROM rest)", "", [in_matched, *parts.near(if_any)])}
+                {roots("{low_ns:Int64}", "(SELECT until FROM rest)", "", [in_matched, *parts.near(if_any)], narrow_scope=rest_scope)}
             )
             SELECT {names} FROM (
                 SELECT {names} FROM first_rows UNION ALL SELECT {names} FROM other_rows
@@ -2758,10 +2925,278 @@ class TraceViewListBuilder(_ViewListBuilder):
             to_ns(low), to_ns(self.end_date), columns=columns, computed=computed
         )
 
+    def _simple_root_where(
+        self, sort_params: Sequence[Mapping[str, Any]]
+    ) -> tuple[str, str, Row] | None:
+        """``(base_where, narrow_scope, params)`` when the trace list has no
+        post-filter (``again``) or trace-membership joins (``members``), else
+        ``None``."""
+        _, again = self.compiled()
+        if again or self._parts.members:
+            return None
+        low = self.start_date
+        if self._latency_cohort(sort_params):
+            low -= CHILD_START_FLOOR
+        params = {
+            **self.params,
+            "low_ns": to_ns(low),
+            "high_ns": to_ns(self.end_date),
+        }
+        window = "start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
+        predicate = _all(self._parts.of_row)
+        tests = [
+            part
+            for part in (
+                self.project_where(),
+                window,
+                predicate,
+                self._row_predicate(),
+            )
+            if part
+        ]
+        base_where = " AND ".join(tests)
+        narrow_scope = _narrow_root_scope(f"{self.project_where()} AND {window}", tests)
+        return base_where, narrow_scope, params
+
+    def _topk_root_sorted_query(
+        self,
+        sort_params: Sequence[Mapping[str, Any]],
+        sort_col: str,
+        word: str,
+    ) -> tuple[str, Row] | None:
+        """Fast single-statement Top-K pushdown for single numeric/time root
+        sorts (e.g., ``duration_ms DESC``). Uses TrajectDB's vectorized
+        ``try_vectorized_span_scan`` Top-K heap and deduplicates only the top
+        candidates, falling back automatically inside the same statement if
+        multi-root demotions or massive ties leave fewer than ``offset + limit``
+        traces strictly ahead of the candidate cutoff."""
+        simple = self._simple_root_where(sort_params)
+        if simple is None:
+            return None
+        base_where, narrow_scope, params = simple
+        single_project = len(self.scope_projects) == 1
+        page_limit = self.page_size
+        page_offset = self.page_number * self.page_size
+        target_k = page_offset + page_limit
+        overfetch = max(target_k * 4, 256)
+        params["page_limit"] = page_limit
+        params["page_offset"] = page_offset
+        params["topk_overfetch"] = overfetch
+        place = "tuple(start_ns, span_id)"
+        proj_sel = "any(project_id) AS project_id" if single_project else "project_id"
+        group_keys = "trace_id" if single_project else "project_id, trace_id"
+        cutoff_cmp = (
+            "s0 > (SELECT min(s0) FROM cand_raw)"
+            if word == "DESC"
+            else "s0 < (SELECT max(s0) FROM cand_raw)"
+        )
+        # Note: single-column ``ORDER BY {sort_col} {word} LIMIT`` (no start_ns
+        # tiebreaker) is required to hit ``try_vectorized_span_scan`` Top-K!
+        sql = f"""WITH unmarked_check AS (
+            SELECT count() AS n FROM spans
+            WHERE {narrow_scope} AND {ROOT_MARK_SQL} IS NULL
+        ), cand_raw AS (
+            SELECT project_id, trace_id, span_id, start_ns, {sort_col} AS s0 FROM (
+                SELECT * FROM (
+                    SELECT project_id, trace_id, span_id, start_ns, {sort_col} FROM spans
+                    WHERE {base_where} AND {ROOT_MARK_SQL} = '1'
+                    ORDER BY {sort_col} {word} LIMIT {{topk_overfetch:UInt64}}
+                ) AS arm_0
+                UNION ALL
+                SELECT * FROM (
+                    SELECT project_id, trace_id, span_id, start_ns, {sort_col} FROM spans
+                    WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where}
+                      AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL
+                    ORDER BY {sort_col} {word} LIMIT {{topk_overfetch:UInt64}}
+                ) AS arm_1
+            ) AS u ORDER BY {sort_col} {word} LIMIT {{topk_overfetch:UInt64}}
+        ), cand_dedup AS (
+            SELECT {proj_sel}, trace_id,
+                argMin(span_id, {place}) AS root_id,
+                min(start_ns) AS root_ns,
+                tupleElement(argMin(tuple(s0), {place}), 1) AS s0
+            FROM (
+                SELECT project_id, trace_id, span_id, start_ns, {sort_col} AS s0 FROM spans
+                WHERE {base_where} AND trace_id IN (SELECT trace_id FROM cand_raw)
+                  AND {ROOT_MARK_SQL} = '1'
+                UNION ALL
+                SELECT project_id, trace_id, span_id, start_ns, {sort_col} AS s0 FROM spans
+                WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where}
+                  AND trace_id IN (SELECT trace_id FROM cand_raw)
+                  AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL
+            ) AS cand_roots
+            GROUP BY {group_keys}
+        ), fast_ok AS (
+            SELECT if(
+                (SELECT count() FROM cand_raw) < {{topk_overfetch:UInt64}}
+                OR (SELECT count() FROM cand_dedup WHERE {cutoff_cmp}) >= {{page_limit:UInt64}} + {{page_offset:UInt64}},
+                1, 0
+            ) AS ok
+        ), fallback_dedup AS (
+            SELECT {proj_sel}, trace_id,
+                argMin(span_id, {place}) AS root_id,
+                min(start_ns) AS root_ns,
+                tupleElement(argMin(tuple(s0), {place}), 1) AS s0
+            FROM (
+                SELECT project_id, trace_id, span_id, start_ns, {sort_col} AS s0 FROM spans
+                WHERE (SELECT ok FROM fast_ok) = 0 AND {base_where} AND {ROOT_MARK_SQL} = '1'
+                UNION ALL
+                SELECT project_id, trace_id, span_id, start_ns, {sort_col} AS s0 FROM spans
+                WHERE (SELECT ok FROM fast_ok) = 0 AND (SELECT n FROM unmarked_check) > 0
+                  AND {base_where} AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL
+            ) AS every_root
+            GROUP BY {group_keys}
+        )
+        SELECT r.project_id AS project_id, r.trace_id AS trace_id,
+            r.root_id AS span_id, r.root_ns AS start_ns
+        FROM (
+            SELECT * FROM cand_dedup WHERE (SELECT ok FROM fast_ok) = 1
+            UNION ALL
+            SELECT * FROM fallback_dedup WHERE (SELECT ok FROM fast_ok) = 0
+        ) AS r
+        ORDER BY r.s0 {word} NULLS LAST, start_ns DESC, trace_id DESC
+        LIMIT {{page_limit:UInt64}} OFFSET {{page_offset:UInt64}}"""  # noqa: S608
+        return sql, params
+
+    def _topk_usage_desc_sorted_query(
+        self,
+        sort_params: Sequence[Mapping[str, Any]],
+        column: str,
+        sql_col: str,
+    ) -> tuple[str, Row] | None:
+        """Fast single-statement Path 4.6 Top-K pushdown for single-project
+        ``ORDER BY cost/prompt_tokens/completion_tokens DESC`` on Observe trace
+        lists. Sums raw usage per ``trace_id`` (Path 4.6), computes exact
+        billable usage + earliest roots only for the top candidates, and falls
+        back inside the same statement if negative values or wrapper deductions
+        prevent proving completeness."""
+        if len(self.scope_projects) != 1:
+            return None
+        simple = self._simple_root_where(sort_params)
+        if simple is None:
+            return None
+        base_where, narrow_scope, params = simple
+        near_scope = self.nearby_scope()
+        # ``nearby_scope()`` populated ``near_ns`` and ``near_end_ns`` in ``self.params``.
+        params.update(self.params)
+        page_limit = self.page_size
+        page_offset = self.page_number * self.page_size
+        target_k = page_offset + page_limit
+        overfetch = max(target_k * 8, 500)
+        params["page_limit"] = page_limit
+        params["page_offset"] = page_offset
+        params["cost_overfetch"] = overfetch
+        place = "tuple(start_ns, span_id)"
+        shown = (
+            f"if(u.unpriced > 0, NULL, u.u_{sql_col})"
+            if column == "cost"
+            else f"u.u_{sql_col}"
+        )
+        cand_totals = trace_totals_sql(
+            [sql_col],
+            f"{near_scope} AND trace_id IN (SELECT trace_id FROM cand_roots)",
+            single_project=True,
+            plain_scope=near_scope,
+        )
+        full_totals = trace_totals_sql(
+            [sql_col],
+            f"(SELECT ok FROM fast_ok) = 0 AND {near_scope}",
+            single_project=True,
+        )
+        sql = f"""WITH unmarked_check AS (
+            SELECT count() AS n FROM spans
+            WHERE {narrow_scope} AND {ROOT_MARK_SQL} IS NULL
+        ), neg_check AS (
+            SELECT count() AS n FROM spans WHERE {near_scope} AND {sql_col} < 0
+        ), cand_usage AS (
+            SELECT trace_id, sum({sql_col}) AS raw_total FROM spans
+            WHERE {near_scope}
+            GROUP BY trace_id
+            ORDER BY raw_total DESC
+            LIMIT {{cost_overfetch:UInt64}}
+        ), cand_roots AS (
+            SELECT any(project_id) AS project_id, trace_id,
+                argMin(span_id, {place}) AS root_id,
+                min(start_ns) AS root_ns
+            FROM (
+                SELECT project_id, trace_id, span_id, start_ns FROM spans
+                WHERE {base_where} AND trace_id IN (SELECT trace_id FROM cand_usage)
+                  AND {ROOT_MARK_SQL} = '1'
+                UNION ALL
+                SELECT project_id, trace_id, span_id, start_ns FROM spans
+                WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where}
+                  AND trace_id IN (SELECT trace_id FROM cand_usage)
+                  AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL
+            ) AS cr
+            GROUP BY trace_id
+        ), cand_ranked AS (
+            SELECT r.project_id AS project_id, r.trace_id AS trace_id,
+                r.root_id AS span_id, r.root_ns AS start_ns,
+                {shown} AS total
+            FROM cand_roots AS r
+            LEFT JOIN {cand_totals} AS u ON u.u_trace_id = r.trace_id
+        ), fast_ok AS (
+            SELECT if(
+                (SELECT n FROM neg_check) = 0 AND (
+                    (SELECT count() FROM cand_usage) < {{cost_overfetch:UInt64}}
+                    OR (SELECT count() FROM cand_ranked
+                        WHERE total IS NOT NULL
+                          AND total > (SELECT min(raw_total) FROM cand_usage))
+                        >= {{page_limit:UInt64}} + {{page_offset:UInt64}}
+                ), 1, 0
+            ) AS ok
+        ), fallback_ranked AS (
+            SELECT r.project_id AS project_id, r.trace_id AS trace_id,
+                r.root_id AS span_id, r.root_ns AS start_ns,
+                {shown} AS total
+            FROM (
+                SELECT any(project_id) AS project_id, trace_id,
+                    argMin(span_id, {place}) AS root_id,
+                    min(start_ns) AS root_ns
+                FROM (
+                    SELECT project_id, trace_id, span_id, start_ns FROM spans
+                    WHERE (SELECT ok FROM fast_ok) = 0 AND {base_where}
+                      AND {ROOT_MARK_SQL} = '1'
+                    UNION ALL
+                    SELECT project_id, trace_id, span_id, start_ns FROM spans
+                    WHERE (SELECT ok FROM fast_ok) = 0 AND (SELECT n FROM unmarked_check) > 0
+                      AND {base_where} AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL
+                ) AS fr
+                GROUP BY trace_id
+            ) AS r
+            LEFT JOIN {full_totals} AS u ON u.u_trace_id = r.trace_id
+        )
+        SELECT project_id, trace_id, span_id, start_ns FROM (
+            SELECT * FROM cand_ranked WHERE (SELECT ok FROM fast_ok) = 1
+            UNION ALL
+            SELECT * FROM fallback_ranked WHERE (SELECT ok FROM fast_ok) = 0
+        ) AS ranked
+        ORDER BY total DESC NULLS LAST, start_ns DESC, trace_id DESC
+        LIMIT {{page_limit:UInt64}} OFFSET {{page_offset:UInt64}}"""  # noqa: S608
+        return sql, params
+
     def sorted_query(self, sort_params: Sequence[Mapping[str, Any]]) -> tuple[str, Row]:
         """A numbered page in the order of these columns: each is of the root,
         or, where the list shows a trace's usage, its total. A row without a
         value comes last; ties, and a list with no order, are newest first."""
+        if len(sort_params) == 1:
+            only = sort_params[0]
+            col = str(only.get("column_id") or only.get("columnId") or "")
+            direction = str(only.get("direction") or only.get("order") or "desc").lower()
+            word = "ASC" if direction.startswith("asc") else "DESC"
+            if self.USAGE_TOTALS and col in _TOPK_USAGE_DESC_SORTS and word == "DESC":
+                if fast := self._topk_usage_desc_sorted_query(
+                    sort_params, col, _TOPK_USAGE_DESC_SORTS[col]
+                ):
+                    return fast
+            elif col in _TOPK_ROOT_SORTS or (
+                not self.USAGE_TOTALS and col in _TOPK_NON_USAGE_ROOT_SORTS
+            ):
+                sql_col = _TOPK_ROOT_SORTS.get(col) or _TOPK_NON_USAGE_ROOT_SORTS[col]
+                if fast := self._topk_root_sorted_query(sort_params, sql_col, word):
+                    return fast
+
+        single_project = len(self.scope_projects) == 1
         joins, order, of_root = "", [], []
         for item in sort_params:
             column = str(item.get("column_id") or item.get("columnId") or "")
@@ -2769,10 +3204,12 @@ class TraceViewListBuilder(_ViewListBuilder):
             word = "ASC" if direction.startswith("asc") else "DESC"
             name = f"s{len(order)}"
             if self.USAGE_TOTALS and column in USAGE_COLUMNS:
-                joins += (
-                    f" LEFT JOIN ({self.usage_sql(column)}) AS {name} ON "
-                    f"{name}.u_trace_id = r.trace_id AND {name}.u_project_id = r.project_id"
+                on = (
+                    f"{name}.u_trace_id = r.trace_id"
+                    if single_project
+                    else f"{name}.u_trace_id = r.trace_id AND {name}.u_project_id = r.project_id"
                 )
+                joins += f" LEFT JOIN ({self.usage_sql(column)}) AS {name} ON {on}"
                 order.append(f"{name}.total {word} NULLS LAST")
             elif column in _ROOT_SORTS:
                 of_root.append((name, _ROOT_SORTS[column]))
@@ -2792,10 +3229,12 @@ class TraceViewListBuilder(_ViewListBuilder):
             f", tupleElement(argMin(tuple({name}), {place}), 1) AS {name}"
             for name, _ in of_root
         )
+        proj_sel = "any(project_id) AS project_id" if single_project else "project_id"
+        group_keys = "trace_id" if single_project else "project_id, trace_id"
         one_root = (
-            f"SELECT project_id, trace_id, argMin(span_id, {place}) AS root_id, "  # noqa: S608
+            f"SELECT {proj_sel}, trace_id, argMin(span_id, {place}) AS root_id, "  # noqa: S608
             f"min(start_ns) AS root_ns{kept} "
-            f"FROM ({roots}) AS every_root GROUP BY project_id, trace_id"
+            f"FROM ({roots}) AS every_root GROUP BY {group_keys}"
         )
         return (
             "SELECT r.project_id AS project_id, r.trace_id AS trace_id, "  # noqa: S608
@@ -2810,6 +3249,51 @@ class TraceViewListBuilder(_ViewListBuilder):
         self, sort_params: Sequence[Mapping[str, Any]] = ()
     ) -> tuple[str, Row]:
         """The exact number of traces of the request, or of its sorted list."""
+        if simple := self._simple_root_where(sort_params):
+            base_where, narrow_scope, params = simple
+            if len(self.scope_projects) == 1:
+                fast_arm = (
+                    "SELECT uniqExact(trace_id) AS total FROM spans "  # noqa: S608
+                    f"WHERE (SELECT n FROM unmarked_check) = 0 AND {base_where} "
+                    f"AND {ROOT_MARK_SQL} = '1'"
+                )
+                slow_arm = (
+                    "SELECT uniqExact(trace_id) AS total FROM ("  # noqa: S608
+                    "SELECT trace_id FROM spans "
+                    f"WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where} "
+                    f"AND {ROOT_MARK_SQL} = '1' "
+                    "UNION ALL "
+                    "SELECT trace_id FROM spans "
+                    f"WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where} "
+                    f"AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL"
+                    ") AS roots"
+                )
+            else:
+                fast_arm = (
+                    "SELECT ifNull(sum(cnt), 0) AS total FROM ("  # noqa: S608
+                    "SELECT project_id, uniqExact(trace_id) AS cnt FROM spans "
+                    f"WHERE (SELECT n FROM unmarked_check) = 0 AND {base_where} "
+                    f"AND {ROOT_MARK_SQL} = '1' GROUP BY project_id"
+                    ") AS by_project"
+                )
+                slow_arm = (
+                    "SELECT uniqExact(tuple(project_id, trace_id)) AS total FROM ("  # noqa: S608
+                    "SELECT project_id, trace_id FROM spans "
+                    f"WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where} "
+                    f"AND {ROOT_MARK_SQL} = '1' "
+                    "UNION ALL "
+                    "SELECT project_id, trace_id FROM spans "
+                    f"WHERE (SELECT n FROM unmarked_check) > 0 AND {base_where} "
+                    f"AND {ROOT_MARK_SQL} IS NULL AND parent_span_id IS NULL"
+                    ") AS roots"
+                )
+            sql = (
+                "WITH unmarked_check AS ("  # noqa: S608
+                f"SELECT count() AS n FROM spans WHERE {narrow_scope} AND {ROOT_MARK_SQL} IS NULL"
+                ") "
+                f"SELECT sum(total) AS total FROM ({fast_arm} UNION ALL {slow_arm}) AS counted"
+            )
+            return sql, params
         sql, params = self._sorted_roots(
             sort_params, "project_id, trace_id, span_id, start_ns"
         )
@@ -2833,7 +3317,11 @@ class TraceViewListBuilder(_ViewListBuilder):
         if self.project_version_id:
             params["version_id"] = self.project_version_id
             scope += f" AND {_attr('project_version_id')} = {{version_id:String}}"
-        used = trace_totals_sql(["cost_usd", "total_tokens"], scope)
+        used = trace_totals_sql(
+            ["cost_usd", "total_tokens"],
+            scope,
+            single_project=len(self.scope_projects) == 1,
+        )
         return (
             "SELECT count() AS total_traces, sum(u.u_cost_usd) AS total_cost, "  # noqa: S608
             "avg(u.u_cost_usd) AS avg_cost, avg(u.u_total_tokens) AS avg_tokens, "

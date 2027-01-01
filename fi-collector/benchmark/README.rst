@@ -108,8 +108,8 @@ authentication bypassed ONLY in this fixture) against an ALREADY provisioned
 isolated v2 schema. They never start/stop containers or create/delete tables, and
 leave their run-tagged rows for inspection. The normal suite skips them::
 
-    OTLPBENCH_LIVE_CH_URL=http://127.0.0.1:18123 \
-    OTLPBENCH_LIVE_CH_DATABASE=isolated_benchmark \
+    OTLPBENCH_LIVE_TRAJECTDB_URL=http://127.0.0.1:14318 \
+    OTLPBENCH_LIVE_TRAJECTDB_DATABASE=isolated_benchmark \
     OTLPBENCH_LIVE_CONFIRM=isolated-test-stack \
     OTLPBENCH_LIVE_RESULT=/path/to/new/live-result.json \
     OTLPBENCH_LIVE_BACKPRESSURE_RESULT=/path/to/new/live-backpressure.json \
@@ -146,14 +146,14 @@ leave their run-tagged rows for inspection. The normal suite skips them::
   must be found, the backlog must drain and each fault must recover within the
   run (``measured-recovery-complete``).
 
-Optional credentials: ``OTLPBENCH_LIVE_CH_USER`` and ``OTLPBENCH_LIVE_CH_PASSWORD``.
+Optional credentials: ``OTLPBENCH_LIVE_TDB_API_KEY``.
 On a shared, overloaded developer TrajectDB set ``OTLPBENCH_LIVE_SLOW_HOST=1``:
 it only lengthens writer, settle and query timeouts (and verifies the backpressure
 runs in one chunk); every assertion is unchanged. Remote URLs fail closed. A
 passing live test is functional integration evidence, NOT a capacity benchmark.
 
 The ``otlp-benchmark-smoke`` job in ``.github/workflows/fi-collector-ci.yml``
-provisions one disposable, pinned TrajectDB 25.3.14.14 container on the hosted CI
+provisions one disposable, pinned TrajectDB v1.14.2 container on the hosted CI
 runner (2 CPUs/2 GiB), applies the actual canonical spans SQL and the existing
 curated-table DDL, runs the configured live tests under ``-race``, requires an explicit
 PASS of each (including the three backpressure and two recovery sub-tests) rather
@@ -181,10 +181,10 @@ Set variables in your shell or secret manager (do not commit values)::
     export BENCH_RUN_ID=<new-16-lowercase-hex-value>
     export BENCH_OTLP_URL=http://127.0.0.1:4318/v1/traces
     export BENCH_COLLECTOR_HEALTH_URL=http://127.0.0.1:9464/healthz
-    export BENCH_CH_URL=http://127.0.0.1:8123
+    export BENCH_TRAJECTDB_URL=http://127.0.0.1:14318
     export BENCH_DATABASE=<dedicated-schema>
     export BENCH_OTLP_HEADERS='{"X-API-Key":"<test-key>","X-Secret-Key":"<test-secret>"}'
-    export BENCH_CH_HEADERS='{"X-TrajectDB-User":"<reader>","X-TrajectDB-Key":"<password>"}'
+    export BENCH_TRAJECTDB_HEADERS='{"Authorization":"Bearer <reader-api-key>"}'
     # Optional: BENCH_ENCODING=protobuf|json|grpc, BENCH_GZIP=1, BENCH_SEED,
     # BENCH_SUT_REVISION, BENCH_VERIFY_CHECKPOINT. Current gRPC has no gzip.
 
@@ -314,7 +314,7 @@ Single-node and 3-shard x 2-replica integration
 -----------------------------------------------
 
 The benchmark accepts any provisioned topology through explicit endpoints. For a
-3x2 test, point OTLP at the cluster-configured collector, ``--ch-url`` at one
+3x2 test, point OTLP at the cluster-configured collector, ``--trajectdb-url`` at one
 coordinator and ``--table`` at the logical Distributed spans table. Do not sum two
 replicas of each shard as though they held distinct data. Set
 ``BENCH_TOPOLOGY=3-shards-2-replicas``; the result also records the
@@ -505,7 +505,7 @@ own client) and checks EVERY attempted span by BOTH deterministic IDs:
   a query keeps failing, continue in a new process::
 
       go run ./cmd/otlpbench verify --checkpoint /path/to/checkpoint.json \
-        --out /path/to/new/verification.json --ch-headers-env BENCH_CH_HEADERS \
+        --out /path/to/new/verification.json --trajectdb-headers-env BENCH_TRAJECTDB_HEADERS \
         [--verify-timeout 6h] [--verify-query-timeout 10m]
 
   The resumed answer equals an uninterrupted one (tested); a completed checkpoint

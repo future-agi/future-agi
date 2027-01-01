@@ -2,7 +2,7 @@
 
 We test the supervisor against a stub binary (a shell script that
 sleeps for a configurable duration) so the tests are hermetic — no
-network, no real CH, no real fi-collector binary required.
+network, no real TrajectDB, no real fi-collector binary required.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def test_start_launches_subprocess(stub_binary, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_DURATION", "10")
     sup.start(
         binary_path=stub_binary,
-        ch_url="http://nowhere",
+        trajectdb_url="http://nowhere",
         grpc_addr="127.0.0.1:14317",
         dead_letter_dir=str(tmp_path),
     )
@@ -63,7 +63,7 @@ def test_stop_is_idempotent(stub_binary, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_DURATION", "10")
     sup.start(
         binary_path=stub_binary,
-        ch_url="http://nowhere",
+        trajectdb_url="http://nowhere",
         dead_letter_dir=str(tmp_path),
     )
     # Wait for spawn.
@@ -86,16 +86,28 @@ def test_child_receives_only_the_id_redaction_key(tmp_path, monkeypatch):
     observed = []
 
     def launch(*args, env, **kwargs):
-        observed.append(("SECRET_KEY" in env, env.get("ID_TOKEN_SECRET")))
+        observed.append(
+            (
+                "SECRET_KEY" in env,
+                "FI_CH_URL" in env,
+                env.get("FI_TRAJECTDB_URL"),
+                env.get("ID_TOKEN_SECRET"),
+            )
+        )
         attempted.set()
         raise FileNotFoundError
 
     monkeypatch.setenv("SECRET_KEY", "synthetic-django")
+    monkeypatch.setenv("FI_CH_URL", "http://legacy-clickhouse:8123")
     monkeypatch.setenv("ID_TOKEN_SECRET", "synthetic-redaction")
     monkeypatch.setattr(sup.subprocess, "Popen", launch)
-    sup.start(binary_path="collector", ch_url="", dead_letter_dir=str(tmp_path))
+    sup.start(
+        binary_path="collector",
+        trajectdb_url="http://127.0.0.1:4318",
+        dead_letter_dir=str(tmp_path),
+    )
     assert attempted.wait(2)
-    assert observed == [(False, "synthetic-redaction")]
+    assert observed == [(False, False, "http://127.0.0.1:4318", "synthetic-redaction")]
     assert os.environ["SECRET_KEY"] == "synthetic-django"
 
 
@@ -105,7 +117,7 @@ def test_missing_binary_does_not_loop(tmp_path):
     """
     sup.start(
         binary_path=str(tmp_path / "does-not-exist"),
-        ch_url="http://nowhere",
+        trajectdb_url="http://nowhere",
         dead_letter_dir=str(tmp_path),
     )
     # Give the supervisor thread enough time to attempt + give up.
@@ -120,7 +132,7 @@ def test_restart_on_crash(stub_binary, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_DURATION", "0.3")
     sup.start(
         binary_path=stub_binary,
-        ch_url="http://nowhere",
+        trajectdb_url="http://nowhere",
         dead_letter_dir=str(tmp_path),
         restart_backoff_initial_sec=0.05,
         restart_backoff_max_sec=0.1,

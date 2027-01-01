@@ -76,3 +76,215 @@ def test_migrated_spans_stamp_root_and_tag_marks_and_rename_spoofed_ones():
 
     unexpected = protect_span_row({**SPAN, "parent_span_id": "", "tags": '{"other": 1}'})
     assert unexpected["attrs_string"]["fi.tags"] == "[]"
+
+
+def test_fast_json_orjson_and_stdlib_fallback_parity(monkeypatch):
+    from futureagi_migrate import rows as rows_mod
+    from futureagi_migrate.adapters import encoded
+
+    assert rows_mod.HAS_ORJSON is True
+    raw_span = {
+        "project_id": "11111111-1111-4111-8111-111111111111",
+        "trace_id": "00000000-0000-4000-8000-000000000001",
+        "id": "0000000000000001",
+        "parent_span_id": "0000000000000000",
+        "name": 'step "1"\nünï',
+        "observation_type": "llm",
+        "service_name": "svc",
+        "start_time": "2026-12-01 10:00:00.123456",
+        "end_time": "2026-12-01 10:00:01.654321",
+        "latency_ms": 1531,
+        "status": "ok",
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 20,
+        "cost": 0.125,
+        "attrs_string": {"region": "eu", "project_id": "spoof", "metadata": '{"seat": 4}'},
+        "attrs_number": {"score": 1.5, "bad": "nan"},
+        "attrs_bool": {"cached": 1},
+        "attributes_extra": '{"deep": {"list": [1, 2.5, "ünï"]}, "is_deleted": 1}',
+        "resource_attrs": {"service": {"name": "svc"}, "org_id": "evil"},
+        "metadata": {"plan": "pro"},
+        "tags": '{"values": [{"string_value": "prod"}, {"int_value": 7}]}',
+        "span_events": '[{"name": "ev", "timestamp": 1796119200123456789, "attributes": {"k": "v"}}]',
+        "input": 'hello "world"',
+        "output": "ok",
+        "created_at": "2026-12-01 10:00:00.000000",
+        "updated_at": "2026-12-01 10:00:01.000000",
+        "is_deleted": 0,
+        "_version": 1_798_000_000_000_000_001,
+    }
+
+    def run_all():
+        shaped, extra = rows_mod.legacy_span_parts(raw_span)
+        assert shaped == rows_mod.legacy_span_row(raw_span)
+        shard_direct = rows_mod.shard_span_row(shaped, extra=extra)
+        shard_reparse = rows_mod.shard_span_row(shaped)
+        assert shard_direct == shard_reparse
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(ValueError):
+                encoded({"x": bad_val})
+            with pytest.raises(ValueError):
+                encoded({"nested": [1, {"y": bad_val}]})
+        with pytest.raises(ValueError):
+            encoded({"bad_utf8": "\ud800"})
+        big = encoded({"big": 1 << 70})
+        assert rows_mod.json_loads(big) == {"big": 1 << 70}
+        return rows_mod.json_loads(encoded(shard_direct))
+
+    with_orjson = run_all()
+    monkeypatch.setattr(rows_mod, "_orjson", None)
+    with_stdlib = run_all()
+    assert with_orjson == with_stdlib
+
+
+def test_single_pass_span_conversion_avoids_redundant_json_roundtrips(monkeypatch):
+    from futureagi_migrate import rows as rows_mod
+
+    loads_calls = []
+    dumps_calls = []
+    real_loads = rows_mod.json_loads
+    real_dumps = rows_mod.json_dumps
+
+    def counted_loads(raw):
+        loads_calls.append(raw)
+        return real_loads(raw)
+
+    def counted_dumps(value, **kw):
+        dumps_calls.append(value)
+        return real_dumps(value, **kw)
+
+    monkeypatch.setattr(rows_mod, "json_loads", counted_loads)
+    monkeypatch.setattr(rows_mod, "json_dumps", counted_dumps)
+
+    raw_extra = '{"deep": {"items": [1, 2, 3]}, "scalar": "keep"}'
+    raw_resource = '{"service.name": "svc", "host": "h1"}'
+    raw_metadata = '{"plan": "pro"}'
+    raw = {
+        "project_id": "11111111-1111-4111-8111-111111111111",
+        "trace_id": "00000000-0000-4000-8000-000000000001",
+        "id": "0000000000000001",
+        "start_time": "2026-12-01 10:00:00.123456",
+        "end_time": "2026-12-01 10:00:01.000000",
+        "attributes_extra": raw_extra,
+        "resource_attrs": raw_resource,
+        "metadata": raw_metadata,
+        "tags": "[]",
+        "span_events": "[]",
+        "_version": 5,
+    }
+    shaped, extra = rows_mod.legacy_span_parts(raw)
+    shard = rows_mod.shard_span_row(shaped, extra=extra)
+    # Unchanged strings are reused verbatim without re-serialization, and extra is parsed only once.
+    assert shaped["attributes_extra"] is raw_extra
+    assert shaped["resource_attrs"] is raw_resource
+    assert shaped["metadata"] is raw_metadata
+    assert shard["attrs_string"]["scalar"] == "keep"
+    assert loads_calls.count(raw_extra) == 1
+    assert loads_calls.count(raw_resource) == 1
+    assert loads_calls.count(raw_metadata) == 1
+    assert dumps_calls == []
+
+
+def test_adapter_classifies_transient_midstream_errors_and_undecodable():
+    from futureagi_migrate.adapters import AdapterError, ClickHouseSource, Undecodable
+    from futureagi_migrate.tests.mock_clickhouse import NOT_UTF8, MockClickHouse
+
+    mock = MockClickHouse()
+    try:
+        mock.create("t", {"id": "String", "body": "String"}, engine="MergeTree", key="id")
+        mock.insert("t", {"id": "1", "body": "a"}, {"id": "2", "body": f"bad {NOT_UTF8}"}, {"id": "3", "body": "c"})
+        source = ClickHouseSource(mock.url, retries=0, sleep=lambda _: None)
+
+        # Undecodable UTF-8 rows must remain Undecodable (not broken stream) with orjson active.
+        got = list(source.query("SELECT id, body FROM t", tolerant=True))
+        assert [r["id"] for r in got] == ["1", "2", "3"]
+        assert isinstance(got[1], Undecodable) and not isinstance(got[0], Undecodable)
+
+        # Mid-stream ClickHouse NetException (Code: 209) -> transient=True.
+        mock.drop_mid_stream = "FROM t"
+        mock.drop_mid_stream_count = 1
+        mock.drop_mid_stream_mode = "net_exception"
+        with pytest.raises(AdapterError) as exc_net:
+            list(source.query("SELECT id, body FROM t", tolerant=True))
+        assert exc_net.value.transient is True and "Code: 209" in exc_net.value.detail
+
+        # Truncated JSON line without trailing newline -> transient=True.
+        mock.drop_mid_stream = "FROM t"
+        mock.drop_mid_stream_count = 1
+        mock.drop_mid_stream_mode = "truncated"
+        with pytest.raises(AdapterError) as exc_trunc:
+            list(source.query("SELECT id, body FROM t", tolerant=True))
+        assert exc_trunc.value.transient is True
+
+        # Code: 241 Memory limit exceeded -> NOT transient (too_heavy=True).
+        mock.break_next = "FROM t"
+        with pytest.raises(AdapterError) as exc_oom:
+            list(source.query("SELECT id, body FROM t", tolerant=True))
+        assert exc_oom.value.transient is False and exc_oom.value.too_heavy is True
+    finally:
+        mock.close()
+
+
+def test_orjson_falls_back_to_stdlib_for_lone_surrogates_and_unquoted_nan_in_http_stream():
+    """Valid-UTF-8 JSON lines with lone UTF-16 surrogates (\\ud800) or unquoted NaN/Infinity
+    must decode via stdlib fallback so only the bad row is quarantined instead of aborting the stream."""
+    import math
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from futureagi_migrate import rows as rows_mod
+    from futureagi_migrate.adapters import ClickHouseSource, Loader, Undecodable
+
+    assert rows_mod.HAS_ORJSON is True
+    body = (
+        b'{"id":"1","body":"good","score":1.5}\n'
+        b'{"id":"2","body":"bad\\ud800","score":2.0}\n'
+        b'{"id":"3","body":"nanrow","score":NaN}\n'
+        b'{"id":"4","body":"infrow","score":Infinity}\n'
+        b'{"id":"5","body":"raw\xff\xfe","score":0.0}\n'
+        b'{"id":"6","body":"after","score":3.0}\n'
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        source = ClickHouseSource(f"http://127.0.0.1:{server.server_port}", retries=0, sleep=lambda _: None)
+        got = list(source.query("SELECT id, body, score FROM t", tolerant=True))
+        assert [r["id"] for r in got] == ["1", "2", "3", "4", "5", "6"]
+        assert got[1]["body"] == "bad\ud800"
+        assert math.isnan(got[2]["score"]) and math.isinf(got[3]["score"])
+        assert isinstance(got[4], Undecodable) and not isinstance(got[1], Undecodable)
+
+        # Loader quarantines ONLY the surrogate / NaN / Inf rows and stores the good rows cleanly.
+        stored: list[bytes] = []
+        refused: list[str] = []
+
+        class StubTarget:
+            def insert(self, table, lines):
+                stored.extend(lines)
+                return len(lines)
+
+        loader = Loader(StubTarget(), "t", 10, refused=lambda origin, exc: refused.append(origin["id"]))
+        for row in got:
+            if isinstance(row, Undecodable):
+                refused.append(row["id"])
+            else:
+                loader.add(row, row)
+        loader.flush()
+        assert refused == ["2", "3", "4", "5"]
+        assert [rows_mod.json_loads(line)["id"] for line in stored] == ["1", "6"]
+    finally:
+        server.shutdown()
+        server.server_close()

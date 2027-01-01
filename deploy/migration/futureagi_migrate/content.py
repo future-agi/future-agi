@@ -12,11 +12,12 @@ would pass for the content.
 from __future__ import annotations
 
 import hashlib
-import json
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from .adapters import ClickHouseSource, batches, sql_text
+from .adapters import AdapterError, ClickHouseSource, batches, sql_text
+from .rows import json_dumps, json_loads
 
 ITEMS_ENCODING = "items_v1"
 _INLINE = frozenset({"", "inline", None})
@@ -58,7 +59,7 @@ def _scoped(ref: str, scope: str) -> tuple[str, str]:
 
 def _sides(row: Mapping[str, Any]) -> dict[str, tuple[Mapping[str, Any], list[tuple[str, str]]]]:
     try:
-        envelope = json.loads(row.get("payload_envelope") or "")
+        envelope = json_loads(row.get("payload_envelope") or "")
     except ValueError:
         raise ContentError("its envelope is not JSON") from None
     if not isinstance(envelope, dict) or envelope.get("v") != 2:
@@ -84,24 +85,27 @@ def _restore_promoted(row: dict[str, Any], pointer: bool) -> None:
         if "__fi_promoted_" not in extra:
             return
         try:
-            values = json.loads(extra)
+            values = json_loads(extra)
         except ValueError:
             raise ContentError("attributes_extra is not JSON") from None
     if not isinstance(values, Mapping):
         return
     values = dict(values)
     present = set(values) | set(row.get("attrs_string") or ())
+    changed = False
     for column, key, is_json, names in _PROMOTED:
         name = values.get(key)
         if key not in values or not isinstance(name, str) or (not pointer and (name not in names or name in present)):
             continue  # A customer's own attribute that shares the name.
         del values[key]
+        changed = True
         was_json = values.pop(is_json, False) is True
         if name in present:
             continue
         content = row.get(column) or ""
-        values[name] = json.loads(content) if was_json else content
-    row["attributes_extra"] = json.dumps(values, ensure_ascii=False)
+        values[name] = json_loads(content) if was_json else content
+    if changed or not isinstance(extra, str):
+        row["attributes_extra"] = json_dumps(values)
 
 
 def with_full_content(
@@ -170,20 +174,32 @@ def _join(row: dict[str, Any], sides: Mapping[str, Any], contents: Mapping[tuple
 
 
 def item_reader(source: ClickHouseSource) -> Callable[[str, set[tuple[str, str]]], dict[tuple[str, str], str]]:
+    retries = max(int(getattr(source, "retries", 0) or 0), 0)
+    sleep = getattr(source, "_sleep", time.sleep)
+
     def fetch(project: str, refs: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
         found: dict[tuple[str, str], str] = {}
         for part in batches(sorted(refs), 1000):
             scopes = ", ".join(sorted({sql_text(scope) for scope, _ in part}))
             hashes = ", ".join(sorted({sql_text(item) for _, item in part}))
             asked = set(part)
-            for row in source.query(
+            sql = (
                 "SELECT scope_id, toString(item_hash) AS item_hash, content FROM trajectory_items FINAL"
-                f" WHERE project_id = {sql_text(project)} AND scope_id IN ({scopes}) AND item_hash IN ({hashes})",
-                tolerant=True,  # Such an item does not match its checksum.
-            ):
-                key = (str(row["scope_id"]), str(row["item_hash"]).rstrip("\0"))
-                if key in asked:
-                    found[key] = row["content"]
+                f" WHERE project_id = {sql_text(project)} AND scope_id IN ({scopes}) AND item_hash IN ({hashes})"
+            )
+            for attempt in range(retries + 1):
+                batch_found: dict[tuple[str, str], str] = {}
+                try:
+                    for row in source.query(sql, tolerant=True):  # Such an item does not match its checksum.
+                        key = (str(row["scope_id"]), str(row["item_hash"]).rstrip("\0"))
+                        if key in asked:
+                            batch_found[key] = row["content"]
+                    found.update(batch_found)
+                    break
+                except AdapterError as exc:
+                    if not exc.transient or attempt >= retries:
+                        raise
+                    sleep(min(0.25 * 2**attempt, 10.0))
         return found
 
     return fetch

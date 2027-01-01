@@ -44,9 +44,9 @@ The relative output path works from a clean checkout: `go build` creates `bin/`
 if it does not exist. No absolute output path or prebuilt binary is required.
 
 To run against an existing local Future AGI stack, use `config/collector.yaml`.
-Set `FI_CH_URL` to the TrajectDB **HTTP** endpoint (not the native-protocol
-port), `FI_CH_DATABASE` to the database containing the v2 spans schema, and
-configure PostgreSQL authentication as described below. The YAML `trajectdb`
+Set `FI_TRAJECTDB_URL` to the TrajectDB **HTTP** endpoint (port `4318`),
+`FI_TRAJECTDB_DATABASE` to the database containing the TrajectDB spans schema,
+and configure PostgreSQL authentication as described below. The YAML `trajectdb`
 and `db` hostnames belong to the container network; replace them with reachable
 endpoints when running the binary outside that network. Do not copy placeholder
 credentials from the YAML into a deployment.
@@ -795,7 +795,7 @@ fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl --rotate
 fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl.replay-<UTC time> --apply
 ```
 
-It reads `FI_CH_URL`, `FI_CH_DATABASE`, `FI_CH_USERNAME` and `FI_CH_PASSWORD`
+It reads `FI_TRAJECTDB_URL`, `FI_TRAJECTDB_DATABASE`, and `FI_TRAJECTDB_API_KEY`
 like the collector, and:
 
 - reads only a `.replay-<UTC time>` snapshot, never the live file;
@@ -829,21 +829,19 @@ like the collector, and:
 
 Run it in a one-off pod that mounts the volume of a stopped collector pod, or
 with `kubectl exec` in a collector pod that is not under load: it shares the
-pod's memory limit. On replicated TrajectDB, point `FI_CH_URL` at one
+pod's memory limit. On replicated TrajectDB, point `FI_TRAJECTDB_URL` at one
 replica, not a load balancer, so the existence check sees the run's own
 inserts.
 
-By hand, use `trajectdb-client`, setting both input settings explicitly
+By hand, use `trajectdb query`, setting both input settings explicitly
 rather than relying on the server's or the user profile's defaults, and
 reconcile the file against the table first (see below). Spans inserted this
 way keep their old `_version`, so continuous evaluation tasks do not pick them
 up; use the tool when they should be evaluated:
 
 ```bash
-trajectdb-client --database "$FI_CH_DATABASE" \
-  --input_format_skip_unknown_fields=1 \
-  --input_format_null_as_default=1 \
-  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+trajectdb query --url "$FI_TRAJECTDB_URL" --database "$FI_TRAJECTDB_DATABASE" \
+  "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
 ```
 
 A row that could not be JSON-encoded (a NaN or infinite number, an

@@ -45,8 +45,8 @@ spec:
         - name: fi-collector
           image: ghcr.io/future-agi/fi-collector:{{ .Values.ficollector.tag }}
           env:
-            - name: FI_CH_URL
-              value: "http://trajectdb-lb.fi.internal:8123"
+            - name: FI_TRAJECTDB_URL
+              value: "http://trajectdb-lb.fi.internal:4318"
             - name: FI_GRPC_ADDR
               value: ":4317"
             - name: FI_ADMIN_ADDR
@@ -89,7 +89,7 @@ from fi_collector_supervisor import start as start_fi_collector
 if settings.FI_COLLECTOR_EMBED_MODE == "subprocess":
     start_fi_collector(
         binary_path="/usr/local/bin/fi-collector",
-        ch_url=settings.CH_HTTP_URL,
+        trajectdb_url=settings.TRAJECTDB_URL,
         grpc_addr="127.0.0.1:4317",
         dead_letter_dir="/var/lib/fi-collector",
     )
@@ -145,7 +145,7 @@ _proc: subprocess.Popen | None = None
 _stop = threading.Event()
 
 
-def start(*, binary_path: str, ch_url: str, grpc_addr: str = ":4317",
+def start(*, binary_path: str, trajectdb_url: str, grpc_addr: str = ":4317",
           dead_letter_dir: str = "/var/lib/fi-collector",
           restart_backoff_max_sec: float = 30.0) -> None:
     """Launch fi-collector as a child process; restart on crash with
@@ -156,8 +156,9 @@ def start(*, binary_path: str, ch_url: str, grpc_addr: str = ":4317",
         return  # already running
 
     env = os.environ.copy()
+    env.pop("FI_CH_URL", None)
     env.update({
-        "FI_CH_URL": ch_url,
+        "FI_TRAJECTDB_URL": trajectdb_url,
         "FI_GRPC_ADDR": grpc_addr,
         "FI_DEAD_LETTER_FILE": os.path.join(dead_letter_dir, "dead_letter.jsonl"),
     })

@@ -399,8 +399,8 @@
     },
     {
       "pattern": "futureagi/scripts/setup_pg_replication.sql",
-      "reason": "PostgreSQL-only replica identity statements, not ClickHouse schema execution.",
-      "sha256": "7c3b563bda94cdb1d92d794b22c14b41b11514cd05bd71d3d40cf45d28cbc015"
+      "reason": "PostgreSQL-only publication and replica identity statements for trajectdb-pg-mirror, not TrajectDB schema execution.",
+      "sha256": "fbddc90871e67fe0553d6f73737d9059608925563292948e3208c3e7a3b57a4f"
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",

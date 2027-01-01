@@ -239,7 +239,6 @@ def test_sixty_second_read_profile_leaves_query_and_background_headroom():
             "FILTER_SELECTOR_QUERY_TIMEOUT_MS": "10000",
             "FILTER_SELECTOR_MAX_OPT_IN_QUERY_TIMEOUT_MS": "20000",
             "FILTER_SELECTOR_MAX_BUILDER_QUERY_TIMEOUT_MS": "30000",
-            "CLICKHOUSE_APPLICATION_READ_MAX_MEMORY_BYTES": str(64 * 1024**3),
             "DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES": str(64 * 1024**3),
             "OBSERVABILITY_LIST_MAX_MEMORY_BYTES": str(64 * 1024**3),
             "PROPERTY_CATALOG_READ_MAX_MEMORY_BYTES": str(12 * 1024**3),
@@ -257,7 +256,6 @@ def test_sixty_second_read_profile_leaves_query_and_background_headroom():
         < values["GRAPH_BACKGROUND_WALL_MS"]
     )
     for name in (
-        "CLICKHOUSE_APPLICATION_READ_MAX_MEMORY_BYTES",
         "DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES",
         "OBSERVABILITY_LIST_MAX_MEMORY_BYTES",
     ):
@@ -307,7 +305,6 @@ def test_large_tenant_reads_scan_widely_without_unbounding_memory_or_results():
 
     assert values["DASHBOARD_TRACE_READ_MAX_BYTES"] == 1024**4
     assert values["OBSERVABILITY_LIST_MAX_BYTES"] == 1024**4
-    assert values["CLICKHOUSE_APPLICATION_READ_MAX_BYTES"] == 1024**4
     assert values["DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES"] == 36 * 1024**3
     assert values["OBSERVABILITY_LIST_MAX_MEMORY_BYTES"] == 36 * 1024**3
     assert values["OBSERVABILITY_LIST_CELL_PREVIEW_MAX_BYTES"] == 16 * 1024
@@ -322,7 +319,6 @@ def test_exact_graph_workers_have_a_larger_bounded_wall_than_http_reads():
     assert values["INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS"] == 30_000
     assert values["VOICE_CONTENT_MIN_REMAINING_MS"] == 30_000
     assert values["GRAPH_BACKGROUND_WALL_MS"] == 180_000
-    assert values["CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS"] == 180_000
     validate_interactive_read_settings(values)
 
 
@@ -439,32 +435,12 @@ def test_bulk_selection_has_only_the_limits_its_resolver_reads():
     ("lower_name", "upper_name"),
     (
         (
-            "INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS",
-            "CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS",
-        ),
-        (
-            "INTERACTIVE_READ_DEFAULT_WALL_MS",
-            "CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS",
-        ),
-        (
-            "CLICKHOUSE_APPLICATION_READ_DEFAULT_THREADS",
-            "CLICKHOUSE_APPLICATION_READ_MAX_THREADS",
-        ),
-        (
             "EXACT_GRAPH_TRACE_CANDIDATE_MAX_ROWS",
             "EXACT_GRAPH_TRACE_SELECTOR_PAGE_SIZE",
         ),
         (
             "EXACT_GRAPH_TRACE_ANCHOR_MIN_PARTITION_HOURS",
             "EXACT_GRAPH_TRACE_ANCHOR_PARTITION_HOURS",
-        ),
-        (
-            "EXACT_GRAPH_TRACE_CLASSIFIER_MAX_THREADS",
-            "CLICKHOUSE_APPLICATION_READ_MAX_THREADS",
-        ),
-        (
-            "EXACT_GRAPH_SESSION_READ_MAX_THREADS",
-            "CLICKHOUSE_APPLICATION_READ_MAX_THREADS",
         ),
         ("ANALYTICS_DEFAULT_LOOKBACK_DAYS", "EVAL_METRIC_MAX_WINDOW_DAYS"),
         ("MONITOR_GRAPH_CH_TIMEOUT_CAP_MS", "INTERACTIVE_READ_DEFAULT_WALL_MS"),
@@ -493,10 +469,6 @@ def test_bulk_selection_has_only_the_limits_its_resolver_reads():
             "INTERACTIVE_READ_DEFAULT_WALL_MS",
         ),
         (
-            "GRAPH_BACKGROUND_WALL_MS",
-            "CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS",
-        ),
-        (
             "DASHBOARD_FILTER_VALUE_SEARCH_PAGE_SIZE",
             "DASHBOARD_FILTER_VALUE_MAX_PAGE_SIZE",
         ),
@@ -507,10 +479,6 @@ def test_bulk_selection_has_only_the_limits_its_resolver_reads():
         (
             "DASHBOARD_FILTER_VALUE_LEGACY_MAX",
             "DASHBOARD_FILTER_VALUE_FINITE_MAX",
-        ),
-        (
-            "DASHBOARD_TRACE_MAX_CONCURRENT_METRICS",
-            "CLICKHOUSE_APPLICATION_READ_MAX_THREADS",
         ),
         (
             "SMART_FILTER_VALUE_READ_WALL_MS",
@@ -547,16 +515,6 @@ def test_interactive_ordered_limits_reject_inverted_values(lower_name, upper_nam
     values[lower_name] = values[upper_name] + 1
 
     with pytest.raises(ValueError):
-        validate_interactive_read_settings(values)
-
-
-def test_clickhouse_admission_retry_delays_must_be_ordered():
-    values = load_numeric_settings(INTERACTIVE_READ_SETTING_SPECS, source={})
-    values["CLICKHOUSE_READ_ADMISSION_RETRY_SECOND_MS"] = (
-        values["CLICKHOUSE_READ_ADMISSION_RETRY_FIRST_MS"] - 1
-    )
-
-    with pytest.raises(ValueError, match="retry delays"):
         validate_interactive_read_settings(values)
 
 

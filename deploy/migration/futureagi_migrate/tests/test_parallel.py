@@ -12,7 +12,7 @@ import pytest
 from futureagi_migrate.adapters import ClickHouseSource, Credentials, TrajectDBTarget, encoded
 from futureagi_migrate.engine import Unit
 from futureagi_migrate.journal import StateJournal
-from futureagi_migrate.parallel import copy_part, parts_of, process_count
+from futureagi_migrate.parallel import PART_BYTES, Done, Part, Work, copy_part, parts_of, parts_of_hours, process_count, stage_rows
 from futureagi_migrate.phases import _groups, expected_schema
 from futureagi_migrate.rows import ROOT_MARK, TAGS_MARK, epoch_ns, legacy_span_row, shard_span_row
 from futureagi_migrate.schema import DEFAULT_SCHEMA_DIR
@@ -53,6 +53,77 @@ def test_small_days_share_a_file_and_large_ones_have_their_own():
     groups = _groups([part for unit, n in sizes.items() for part in parts_of(unit, n, 100)], sizes, 100)
     assert [number for number, _ in groups] == list(range(len(groups)))
     assert sum(len(parts) for _, parts in groups) == 30 and [len(parts) for _, parts in groups] == [10, 10] + [1] * 10
+
+
+def test_byte_aware_parts_and_groups_split_heavy_days_and_single_hour_spikes():
+    heavy = Unit(P1, "2026-12-05")
+    gib = 1024**3
+    # 43,000 spans * 1 MiB (~43 GiB): row budget alone gives 1 part, byte budget (256 MiB) splits into 172 parts!
+    parts = parts_of(heavy, 43_000, 100_000, byte_size=43 * gib, part_bytes=PART_BYTES)
+    assert len(parts) == 172
+    edges = [p._edges() for p in parts]
+    assert edges[0][0] == epoch_ns("2026-12-05") and edges[-1][1] == epoch_ns("2026-12-06")
+    assert all(a[1] == b[0] and a[0] < a[1] for a, b in zip(edges, edges[1:]))
+    # Normal day stays 1 part.
+    assert len(parts_of(heavy, 10_000, 100_000, byte_size=10 * 1024**2, part_bytes=PART_BYTES)) == 1
+
+    # Single-hour 43 GiB spike in hour 14: empty hours 0..13 & 15..23 coalesce to 1 part each,
+    # hour 14 splits into 172 parts of ~256 MiB each, covering [0, 86400) contiguously.
+    hourly = parts_of_hours(heavy, {14: (43_000, 43 * gib)}, part_rows=100_000, part_bytes=PART_BYTES)
+    assert len(hourly) == 174
+    h_parts = [p for p, _, _ in hourly]
+    assert (h_parts[0].start_s, h_parts[0].end_s) == (0, 14 * 3600)
+    assert (h_parts[-1].start_s, h_parts[-1].end_s) == (15 * 3600, 86400)
+    assert all(14 * 3600 <= p.start_s < p.end_s <= 15 * 3600 for p in h_parts[1:-1])
+    h_edges = [p._edges() for p in h_parts]
+    assert h_edges[0][0] == epoch_ns("2026-12-05") and h_edges[-1][1] == epoch_ns("2026-12-06")
+    assert all(a[1] == b[0] and a[0] < a[1] for a, b in zip(h_edges, h_edges[1:]))
+    assert "start_time >= '2026-12-05 14:00:00.000000'" in h_parts[1].source_where()
+
+    # _groups packs by both rows AND bytes (512 MiB ceiling -> 2 x 256 MiB parts per task, not all 10 in 1 task).
+    est_rows = {p: r for p, r, _ in hourly}
+    est_bytes = {p: b for p, _, b in hourly}
+    groups = _groups(h_parts[:11], {heavy: 43_000}, 500_000, part_rows=est_rows, part_bytes=est_bytes, max_bytes=512 * 1024**2)
+    assert len(groups) == 5 and sum(len(plist) for _, plist in groups) == 11
+
+
+def test_stage_rows_encodes_each_span_once_and_rotates_by_file_bytes(tmp_path, monkeypatch):
+    from futureagi_migrate import parallel as mig_parallel
+    from futureagi_migrate.engine import Superseded, source_tables
+    from futureagi_migrate.quarantine import Quarantine
+    from futureagi_migrate.tests.mock_clickhouse import MockClickHouse
+
+    mock = MockClickHouse()
+    try:
+        live.seed(mock)
+        source = ClickHouseSource(mock.url, retries=0)
+        tables = source_tables(source)
+        sup = Superseded(source)
+        calls = 0
+        real_encoded = mig_parallel.encoded
+
+        def counted_encoded(row):
+            nonlocal calls
+            calls += 1
+            return real_encoded(row)
+
+        monkeypatch.setattr(mig_parallel, "encoded", counted_encoded)
+        stage = tmp_path / "staged"
+        stage.mkdir()
+        work = Work(source, tables["spans"], sup, stage=str(stage), file_rows=500_000, file_bytes=8_000, has_search_index=True, compress="none")
+        journal = StateJournal(":memory:")
+        try:
+            done = Done()
+            stage_rows(work, Quarantine(journal, limit=10), done, 0, [Part(P1, "2026-12-01", 0, 1)])
+        finally:
+            journal.close()
+        # Exactly 2 encodes per span (1 search-index row + 1 shard row), never 3!
+        assert done.rows > 5 and done.search_index_rows == done.rows
+        assert calls == done.rows * 2
+        # Tight file_bytes rotated output into multiple files even though file_rows=500_000!
+        assert len(done.files) > 1
+    finally:
+        mock.close()
 
 
 def test_the_stores_are_made_again_in_another_process():

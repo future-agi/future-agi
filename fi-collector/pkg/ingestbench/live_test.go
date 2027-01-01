@@ -30,7 +30,7 @@ type liveTarget struct {
 
 func requireLiveTarget(t *testing.T) liveTarget {
 	t.Helper()
-	url := os.Getenv("OTLPBENCH_LIVE_CH_URL")
+	url := os.Getenv("OTLPBENCH_LIVE_TRAJECTDB_URL")
 	if url == "" {
 		t.Skip("live TrajectDB not configured; mock tests are NOT TrajectDB evidence")
 	}
@@ -38,10 +38,10 @@ func requireLiveTarget(t *testing.T) liveTarget {
 		t.Fatal("set OTLPBENCH_LIVE_CONFIRM=isolated-test-stack after verifying the target")
 	}
 	lt := liveTarget{url: url, database: "default", table: "spans", headers: http.Header{}}
-	if db := os.Getenv("OTLPBENCH_LIVE_CH_DATABASE"); db != "" {
+	if db := os.Getenv("OTLPBENCH_LIVE_TRAJECTDB_DATABASE"); db != "" {
 		lt.database = db
 	}
-	if table := os.Getenv("OTLPBENCH_LIVE_CH_TABLE"); table != "" {
+	if table := os.Getenv("OTLPBENCH_LIVE_TRAJECTDB_TABLE"); table != "" {
 		lt.table = table
 	}
 	// OTLPBENCH_LIVE_SLOW_HOST=1 is for a shared, overloaded developer

@@ -73,7 +73,7 @@ args=(
   --project-id "$BENCH_PROJECT_ID" --project-name "$BENCH_PROJECT_NAME"
   --endpoint "${BENCH_OTLP_URL:-http://127.0.0.1:4318/v1/traces}"
   --encoding "${BENCH_ENCODING:-protobuf}"
-  --ch-url "${BENCH_CH_URL:-http://127.0.0.1:8123}"
+  --trajectdb-url "${BENCH_TRAJECTDB_URL:-http://127.0.0.1:14318}"
   --database "${BENCH_DATABASE:-default}" --table "${BENCH_TABLE:-spans}"
   --environment "${BENCH_ENVIRONMENT:-isolated-local}"
   --topology "${BENCH_TOPOLOGY:-single-node}"
@@ -86,7 +86,7 @@ if [[ "${BENCH_GZIP:-0}" == 1 ]]; then args+=(--gzip); fi
 if [[ -n "${BENCH_SEED:-}" ]]; then args+=(--seed "$BENCH_SEED"); fi
 if [[ -n "${BENCH_VERIFY_CHECKPOINT:-}" ]]; then args+=(--verify-checkpoint "$BENCH_VERIFY_CHECKPOINT"); fi
 if [[ -n "${BENCH_OTLP_HEADERS:-}" ]]; then args+=(--otlp-headers-env BENCH_OTLP_HEADERS); fi
-if [[ -n "${BENCH_CH_HEADERS:-}" ]]; then args+=(--ch-headers-env BENCH_CH_HEADERS); fi
+if [[ -n "${BENCH_TRAJECTDB_HEADERS:-}" ]]; then args+=(--trajectdb-headers-env BENCH_TRAJECTDB_HEADERS); fi
 
 budget=(--rate "$rate" --batch-size "$batch" --concurrency "$concurrency")
 if [[ -n "${BENCH_COLLECTOR_HEALTH_URL:-}" ]]; then

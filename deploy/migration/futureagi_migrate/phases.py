@@ -7,6 +7,7 @@ relies on that receipt, and never on one that a dry run wrote.
 from __future__ import annotations
 
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -21,11 +22,14 @@ from .adapters import AdapterError, ClickHouseSource, TrajectDBTarget, batches, 
 from .commands import BASELINE_VERSION, bulk_convert_command, version_key
 from .engine import (
     REBUILT_WHY, Copier, MigrationError, Plan, Superseded, Table, TableReader, Unit, keys_listed, make_plan, source_tables, span_id_digest,
-    span_units, target_tables,
+    span_unit_bytes, span_unit_hours, span_units, target_tables,
 )
 from .journal import StateJournal
 from .live_verify import PASS, SKIPPED, Verification, Verifier
-from .parallel import Done, Part, Work, in_processes, load_search_index_file, parts_of, require_zstd, stage_part, stage_rows
+from .parallel import (
+    FILE_BYTES, PART_BYTES, PART_ROWS, Done, Part, Work, in_processes, load_search_index_file, load_search_index_rows,
+    parts_of, parts_of_hours, require_zstd, stage_part, stage_rows,
+)
 from .postgres import MAX_WAL_LAG_BYTES, Mirror, PostgresError
 from .quarantine import DEFAULT_LIMIT, Quarantine, row_identity, span_identity
 from .restore import BadExport, ClickHouseRestore, Rejected, Restorer, Totals, check_tables, convert_all, open_export
@@ -227,13 +231,16 @@ def copy(ctx: Context, phase: str) -> dict[str, Any]:
         raise Refused("the source has no rows to copy: is this the right --source-url and --source-database?")
     if phase == "catchup" and not ctx.receipt("backfill"):
         raise Refused("catchup continues a backfill, and none has run with this --state-dir")
+    has_search_index = SEARCH_INDEX_TABLE in targets
+    bulk_receipt = ctx.receipt("bulk")
+    if bulk_receipt.get("search_index_pending") and not has_search_index:
+        raise Refused("bulk staged a search index, but the target has no span_search_index table")
     ctx.forget("verify", "populate")
     # Shards that `--mode bulk` made hold copies and nothing else.
-    occupied = [] if ctx.receipt("bulk") else [
+    occupied = [] if bulk_receipt else [
         name for name in rollback_tables(targets)
         if int(target.one(f"SELECT count() AS n FROM {sql_name(name)}{targets[name].final}")["n"])
     ]
-    has_search_index = SEARCH_INDEX_TABLE in targets
     copier = Copier(
         source, target, ctx.journal, batch_rows=ctx.batch_rows, report=ctx.report, occupied=occupied, workers=ctx.workers, quarantine=ctx.quarantine,
         processes=ctx.processes, has_search_index=has_search_index,
@@ -256,15 +263,16 @@ def copy(ctx: Context, phase: str) -> dict[str, Any]:
             tables[name] = totals
         for spec in large:
             tables[spec.source] = copier.copy_table(spec, sources[spec.source], targets[spec.target])
+        # Load pending bulk search-index files before copy_spans() so delta span
+        # updates/tombstones supersede the bulk snapshot cleanly and unchanged
+        # bulk units never delay search-index loading.
+        if bulk_receipt.get("search_index_pending"):
+            loaded = _load_search_index(ctx, bulk_receipt.get("search_index_files", ()))
+            bulk_receipt = {**bulk_receipt, "search_index_pending": False, "search_index_loaded": loaded}
+            ctx.journal.receipt("bulk", bulk_receipt)
         if len(others) < len(plan.copied):
+            _verify_bulk_spans_present(ctx, target, bulk_receipt)
             tables[SPANS] = copier.copy_spans(sources[SPANS])
-        pending = ctx.receipt("bulk")
-        if pending.get("search_index_pending"):
-            if not has_search_index:
-                raise Refused("bulk staged a search index, but the target has no span_search_index table")
-            loaded = _load_search_index(ctx, pending.get("search_index_files", ()))
-            updated = {**pending, "search_index_pending": False, "search_index_loaded": loaded}
-            ctx.journal.receipt("bulk", updated)
     finally:
         ctx.quarantine.write_receipt()
     aside = ctx.quarantine.summary()
@@ -299,18 +307,34 @@ def _object_store(url: str) -> None:
         raise Refused("--object-store takes no credentials and no query: the converter finds its own, as the workload's service account")
 
 
-def _groups(parts: Iterable[Part], sizes: Mapping[Unit, int], rows: int) -> list[tuple[int, list[Part]]]:
-    """Parts together until they have about ``rows`` rows: one file for each
-    small project day would be more files than a command line can name."""
+def _groups(
+    parts: Iterable[Part],
+    sizes: Mapping[Unit, int],
+    rows: int,
+    *,
+    part_rows: Mapping[Part, int] | None = None,
+    part_bytes: Mapping[Part, int] | None = None,
+    max_bytes: int = FILE_BYTES,
+) -> list[tuple[int, list[Part]]]:
+    """Pack parts into staging tasks bounded by both ``rows`` and ``max_bytes``.
+
+    Small project days share a task/file, while byte-heavy days stay split across
+    parallel tasks so no single worker or output file explodes."""
     groups: list[list[Part]] = []
-    room = 0.0
+    room_rows = 0.0
+    room_bytes = 0.0
     for part in parts:
-        size = sizes[Unit(part.project, part.day)] / part.of
-        if not groups or size > room:
+        r_size = float(part_rows[part]) if part_rows is not None and part in part_rows else sizes[Unit(part.project, part.day)] / part.of
+        b_size = float(part_bytes[part]) if part_bytes is not None and part in part_bytes else 0.0
+        fits_rows = r_size <= room_rows
+        fits_bytes = max_bytes <= 0 or b_size <= room_bytes
+        if not groups or not fits_rows or not fits_bytes:
             groups.append([])
-            room = rows
+            room_rows = float(rows)
+            room_bytes = float(max_bytes)
         groups[-1].append(part)
-        room -= size
+        room_rows -= r_size
+        room_bytes -= b_size
     return list(enumerate(groups))
 
 
@@ -404,35 +428,93 @@ def _stage(
     ), resumed_tasks
 
 
+def _verify_bulk_spans_present(ctx: Context, target: TrajectDBTarget, bulk_receipt: Mapping[str, Any]) -> None:
+    """Confirm that the target serves the bulk shards before trusting ``bulk``'s
+    ``spans:*`` unit watermarks (checked once per bulk run)."""
+    if not bulk_receipt or ctx.receipt("backfill") or ctx.journal.get_watermark("bulk:target_verified", False):
+        return
+    expected = int(bulk_receipt.get("spans", 0) or 0)
+    if expected > 0:
+        there = int(target.one("SELECT count() AS n FROM spans")["n"])
+        if there < expected:
+            ctx.report({
+                "warning": "target has fewer spans than the bulk receipt; clearing bulk span watermarks to copy missing spans",
+                "target_spans": there,
+                "bulk_spans": expected,
+            })
+            ctx.journal.write("DELETE FROM watermarks WHERE name LIKE 'spans:%'")
+    ctx.journal.set_watermark("bulk:target_verified", True)
+
+
 def _load_search_index(ctx: Context, files: Iterable[str]) -> dict[str, int]:
-    """Load staged index files and advance a durable watermark per file."""
+    """Load staged index files across ``ctx.processes``, skipping completed files
+    and resuming partially loaded files from their committed batch offset."""
     if ctx.target is None:
         raise Refused("--target-url missing: staged search-index rows need a target")
     paths = [str(pathlib.Path(path)) for path in files]
-    tasks = []
+    pending: list[tuple[str, int]] = []
+    total_rows = resumed_files = completed_files = 0
     for path in paths:
         if not pathlib.Path(path).is_file():
             raise MigrationError(f"staged search-index file is missing: {path}")
-        offset = int(ctx.journal.get_watermark(f"search-index:{path}", 0) or 0)
-        tasks.append((path, offset))
+        saved = ctx.journal.get_watermark(f"search-index:{path}", None)
+        if isinstance(saved, Mapping):
+            if saved.get("done"):
+                total_rows += int(saved.get("rows", saved.get("offset", 0)) or 0)
+                resumed_files += 1
+                completed_files += 1
+                continue
+            offset = int(saved.get("offset", 0) or 0)
+        else:
+            offset = int(saved or 0)
+        pending.append((path, offset))
     work = Work(
-        source=None, table=Table("spans", "", 0, 0, (), {}), superseded=Superseded.__new__(Superseded), target=ctx.target,
+        source=None, table=Table("spans", "", 0, 0, (), {}), superseded=None, target=ctx.target,
         batch_rows=ctx.batch_rows,
     )
-    found: dict[str, int] = {}
-    if tasks:
-        for _, done in in_processes(load_search_index_file, tasks, work, max(1, ctx.processes)):
-            if not done.finished:
-                continue
-            ctx.journal.set_watermark(f"search-index:{done.search_index_file}", done.search_index_offset)
-            found[done.search_index_file] = done.search_index_rows
-    return {"files": len(paths), "rows": sum(found.values())}
+
+    def mark_complete(path: str, done: Done) -> None:
+        nonlocal total_rows, completed_files
+        ctx.journal.set_watermark(
+            f"search-index:{path}",
+            {"done": True, "offset": done.search_index_offset, "rows": done.search_index_offset},
+        )
+        total_rows += done.search_index_offset
+        completed_files += 1
+        ctx.report({"table": SEARCH_INDEX_TABLE, "loaded": done.search_index_rows, "files": f"{completed_files}/{len(paths)}"})
+
+    if pending:
+        if ctx.processes < 2:
+            for path, offset in pending:
+                done = Done()
+                try:
+                    load_search_index_rows(work, done, path, offset)
+                except BaseException:
+                    if done.search_index_offset > offset:
+                        ctx.journal.set_watermark(
+                            f"search-index:{path}",
+                            {"done": False, "offset": done.search_index_offset, "rows": done.search_index_offset},
+                        )
+                    raise
+                mark_complete(path, done)
+        else:
+            for at, done in in_processes(load_search_index_file, pending, work, ctx.processes):
+                path, offset = pending[at]
+                if done.finished:
+                    mark_complete(path, done)
+                elif done.search_index_offset > offset:
+                    ctx.journal.set_watermark(
+                        f"search-index:{path}",
+                        {"done": False, "offset": done.search_index_offset, "rows": done.search_index_offset},
+                    )
+    return {"files": len(paths), "rows": total_rows, "resumed_files": resumed_files}
 
 
 def bulk(
     ctx: Context, *, out_dir: pathlib.Path, shards: int, cutoff_ts: str, broadcast_tables: str | None,
     binary: str, object_store: str = "", file_rows: int = 500_000, extra: Iterable[str] = (), with_search_index: bool = True,
-    compress: str = "none", resume: bool = False,
+    compress: str = "none", resume: bool = False, part_rows: int = PART_ROWS, part_bytes: int = PART_BYTES,
+    file_bytes: int = FILE_BYTES,
 ) -> dict[str, Any]:
     """Convert the spans into the storage files of new shards, for a store too
     large to insert. The other tables follow over HTTP once the shards serve.
@@ -440,12 +522,16 @@ def bulk(
     ``bulk-convert`` reads JSONEachRow files (plain or zstd-compressed), so the
     rows are the same ones ``backfill`` inserts, the marks of roots and tags
     included. With ``--broadcast-tables`` (from TrajectDB 1.14.10) the tables
-    every shard needs are converted with them. Interrupted staging resumes
-    automatically on a matching in-progress journal plan or with ``--resume``.
+    every shard needs are converted with them. Heavy project-days are split by
+    both row and estimated uncompressed byte budgets (including hourly skew
+    splitting), and interrupted staging resumes automatically on a matching
+    in-progress journal plan or with ``--resume``.
     """
     if ctx.source is None:
         raise Refused("--source-url missing: this phase works on the live source")
     ctx.before_cutover("bulk")
+    if file_rows < 1 or part_rows < 1 or part_bytes < 1 or file_bytes < 1:
+        raise Refused("bulk row and byte budgets must be at least 1")
     if compress not in ("none", "zstd"):
         raise Refused(f"--bulk-compress takes none or zstd, not {compress!r}")
     if compress == "zstd":
@@ -461,6 +547,8 @@ def bulk(
         "compress": compress,
         "with_search_index": bool(with_search_index),
         "file_rows": int(file_rows),
+        "part_bytes": int(part_bytes),
+        "file_bytes": int(file_bytes),
     }
     saved_plan = ctx.journal.get_watermark("bulk:plan", None)
     matching_plan = isinstance(saved_plan, Mapping) and saved_plan.get("meta") == bulk_meta
@@ -498,25 +586,73 @@ def bulk(
     superseded = Superseded(source)
     if resuming:
         tasks = [
-            (int(number), [Part(p[0], p[1], int(p[2]), int(p[3])) for p in plist])
+            (
+                int(number),
+                [
+                    Part(p[0], p[1], int(p[2]), int(p[3]), int(p[4]), int(p[5]))
+                    if len(p) >= 6 else Part(p[0], p[1], int(p[2]), int(p[3]))
+                    for p in plist
+                ],
+            )
             for number, plist in saved_plan["tasks"]
         ]
+        units = {
+            Unit(project, day): dict(mark)
+            for project, day, mark in saved_plan.get("units", ())
+        }
     else:
         _clear_bulk_watermarks(ctx.journal)
         units = span_units(source, superseded)
+        unit_bytes = span_unit_bytes(source, sources[SPANS])
         sizes = {unit: mark["n"] for unit, mark in units.items()}
-        tasks = _groups([part for unit, n in sizes.items() for part in parts_of(unit, n)], sizes, file_rows)
+        all_parts: list[Part] = []
+        est_rows: dict[Part, int] = {}
+        est_bytes: dict[Part, int] = {}
+        for unit, mark in units.items():
+            n = mark["n"]
+            b = unit_bytes.get(unit, 0)
+            if n > part_rows or b > part_bytes:
+                hours = span_unit_hours(source, sources[SPANS], unit)
+                if hours:
+                    for part, pr, pb in parts_of_hours(unit, hours, part_rows=part_rows, part_bytes=part_bytes):
+                        all_parts.append(part)
+                        est_rows[part] = pr
+                        est_bytes[part] = pb
+                else:
+                    ps = parts_of(unit, n, part_rows, byte_size=b, part_bytes=part_bytes)
+                    for part in ps:
+                        all_parts.append(part)
+                        est_rows[part] = math.ceil(n / len(ps))
+                        est_bytes[part] = math.ceil(b / len(ps))
+            else:
+                part = Part(unit.project, unit.day, 0, 1)
+                all_parts.append(part)
+                est_rows[part] = n
+                est_bytes[part] = b
+        tasks = _groups(all_parts, sizes, file_rows, part_rows=est_rows, part_bytes=est_bytes, max_bytes=file_bytes)
         ctx.journal.set_watermark(
             "bulk:plan",
             {
                 "meta": bulk_meta,
-                "tasks": [[number, [[p.project, p.day, p.at, p.of] for p in parts]] for number, parts in tasks],
+                "tasks": [
+                    [
+                        number,
+                        [
+                            [p.project, p.day, p.at, p.of]
+                            if p.start_s is None
+                            else [p.project, p.day, p.at, p.of, p.start_s, p.end_s]
+                            for p in parts
+                        ],
+                    ]
+                    for number, parts in tasks
+                ],
+                "units": [[unit.project, unit.day, dict(mark)] for unit, mark in units.items()],
             },
         )
     ctx.quarantine.clear(SPANS)
     work = Work(
         source, sources[SPANS], superseded, max_quarantine_rows=ctx.max_quarantine_rows, stage=str(stage), file_rows=file_rows,
-        has_search_index=with_search_index, compress=compress,
+        file_bytes=file_bytes, has_search_index=with_search_index, compress=compress,
     )
     try:
         staged, resumed_tasks = _stage(ctx, work, tasks, resume=resuming)
@@ -564,14 +700,19 @@ def bulk(
             raise MigrationError(f"bulk-convert published {told.get('num_shards')} of {shards} shards to {object_store}")
         published = {"object_store": object_store, "objects": told["total_objects_uploaded"], "shards": [shard["object_store_prefix"] for shard in told["shards"]]}
     _clear_bulk_watermarks(ctx.journal)
+    ctx.journal.write(
+        "DELETE FROM watermarks WHERE name LIKE 'spans:%' OR name LIKE 'search-index:%' OR name = 'bulk:target_verified'"
+    )
+    ctx.journal.set_watermarks((f"spans:{unit.name}", {"done": dict(mark)}) for unit, mark in units.items())
     return ctx.done("bulk", {
-        "spans": rows, "per_shard": counts["per_shard_counts"], "shards": str(shards_dir), "published": published, "processes": ctx.processes,
+        "spans": rows, "units": len(units), "tasks": len(tasks), "part_bytes": part_bytes, "file_bytes": file_bytes,
+        "per_shard": counts["per_shard_counts"], "shards": str(shards_dir), "published": published, "processes": ctx.processes,
         "compress": compress, "resumed_tasks": resumed_tasks,
         "superseded_spans_not_copied": superseded.count, "broadcast_tables": sorted(companions), "quarantined": ctx.quarantine.summary(),
         "search_index_pending": bool(with_search_index),
         "search_index_files": [str(pathlib.Path(path).resolve()) for path in staged.search_index_files] if with_search_index else [],
         "search_index_rows": staged.search_index_rows if with_search_index else 0,
-        "next": "serve these shards, then run `backfill` against them: it compares every span and copies the other tables",
+        "next": "serve these shards, then run `backfill` against them: it loads the staged search index, copies the other tables, and copies only span units that changed since bulk",
     })
 
 

@@ -427,6 +427,13 @@ def _named_apart(columns: dict[str, str], tail: str) -> str:
 
 # A column that is NULL where the stored text is empty.
 _NULL_FOR_EMPTY = re.compile(r"nullIf\((\w+), ''\)")
+# Span columns stored as '' when absent and exposed as SQL NULL in the catalog.
+EMPTY_AS_NULL_SPAN_COLUMNS = {
+    "session_id": "session_id",
+    "raw_session_id": "session_id",
+    "user_id": "user_id",
+    "raw_user_id": "user_id",
+}
 
 
 def _read_apart(columns: dict[str, str], tail: str) -> str:
@@ -486,6 +493,7 @@ def span_source(
     scope: Scope,
     used: Collection[str] | None = None,
     attributes: dict[str, str] | None = None,
+    raw_empty: Collection[str] = (),
 ) -> str:
     """``spans``, and columns of single attributes (``privacy.attribute_sql``)."""
     start, end = (
@@ -494,6 +502,16 @@ def span_source(
     )
     always = ("span_id", "trace_id") if scope.span_predicates else ()
     columns = {**_used(SPAN_COLUMNS, used, always), **(attributes or {})}
+    if raw_empty:
+        raw_set = {name.lower() for name in raw_empty}
+        columns = {
+            name: (
+                EMPTY_AS_NULL_SPAN_COLUMNS[name]
+                if name in raw_set and name in EMPTY_AS_NULL_SPAN_COLUMNS
+                else made
+            )
+            for name, made in columns.items()
+        }
     if not columns:
         columns = {"start_time": SPAN_COLUMNS["start_time"]}  # COUNT(*) names none
     asked = any(_NULL_FOR_EMPTY.fullmatch(made) for made in columns.values())

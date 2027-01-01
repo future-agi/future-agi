@@ -128,7 +128,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		Endpoint: "http://127.0.0.1:4318/v1/traces", TrajectDBURL: "http://127.0.0.1:8123",
+		Endpoint: "http://127.0.0.1:4318/v1/traces", TrajectDBURL: "http://127.0.0.1:14318",
 		Database: "default", Table: "spans", Profile: "smoke", Payload: "mixed",
 		Rate: 100, Duration: 5 * time.Second, MaxDuration: time.Minute, MaxBytes: 16 << 20,
 		BatchSize: 100, Concurrency: 2, SpansPerTrace: 8, TracesPerSession: 4,

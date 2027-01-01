@@ -123,6 +123,13 @@ def test_every_derived_relation_gives_the_project(query, scope):
     ]
     assert relations
     for relation in relations:
+        holder = relation.parent
+        alias = holder.args.get("alias") if holder is not None else None
+        if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
+            assert [col.name for col in alias.args["columns"]].count("project_id") == 1, (
+                relation.sql(dialect=SQLGLOT_DIALECT)[:200]
+            )
+            continue
         for select in branches(relation):
             assert [item.output_name for item in select.expressions].count(
                 "project_id"
@@ -1270,3 +1277,208 @@ def test_sessions_keep_locale_when_referenced(scope, sql):
 
 def test_direct_bi_session_view_keeps_locale(scope):
     assert "LEFT JOIN" in sources(scope)["sessions"]
+
+
+# ---------------------------------------------------------------------------
+# WS-Q1: vectorized user_id / session_id rewrites, bare GROUP BY, per-table used
+
+
+def test_wsq1_sessions_per_user_and_costly_users_use_vectorized_fast_path():
+    scope = _gallery_scope()
+    by_id = {example.id: example.sql for example in EXAMPLES}
+
+    sessions = compile_query(by_id["sessions-per-user"], scope)
+    assert "plain_" not in sessions  # no _read_apart triple subquery
+    assert "span_id" not in sessions  # u.id on users must not pull span_id into spans
+    assert "WHERE user_id <> ''" in sessions
+    assert "uniqExactIf(session_id, session_id <> '')" in sessions
+    assert "GROUP BY user_id)" in sessions  # no project_id appended to GROUP BY
+    assert "nullIf(user_id, '')" in sessions  # post-agg NULL preservation
+    assert "AS __sql_grp(user_id, session_count, span_count, project_id)" in sessions
+
+    costly = compile_query(by_id["costly-users-ranked"], scope)
+    assert "plain_" not in costly
+    assert "span_id" not in costly
+    assert "WHERE user_id <> ''" in costly
+    assert "GROUP BY user_id)" in costly
+    assert "nullIf(user_id, '')" in costly
+    assert "AS __sql_grp(user_id, user_cost, span_count, project_id)" in costly
+
+    retention = compile_query(by_id["retention-cohorts"], scope)
+    assert "plain_" not in retention
+    assert "span_id" not in retention
+    assert "WHERE user_id <> ''" in retention
+    assert "GROUP BY user_id, active_day)" in retention
+    assert "AS __sql_grp(user_id, active_day, project_id)" in retention
+
+
+def test_wsq1_empty_as_null_predicates_and_aggregates_rewrite_cleanly(scope):
+    null_where = compile_query(
+        "SELECT count() FROM spans WHERE user_id IS NULL", scope
+    )
+    assert "plain_" not in null_where
+    assert "WHERE user_id = ''" in null_where
+
+    nested_cond = compile_query(
+        "SELECT count(user_id) AS c, count(DISTINCT session_id) AS d, "
+        "uniqExact(user_id) AS u, uniqExactIf(session_id, user_id IS NOT NULL) AS ui, "
+        "countIf(session_id IS NULL) AS ns FROM spans",
+        scope,
+    )
+    assert "plain_" not in nested_cond
+    assert "countIf(user_id <> '') AS c" in nested_cond
+    assert "uniqExactIf(session_id, session_id <> '') AS d" in nested_cond
+    assert "uniqExactIf(user_id, user_id <> '') AS u" in nested_cond
+    assert "uniqExactIf(session_id, session_id <> '' AND (user_id <> '')) AS ui" in nested_cond
+    assert "countIf(session_id = '') AS ns" in nested_cond
+
+    raw_cols = compile_query(
+        "SELECT raw_user_id, count(DISTINCT raw_session_id) AS s "
+        "FROM spans WHERE raw_user_id IS NOT NULL GROUP BY raw_user_id",
+        scope,
+    )
+    assert "plain_" not in raw_cols
+    assert "WHERE raw_user_id <> ''" in raw_cols
+    assert "uniqExactIf(raw_session_id, raw_session_id <> '') AS s" in raw_cols
+    assert "GROUP BY raw_user_id)" in raw_cols
+
+    alias_gb = compile_query(
+        "SELECT user_id AS u, count() AS n FROM spans GROUP BY u", scope
+    )
+    assert "plain_" not in alias_gb
+    assert "nullIf(user_id, '') AS u" in alias_gb
+    assert "GROUP BY user_id" in alias_gb
+
+    ordinal_gb = compile_query(
+        "SELECT user_id, count() AS n FROM spans GROUP BY 1", scope
+    )
+    assert "plain_" not in ordinal_gb
+    assert "GROUP BY user_id)" in ordinal_gb
+
+
+def test_wsq1_complex_empty_as_null_expressions_fall_back_safely(scope):
+    for query in (
+        "SELECT count() FROM spans WHERE user_id = ''",
+        "SELECT count() FROM spans WHERE length(user_id) > 3",
+        "SELECT count() FROM spans WHERE NOT (user_id = 'alice')",
+        "SELECT min(user_id) FROM spans",
+        "SELECT user_id FROM spans LIMIT 10",
+    ):
+        compiled = compile_query(query, scope)
+        assert "nullIf(plain_" in compiled, query
+
+
+def test_wsq1_used_columns_are_tracked_per_table(scope):
+    compiled = compile_query(
+        "SELECT a.model, b.status FROM spans AS a JOIN spans AS b ON a.trace_id = b.trace_id",
+        scope,
+    )
+    # Two distinct span sources: a reads (trace_id, model), b reads (trace_id, status).
+    assert compiled.count("FROM analytics.spans ") == 2
+    assert "SELECT trace_id, model, project_id FROM" in compiled
+    assert "SELECT trace_id, status, project_id FROM" in compiled
+    assert "span_id" not in compiled
+
+
+def test_wsq1_user_authored_colliding_aliases_fall_back_without_renaming(scope):
+    """P1 #1: User-authored non-identity aliases colliding with reserved inner
+    columns must never be renamed in _wrap_grouped_spans (which would rebind
+    GROUP BY / HAVING to raw physical span columns)."""
+    queries = (
+        "WITH d AS (SELECT toStartOfDay(start_time) AS start_time, count() AS n "
+        "FROM spans GROUP BY start_time) SELECT * FROM d",
+        "WITH d AS (SELECT lower(model) AS model, count() AS n "
+        "FROM spans GROUP BY model) SELECT * FROM d",
+        "WITH d AS (SELECT lower(model) AS model, count() AS n "
+        "FROM spans GROUP BY model HAVING model = 'gpt-4') SELECT * FROM d",
+        "WITH d AS (SELECT model AS status, count() AS n "
+        "FROM spans WHERE status = 'ERROR' GROUP BY model HAVING status = 'gpt-4') "
+        "SELECT * FROM d",
+        "WITH d AS (SELECT model AS status, count() AS n "
+        "FROM spans GROUP BY model HAVING status = 'gpt-4') SELECT * FROM d",
+        "SELECT user_id, lower(model) AS model, count() AS n "
+        "FROM spans GROUP BY user_id, model",
+    )
+    for query in queries:
+        compiled = compile_query(query, scope)
+        assert "__sql_grp" not in compiled, query
+        assert "__sql_col_" not in compiled, query
+
+
+def test_wsq1_shadowed_empty_as_null_aliases_fall_back_safely(scope):
+    """P1 #2: Non-bare expressions aliased AS user_id / AS session_id must not
+    rewrite GROUP BY to the raw physical column."""
+    queries = (
+        "SELECT coalesce(user_id, 'anon') AS user_id, count() AS n "
+        "FROM spans GROUP BY user_id",
+        "WITH d AS (SELECT coalesce(user_id, 'anon') AS user_id, count() AS n "
+        "FROM spans GROUP BY user_id) SELECT * FROM d",
+        "WITH d AS (SELECT toStartOfDay(start_time) AS user_id, count() AS n "
+        "FROM spans GROUP BY user_id) SELECT * FROM d",
+        "SELECT coalesce(user_id, 'anon') AS user_id, count() AS n "
+        "FROM spans GROUP BY 1",
+        "SELECT session_id AS user_id, count() AS n "
+        "FROM spans GROUP BY user_id",
+    )
+    for query in queries:
+        compiled = compile_query(query, scope)
+        assert "__sql_grp" not in compiled, query
+        assert "__sql_col_" not in compiled, query
+        if "coalesce(user_id" in query or "session_id AS user_id" in query:
+            assert "nullIf(plain_" in compiled, query
+
+
+def test_wsq1_filter_clause_aggregates_exclude_conditional_rewrite(scope):
+    """P1 #3: COUNT / uniqExact with FILTER (WHERE ...) must not rewrite to
+    countIf(...) FILTER(...) or uniqExactIf(...) FILTER(...)."""
+    queries = (
+        "SELECT count(user_id) FILTER (WHERE status = 'ERROR') AS c FROM spans",
+        "SELECT count(DISTINCT user_id) FILTER (WHERE status = 'ERROR') AS c FROM spans",
+        "SELECT uniqExact(user_id) FILTER (WHERE status = 'ERROR') AS c FROM spans",
+        "SELECT uniqExactIf(user_id, model = 'gpt-4') FILTER (WHERE status = 'ERROR') AS c FROM spans",
+        "SELECT user_id, count(model) FILTER (WHERE user_id = 'alice') AS c FROM spans GROUP BY user_id",
+    )
+    for query in queries:
+        compiled = compile_query(query, scope)
+        assert "countIf(" not in compiled, query
+        assert "uniqExactIf(user_id, user_id <> ''" not in compiled, query
+        assert "nullIf(plain_" in compiled, query
+
+
+def test_wsq1_internal_project_and_synth_aliases_disambiguate_user_names(scope):
+    """P1 #4: User aliases named __sql_project_id or __sql_col_N must never
+    collide with internal wrapper projections."""
+    direct = compile_query(
+        "SELECT user_id, count() AS __sql_project_id FROM spans GROUP BY user_id",
+        scope,
+    )
+    assert "AS __sql_project_id_0" in direct
+    assert "AS __sql_grp(user_id, __sql_project_id, project_id)" in direct
+
+    cte = compile_query(
+        "WITH d AS (SELECT model, count() AS __sql_project_id FROM spans GROUP BY model) "
+        "SELECT * FROM d",
+        scope,
+    )
+    assert "AS __sql_project_id_0" in cte
+    assert "AS __sql_grp(model, __sql_project_id, project_id)" in cte
+
+    upper = compile_query(
+        "SELECT user_id, count() AS __SQL_PROJECT_ID FROM spans GROUP BY user_id",
+        scope,
+    )
+    assert "AS __sql_project_id_0" in upper
+
+    col0 = compile_query(
+        "SELECT user_id, count() AS __sql_col_0 FROM spans GROUP BY user_id",
+        scope,
+    )
+    assert "AS __sql_col_0_0" in col0
+    assert "AS __sql_grp(user_id, __sql_col_0, project_id)" in col0
+
+    order_null = compile_query(
+        "SELECT user_id, count() AS n FROM spans GROUP BY user_id "
+        "ORDER BY user_id IS NULL, user_id",
+        scope,
+    )
+    assert "ORDER BY user_id = '', __sql_col_0" in order_null

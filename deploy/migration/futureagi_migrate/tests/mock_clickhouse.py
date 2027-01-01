@@ -51,8 +51,10 @@ class MockClickHouse:
         """)
         self.lock, self.types, self.queries, self.refused = threading.Lock(), {}, [], []
         self.fail_next, self.break_next = 0, ""
-        # Mid-stream socket drop (IncompleteRead) on matching SELECTs.
+        # Mid-stream socket drop (IncompleteRead), transient ClickHouse stream exception,
+        # or truncated JSON line without trailing newline on matching SELECTs.
         self.drop_mid_stream, self.drop_mid_stream_count = "", 0
+        self.drop_mid_stream_mode = "socket"  # "socket" | "net_exception" | "truncated"
         self.last_query_params: dict[str, list[str]] = {}
         # Inserts whose rows are stored and whose answer gets lost.
         self.lose_answers = 0
@@ -192,6 +194,17 @@ class MockClickHouse:
         ]
         if self.drop_mid_stream and self.drop_mid_stream in sql and self.drop_mid_stream_count > 0:
             self.drop_mid_stream_count -= 1
+            mode = self.drop_mid_stream_mode
+            if mode == "net_exception":
+                half = lines[: max(len(lines) // 2, 1)] if lines else []
+                body = ("".join(line + "\n" for line in half) + "Code: 209. DB::NetException: Timeout exceeded while reading from socket\n").encode()
+                send(200, body)
+                return None
+            if mode == "truncated":
+                half = lines[: max(len(lines) // 2, 1)] if lines else []
+                body = ("".join(line + "\n" for line in half) + '{"trace_id": "trunc').encode()
+                send(200, body)
+                return None
             body = "".join(line + "\n" for line in lines).encode()
             half_lines = "".join(line + "\n" for line in lines[: max(len(lines) // 2, 1)]).encode() if lines else b""
             http.send_response(200)

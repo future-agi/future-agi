@@ -334,7 +334,7 @@ jobs:
       OTLPBENCH_CI_PROJECT: otlpbench-ci-${{ github.run_id }}-${{ github.run_attempt }}
       # test-trajectdb of futureagi/docker-compose.test.yml, without API keys.
       # The tests read this name (pkg/ingestbench/live_test.go).
-      OTLPBENCH_LIVE_CH_URL: http://127.0.0.1:14318
+      OTLPBENCH_LIVE_TRAJECTDB_URL: http://127.0.0.1:14318
       OTLPBENCH_LIVE_CONFIRM: isolated-test-stack
       GOMAXPROCS: "2"
     steps:
@@ -352,7 +352,7 @@ jobs:
       - name: Apply the application's TrajectDB schema pack
         # The shipped files, never a mock span schema. Standard library only.
         timeout-minutes: 2
-        run: python3 -I futureagi/tracer/services/trajectdb/apply_schema.py --url "$OTLPBENCH_LIVE_CH_URL"
+        run: python3 -I futureagi/tracer/services/trajectdb/apply_schema.py --url "$OTLPBENCH_LIVE_TRAJECTDB_URL"
       - name: Require actual collector to TrajectDB ID verification, backpressure accounting and recovery
         timeout-minutes: 8
         working-directory: fi-collector

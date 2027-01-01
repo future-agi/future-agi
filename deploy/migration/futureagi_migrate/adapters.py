@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .journal import require_private_file
+from .rows import json_dumps_bytes, json_loads
 
 MAX_BATCH_BYTES = 3_500_000
 OPTIMIZE_SECONDS = 6 * 3600.0
@@ -36,6 +37,11 @@ RETRYABLE_HTTP = frozenset({408, 429, 500, 502, 503, 504})
 # The answer to a statement that needs more memory than one query may use. The
 # same statement would get it again; a smaller one may not.
 _OVER_MEMORY = ("Code: 241", "max_query_memory")
+# Mid-stream ClickHouse timeout/socket exceptions inside a 200 body that are safe to retry.
+_TRANSIENT_STREAM = (
+    "Code: 159", "Code: 209", "Code: 210", "DB::NetException", "SOCKET_TIMEOUT", "NETWORK_ERROR",
+    "Timeout exceeded", "Connection reset", "Broken pipe",
+)
 # A store's word on the rows of an insert: another attempt gets the same one.
 _REFUSED_ROWS = frozenset({400, 413, 422})
 _NOT_THE_ROWS = (*_OVER_MEMORY, "Code: 60.", "Code: 81.", "Code: 16.")
@@ -167,13 +173,18 @@ class _Http:
                 text = exc.read(2000).decode("utf-8", "replace").strip().splitlines()
                 detail = text[0][:300] if text else ""
                 over_memory = any(mark in detail for mark in _OVER_MEMORY)
-                if exc.code not in RETRYABLE_HTTP or over_memory or attempt == retries:
-                    raise AdapterError(f"{self.what}: HTTP {exc.code}: {detail}", status=exc.code, detail=detail) from None
+                retryable = exc.code in RETRYABLE_HTTP and not over_memory
+                if not retryable or attempt == retries:
+                    raise AdapterError(
+                        f"{self.what}: HTTP {exc.code}: {detail}",
+                        status=exc.code, detail=detail, transient=retryable,
+                    ) from None
             except (OSError, http.client.HTTPException) as exc:
                 if attempt == retries:
                     reason = getattr(exc, "reason", exc)
                     raise AdapterError(
-                        f"{self.what} is not reachable at {self.url}: {reason}"
+                        f"{self.what} is not reachable at {self.url}: {reason}",
+                        transient=True,
                     ) from None
             self._sleep(min(0.25 * 2**attempt, 10.0))
         raise AssertionError("unreachable")
@@ -181,30 +192,64 @@ class _Http:
     def rows(self, sql: str, path: str, *, tolerant: bool = False) -> Iterator[dict[str, Any]]:
         for attempt in range(self._retries + 1):
             yielded = 0
+            retry_stream = False
             with self.open(path, f"{sql} FORMAT JSONEachRow".encode()) as response:
                 try:
                     for line in response:
                         if not line.strip():
                             continue
                         try:
+                            row = json_loads(line)
+                        except (ValueError, UnicodeDecodeError):
+                            # Distinguish non-UTF-8 row text (quarantinable) from a broken stream.
+                            bad_utf8 = False
                             try:
-                                row = json.loads(line)
+                                line.decode("utf-8")
                             except UnicodeDecodeError:
-                                # A whole row all the same, or else a ValueError again.
-                                row = json.loads(line.decode("utf-8", "replace"))
-                                if not tolerant:
-                                    raise AdapterError(f"{self.what} gave a row that is not UTF-8") from None
-                                row = Undecodable(row)
-                        except ValueError:
-                            # ClickHouse reports a failure after the first bytes of
-                            # a 200 answer inside its body.
-                            text = line.decode("utf-8", "replace").strip()
-                            known = text[:300] if "Exception" in text else "a line that is not JSON"
-                            raise AdapterError(f"{self.what} broke off its answer: {known}", detail=known) from None
+                                bad_utf8 = True
+                            if bad_utf8:
+                                try:
+                                    row = json_loads(line.decode("utf-8", "replace"))
+                                except ValueError:
+                                    bad_utf8 = False
+                                else:
+                                    if not tolerant:
+                                        raise AdapterError(f"{self.what} gave a row that is not UTF-8") from None
+                                    row = Undecodable(row)
+                            if not bad_utf8:
+                                # ClickHouse reports a failure after the first bytes of
+                                # a 200 answer inside its body, or drops mid-line on EOF.
+                                text = line.decode("utf-8", "replace").strip()
+                                known = text[:300] if "Exception" in text else "a line that is not JSON"
+                                over_memory = any(mark in text for mark in _OVER_MEMORY)
+                                transient = (
+                                    not over_memory
+                                    and (
+                                        any(mark in text for mark in _TRANSIENT_STREAM)
+                                        or (not line.endswith(b"\n") and "Exception" not in text)
+                                    )
+                                )
+                                if transient and yielded == 0 and attempt < self._retries:
+                                    retry_stream = True
+                                    break
+                                raise AdapterError(
+                                    f"{self.what} broke off its answer: {known}",
+                                    detail=known, transient=transient,
+                                ) from None
                         if not isinstance(row, dict) or set(row) == {"exception"}:
-                            raise AdapterError(f"{self.what} broke off its answer")
+                            detail = str(row.get("exception", ""))[:300] if isinstance(row, dict) else ""
+                            transient = bool(detail) and not any(mark in detail for mark in _OVER_MEMORY) and any(
+                                mark in detail for mark in _TRANSIENT_STREAM
+                            )
+                            if transient and yielded == 0 and attempt < self._retries:
+                                retry_stream = True
+                                break
+                            raise AdapterError(f"{self.what} broke off its answer", detail=detail, transient=transient)
                         yielded += 1
                         yield row
+                    if retry_stream:
+                        self._sleep(min(0.25 * 2**attempt, 10.0))
+                        continue
                     if getattr(response, "length", None) and response.length > 0:
                         raise http.client.IncompleteRead(b"", response.length)
                     return
@@ -356,7 +401,7 @@ class TrajectDBTarget(_Http):
 
 
 def encoded(row: Mapping[str, Any]) -> bytes:
-    return (json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    return json_dumps_bytes(row, allow_nan=False, newline=True)
 
 
 class Loader:
@@ -390,6 +435,9 @@ class Loader:
                 raise
             self._refused(origin, exc)
             return
+        self.add_encoded(line, origin)
+
+    def add_encoded(self, line: bytes, origin: Any = None) -> None:
         if self._rows and (
             len(self._rows) >= self._max_rows or self._size + len(line) > self._max_bytes
         ):

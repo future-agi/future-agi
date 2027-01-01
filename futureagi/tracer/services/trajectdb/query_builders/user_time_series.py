@@ -80,23 +80,39 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
         bucket_max = bucket_sql(self.interval, "max(start_ns)")
         bucket_began = bucket_sql(self.interval, "began")
         bucket_tb = bucket_sql(self.interval, "tb.began")
+        normal_where = (
+            f"{where} "
+            "AND user_id IN (SELECT id FROM live_users) "
+            f"AND user_id NOT IN (SELECT id FROM special_users UNION ALL SELECT '' AS id){normal_only}"
+        )
+        core_priced = "(kind = 'LLM' OR input_tokens > 0 OR output_tokens > 0 OR cost_usd != 0)"
+        sparse_usage = (
+            "(attributes['fi.usage.contribution'] = 'none' "
+            "OR attributes['cost_unknown'] != 0 "
+            "OR attributes['fi.usage.scope'] = 'turn' "
+            "OR attributes['fi.cost.kind'] IN ('provider_reported', 'estimated'))"
+        )
         # Users whose traces all stay inside one bucket and who have no merged ids
-        # aggregate directly on ``spans`` in one columnar pass. Users with a trace
-        # crossing a bucket boundary or a merged id are aggregated by trace first.
-        # Repeating wrapper usage only changes linear per-bucket sums, so it is
-        # deducted at the bucket level (<= hundreds of rows) instead of re-grouping
-        # every trace.
+        # aggregate directly on ``spans`` in one columnar pass using core columns
+        # only; rare attribute-driven usage adjustments fold at the bucket level.
+        # ``crossing_traces`` groups by ``trace_id`` alone (Path 4.6) filtered by
+        # ``live_users`` rather than a 2-key Path 5 scan over all spans.
         sql = f"""WITH {repeating_ctes(scope)},
         umap AS (
             SELECT any_id, survivor FROM {merged} AS u
         ), live_users AS (
             SELECT end_user_id AS id FROM curated_end_users WHERE {project} AND is_deleted = 0
+        ), crossing_traces AS (
+            SELECT trace_id AS t FROM spans
+            WHERE {where} AND user_id IN (SELECT id FROM live_users){normal_only}
+            GROUP BY trace_id
+            HAVING {bucket_min} != {bucket_max}
         ), cross_users AS (
-            SELECT user_id AS id FROM (
-                SELECT user_id, trace_id FROM spans WHERE {where}
-                GROUP BY user_id, trace_id
-                HAVING {bucket_min} != {bucket_max}
-            ) AS crossed GROUP BY user_id
+            SELECT user_id AS id FROM spans
+            WHERE (SELECT count() FROM crossing_traces) > 0
+              AND {where} AND user_id IN (SELECT id FROM live_users){normal_only}
+              AND trace_id IN (SELECT t FROM crossing_traces)
+            GROUP BY user_id
         ), special_users AS (
             SELECT id FROM cross_users
             UNION ALL
@@ -105,17 +121,24 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
             SELECT {bucket_span} AS user_bucket, user_id AS k,
                 uniqExact(trace_id) AS traces,
                 sum(duration_ms) AS user_latency, count() AS user_spans,
-                sumIf(input_tokens, {_ADDS}) AS user_prompt,
-                sumIf(output_tokens, {_ADDS}) AS user_completion,
-                sumIf(cost_usd, {_ADDS}) AS user_cost,
-                countIf({PRICED_SQL}) AS user_priced,
-                countIf({_ADDS} AND {_NO_PRICE} AND {_BILLABLE}) AS user_unpriced,
+                sum(input_tokens) AS user_prompt,
+                sum(output_tokens) AS user_completion,
+                sum(cost_usd) AS user_cost,
+                countIf({core_priced}) AS user_priced,
                 countIf(status = 'ERROR') AS user_errors
             FROM spans
-            WHERE {where}
-              AND user_id IN (SELECT id FROM live_users)
-              AND user_id NOT IN (SELECT id FROM special_users UNION ALL SELECT '' AS id){normal_only}
+            WHERE {normal_where}
             GROUP BY user_bucket, k
+        ), normal_deltas AS (
+            SELECT {bucket_span} AS time_bucket,
+                sumIf(input_tokens, attributes['fi.usage.contribution'] = 'none') AS drop_input,
+                sumIf(output_tokens, attributes['fi.usage.contribution'] = 'none') AS drop_output,
+                sumIf(cost_usd, attributes['fi.usage.contribution'] = 'none') AS drop_cost,
+                toInt64(countIf({PRICED_SQL})) - toInt64(countIf({core_priced})) AS delta_priced,
+                countIf({_ADDS} AND {_NO_PRICE} AND {_BILLABLE}) AS add_unpriced
+            FROM spans
+            WHERE {normal_where} AND {sparse_usage}
+            GROUP BY time_bucket
         ), special_by_user AS (
             SELECT {bucket_began} AS user_bucket, k, count() AS traces,
                 sum(latency) AS user_latency, sum(n) AS user_spans,
@@ -156,7 +179,14 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
                 sum(user_cost) AS raw_cost, avg(traces) AS avg_traces_per_user,
                 countIf(user_errors > 0) * 100.0 / greatest(count(), 1) AS error_rate,
                 sum(user_priced) AS known_cost_fact_count, sum(user_unpriced) AS unknown_cost_fact_count
-            FROM (SELECT * FROM normal_by_user UNION ALL SELECT * FROM special_by_user) AS all_u
+            FROM (
+                SELECT user_bucket, k, traces, user_latency, user_spans,
+                    user_prompt, user_completion, user_cost, user_priced,
+                    toUInt64(0) AS user_unpriced, user_errors
+                FROM normal_by_user
+                UNION ALL
+                SELECT * FROM special_by_user
+            ) AS all_u
             GROUP BY time_bucket
         ), unpriced_rep AS (
             SELECT trace_id AS t, span_id AS s FROM spans
@@ -196,18 +226,19 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
         )
         SELECT b.time_bucket AS time_bucket, b.active_users AS active_users,
             b.active_users AS traffic_count, b.avg_latency AS avg_latency,
-            b.prompt_tokens - ifNull(d.input_tokens, 0) AS prompt_tokens,
-            b.completion_tokens - ifNull(d.output_tokens, 0) AS completion_tokens,
-            (b.prompt_tokens - ifNull(d.input_tokens, 0))
-                + (b.completion_tokens - ifNull(d.output_tokens, 0)) AS total_tokens,
-            round(b.raw_cost - ifNull(d.cost, 0), 12) AS total_cost,
-            round((b.raw_cost - ifNull(d.cost, 0)) / greatest(b.active_users, 1), 12) AS avg_cost,
+            b.prompt_tokens - ifNull(nd.drop_input, 0) - ifNull(d.input_tokens, 0) AS prompt_tokens,
+            b.completion_tokens - ifNull(nd.drop_output, 0) - ifNull(d.output_tokens, 0) AS completion_tokens,
+            (b.prompt_tokens - ifNull(nd.drop_input, 0) - ifNull(d.input_tokens, 0))
+                + (b.completion_tokens - ifNull(nd.drop_output, 0) - ifNull(d.output_tokens, 0)) AS total_tokens,
+            round(b.raw_cost - ifNull(nd.drop_cost, 0) - ifNull(d.cost, 0), 12) AS total_cost,
+            round((b.raw_cost - ifNull(nd.drop_cost, 0) - ifNull(d.cost, 0)) / greatest(b.active_users, 1), 12) AS avg_cost,
             b.avg_traces_per_user AS avg_traces_per_user,
             b.error_rate AS error_rate,
-            round(b.raw_cost - ifNull(d.cost, 0), 12) AS cost_known_subtotal,
-            b.known_cost_fact_count - ifNull(d.priced, 0) AS known_cost_fact_count,
-            b.unknown_cost_fact_count - ifNull(d.unpriced, 0) AS unknown_cost_fact_count
+            round(b.raw_cost - ifNull(nd.drop_cost, 0) - ifNull(d.cost, 0), 12) AS cost_known_subtotal,
+            toInt64(b.known_cost_fact_count) + ifNull(nd.delta_priced, 0) - toInt64(ifNull(d.priced, 0)) AS known_cost_fact_count,
+            toInt64(b.unknown_cost_fact_count) + toInt64(ifNull(nd.add_unpriced, 0)) - toInt64(ifNull(d.unpriced, 0)) AS unknown_cost_fact_count
         FROM base_buckets AS b
+        LEFT JOIN normal_deltas AS nd ON nd.time_bucket = b.time_bucket
         LEFT JOIN deduct_buckets AS d ON d.time_bucket = b.time_bucket
         ORDER BY time_bucket"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params

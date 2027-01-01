@@ -1,8 +1,9 @@
 // loadgen fabricates deterministic SDK-shaped OTLP spans and ingests them
-// THROUGH the production converter + chwriter in-process (no running collector),
-// then writes a manifest describing the seeded dataset. It exists to seed a CH
-// `spans` table for the eval-task data-read benchmarks: a fixed seed reproduces
-// the exact same trace/span ids so the read benchmarks are stable across runs.
+// THROUGH the production converter + tdbwriter in-process (no running collector),
+// then writes a manifest describing the seeded dataset. It exists to seed a
+// TrajectDB `spans` table for the eval-task data-read benchmarks: a fixed seed
+// reproduces the exact same trace/span ids so the read benchmarks are stable
+// across runs.
 package main
 
 import (
@@ -33,7 +34,7 @@ type Manifest struct {
 
 func main() {
 	var (
-		chURL        = flag.String("ch-url", "http://localhost:8123", "TrajectDB HTTP endpoint")
+		trajectdbURL = flag.String("trajectdb-url", "http://127.0.0.1:4318", "TrajectDB HTTP endpoint")
 		projectID    = flag.String("project-id", "", "fi.project_id stamped on every span")
 		orgID        = flag.String("org-id", "", "fi.org_id stamped on every span")
 		traces       = flag.Int("traces", 1000, "number of traces to fabricate")
@@ -46,7 +47,7 @@ func main() {
 		manifestPath = flag.String("manifest", "manifest.json", "manifest output path")
 		batchSize    = flag.Int("batch-size", 10000, "spans per ingest round")
 		trickle      = flag.Int("trickle", 0, "if >0, pace emission at N spans/sec (batch = 1 trace)")
-		otlpEndpoint = flag.String("otlp-endpoint", "", "if set, send via OTLP/gRPC to host:4317 (wire mode; excludes in-process --ch-url ingest)")
+		otlpEndpoint = flag.String("otlp-endpoint", "", "if set, send via OTLP/gRPC to host:4317 (wire mode; excludes in-process --trajectdb-url ingest)")
 	)
 	flag.Parse()
 
@@ -61,7 +62,7 @@ func main() {
 		fatalf("parse --end: %v", err)
 	}
 
-	// Wire mode (--otlp-endpoint) and in-process CH ingest are mutually
+	// Wire mode (--otlp-endpoint) and in-process TrajectDB ingest are mutually
 	// exclusive: exactly one of sender / (w, curated) is set.
 	var (
 		w       *tdbwriter.Writer
@@ -76,13 +77,13 @@ func main() {
 		defer sender.Close()
 	} else {
 		w, err = tdbwriter.New(tdbwriter.Config{
-			URL:            *chURL,
+			URL:            *trajectdbURL,
 			Database:       "default",
 			Table:          "spans",
 			DeadLetterFile: filepath.Join(os.TempDir(), "loadgen_dead_letter.jsonl"),
 		})
 		if err != nil {
-			fatalf("chwriter: %v", err)
+			fatalf("tdbwriter: %v", err)
 		}
 		defer w.Close()
 		curated = curatedwriter.New(w)

@@ -20,7 +20,7 @@ from .dashboard_view_helpers import (
     bucket_sql,
 )
 from .dashboard_base import bucket_sql as bucket_sql_ns
-from .filters import root_arms
+from .filters import ROOT_MARK_SQL, root_arms
 from .merged_ids import NIL_ID, SESSION_REMAP, USER_REMAP, every_id_sql, survivor_map_sql
 from .trace_view_helpers import SpanViewListBuilder
 from .user_time_series import UserDetailTimeSeriesQueryBuilder
@@ -125,16 +125,69 @@ class GridChartReader(ObserveChartReader):
             **self._window_params(),
             "trace_floor_ns": to_ns(self.start - _CHART_TRACE_MARGIN),
         }
-        among = f" AND trace_id IN ({self._scored_traces(params)})" if self.narrowing else ""
         when = ["began >= {chart_start_ns:Int64} AND began < {chart_end_ns:Int64}"]
         for number, (first, last) in enumerate(self.exclusions):
             params[f"unasked_from_{number}"], params[f"unasked_to_{number}"] = to_ns(first), to_ns(last)
             when.append(f"(began < {{unasked_from_{number}:Int64}} OR began >= {{unasked_to_{number}:Int64}})")
+        when_sql = " AND ".join(when)
+        bucket = bucket_sql(self.interval, "began", self.start, self.end)
+        if self._is_simulation_exclusion_only():
+            from tracer.services.simulation_visibility import marked_row_sql
+            from .trace_view_helpers import CHILD_START_FLOOR
+
+            first = self.start - _CHART_TRACE_MARGIN
+            last = self.end + _CHART_TRACE_MARGIN
+            params.update(
+                excl_near_ns=to_ns(first - CHILD_START_FLOOR),
+                excl_trace_end_ns=to_ns(last),
+            )
+            near_scope = (
+                "project_id = {project_id:String} AND is_deleted = 0 "
+                "AND start_ns >= {excl_near_ns:Int64}"
+            )
+            trace_scope = (
+                "project_id = {project_id:String} AND is_deleted = 0 "
+                "AND start_ns >= {trace_floor_ns:Int64} "
+                "AND start_ns < {excl_trace_end_ns:Int64}"
+            )
+            # Single-pass Path 4.6 per-trace scan when all spans carry ROOT_MARK_SQL:
+            # avoids _scored_traces() materializing millions of trace_ids while staying
+            # 100% exact for rootless, multi-root, cross-day, and clock-skewed traces.
+            sql = (
+                f"WITH sim_traces AS ("
+                f"SELECT trace_id AS t FROM spans WHERE {near_scope} AND {marked_row_sql()} GROUP BY t"
+                f"), sim_unmarked AS ("
+                f"SELECT countIf({ROOT_MARK_SQL} IS NULL) AS n FROM spans WHERE {trace_scope}"
+                f"), sim_rooted_mixed AS ("
+                f"SELECT trace_id AS t FROM spans WHERE {trace_scope} AND {ROOT_MARK_SQL} = '1' "
+                "AND (SELECT n FROM sim_unmarked) > 0 GROUP BY t "
+                "UNION ALL "
+                f"SELECT trace_id AS t FROM spans WHERE {trace_scope} AND {ROOT_MARK_SQL} IS NULL "
+                "AND parent_span_id IS NULL AND (SELECT n FROM sim_unmarked) > 0 GROUP BY t"
+                f") SELECT time_bucket, sum(traces) AS traces FROM ("
+                f"SELECT {bucket} AS time_bucket, count() AS traces FROM ("
+                f"SELECT trace_id, min(start_ns) AS began, countIf({ROOT_MARK_SQL} = '1') AS roots_n "
+                f"FROM spans WHERE {trace_scope} AND trace_id NOT IN (SELECT t FROM sim_traces) "
+                "AND (SELECT n FROM sim_unmarked) = 0 GROUP BY trace_id"
+                f") AS begun WHERE roots_n > 0 AND {when_sql} GROUP BY time_bucket "
+                "UNION ALL "
+                f"SELECT {bucket} AS time_bucket, count() AS traces FROM ("
+                "SELECT trace_id, min(start_ns) AS began FROM spans "
+                "WHERE project_id = {project_id:String} AND is_deleted = 0 "
+                "AND start_ns >= {trace_floor_ns:Int64} AND start_ns < {chart_end_ns:Int64} "
+                "AND trace_id NOT IN (SELECT t FROM sim_traces) "
+                "AND trace_id IN (SELECT t FROM sim_rooted_mixed) "
+                "AND (SELECT n FROM sim_unmarked) > 0 GROUP BY trace_id"
+                f") AS begun_mixed WHERE {when_sql} GROUP BY time_bucket"
+                ") AS both_traffic GROUP BY time_bucket ORDER BY time_bucket"
+            )
+            return sql, params
+        among = f" AND trace_id IN ({self._scored_traces(params)})" if self.narrowing else ""
         return (
-            f"SELECT {bucket_sql(self.interval, 'began', self.start, self.end)} AS time_bucket, count() AS traces FROM ("
+            f"SELECT {bucket} AS time_bucket, count() AS traces FROM ("
             "SELECT trace_id, min(start_ns) AS began FROM spans WHERE project_id = {project_id:String} AND is_deleted = 0 "
             f"AND start_ns >= {{trace_floor_ns:Int64}} AND start_ns < {{chart_end_ns:Int64}}{among} GROUP BY trace_id"
-            f") AS begun WHERE {' AND '.join(when)} GROUP BY time_bucket ORDER BY time_bucket",
+            f") AS begun WHERE {when_sql} GROUP BY time_bucket ORDER BY time_bucket",
             params,
         )
 
@@ -193,11 +246,20 @@ class GridChartReader(ObserveChartReader):
         rows = []
         if not self.empty:
             value = _NUMERIC_COLUMNS[metric].replace(_ROOT_TEST, "")
-            chosen = self._calls if metric in _OF_CALLS else self._chosen_spans
-            relation, tests, params = chosen(f"{_MEASURED[metric]} IS NOT NULL", f", {value} AS derived")
-            rows = self._rows((
-                f"SELECT time_bucket, avg(derived) AS value FROM ({relation}) AS chosen "
-                f"WHERE {tests} AND derived IS NOT NULL GROUP BY time_bucket ORDER BY time_bucket", params))
+            if metric not in _OF_CALLS and self._is_simulation_exclusion_only():
+                ctes, relation, tests, params = self._drawn_spans_with_ctes(
+                    f"{_MEASURED[metric]} IS NOT NULL", f", {value} AS derived"
+                )
+                prefix = f"WITH {ctes} " if ctes else ""
+                rows = self._rows((
+                    f"{prefix}SELECT time_bucket, avg(derived) AS value FROM ({relation}) AS chosen "
+                    f"WHERE {tests} AND derived IS NOT NULL GROUP BY time_bucket ORDER BY time_bucket", params))
+            else:
+                chosen = self._calls if metric in _OF_CALLS else self._chosen_spans
+                relation, tests, params = chosen(f"{_MEASURED[metric]} IS NOT NULL", f", {value} AS derived")
+                rows = self._rows((
+                    f"SELECT time_bucket, avg(derived) AS value FROM ({relation}) AS chosen "
+                    f"WHERE {tests} AND derived IS NOT NULL GROUP BY time_bucket ORDER BY time_bucket", params))
         return self._points({row["time_bucket"].isoformat(): row["value"] for row in rows}, "value", fill=None)
 
 
