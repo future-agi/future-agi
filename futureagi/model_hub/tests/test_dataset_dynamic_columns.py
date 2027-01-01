@@ -1407,13 +1407,14 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
     def _vector_rerun_column(self, model="owner/model"):
         _, columns, _ = self.create_test_dataset()
         column = columns[0]
+        column.source = SourceChoices.VECTOR_DB.value
         column.metadata = {
             "column_id": str(columns[1].id),
             "sub_type": "pinecone",
             "embedding_config": {"type": "huggingface", "model": model},
         }
         column.status = StatusType.COMPLETED.value
-        column.save(update_fields=["metadata", "status"])
+        column.save(update_fields=["source", "metadata", "status"])
         Cell.objects.filter(column=column).update(
             value="original",
             value_infos={"reason": "kept"},
@@ -1513,9 +1514,10 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
             "json_key": "name",
             "concurrency": 5,
         }
+        column.source = SourceChoices.EXTRACTED_JSON.value
         column.metadata = original_metadata
         column.status = StatusType.COMPLETED.value
-        column.save(update_fields=["metadata", "status"])
+        column.save(update_fields=["source", "metadata", "status"])
         Cell.objects.filter(column=column).update(
             value="original",
             value_infos={"reason": "kept"},
@@ -1553,6 +1555,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
         dataset, columns, _ = self.create_test_dataset()
         column = columns[0]
         labels = ["positive", "negative"]
+        column.source = SourceChoices.CLASSIFICATION.value
         column.metadata = {
             "labels": labels,
             "language_model_id": "gpt-4o",
@@ -1560,7 +1563,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
             "concurrency": 7,
         }
         column.status = StatusType.COMPLETED.value
-        column.save(update_fields=["metadata", "status"])
+        column.save(update_fields=["source", "metadata", "status"])
 
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
@@ -1584,6 +1587,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
         """Test API-call rerun accepts metadata shape created by add-api-column."""
         dataset, columns, _ = self.create_test_dataset()
         column = columns[0]
+        column.source = SourceChoices.API_CALL.value
         column.metadata = {
             "url": "https://example.com/data",
             "method": "GET",
@@ -1593,7 +1597,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
             "body": {},
             "concurrency": 3,
         }
-        column.save(update_fields=["metadata"])
+        column.save(update_fields=["source", "metadata"])
 
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
@@ -1622,6 +1626,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
         """Test successful rerun of classification operation."""
         dataset, columns, rows = self.create_test_dataset()
         column = columns[0]
+        column.source = SourceChoices.CLASSIFICATION.value
         column.metadata = {
             "labels": ["positive", "negative"],
             "language_model_id": "gpt-4o",
@@ -3283,8 +3288,9 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
     def test_rerun_with_internal_address_is_refused(self, mock_task):
         dataset, columns, _ = self.create_test_dataset()
         column = columns[0]
+        column.source = SourceChoices.API_CALL.value
         column.metadata = self._config("http://169.254.169.254/latest/meta-data/")
-        column.save(update_fields=["metadata"])
+        column.save(update_fields=["source", "metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
         response = self.client.post(
@@ -4087,11 +4093,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
     def test_rerun_with_internal_address_is_refused(self, mock_task):
         dataset, columns, _ = self.create_test_dataset()
         column = columns[0]
+        column.source = SourceChoices.VECTOR_DB.value
         column.metadata = {
             **self._config("qdrant", "http://127.0.0.1:6333", uuid.uuid4()),
             "column_id": str(columns[1].id),
         }
-        column.save(update_fields=["metadata"])
+        column.save(update_fields=["source", "metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
         with (
@@ -4230,11 +4237,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
     ):
         dataset, columns, _ = self.create_test_dataset()
         column = columns[0]
+        column.source = SourceChoices.CONDITIONAL.value
         column.metadata = {
             "config": self._retrieval_branches("http://127.0.0.1", columns[1].id),
             "concurrency": 1,
         }
-        column.save(update_fields=["metadata"])
+        column.save(update_fields=["source", "metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
         with (
