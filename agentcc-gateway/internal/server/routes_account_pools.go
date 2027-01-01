@@ -712,6 +712,11 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 				}
 				// Waiting frees no other hold, so those stay the answer for a model nothing serves.
 				if hold.Reason >= accountpool.HoldCapped {
+					if rc != nil {
+						if restricted := keyModelRestriction(rc, rc.Model); restricted != nil {
+							return nil, "", false, restricted
+						}
+					}
 					return nil, "", false, &accountsRestingError{answer: answer}
 				}
 			}
