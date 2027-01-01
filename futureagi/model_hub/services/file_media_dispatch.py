@@ -5,6 +5,7 @@ runs outside database transactions; delivery remains at least once. A status rea
 also expires abandoned pending work so exhausted workflow retries become visible.
 """
 
+import json
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -14,7 +15,16 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.choices import CellStatus, DataTypeChoices, StatusType
+from model_hub.models.develop_dataset import Cell, Column, Dataset
+
+_MEDIA_COLUMN_TYPES = (
+    DataTypeChoices.IMAGE.value,
+    DataTypeChoices.IMAGES.value,
+    DataTypeChoices.AUDIO.value,
+    DataTypeChoices.DOCUMENT.value,
+)
+_MEDIA_DISPATCH_FAILED_FLAG = "media_dispatch_failed"
 
 # Match the parent activity's default three total attempts. The age bound also
 # covers a lost worker, abandoned workflow, or pending data from before this fix.
@@ -33,6 +43,121 @@ def _locked(dataset_id: UUID | str, organization_id: UUID | str) -> Dataset:
 def _save(dataset: Dataset, config: dict[str, Any]) -> None:
     dataset.dataset_config = config
     dataset.save(update_fields=["dataset_config"])
+
+
+def _parse_value_infos(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return dict(parsed)
+        except (TypeError, ValueError):
+            return {}
+    return {}
+
+
+def _settle_expired_media_columns(dataset: Dataset) -> None:
+    """Mark stuck RUNNING media cells ERROR and settle RUNNING/UPLOADING media columns."""
+    now = timezone.now()
+    media_columns = list(
+        Column.no_workspace_objects.select_for_update().filter(
+            dataset=dataset,
+            data_type__in=_MEDIA_COLUMN_TYPES,
+            deleted=False,
+        )
+    )
+    if not media_columns:
+        return
+    media_col_ids = [col.id for col in media_columns]
+    running_cells = list(
+        Cell.no_workspace_objects.filter(
+            dataset=dataset,
+            column_id__in=media_col_ids,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).only("id", "status", "value_infos", "updated_at")
+    )
+    if running_cells:
+        for cell in running_cells:
+            infos = _parse_value_infos(cell.value_infos)
+            infos.pop("note", None)
+            infos["reason"] = MEDIA_FAILURE_MESSAGE
+            infos[_MEDIA_DISPATCH_FAILED_FLAG] = True
+            cell.status = CellStatus.ERROR.value
+            cell.value_infos = json.dumps(infos)
+            cell.updated_at = now
+        Cell.no_workspace_objects.bulk_update(
+            running_cells,
+            ["status", "value_infos", "updated_at"],
+            batch_size=500,
+        )
+
+    for col in media_columns:
+        if col.status not in (
+            StatusType.RUNNING.value,
+            StatusType.UPLOADING.value,
+        ):
+            continue
+        has_pass = Cell.no_workspace_objects.filter(
+            dataset=dataset,
+            column_id=col.id,
+            status=CellStatus.PASS.value,
+            deleted=False,
+            row__deleted=False,
+        ).exists()
+        target_status = (
+            StatusType.PARTIAL_COMPLETED.value if has_pass else StatusType.FAILED.value
+        )
+        Column.no_workspace_objects.filter(id=col.id, deleted=False).update(
+            status=target_status, updated_at=now
+        )
+
+
+def _reopen_expired_media_cells(dataset: Dataset) -> None:
+    """Restore cells settled by media dispatch expiry when an operator retries."""
+    now = timezone.now()
+    media_col_ids = list(
+        Column.no_workspace_objects.filter(
+            dataset=dataset,
+            data_type__in=_MEDIA_COLUMN_TYPES,
+            deleted=False,
+        ).values_list("id", flat=True)
+    )
+    if not media_col_ids:
+        return
+    errored_cells = list(
+        Cell.no_workspace_objects.filter(
+            dataset=dataset,
+            column_id__in=media_col_ids,
+            status=CellStatus.ERROR.value,
+            deleted=False,
+            row__deleted=False,
+        ).only("id", "column_id", "status", "value_infos", "updated_at")
+    )
+    reopened_cells = []
+    reopened_col_ids = set()
+    for cell in errored_cells:
+        infos = _parse_value_infos(cell.value_infos)
+        if not infos.get(_MEDIA_DISPATCH_FAILED_FLAG):
+            continue
+        infos.pop(_MEDIA_DISPATCH_FAILED_FLAG, None)
+        infos.pop("reason", None)
+        cell.status = CellStatus.RUNNING.value
+        cell.value_infos = json.dumps(infos)
+        cell.updated_at = now
+        reopened_cells.append(cell)
+        reopened_col_ids.add(cell.column_id)
+    if reopened_cells:
+        Cell.no_workspace_objects.bulk_update(
+            reopened_cells,
+            ["status", "value_infos", "updated_at"],
+            batch_size=500,
+        )
+        Column.no_workspace_objects.filter(
+            id__in=list(reopened_col_ids), deleted=False
+        ).update(status=StatusType.RUNNING.value, updated_at=now)
 
 
 def _expire(dataset: Dataset, config: dict[str, Any]) -> None:
@@ -60,6 +185,7 @@ def _expire(dataset: Dataset, config: dict[str, Any]) -> None:
         config[PREFIX + "status"] = "failed"
         config[PREFIX + "failed_at"] = timezone.now().isoformat()
         _save(dataset, config)
+        _settle_expired_media_columns(dataset)
 
 
 def refresh_media_dispatch(dataset: Dataset) -> dict[str, Any]:
@@ -152,4 +278,5 @@ def retry_media_dispatch(
         config.pop(PREFIX + "first_failed_at", None)
         config.pop(PREFIX + "failed_at", None)
         _save(dataset, config)
+        _reopen_expired_media_cells(dataset)
     dispatch_import_media(dataset_id, organization_id, schedule)

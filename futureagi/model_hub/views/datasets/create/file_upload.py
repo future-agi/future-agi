@@ -11,7 +11,8 @@ import pandas as pd
 import structlog
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import CreateAPIView
@@ -358,6 +359,106 @@ def download_file_from_minio(file_url, original_filename=None, *, organization_i
         raise
 
 
+_MEDIA_COLUMN_TYPES = frozenset(
+    {
+        DataTypeChoices.IMAGE.value,
+        DataTypeChoices.IMAGES.value,
+        DataTypeChoices.AUDIO.value,
+        DataTypeChoices.DOCUMENT.value,
+    }
+)
+
+
+def _finalize_media_columns(dataset_id, column_ids=None):
+    """Transition finished media columns out of Running/Uploading per column."""
+    now = timezone.now()
+    with transaction.atomic():
+        qs = Column.no_workspace_objects.select_for_update().filter(
+            dataset_id=dataset_id,
+            data_type__in=_MEDIA_COLUMN_TYPES,
+            deleted=False,
+        )
+        if column_ids is not None:
+            qs = qs.filter(id__in=list(column_ids))
+        columns = list(qs)
+        for col in columns:
+            if col.status not in (
+                StatusType.RUNNING.value,
+                StatusType.UPLOADING.value,
+            ):
+                continue
+            stats = Cell.no_workspace_objects.filter(
+                dataset_id=dataset_id,
+                column_id=col.id,
+                deleted=False,
+                row__deleted=False,
+            ).aggregate(
+                running=Count("id", filter=Q(status=CellStatus.RUNNING.value)),
+                passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
+                errored=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+            )
+            if int(stats["running"] or 0) > 0:
+                continue
+            passed = int(stats["passed"] or 0)
+            errored = int(stats["errored"] or 0)
+            if errored == 0:
+                target_status = StatusType.COMPLETED.value
+            elif passed > 0:
+                target_status = StatusType.PARTIAL_COMPLETED.value
+            else:
+                target_status = StatusType.FAILED.value
+            Column.no_workspace_objects.filter(
+                id=col.id,
+                status=col.status,
+                deleted=False,
+            ).update(status=target_status, updated_at=now)
+
+
+def _fail_running_media_cells(
+    dataset_id, *, cell_ids=None, reason=MEDIA_FAILURE_MESSAGE
+):
+    """Flip still-RUNNING media cells to ERROR and finalize affected columns."""
+    now = timezone.now()
+    qs = Cell.no_workspace_objects.filter(
+        dataset_id=dataset_id,
+        status=CellStatus.RUNNING.value,
+        column__data_type__in=_MEDIA_COLUMN_TYPES,
+        deleted=False,
+    )
+    if cell_ids is not None:
+        qs = qs.filter(id__in=list(cell_ids))
+    running_cells = list(
+        qs.only("id", "column_id", "status", "value_infos", "updated_at")
+    )
+    affected_column_ids = {cell.column_id for cell in running_cells}
+    if running_cells:
+        for cell in running_cells:
+            infos = {}
+            if isinstance(cell.value_infos, dict):
+                infos = dict(cell.value_infos)
+            elif isinstance(cell.value_infos, str) and cell.value_infos.strip():
+                try:
+                    parsed = json.loads(cell.value_infos)
+                    if isinstance(parsed, dict):
+                        infos = dict(parsed)
+                except (TypeError, ValueError):
+                    infos = {}
+            infos.pop("note", None)
+            infos["reason"] = reason
+            cell.status = CellStatus.ERROR.value
+            cell.value_infos = json.dumps(infos)
+            cell.updated_at = now
+        Cell.no_workspace_objects.bulk_update(
+            running_cells,
+            ["status", "value_infos", "updated_at"],
+            batch_size=500,
+        )
+    _finalize_media_columns(
+        dataset_id,
+        column_ids=affected_column_ids if affected_column_ids else None,
+    )
+
+
 def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
     """Handle bulk creation of cells for all columns - gevent-safe version"""
     try:
@@ -377,6 +478,8 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                 column = Column.objects.get(id=column_id)
                 values = data[column_name]
                 has_error = False
+                is_media_column = column.data_type in _MEDIA_COLUMN_TYPES
+                column_has_running_media = False
 
                 logger.info(
                     f"Processing column {column_name} with {len(values)} values"
@@ -393,50 +496,28 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                             column_metadata = {}
                             status = CellStatus.PASS.value
 
-                            # Handle image data type - temporarily store raw value to avoid threading issues
-                            if column.data_type == DataTypeChoices.IMAGE.value:
-                                # Store the raw value temporarily - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Image upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw image value for later processing: {len(str(value))} chars"
-                                )
-
-                            elif column.data_type == DataTypeChoices.AUDIO.value:
-                                # Store the raw value temporarily - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Audio upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw audio value for later processing: {len(str(value))} chars"
-                                )
-
-                            elif column.data_type == DataTypeChoices.DOCUMENT.value:
-                                # Store the raw value temporarily - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Document upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw document value for later processing: {len(str(value))} chars"
-                                )
-
-                            elif column.data_type == DataTypeChoices.IMAGES.value:
-                                # Store the raw comma-separated image URLs - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Multiple images upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw images value for later processing: {len(str(value))} chars"
-                                )
+                            # Handle media data types - skip blank/NaN cells instead of queuing "nan"
+                            if is_media_column:
+                                normalized_media = normalize_cell_value(value)
+                                if normalized_media is None:
+                                    cell_value = None
+                                    status = CellStatus.PASS.value
+                                else:
+                                    cell_value = normalized_media
+                                    status = CellStatus.RUNNING.value
+                                    column_has_running_media = True
+                                    media_label = {
+                                        DataTypeChoices.IMAGE.value: "Image",
+                                        DataTypeChoices.AUDIO.value: "Audio",
+                                        DataTypeChoices.DOCUMENT.value: "Document",
+                                        DataTypeChoices.IMAGES.value: "Multiple images",
+                                    }.get(column.data_type, "Media")
+                                    value_infos["note"] = (
+                                        f"{media_label} upload will be processed separately to avoid threading conflicts"
+                                    )
+                                    logger.info(
+                                        f"Storing raw {column.data_type} value for later processing: {len(cell_value)} chars"
+                                    )
                             else:
                                 # Handle pandas Series/arrays and regular values safely
                                 cell_value = normalize_cell_value(
@@ -461,19 +542,11 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                             )
                             has_error = True
 
-                # Check if this is a media column that needs async processing
-                is_media_column = column.data_type in [
-                    DataTypeChoices.IMAGE.value,
-                    DataTypeChoices.AUDIO.value,
-                    DataTypeChoices.DOCUMENT.value,
-                    DataTypeChoices.IMAGES.value,
-                ]
-
                 if has_error:
                     error_columns.add(column_id)
-                elif not is_media_column:
-                    # Only mark non-media columns as completed
-                    # Media columns will be marked completed after process_media_batch finishes
+                elif not is_media_column or not column_has_running_media:
+                    # Non-media columns, plus 0-row / all-null media columns with no
+                    # cells queued for upload, are complete right away.
                     completed_columns.add(column_id)
 
             except Exception:
@@ -760,21 +833,26 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 str(dataset.id), data.to_dict(), column_mapping, row_mapping
             )
 
-            media_column_types = [
-                DataTypeChoices.IMAGE.value,
-                DataTypeChoices.IMAGES.value,
-                DataTypeChoices.AUDIO.value,
-                DataTypeChoices.DOCUMENT.value,
-            ]
             has_media_cells = Cell.objects.filter(
                 dataset_id=dataset.id,
                 status=CellStatus.RUNNING.value,
-                column__data_type__in=media_column_types,
+                column__data_type__in=_MEDIA_COLUMN_TYPES,
+                deleted=False,
+                row__deleted=False,
             ).exists()
             if not has_media_cells:
                 logger.info(
                     f"No media cells to process for dataset {dataset_id}; skipping media upload task"
                 )
+                Column.objects.filter(
+                    dataset_id=dataset.id,
+                    data_type__in=_MEDIA_COLUMN_TYPES,
+                    status__in=(
+                        StatusType.RUNNING.value,
+                        StatusType.UPLOADING.value,
+                    ),
+                    deleted=False,
+                ).update(status=StatusType.COMPLETED.value, updated_at=timezone.now())
 
             logger.info(
                 "Skipping recommendations to avoid threading conflicts with gevent"
@@ -891,7 +969,12 @@ def mark_dataset_file_import_failed(
     )
 
 
-@temporal_activity(time_limit=1800, queue="tasks_l", max_retries=3)
+@temporal_activity(
+    time_limit=1800,
+    queue="tasks_l",
+    max_retries=3,
+    workflow_class=MarksFailedTaskWorkflow,
+)
 def process_media_uploads(dataset_id):
     """
     Coordinator task to handle image and audio uploads after dataset creation.
@@ -906,28 +989,16 @@ def process_media_uploads(dataset_id):
         cells_query = Cell.objects.filter(
             dataset_id=dataset_id,
             status=CellStatus.RUNNING.value,
-            column__data_type__in=[
-                DataTypeChoices.IMAGE.value,
-                DataTypeChoices.IMAGES.value,
-                DataTypeChoices.AUDIO.value,
-                DataTypeChoices.DOCUMENT.value,
-            ],
+            column__data_type__in=_MEDIA_COLUMN_TYPES,
+            deleted=False,
+            row__deleted=False,
         ).order_by("id")
 
         total_cells = cells_query.count()
 
         if total_cells == 0:
             logger.info(f"No media cells to process for dataset {dataset_id}")
-            # Mark columns as completed if no cells to process
-            Column.objects.filter(
-                dataset_id=dataset_id,
-                data_type__in=[
-                    DataTypeChoices.IMAGE.value,
-                    DataTypeChoices.IMAGES.value,
-                    DataTypeChoices.AUDIO.value,
-                    DataTypeChoices.DOCUMENT.value,
-                ],
-            ).update(status=StatusType.COMPLETED.value)
+            _finalize_media_columns(dataset_id)
             return
 
         logger.info(f"Processing {total_cells} media cells in parallel batches")
@@ -963,12 +1034,27 @@ def process_media_uploads(dataset_id):
         close_old_connections()
 
 
-@temporal_activity(time_limit=3600, queue="tasks_l", max_retries=3)
+@failure_marker("process_media_uploads")
+def mark_media_uploads_failed(dataset_id):
+    """Settle still-running media cells/columns when coordinator retries exhaust."""
+    _fail_running_media_cells(dataset_id, reason=MEDIA_FAILURE_MESSAGE)
+    logger.warning(
+        "dataset_media_uploads_job_died_marked_failed",
+        dataset_id=str(dataset_id),
+    )
+
+
+@temporal_activity(
+    time_limit=3600,
+    queue="tasks_l",
+    max_retries=3,
+    workflow_class=MarksFailedTaskWorkflow,
+)
 def process_media_batch(dataset_id, cell_ids):
     """
     Process a single batch of media cells.
     This task handles parallel S3 uploads and atomic database updates.
-    At the end, checks if all media columns are complete and updates their status.
+    At the end, finalizes affected media columns once no RUNNING cells remain.
     """
     try:
         # Ensure clean database connections
@@ -986,15 +1072,21 @@ def process_media_batch(dataset_id, cell_ids):
             .first()
         )
 
-        # Fetch cells for this batch with column relationship
-        batch = list(Cell.objects.filter(id__in=cell_ids).select_related("column"))
+        # Fetch live cells for this batch with column relationship
+        batch = list(
+            Cell.objects.filter(
+                id__in=cell_ids, deleted=False, row__deleted=False
+            ).select_related("column")
+        )
 
         if not batch:
             logger.warning(
                 f"No cells found for batch in dataset {dataset_id}, cell_ids: {cell_ids[:10]}..."
             )
-
+            _finalize_media_columns(dataset_id)
             return
+
+        affected_column_ids = {cell.column_id for cell in batch}
 
         # Prepare serialized cell data to avoid DB access in threads
         serialized_cells = []
@@ -1100,33 +1192,7 @@ def process_media_batch(dataset_id, cell_ids):
                     f"Batch: Updated {len(cells_to_update)} cells for dataset {dataset_id}"
                 )
 
-        with transaction.atomic():
-            # Check if any RUNNING cells exist for these columns
-            running_cells_count = Cell.objects.filter(
-                dataset_id=dataset_id,
-                status=CellStatus.RUNNING.value,
-                column__data_type__in=[
-                    DataTypeChoices.IMAGE.value,
-                    DataTypeChoices.IMAGES.value,
-                    DataTypeChoices.AUDIO.value,
-                    DataTypeChoices.DOCUMENT.value,
-                ],
-            ).count()
-
-            if running_cells_count == 0:
-                Column.objects.filter(
-                    dataset_id=dataset_id,
-                    data_type__in=[
-                        DataTypeChoices.IMAGE.value,
-                        DataTypeChoices.IMAGES.value,
-                        DataTypeChoices.AUDIO.value,
-                        DataTypeChoices.DOCUMENT.value,
-                    ],
-                ).update(status=StatusType.COMPLETED.value)
-
-                logger.info(
-                    f"Updated media columns status to COMPLETED for dataset {dataset_id}"
-                )
+        _finalize_media_columns(dataset_id, column_ids=affected_column_ids)
 
         logger.info(f"Completed batch processing for dataset {dataset_id}")
 
@@ -1134,9 +1200,30 @@ def process_media_batch(dataset_id, cell_ids):
         logger.exception(
             f"Error in batch processing for dataset {dataset_id}: {str(e)}"
         )
+        from model_hub.tasks.annotation_export import _temporal_will_retry
+
+        if getattr(e, "non_retryable", False) or not _temporal_will_retry():
+            _fail_running_media_cells(
+                dataset_id,
+                cell_ids=cell_ids,
+                reason=str(e) or MEDIA_FAILURE_MESSAGE,
+            )
         raise
     finally:
         close_old_connections()
+
+
+@failure_marker("process_media_batch")
+def mark_media_batch_failed(dataset_id, cell_ids):
+    """Settle still-running batch media cells/columns when batch retries exhaust."""
+    _fail_running_media_cells(
+        dataset_id, cell_ids=cell_ids, reason=MEDIA_FAILURE_MESSAGE
+    )
+    logger.warning(
+        "dataset_media_batch_job_died_marked_failed",
+        dataset_id=str(dataset_id),
+        cell_count=len(cell_ids) if cell_ids else 0,
+    )
 
 
 def upload_cell_media(cell_data, dataset_id, org_id=None, usage_scope=None):

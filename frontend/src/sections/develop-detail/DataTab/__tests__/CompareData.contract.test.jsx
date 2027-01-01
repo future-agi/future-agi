@@ -265,4 +265,46 @@ describe("dataset comparison canonical response", () => {
     expect(params.success).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toBeInTheDocument();
   });
+
+  it("polls every 10s while a compared column is Running and stops once Completed", async () => {
+    vi.useFakeTimers();
+    try {
+      const withStatus = (status) => ({
+        data: {
+          status: true,
+          result: {
+            column_config: columnConfig.map((col, idx) =>
+              idx === 0 ? { ...col, status } : { ...col, status: "Completed" },
+            ),
+            table: rows,
+            metadata: {
+              compare_id: COMPARE_ID,
+              total_rows: rows.length,
+              total_pages: 1,
+            },
+          },
+        },
+      });
+      post.mockResolvedValueOnce(withStatus("Running"));
+      const props = mountComparison();
+      await loadPage();
+      props.api.refreshServerSide.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(props.api.refreshServerSide).toHaveBeenCalledTimes(1);
+
+      post.mockResolvedValueOnce(withStatus("Completed"));
+      await loadPage();
+      props.api.refreshServerSide.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(30000);
+      });
+      expect(props.api.refreshServerSide).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

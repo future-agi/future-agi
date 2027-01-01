@@ -122,7 +122,11 @@ import { useEditSyntheticDataStore } from "src/sections/develop/AddRowDrawer/Edi
 import RunningSkeletonRenderer from "src/sections/common/DevelopCellRenderer/CellRenderers/RunningSkeletonRenderer";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
-import { syncAndCheckRefresh } from "./runningColumnStatus";
+import {
+  POLL_BASE_INTERVAL_MS,
+  getPollIntervalMs,
+  syncAndCheckRefresh,
+} from "./runningColumnStatus";
 import { useAuthContext } from "src/auth/hooks";
 import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { enqueueSnackbar } from "notistack";
@@ -1230,6 +1234,35 @@ const EVALS_LIST_WARMUP_OPTIONS = {
 const VERSIONED_THEME = { columnBorder: true, headerHeight: "52px" };
 const VERSIONED_GRID_CONTAINER = { flex: "1 1 0", minHeight: 0 };
 
+function buildPollFingerprint(result, columnConfig, processingData) {
+  const cols = Array.isArray(columnConfig)
+    ? columnConfig.map((c) => `${c?.id ?? ""}:${c?.status ?? ""}`).join(",")
+    : "";
+  const table = Array.isArray(result?.table)
+    ? result.table
+        .map((row) => {
+          const rowId = row?.row_id ?? "";
+          const cellParts = Object.entries(row || {})
+            .filter(
+              ([k]) => k !== "row_id" && k !== "order" && k !== "row_meta",
+            )
+            .map(([k, v]) => {
+              if (!v || typeof v !== "object") return `${k}:${String(v ?? "")}`;
+              return `${k}:${v.status ?? ""}:${String(v.cell_value ?? "")}`;
+            })
+            .join("|");
+          return `${rowId}=[${cellParts}]`;
+        })
+        .join(";")
+    : "";
+  const pct = getResultIsSyntheticDataset(result)
+    ? getResultSyntheticPercentage(result)
+    : "";
+  const total = result?.metadata?.total_rows ?? "";
+  const counts = JSON.stringify(result?.metadata?.counts ?? null);
+  return `${processingData ? 1 : 0}|${pct}|${total}|${counts}|${cols}|${table}`;
+}
+
 const DevelopDataV2 = ({
   datasetId,
   viewOptions,
@@ -1349,9 +1382,13 @@ const DevelopDataV2 = ({
     EVALS_LIST_WARMUP_OPTIONS,
   );
   const isRefreshingColumns = useRef(false);
+  const unchangedPollTicksRef = useRef(0);
+  const lastPollFingerprintRef = useRef(null);
   const polls = useRef({ issued: 0, accepted: 0 });
   const supersedePolls = useCallback(() => {
     polls.current.accepted = ++polls.current.issued;
+    unchangedPollTicksRef.current = 0;
+    lastPollFingerprintRef.current = null;
   }, []);
   const areRowsComing = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
@@ -1402,6 +1439,10 @@ const DevelopDataV2 = ({
       }
       isRefreshingColumns.current = val || rowsComing;
       areRowsComing.current = rowsComing;
+      if (!isRefreshingColumns.current) {
+        unchangedPollTicksRef.current = 0;
+        lastPollFingerprintRef.current = null;
+      }
     },
     [supersedePolls],
   );
@@ -2053,7 +2094,22 @@ const DevelopDataV2 = ({
             ) || areRowsComing.current;
 
           if (!isRefreshingColumns.current) {
+            unchangedPollTicksRef.current = 0;
+            lastPollFingerprintRef.current = null;
             refreshAverage();
+          } else {
+            const fingerprint = buildPollFingerprint(
+              result,
+              columnConfig,
+              processingData,
+            );
+            if (fingerprint === lastPollFingerprintRef.current) {
+              unchangedPollTicksRef.current += 1;
+            } else {
+              const isInitialPoll = lastPollFingerprintRef.current === null;
+              lastPollFingerprintRef.current = fingerprint;
+              unchangedPollTicksRef.current = isInitialPoll ? 1 : 0;
+            }
           }
 
           // An update transaction adds no row: where more came in, every page
@@ -2134,16 +2190,37 @@ const DevelopDataV2 = ({
       supersedePolls();
       return undefined;
     }
-    const interval = setInterval(() => {
-      if (
+    let cancelled = false;
+    let timeoutId = null;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const isActive =
         isRefreshingColumns.current ||
         isProcessingSyntheticData.current ||
-        averageMetaData?.isProcessingData
-      ) {
-        refreshRowsManual();
-      }
-    }, 5000);
-    return () => clearInterval(interval);
+        Boolean(averageMetaData?.isProcessingData);
+      const delay = isActive
+        ? getPollIntervalMs(unchangedPollTicksRef.current)
+        : POLL_BASE_INTERVAL_MS;
+      timeoutId = setTimeout(() => {
+        if (cancelled) return;
+        const shouldPoll =
+          isRefreshingColumns.current ||
+          isProcessingSyntheticData.current ||
+          Boolean(averageMetaData?.isProcessingData);
+        if (shouldPoll) {
+          refreshRowsManual();
+        } else {
+          unchangedPollTicksRef.current = 0;
+          lastPollFingerprintRef.current = null;
+        }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
   }, [
     averageMetaData?.isProcessingData,
     liveRowsHeld,

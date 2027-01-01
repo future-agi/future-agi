@@ -146,6 +146,7 @@ import { describeShownRows } from "../DataGrid/shownRows";
 import { useDataGridViewStore } from "../DataGrid/useDataGridView";
 import { useAsOfViewStore } from "../Versions/versionedSource";
 import DevelopDataV2 from "../DevelopDataV2";
+import { getPollIntervalMs } from "../runningColumnStatus";
 import { DUMMY_ROWS } from "../common";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
@@ -1595,5 +1596,42 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     expect(() => secondSource.destroy()).not.toThrow();
 
     setOptionSpy.mockRestore();
+  });
+
+  it("progressively backs off polling intervals when a column stays unchanged across consecutive ticks", async () => {
+    expect(getPollIntervalMs(0)).toBe(5000);
+    expect(getPollIntervalMs(7)).toBe(5000);
+    expect(getPollIntervalMs(8)).toBe(15000);
+    expect(getPollIntervalMs(15)).toBe(15000);
+    expect(getPollIntervalMs(16)).toBe(30000);
+
+    server.isDone = () => true;
+    server.columns = [
+      { ...COLUMNS[0], origin_type: "OTHERS", status: "Running" },
+    ];
+    renderGrid();
+    await advance(1000);
+
+    const initialReads = server.requests.length;
+    // First 8 unchanged ticks remain at 5s cadence (~45s produces >= 8 polls)
+    await advance(45000);
+    const afterBurst = server.requests.length;
+    expect(afterBurst - initialReads).toBeGreaterThanOrEqual(8);
+
+    // Once backed off to 15s, advancing 10s should not fire a poll, whereas 15s does.
+    const beforeBackoffWait = server.requests.length;
+    await advance(10000);
+    expect(server.requests.length).toBe(beforeBackoffWait);
+    await advance(6000);
+    expect(server.requests.length).toBeGreaterThan(beforeBackoffWait);
+
+    // Once the column completes, polling stops cleanly.
+    server.columns = [
+      { ...COLUMNS[0], origin_type: "OTHERS", status: "Completed" },
+    ];
+    await advance(16000);
+    const settled = server.requests.length;
+    await advance(35000);
+    expect(server.requests.length).toBe(settled);
   });
 });

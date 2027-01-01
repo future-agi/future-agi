@@ -36,6 +36,8 @@ const RefreshStatus = [
   "Editing",
   "ExperimentEvaluation",
   "PartialRun",
+  "Uploading",
+  "Processing",
 ];
 
 const CompareData = ({
@@ -60,7 +62,7 @@ const CompareData = ({
   const [columnData, setColumnData] = useState([]);
   const [hasData, setHasData] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const isRefreshingColumns = useRef(null);
+  const [hasRefreshingColumns, setHasRefreshingColumns] = useState(false);
 
   preventHeaderSelection();
   const [expandRow, setExpandRow] = useState(null);
@@ -100,22 +102,19 @@ const CompareData = ({
 
   // Update the interval effect to only run when there are pending items
   React.useEffect(() => {
-    let intervalId;
-
-    // Only create the interval if there are pending columns
-    if (isRefreshingColumns.current) {
-      intervalId = setInterval(() => {
-        refreshGrid();
-      }, 10000);
+    if (!hasRefreshingColumns) {
+      return undefined;
     }
+
+    const intervalId = setInterval(() => {
+      refreshGrid();
+    }, 10000);
 
     // Clean up function to clear the interval when component unmounts or dependencies change
     return () => {
-      if (intervalId) {
-        clearInterval(intervalId);
-      }
+      clearInterval(intervalId);
     };
-  }, [isRefreshingColumns, refreshGrid]); // Dependency on pending items
+  }, [hasRefreshingColumns, refreshGrid]); // Dependency on pending items
 
   // Add effect to refresh grid when selectedDatasetsValues changes
   React.useEffect(() => {
@@ -280,6 +279,7 @@ const CompareData = ({
         // Check if selected datasets is valid
         if (!selectedDatasetsValues || selectedDatasetsValues.length <= 1) {
           setHasData(false);
+          setHasRefreshingColumns(false);
           params.success({
             rowData: [],
             rowCount: 0,
@@ -354,13 +354,7 @@ const CompareData = ({
           }
 
           // Update refreshing state if needed
-          if (refresh.length > 0) {
-            if (!isRefreshingColumns.current) {
-              isRefreshingColumns.current = refresh;
-            }
-          } else {
-            isRefreshingColumns.current = null;
-          }
+          setHasRefreshingColumns(refresh.length > 0);
 
           Object.entries(grouping).forEach(([_, value]) => {
             if (value.length === 1) {
@@ -482,7 +476,7 @@ const CompareData = ({
           setColumnAvgs(averages);
         } catch {
           setLoadError(true);
-          isRefreshingColumns.current = null;
+          setHasRefreshingColumns(false);
           params.fail();
         }
       },
