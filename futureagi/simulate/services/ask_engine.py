@@ -855,6 +855,17 @@ def _translate_build_error(exc: Exception) -> LaunchRefused | None:
                 "Add the provider API key for this evaluation's model before asking.",
                 settings_path=AI_PROVIDERS_SETTINGS_PATH,
             )
+        if code == "JEV_CREDITS_EXHAUSTED":
+            return LaunchRefused(
+                "JEV_CREDITS_EXHAUSTED",
+                described.get("message") or "Not enough Future AGI credits to run Jev.",
+            )
+        if code == "JEV_MANAGED_DENIED":
+            return LaunchRefused(
+                "JEV_MANAGED_DENIED",
+                described.get("message")
+                or "Future AGI credits cannot run this Jev model.",
+            )
         return LaunchRefused(
             REFUSAL_MAPPING_ERROR,
             "This evaluation's mapping isn't valid for its model.",

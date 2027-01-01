@@ -22,7 +22,7 @@ func (s *Server) adminDecisionModels(w http.ResponseWriter, r *http.Request) {
 	entries := []decisionModel{}
 	if s.TenantStore != nil {
 		if org := s.TenantStore.Get(orgID); org != nil {
-			entries = s.handlers.orgDecisionModels(org)
+			entries = s.handlers.orgAndManagedDecisionModels(org)
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")

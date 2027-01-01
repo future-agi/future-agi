@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud の場合：
+
 ```bash
 fi-instrument python app.py      # uvicorn、celery などのコマンドでも使用可能
+```
+
+セルフホストの場合は、`fi-instrument`、`init()`、`FI_AUTO_INSTRUMENT` の代わりに `register()` を使って `app.py` 内でトレースを設定し、`python app.py` で実行します：
+
+```python
+# app.py: 同じ OpenAI 呼び出しを register() でトレース
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 サイドバーの <b>Tracing</b> を開き、`my-agent` を選ぶと、呼び出しの入力、出力、トークン数、処理時間を確認できます。次は、[評価を使って採点](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next)するか、エージェントの[テスト環境を構築](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next)します。
 
 <details>
 <summary><b>コード内で 1 行で初期化するには？</b></summary>
+
+以下の方法は Future AGI Cloud 向けです。セルフホストの場合は、これらの方法が `FI_TRACES_URL` に対応するまで、手順 3 の `register()` を使用してください。
 
 ```python
 import fi_instrumentation

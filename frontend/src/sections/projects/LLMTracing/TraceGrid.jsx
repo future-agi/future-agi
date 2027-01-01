@@ -636,6 +636,15 @@ const TraceGrid = React.forwardRef(
     useEffect(() => {
       if (needsSkillHydration) syncShownTraceIds(gridRef?.current?.api);
     }, [gridRef, needsSkillHydration, syncShownTraceIds]);
+    const hasCostFilter = listScope.backendFilters.some((item) => {
+      const config = item.filter_config || item.filterConfig || {};
+      return (
+        (item.column_id || item.columnId) === "cost" &&
+        ["NORMAL", "SYSTEM_METRIC"].includes(
+          config.col_type || config.colType || "NORMAL",
+        )
+      );
+    });
     const canUsageSort = supportsUsageSort(projectId, listScope.backendFilters);
     const listSortKey = JSON.stringify(
       runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : [],
@@ -653,6 +662,7 @@ const TraceGrid = React.forwardRef(
     const readMessageRef = useRef(null);
     const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
+    const [emptySourceId, setEmptySourceId] = useState(null);
     const firstPageRequestRef = useRef(0);
     const datasourceBuildCountRef = useRef(0);
     const firstPageTelemetryRef = useRef(null);
@@ -717,7 +727,10 @@ const TraceGrid = React.forwardRef(
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
         resetPagination();
         preserveRowsDuringNextRefreshRef.current = !purge;
-        if (purge) setGridLoading(enabled);
+        if (purge) {
+          setEmptySourceId(null);
+          setGridLoading(enabled);
+        }
         withLiveGridApi(gridRef?.current?.api, (api) =>
           api.refreshServerSide({ purge }),
         );
@@ -820,6 +833,12 @@ const TraceGrid = React.forwardRef(
         if (!enabled) return;
         const isPassive = Boolean(event?.detail?.passive);
         if (isPassive && !sourceConfirmed) return;
+        // A cost search can walk many cursors. Even a tick just after it
+        // settles would discard that work and start again at the newest row.
+        // Keep focus refreshes, explicit polling and Reload available.
+        if (isPassive && event.detail.reason === "interval" && hasCostFilter) {
+          return;
+        }
         if (
           isPassive &&
           typeof document !== "undefined" &&
@@ -875,6 +894,7 @@ const TraceGrid = React.forwardRef(
     }, [
       continuationNotice,
       enabled,
+      hasCostFilter,
       hasHeldRequests,
       page,
       refreshGrid,
@@ -984,6 +1004,7 @@ const TraceGrid = React.forwardRef(
         );
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        preserveRowsDuringNextRefreshRef.current = false;
         // Reads held for the previous datasource are stale: drop them.
         releaseHeldRequests();
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
@@ -1226,6 +1247,13 @@ const TraceGrid = React.forwardRef(
                 metadata,
               });
 
+              if (pageNumber === 0) {
+                setEmptySourceId(
+                  discoveredRowCount === 0 && nextReadState === "complete"
+                    ? sequence
+                    : null,
+                );
+              }
               finishRequest({
                 rowData: rows,
                 rowCount: discoveredRowCount,
@@ -1293,6 +1321,7 @@ const TraceGrid = React.forwardRef(
               ) {
                 return;
               }
+              if (pageNumber === 0) setEmptySourceId(null);
               if (isListCursorContinuationLimitError(error)) {
                 // Keep the signed checkpoint and any existing rows. This is a
                 // bounded exact read awaiting an explicit retry, not an empty
@@ -1796,7 +1825,10 @@ const TraceGrid = React.forwardRef(
         validatedSteps[currentStep - 1]
       );
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
-    const isGridReadPending = gridLoading || transitionLoading;
+    // A non-purging refresh of an empty store inserts a loading row. Keep
+    // the confirmed empty overlay until this datasource publishes new results.
+    const showEmpty = emptySourceId === DATA_SOURCE_SEQUENCE.get(dataSource);
+    const isGridReadPending = transitionLoading || (gridLoading && !showEmpty);
     const isQueryError = readMessage === QUERY_FAILED_RETRY_MESSAGE;
 
     // After every hook: the paused list mounts no grid, so nothing reads it.
@@ -1911,6 +1943,11 @@ const TraceGrid = React.forwardRef(
         <Box
           sx={{
             display: isQueryError ? "none" : "flex",
+            ...(showEmpty && {
+              "& .ag-row-loading, & .ag-skeleton-container": {
+                visibility: "hidden",
+              },
+            }),
             flex: 1,
             minHeight: 0,
             flexDirection: "column",
@@ -1962,6 +1999,7 @@ const TraceGrid = React.forwardRef(
             // same flag back into AG Grid suppresses the target rows whose paint
             // is used to finish that transition.
             loading={isGridReadPending}
+            activeOverlay={showEmpty ? "agNoRowsOverlay" : undefined}
             noRowsOverlayComponent={() =>
               isGridReadPending || continuationNotice
                 ? null

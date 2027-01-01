@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud：
+
 ```bash
 fi-instrument python app.py      # 也适用于 uvicorn、celery 等命令
+```
+
+自托管时，请在 `app.py` 中使用 `register()` 设置追踪，而不要使用 `fi-instrument`、`init()` 或 `FI_AUTO_INSTRUMENT`，然后运行 `python app.py`：
+
+```python
+# app.py：同一个 OpenAI 调用，使用 register() 追踪
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 在侧边栏打开 <b>Tracing</b>，选择 `my-agent`，即可查看这次调用的输入、输出、token 数和耗时。接下来可以[通过评测为这次调用打分](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next)，或[为智能体搭建测试环境](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next)。
 
 <details>
 <summary><b>想在代码中用一行调用启用追踪？</b></summary>
+
+以下方式适用于 Future AGI Cloud。自托管时，在这些方式支持 `FI_TRACES_URL` 之前，请按第 3 步使用 `register()`。
 
 ```python
 import fi_instrumentation

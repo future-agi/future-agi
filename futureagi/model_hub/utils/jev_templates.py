@@ -125,26 +125,31 @@ def validate_jev_binding(template, *, model, runtime_config=None):
     )
 
 
+_JEV_ERROR_STATUS = {
+    "JEV_CREDITS_EXHAUSTED": 402,
+    "JEV_MANAGED_DENIED": 403,
+}
+
+
 def jev_error_response(exc):
-    """A 400 saying why a Jev run failed, with its typed code, or None for any
-    other error. The text is fixed per code, so it never carries a key or
-    TypeSafe's response body."""
+    """An error response saying why a Jev run failed, with its typed code, or
+    None for any other error. The text is fixed per code, so it never carries
+    a key or TypeSafe's response body."""
     described = describe_jev_error(exc)
     if described is None:
         return None
-    extra = {
-        "feature": "decision_models"
-        if described["code"].startswith("DECISION_")
-        else "jev"
-    }
+    code = described["code"]
+    status_code = _JEV_ERROR_STATUS.get(code, 400)
+    extra = {"feature": "decision_models" if code.startswith("DECISION_") else "jev"}
     if described["attr"]:
         extra["attr"] = described["attr"]
     return Response(
         build_error_envelope(
             described["message"],
-            code=described["code"],
+            status_code=status_code,
+            code=code,
             details=described["details"],
             extra=extra,
         ),
-        status=400,
+        status=status_code,
     )

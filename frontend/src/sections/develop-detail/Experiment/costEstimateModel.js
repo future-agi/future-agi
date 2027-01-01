@@ -2,7 +2,16 @@
 // `Start from` carry-over line. Pure: form values + R1 runs in, sentences
 // out. The numbers come from runStats.estimateRun (one estimator for every
 // surface); this module only picks its inputs and words the result.
-import { isDecisionModel } from "src/sections/common/DecisionJudges/decisionModels";
+import {
+  decisionModelOf,
+  isDecisionModel,
+} from "src/sections/common/DecisionJudges/decisionModels";
+import {
+  CREDENTIAL_MODE,
+  PAYER,
+  readCredentialMode,
+  readPayer,
+} from "src/sections/develop-detail/Common/modelAccess";
 import {
   JUDGE_COST_PER_CALL,
   estimateRun,
@@ -328,6 +337,7 @@ export function costLine({
   replay = null,
   customPrices = null,
   mediaUnits = null,
+  managedDecisionModels = null,
 }) {
   const targets = targetsOf(promptConfig, { customPrices, mediaUnits }).map(
     (target, i) =>
@@ -336,6 +346,23 @@ export function costLine({
   const r = mostRows(rows);
   const t = Math.max(1, Math.round(Number(trials) || 1));
   if (!targets.length || !r) return null;
+  const evalManagedDecisions = new Set(managedDecisionModels ?? []);
+  (evals ?? []).forEach((e) => {
+    const mode =
+      readCredentialMode(e) ??
+      readCredentialMode(e?.config) ??
+      readCredentialMode(e?.template);
+    const payer =
+      readPayer(e) ?? readPayer(e?.config) ?? readPayer(e?.template);
+    if (
+      mode === CREDENTIAL_MODE.MANAGED ||
+      payer === PAYER.FUTURE_AGI_CREDITS
+    ) {
+      const m = judgeModelOf(e);
+      if (m && decisionModelOf(m)?.provider === "typesafe")
+        evalManagedDecisions.add(m);
+    }
+  });
   // v2.1 (review:headline, one estimator): a prompt or agent try is priced
   // by the run engine's own model, the price the create stamps and the
   // engine charges; an earlier run's average does not override it.
@@ -359,6 +386,7 @@ export function costLine({
     replay,
     customPrices,
     mediaUnits,
+    managedDecisionModels: evalManagedDecisions,
   });
   const lines = story?.lines ?? [];
   const endpointType = targets.find((x) => ENDPOINT_KINDS.has(x.type))?.type;
@@ -1009,6 +1037,7 @@ export function runEstimateLines({
   replay = null,
   customPrices = null,
   mediaUnits = null,
+  managedDecisionModels = null,
 }) {
   // L5 G3: a TTS / STT / Image form's runs are one per model (TTS: voice).
   const mediaRuns = mediaTargetsOf(cards ?? [], { customPrices, mediaUnits });
@@ -1309,14 +1338,35 @@ export function runEstimateLines({
       )
     : 0;
   const pricedCalls = judgeCalls - unpricedCalls;
+  const managedDecisionSet = new Set(managedDecisionModels ?? []);
+  const decisionJudges = judgeModels.filter(isDecisionModel);
+  const managedDecisions = decisionJudges.filter(
+    (m) =>
+      decisionModelOf(m)?.provider === "typesafe" && managedDecisionSet.has(m),
+  );
+  const byokDecisions = decisionJudges.filter(
+    (m) => !managedDecisions.includes(m),
+  );
+  const decisionBillingNotes = [
+    managedDecisions.length
+      ? `${managedDecisions.join(", ")} ${
+          managedDecisions.length > 1
+            ? "bill your Future AGI credits"
+            : "bills your Future AGI credits"
+        }`
+      : null,
+    byokDecisions.length
+      ? `${byokDecisions.join(", ")} ${
+          byokDecisions.length > 1
+            ? "bill your own provider keys"
+            : "bills your own provider key"
+        }, no Future AGI credits`
+      : null,
+  ].filter(Boolean);
   const pricedJudges = judgeUsd
     ? `${judgesWho(judgeModels)} ≈ ${estCost(judgeUsd)}${pricedCalls ? ` (${n(pricedCalls)} judge calls${judgeModels.length ? ` at ${judgeModels.join(", ")}` : ""})` : ""}${
-        judgeModels.some(isDecisionModel)
-          ? ` · ${judgeModels.filter(isDecisionModel).join(", ")} ${
-              judgeModels.filter(isDecisionModel).length > 1
-                ? "bill your own provider keys"
-                : "bills your own provider key"
-            }, no Future AGI credits`
+        decisionBillingNotes.length
+          ? ` · ${decisionBillingNotes.join(" · ")}`
           : ""
       }`
     : null;

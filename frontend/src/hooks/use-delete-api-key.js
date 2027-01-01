@@ -5,6 +5,7 @@ import { enqueueSnackbar } from "notistack";
 import { RESPONSE_CODES } from "src/utils/constants";
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import { decisionModelsQueryKey } from "src/api/evaluations/decision-models";
+import { invalidateTopicsPricing } from "src/sections/topics/explore/api/topicsKeys";
 
 export const DELETE_MODAL_TYPE = {
   CUSTOM: "custom",
@@ -53,6 +54,8 @@ export const useDeleteApiKey = () => {
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
+      invalidateTopicsPricing(queryClient);
       setOpenDeleteModal(null);
     },
     onError: showFallbackWhenAppIsSilent(DELETE_MODAL_TYPE.NORMAL),

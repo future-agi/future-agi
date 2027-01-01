@@ -549,8 +549,6 @@ describe("unit: stored native message columns", () => {
 
   it.each([
     null,
-    "",
-    "  ",
     "null",
     "[]",
     [],
@@ -570,6 +568,45 @@ describe("unit: stored native message columns", () => {
     };
     expect(getLlmData(span, "input").inputMessage).toEqual([]);
     expect(getLlmData(span, "output").outputMessage).toEqual([]);
+  });
+
+  describe.each(["", "   "])("with an unset %j column", (column) => {
+    const messages = (attrs) => {
+      const span = { input: column, output: column, span_attributes: attrs };
+      return [
+        getLlmData(span, "input").inputMessage,
+        getLlmData(span, "output").outputMessage,
+      ];
+    };
+    const prompt = { role: "user", content: ["Attribute prompt"] };
+    const reply = { role: "assistant", content: ["Attribute reply"] };
+
+    it.each([
+      ["llm.input_messages", "llm.output_messages"],
+      ["gen_ai.input.messages", "gen_ai.output.messages"],
+    ])("reads the numbered %s and %s attributes", (inputKey, outputKey) => {
+      const numbered = {
+        [`${inputKey}.0.message.role`]: "user",
+        [`${inputKey}.0.message.content`]: "Attribute prompt",
+        [`${outputKey}.0.message.role`]: "assistant",
+        [`${outputKey}.0.message.content`]: "Attribute reply",
+      };
+      expect(messages(numbered)).toEqual([[prompt], [reply]]);
+    });
+
+    it("reads the native attributes before the numbered ones", () => {
+      const native = (role, content) =>
+        JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
+      const both = {
+        "gen_ai.input.messages": native("user", "Attribute prompt"),
+        "gen_ai.output.messages": native("assistant", "Attribute reply"),
+        "llm.input_messages.0.message.role": "user",
+        "llm.input_messages.0.message.content": "Numbered prompt",
+        "llm.output_messages.0.message.role": "assistant",
+        "llm.output_messages.0.message.content": "Numbered reply",
+      };
+      expect(messages(both)).toEqual([[prompt], [reply]]);
+    });
   });
 
   it.each([

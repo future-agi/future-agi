@@ -380,5 +380,8 @@ func modelOf(rc *models.RequestContext) string {
 	if rc.Request != nil && rc.Request.Model != "" {
 		return rc.Request.Model
 	}
+	if rc.DecisionRequest != nil && rc.DecisionRequest.UpstreamModel != "" {
+		return rc.DecisionRequest.UpstreamModel
+	}
 	return rc.Model
 }

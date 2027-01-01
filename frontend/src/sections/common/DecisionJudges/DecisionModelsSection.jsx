@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, MenuItem, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { CREDENTIAL_MODE } from "src/sections/develop-detail/Common/modelAccess";
 import { useDecisionModels } from "./useDecisionModels";
 
 /**
@@ -30,6 +31,15 @@ export default function DecisionModelsSection({
   }, [rows, search]);
   if (!isSurfaceShown("models.decision")) return null;
   if (!isLoading && !isError && !shown.length) return null;
+  const hasManaged =
+    !isLoading &&
+    !isError &&
+    rows.some(
+      (r) =>
+        r.provider === "typesafe" &&
+        r.credential_mode === CREDENTIAL_MODE.MANAGED &&
+        r.ready,
+    );
   return (
     <Box data-testid="decision-models-section">
       <Typography
@@ -41,19 +51,20 @@ export default function DecisionModelsSection({
           display: "block",
           fontSize: "10px",
           fontWeight: 600,
-                    letterSpacing: "0.5px",
+          letterSpacing: "0.5px",
           color: "primary.main",
         }}
       >
-        Decision models · your key
+        {hasManaged ? "Decision models" : "Decision models · your key"}
       </Typography>
       <Typography
         variant="caption"
         color="text.secondary"
         sx={{ px: 1.5, pb: 0.5, display: "block", fontSize: "10px" }}
       >
-        Answer a typed question (yes/no, a choice, a score). Billed to your
-        provider key; no Future AGI credits.
+        {hasManaged
+          ? "Answer a typed question (yes/no, a choice, a score). Uses your provider key when configured; Jev can also run on Future AGI credits."
+          : "Answer a typed question (yes/no, a choice, a score). Billed to your provider key; no Future AGI credits."}
       </Typography>
       {isLoading && (
         <Typography

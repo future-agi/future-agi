@@ -253,6 +253,48 @@ describe("PrimaryGraph", () => {
     },
   );
 
+  it.each([
+    { zone: "America/Los_Angeles", offset: 480 },
+    { zone: "UTC", offset: 0 },
+    { zone: "Asia/Kolkata", offset: -330 },
+  ])(
+    "keeps UTC days on the axis and in bar tooltips in $zone",
+    async ({ zone, offset }) => {
+      switchTimezone(zone);
+      const start = "2026-12-31T00:00:00Z";
+      expect(new Date(start).getTimezoneOffset()).toBe(offset);
+      serveLatencyBuckets([latencyBucket(start), latencyBucket("2027-01-01")]);
+
+      mountLatencyGraph({ selectedInterval: "day" });
+
+      expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+      const { options, series } = apexChart.props;
+      const [dec31, jan1] = series[1].data;
+      expect(dec31.x).toBe(Date.UTC(2026, 11, 31));
+      expect(jan1.x).toBe(Date.UTC(2027, 0, 1));
+      expect(options.xaxis.labels.datetimeUTC).toBe(true);
+      const format = options.tooltip.x.formatter;
+      expect(format(dec31.x)).toBe("Dec 31, 2026");
+      // In Kolkata the last instant of the UTC day is already Jan 1.
+      expect(format(jan1.x - 1)).toBe("Dec 31, 2026");
+      expect(format(jan1.x)).toBe("Jan 01, 2027");
+    },
+  );
+
+  it("keeps hourly ticks and tooltips in local time", async () => {
+    switchToIndiaTime();
+    serveLatencyBuckets([latencyBucket("2026-12-31T19:00:00Z")]);
+
+    mountLatencyGraph({ selectedInterval: "hour" });
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    const { options, series } = apexChart.props;
+    expect(options.xaxis.labels.datetimeUTC).toBe(false);
+    expect(options.tooltip.x.formatter(series[1].data[0].x)).toBe(
+      "Jan 1, 2027 00:30",
+    );
+  });
+
   it("applies a dragged zoom as UTC bounds that name the same instants in any timezone", async () => {
     switchToIndiaTime();
     const from = "2026-09-01T10:00:00.123Z";
