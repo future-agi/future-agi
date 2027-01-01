@@ -1,7 +1,7 @@
 # Video generation operator runbook
 
 How to enable, watch, degrade and recover the `/v1/videos` lifecycle. Based
-on the TH-8088 architecture (§5 persistence, §7 lifecycle and crash windows,
+on the video generation architecture (§5 persistence, §7 lifecycle and crash windows,
 §9 retention, §15 rollout and rollback, §16 alerts) and the implementation
 plan (P1-11 observability, P1-12 admin endpoints). Status: **as designed,
 not yet exercised on a running build**. Thresholds marked "proposed" have

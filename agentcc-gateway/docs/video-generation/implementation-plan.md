@@ -1,4 +1,4 @@
-# TH-8088 implementation plan
+# Video generation implementation plan
 
 Stage: ARCHITECTURE draft, 2026-10-02. Ordered, bounded tasks for a Codex coding agent working in an isolated worktree off dev `ce6af27` (`agentcc-gateway/`). Each step names files, acceptance, and commands. No step touches production or shared branches. Paid provider calls are excluded from every step; LIVE smoke (AT27/AT28) is a separate, approved activity.
 
@@ -95,7 +95,7 @@ Add `internal/providers/video/googlegemini` (Veo: `predictLongRunning` + operati
 `dashscope` (video-synthesis endpoint, `X-DashScope-Async`, regional workspace host, media type allowlist excluding file/web/edit sources, task poll), `xai` (`/v1/videos/generations`, statuses incl. `expired`), `bedrocknova` (SigV4 via `providers/bedrock/auth.go`, `clientRequestToken = video_id`, `GetAsyncInvoke`, S3 read with range; requires bucket config and IAM; HARD STOP on account). Pin enums/status strings from the full DashScope pages before coding (P1-02 pattern: registry revision bump).
 
 ### L10 fal Pika (+ LTX/PixVerse candidates)
-`fal` queue adapter with host validation of returned URLs, optional signed-webhook receiver (AT14), `OutputACL=PublicDefault` gate; models as registry records. Enablement blocked until Nikhil authorizes exposure or private controls are proven.
+`fal` queue adapter with host validation of returned URLs, optional signed-webhook receiver (AT14), `OutputACL=PublicDefault` gate; models as registry records. Enablement blocked until the operator obtains explicit approval for exposure or private controls are proven.
 
 ## Regeneration and verification commands (summary)
 

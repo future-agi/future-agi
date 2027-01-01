@@ -1,7 +1,7 @@
 # World Handle Interface (v3.5)
 
 **Date:** 2026-08-24 · **Status:** FROZEN — conform, don't redesign
-**Owner / defects:** Khushal (the runtime provides the object).
+**Provider:** the runtime.
 **Consumers:** scenario code — `setup(world)`, `ready(world)`, sub-goal
 `check(world, calls)` — at generation/proof time AND at run time.
 **Pinned against:** seam contract ≥ v1.5, outbound-channels ≥ v1.2.

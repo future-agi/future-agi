@@ -3,7 +3,7 @@
 **Boundary**: bundle authoring (`bundle_author_v2.py` / `bundle_v2.py`, Track A′)
 ↔ port plan (`process_runtime.plan_ports` / `PortPlan`) ↔ in-sandbox
 provisioner (`ProcessRuntimeProvider`, Track B). Producer-facing rules land as
-named amendments to `bundle-producer-contract.md` (owner: Rishav) — §8 below.
+named amendments to `bundle-producer-contract.md` — §8 below.
 
 **Status**: v1.3 FROZEN, 2026-08-31 (post review round 3 — this is the FINAL
 round; the contract FREEZES with this version, no round 4). Any further change
@@ -895,8 +895,8 @@ Reference agent:
 
 | # | decision | options | owner |
 |---|---|---|---|
-| OD-1 | `FI_NUM_IDLE_PROCESSES` mandated value (the variable and mandate are pinned; the value is not — plan §3 mandates only the mechanism) | `0` (no prewarm) / `1` (bounded prewarm) / Track-D-calibrated | Khushal, after Track D |
-| OD-2 | Names `fixed_port_consumable`, `fixed_port_consumable_unwired`, `fixed_port_duplicate`, `fixed_port_consumable_requires_fixed_port` — semantics are pinned by this contract; the names await producer-side sign-off | rename at sign-off only, before any producer emits them | Rishav (producer contract owner) |
+| OD-1 | `FI_NUM_IDLE_PROCESSES` mandated value (the variable and mandate are pinned; the value is not — plan §3 mandates only the mechanism) | `0` (no prewarm) / `1` (bounded prewarm) / Track-D-calibrated | Runtime maintainers, after Track D |
+| OD-2 | Names `fixed_port_consumable`, `fixed_port_consumable_unwired`, `fixed_port_duplicate`, `fixed_port_consumable_requires_fixed_port` — semantics are pinned by this contract; the names await producer-side sign-off | rename at sign-off only, before any producer emits them | Producer maintainers |
 
 Both OD-1 and OD-2 survive the freeze as **owner-side fill-ins of a pinned
 mechanism** (a Track-D value; a producer-side name), NOT as reopenable

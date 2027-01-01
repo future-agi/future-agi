@@ -1,7 +1,7 @@
 # Outbound Channels Contract (v1.5)
 
 **Date:** 2026-12-12 · **Status:** FROZEN — conform, don't redesign
-**Owners / defects:** Khushal (guest emitters) ↔ Azain (platform ingestion).
+**Boundary:** guest emitters ↔ platform ingestion.
 **Pinned against:** seam contract ≥ v1.5.
 **Changelog:** 1.5 (2026-12-12) — Artifact budget is now **per attempt** (re-run,
 resume, and infrastructure retry each start fresh), with a protected evidence
@@ -10,7 +10,7 @@ absent) reserved for `build`, `transcript`, `tool_trace`, `world_state`,
 `result`, and `log`. Artifact `kind` vocabulary synced to Platform's accepted
 kinds (adding `recording_video`, `visual_timeline`, `screenshot`, `cua_guards`,
 `rlds_trajectory`, `world_state`, and Platform-accepted `video`).
-**Changelog:** 1.4-live-view (2026-12-04, LV-03 / TH-12550) — Outbound vocabulary v1.4 live-view extension: added six new event types (`heartbeat`, `scenario_turn`, `scenario_grading`, `provider_paused`, `provider_resumed`, `call_monitor`) with normative JSON Schemas, extended `call_connected` coverage to `phone` and `livekit` call paths, added `provider_rate_limited` failure code (domain `connectivity`, not billed), and aligned `FailureDomain` with `artifact` already accepted by platform ingestion. Companion contract: `api_contracts/harness/live-view.md`.
+**Changelog:** 1.4-live-view (2026-12-04) — Outbound vocabulary v1.4 live-view extension: added six new event types (`heartbeat`, `scenario_turn`, `scenario_grading`, `provider_paused`, `provider_resumed`, `call_monitor`) with normative JSON Schemas, extended `call_connected` coverage to `phone` and `livekit` call paths, added `provider_rate_limited` failure code (domain `connectivity`, not billed), and aligned `FailureDomain` with `artifact` already accepted by platform ingestion. Companion contract: `api_contracts/harness/live-view.md`.
 1.4 (2026-08-25) — `baseline_frozen` cardinality pinned:
 one event per store (multi-store bundles were ambiguous). Terminal/fence
 ordering clarified: "fenced never emits a terminal" means fenced before
@@ -18,7 +18,7 @@ the terminal was delivered; a fence arriving after the delivered
 terminal (e.g. on the manifest push) does not retract it — guest still
 exits 3, platform keeps the terminal, gateway's superseded record wins.
 Scenarios channel: transport is owned here, but the provision/begin BODY
-schema + paths are the Scenario Generation Contract's (Karthik) —
+schema + paths are the Scenario Generation Contract's —
 unpublished, flagged by three independent implementations, must land
 before integration.
 1.3 (2026-08-25) — Authentication: capabilities-file
@@ -142,7 +142,7 @@ retried attempt re-reads the existing registration (matching
 `RunTest`). A retried attempt also **reuses the prior attempt's sealed
 scenario set** when its artifacts exist; it regenerates only if none were
 sealed — `scenario_key` is thereby a stable cross-attempt identity.
-**Cross-doc requirement (pending in Karthik's document):** each persona
+**Cross-doc requirement (pending in the Scenario Generation Contract):** each persona
 entry in the provision payload carries `scenario_key`. Provision success
 is a prerequisite for `running`; failure after retries fails the job in
 `validating_scenarios`, domain `platform_sync`.
@@ -880,7 +880,7 @@ as evidence-partial, not invalid).
   latch (a 401/403 here fences all four channels), deadlines, and the
   error taxonomy. The `provision`/`begin` request/response BODY schema
   and path suffixes are owned by the Scenario Generation Contract
-  (Karthik) and are NOT yet published; the guest keeps them injectable.
+  and remain unpublished. The guest keeps them injectable.
   That contract MUST land before integration — three independent
   implementations have now flagged this same gap.
 - Spine v1.5 records: attempt registration (§0 step 2a), cancel.json +

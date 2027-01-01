@@ -1,9 +1,9 @@
 # Simulation Live View — API & Realtime Contract (v1)
 
-**Date:** 2026-12-04 · **Status:** FROZEN (Gate G1 — LV-03 / TH-12550)
+**Date:** 2026-12-04 · **Status:** FROZEN (Gate G1)
 **Companion contracts:** `api_contracts/harness/outbound-channels.md` (Outbound Vocabulary v1.4), `api_contracts/harness/frontend-hosted-runs.md`, `api_contracts/openapi/swagger.json`.
 
-Changes to any path, field name, type, nullability, enum member, status code, or invariant after Gate G1 approval require a `kind: "contract"` review approved by Claude and Atharva.
+Changes to any path, field name, type, nullability, enum member, status code, or invariant after Gate G1 approval require a `kind: "contract"` review and approval from the contract maintainers.
 
 ---
 

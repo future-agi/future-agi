@@ -32,8 +32,6 @@ without acting on it.
 BREAKING CHANGE: request fields duration (float), size and style are
 replaced by duration_seconds (integer), resolution and schema-validated
 provider_options; unknown fields are rejected with 400 unknown_field.
-
-Refs: TH-8088
 ```
 
 ## Migration notes for API consumers

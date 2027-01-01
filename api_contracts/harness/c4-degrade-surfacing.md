@@ -4,10 +4,10 @@
 (this version); the contract is now FROZEN (no round 4). Any further change
 is a new-version reopening, not a review round.
 **Boundary:** guest ↔ platform ingestion ↔ frontend.
-**Owners:** Khushal (this doc, vocabulary) · Track C′ (guest emitters:
+**Components:** Track C′ (guest emitters:
 `outbound.py`, `hosted_entrypoint.py`) · Track B (reason producers in
 `process_runtime.py`) · Track E (ingestion validator, serializer clamp,
-shared admission guard, FE) · Karthik (review; candidate validator owner).
+shared admission guard, FE).
 **Pinned against:** `parallelism-plan-v10.md` §2 (degrade-event-path row),
 §3 (P0-C C4 row), §7 (rollout-flip + silent-vanish rows), §4 track table
 (row 272 — serializer is Track E's `environment_values` literal-endpoint

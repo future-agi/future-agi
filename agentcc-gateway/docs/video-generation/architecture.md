@@ -1,7 +1,7 @@
-# TH-8088 architecture: durable video-generation lifecycle in agentcc-gateway
+# Durable video generation in agentcc-gateway
 
-Stage: ARCHITECTURE (draft for Rick, local artifact, not published). Date: 2026-10-02.
-Inputs: PRD r2 at company-brain commit `5b41783f8e1383cd56148ca8c57213e0e212dbc7` (PRD.md, provider-matrix.md, decisions.md); product repo `future-agi` dev `ce6af27fa72afa793e1e89cfd7a7fea0d753cca0` read-only snapshot.
+Design draft dated 2026-10-02, based on `dev` at `ce6af27`.
+
 Status of this document: proposed design. Nothing here is implemented, tested, deployed or smoke-verified. Every number not tied to a cited source is marked `proposed`.
 
 ## 0. Bottom line
@@ -17,7 +17,7 @@ Recommendation and confidence:
 
 What would change the recommendation: if product requires job history beyond 30d, cross-region listing, or SQL-style reporting, Redis stops being the right primary store and a Postgres-backed store behind the same `Store` interface becomes the RFC. If BytePlus adds a client idempotency token, the Seedance reconciliation heuristic in section 7.4 is replaced by proven dedupe.
 
-Hard stops for Nikhil (not decided here): managed tariff and any managed/credits charging (D06); any paid smoke run; any supplier-public output exposure exception (P21 to P24 fal/PixVerse); Nova S3 bucket ownership and billing account.
+Managed billing, paid smoke tests, provider output exceptions and the Nova S3 bucket each require separate approval.
 
 ## 1. Context: what exists at dev ce6af27
 
@@ -61,7 +61,7 @@ Consequence: video must become a pipeline-processed endpoint like image, not a s
 | A9 | Fail closed when Redis is unavailable: submit/cancel/delete/status return 503 `video_store_unavailable`; no memory fallback | Security/quota fail closed (coding bible §3) | Memory fallback (would re-create ownerless, non-durable jobs) | Reversible. |
 | A10 | Tariff table `internal/video/tariff` versioned per provider+model+resolution(+input_video); unknown tariff blocks managed keys always and BYOK keys unless `allow_unpriced_models: true` | R14/R15, D06 (unknown price is not zero) | Treat unknown as zero (explicitly forbidden) | Reversible. |
 
-Hard-to-reverse items that should go through an RFC per `brain/org/decision-making.md`: the public `/v1/videos` contract shape (section 4) and the cancel/delete semantics (A7). Everything else is reversible behind interfaces.
+An RFC should cover the public `/v1/videos` contract shape (section 4) and the cancel/delete semantics (A7). Everything else is reversible behind interfaces.
 
 ## 3. Components
 
@@ -311,7 +311,7 @@ Replica takeover is driven only by lease expiry; fencing tokens stop a paused-th
 - Content type is sniffed from bytes (`http.DetectContentType` plus magic for webp/heic/mp4/mov/wav/mp3); the declared `media_type` must match the sniffed family or 400 `media_type_mismatch`. Decompression bombs are not applicable to raw images; animated GIF frame count is capped (proposed 1 frame accepted when the provider expects a still).
 - Fetch deadline per asset (proposed 20s), total ingress budget per request (proposed 60s), streamed to blob with a hard byte cap; no buffering beyond the cap.
 - Forwarding to providers: assets are re-hosted only when the provider accepts base64 or uploads; otherwise the original client URL is forwarded as-is after validation (the provider fetches it). Gateway credentials are never placed in URLs. Signed client URLs have their query strings redacted in logs (`privacy.Redactor` pattern `[?&](X-Amz-Signature|sig|token|signature)=...`).
-- Supplier-side exposure: adapters declare `OutputACL ∈ private_token|private_signed|public_default|unknown`; `public_default` and `unknown` block enablement unless `video.providers.<id>.acknowledge_public_output: true` is set by the operator, which the PRD reserves for Nikhil's explicit authorization (hard stop, not decided here).
+- Supplier-side exposure: adapters declare `OutputACL ∈ private_token|private_signed|public_default|unknown`; `public_default` and `unknown` block enablement unless `video.providers.<id>.acknowledge_public_output: true` is set by the operator with explicit approval.
 
 ## 9. Output copy, retrieval, retention
 
@@ -429,7 +429,7 @@ Validation at load: `enabled` providers must have credentials, non-empty `models
 
 ## 15. Rollout and rollback
 
-Rollout: (1) merge behind `video.enabled=false` (no behavior change; existing scaffold routes keep returning 501 `not_configured` when disabled, exactly as today); (2) enable store + Seedance in an isolated environment with a test key and spend ceiling (paid smoke is a separate Nikhil approval, AT27); (3) pilot allowlist orgs; (4) per-provider enablement as cohorts pass the common suite + smoke.
+Rollout: (1) merge behind `video.enabled=false` (no behavior change; existing scaffold routes keep returning 501 `not_configured` when disabled, exactly as today); (2) enable store + Seedance in an isolated environment with a test key and spend ceiling (paid smoke tests require separate approval, AT27); (3) pilot allowlist orgs; (4) per-provider enablement as cohorts pass the common suite + smoke.
 
 Rollback: set `video.kill_switch=true` (no new spend, accepted jobs still observable, cancel/delete/results work); then `video.providers.<id>.enabled=false`; then `video.enabled=false` (routes return 503 `video_disabled`; Redis records remain for later recovery; never purged by rollback). Reverting the binary without clearing Redis is safe: the old scaffold ignores the `video:v1:` keyspace.
 
@@ -451,9 +451,3 @@ Expected bottleneck: result copy bandwidth and blob write (not Redis): 100 concu
 - A requirement for durable job history > 30d or analytics → Postgres store behind `Store` (RFC).
 - Approval of managed tariff → enable credits path + storage pricing (already shaped, blocked by config).
 - Verified webhook authentication for BytePlus/Kling/MiniMax → optional faster path; polling remains the fallback.
-
-## Open questions for Nikhil
-
-1. Nova Reel requires a customer S3 output bucket in us-east-1 and AWS billing; which account/bucket, and is the gateway allowed to write there? (Hard stop: new spend/account.)
-2. fal (Pika) and PixVerse default-public outputs: block (default) or authorize an exact exposure scope for the pilot?
-3. Managed tariff: no managed video until pricing owners approve; confirm the pilot is BYOK-only.

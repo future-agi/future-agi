@@ -1,31 +1,13 @@
 # Bundle Producer Contract — v1.1
 
-**Boundary**: the environment-generation pipeline (producer, owner: Rishav) → the
-`futureagi.environment-bundle.v2` bundle directory → the hosted guest (consumer,
-owner: Khushal's track, frozen behavior in ALK PR #65).
+The environment-generation pipeline produces a `futureagi.environment-bundle.v2`
+directory for the hosted guest. This contract defines the required contents
+of that directory.
 
-**Status**: v1.1, 2026-08-27. The consumer side is DONE and live-proven (first
-real voice call 2026-08-27 00:01 IST, 24 turns; first fully graded run —
-1 passed / 2 failed, three real calls — 00:37 IST, all through this exact
-format). The producer does not exist yet; this document is what it must emit.
-The hand-authored reference bundle satisfying every rule here lives at
-`futureagi/.harness-bundles/future-agi__ride-voice-agent/` on branch
-`test/manual-e2e` (pushed).
-
-**Authoritative tree**: every consumer behavior cited below is the
-agent-learning-kit tree at the ALK PR #65 branch as merged into
-`test/manual-e2e`. Deployed sandbox snapshots and side worktrees lag it — a
-known instance: the hosted job validator that pins `manager: platform-vault` /
-`purpose: target_provider` (`job.py:181-189`, codes
-`hosted_secret_manager_unsupported` / `hosted_secret_purpose_invalid`) exists
-in the authoritative tree but NOT in the `/tmp/alk-callrunner` worktree the
-call runner was built in. Where a deployed snapshot, a stale code comment, or
-an older copy of this document disagrees with that tree, the tree governs.
-
-Every rule below marked LIVE-PROVEN cost a failed run before it was learned.
-They are not theoretical.
-
----
+**Version** 1.1 (2026-08-27). The hosted job validator requires
+`manager: platform-vault` and `purpose: target_provider`. It reports
+`hosted_secret_manager_unsupported` or `hosted_secret_purpose_invalid`
+when those values differ.
 
 ## 1. What the producer emits
 
@@ -268,7 +250,7 @@ corrupting every other world's copy of itself.
 `runtime.evidence_seam` picks how tool-call evidence is captured. Zero captured
 calls = typed `evidence_missing`, scenario errored. There is no silent pass.
 - `http_tool`: NO capture surface exists anywhere. Do not emit it until one
-  does (open contract question, Azain).
+  does.
 - `tool_trace`: the guest reads the world postgres table `_alk_tool_trace`
   (`name text, arguments jsonb, result jsonb, ok boolean, error text,
   at double precision`; `at` is EPOCH SECONDS, not a timestamp). To keep
@@ -444,7 +426,7 @@ allowlist the PLATFORM assembles at sandbox launch
 - Producer obligation: DECLARE what its builds and processes must reach (the
   package hosts its build steps download from, any model-download hosts), so
   the platform side can carry them.
-- Platform baseline (owner: Azain) MUST include `pypi.org` +
+- Platform baseline MUST include `pypi.org` +
   `files.pythonhosted.org`, plus the npm registry hosts when a node bundle
   appears and `huggingface.co` + `*.huggingface.co` for livekit model
   downloads.
@@ -466,7 +448,7 @@ allowlist the PLATFORM assembles at sandbox launch
 - Reimplementing digest math (import the two functions).
 - Emitting `http_tool` (until a capture surface exists).
 - Compose/docker delegation — v2 carries topology inline; there is no docker
-  in the sandbox (Azain's PR #66 removes it from the snapshot).
+  in the sandbox.
 
 ## 7. Versioning
 

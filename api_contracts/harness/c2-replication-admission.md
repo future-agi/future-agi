@@ -975,9 +975,9 @@ Ledger & events (with C4):
 
 | # | decision | options | owner |
 |---|---|---|---|
-| OD-1 | Admission constants: reserves (`R_cpu`, `R_mem`) and per-world/per-call costs — the formula shape and inputs are pinned (§2: inputs are RUNTIME-OBSERVED sandbox resources, decided v1.2); the numbers are plan-§6 estimates ±40% | (a) keep the single voice-tier default until Track D measures; (b) Track-D-measured table (replaces §6 estimates per plan §4); (c) manifest-declared per-bundle costs (new producer field — needs Rishav, NOT recommended for v1) | Khushal, after Track D |
+| OD-1 | Admission constants: reserves (`R_cpu`, `R_mem`) and per-world/per-call costs — the formula shape and inputs are pinned (§2: inputs are RUNTIME-OBSERVED sandbox resources, decided v1.2); the numbers are plan-§6 estimates ±40% | (a) keep the single voice-tier default until Track D measures; (b) Track-D-measured table (replaces §6 estimates per plan §4); (c) manifest-declared per-bundle costs (new producer field — requires a producer change, discouraged for v1) | Runtime maintainers, after Track D |
 | OD-2 | ~~Ledger key naming~~ — **RESOLVED: C4's shape** (key `degrade_events`, entries `{reason, from_w, to_w}` — C4 §2 owns the transport; C2 §6 keeps only the writer-side rules) | closed | — |
-| OD-3 | Scan-infeasibility fallback trigger (§4): what concretely counts as "early resolution proves infeasible" before the cure claim is dropped | Track B implementation finding; recording it = version bump of §4 | Track B → Khushal |
+| OD-3 | Scan-infeasibility fallback trigger (§4): what concretely counts as "early resolution proves infeasible" before the cure claim is dropped | Track B implementation finding; recording it = version bump of §4 | Track B → runtime maintainers |
 
 Deliberately NOT open here: the guest universal rule (recorded KEPT, §2);
 the `port_not_consumable` split AND its terminal-not-degrade
