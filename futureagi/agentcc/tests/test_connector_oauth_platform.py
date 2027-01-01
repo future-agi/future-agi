@@ -504,3 +504,40 @@ def test_flagship_pilot_records_keep_platform_admission_and_pkce_contract(monkey
         )
         assert connector_k2.pilot({}, provider=provider).pkce is pkce
         assert connector_k2.gateway_admits(provider)
+
+
+def test_pilot_provider_rejects_non_string_app_values_without_type_error(monkeypatch):
+    declared_providers = set(connector_k2.DECLARED_PILOTS.values())
+    providers = sorted(declared_providers | {connector_k2.PROVIDER_ID})
+    for bad_app in (None, [], {}, 123):
+        for provider_id in (*providers, None):
+            record = {"app": bad_app, "id": provider_id}
+            monkeypatch.setattr(
+                connector_k2.connector_catalog,
+                "provider_record",
+                lambda _entry, r=record: r,
+            )
+            assert connector_k2.pilot_provider({"catalog_ref": "bad/ref"}) is False
+
+
+def test_pilot_provider_accepts_pilot_groups_and_declared_pilots(monkeypatch):
+    cases: list[tuple[str, str | None, bool]] = [
+        ("gmail", connector_k2.PROVIDER_ID, True),
+        ("youtube", connector_k2.PROVIDER_ID, True),
+        ("discord", "oauth", True),
+        ("linkedin", connector_k2.PROVIDER_ID, True),
+        ("spotify", connector_k2.PROVIDER_ID, True),
+        ("discord", connector_k2.PROVIDER_ID, False),
+        ("unknown-app", connector_k2.PROVIDER_ID, False),
+        ("unknown-app", "oauth", False),
+        ("discord", None, False),
+        ("gmail", None, False),
+    ]
+    for app_id, provider_id, expected in cases:
+        record = {"app": app_id, "id": provider_id}
+        monkeypatch.setattr(
+            connector_k2.connector_catalog,
+            "provider_record",
+            lambda _entry, r=record: r,
+        )
+        assert connector_k2.pilot_provider({"catalog_ref": "test/ref"}) is expected
