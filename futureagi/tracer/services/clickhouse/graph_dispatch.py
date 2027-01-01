@@ -265,6 +265,7 @@ class _GraphRawTraceCandidate:
     params: dict[str, Any]
     rank: int
     filter_index: int
+    unbounded_end: bool = False
 
 
 def _validated_project_id(project_id: Any) -> str:
@@ -324,6 +325,34 @@ def _trace_traffic_filters(
     return [*filters, _TRACE_TRAFFIC_ROOT_FILTER]
 
 
+_SELECTIVE_ERROR_STATUS_VALUES = frozenset({"ERROR", "ERRORED", "FAILED"})
+
+
+def _selective_error_status_seed_values(item: Any) -> tuple[str, ...]:
+    from tracer.services.clickhouse.query_builders.filters import (
+        is_native_trace_status_filter,
+        normalize_filter_op,
+        selective_error_status_case_variants,
+    )
+
+    if not is_native_trace_status_filter(item):
+        return ()
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    op = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    if op not in {"equals", "in"}:
+        return ()
+    raw_value = config.get("filter_value", config.get("filterValue"))
+    values = raw_value if isinstance(raw_value, (list, tuple)) else [raw_value]
+    if not values or any(value is None for value in values):
+        return ()
+    normalized = {str(value).strip().upper() for value in values}
+    if not normalized or not normalized.issubset(_SELECTIVE_ERROR_STATUS_VALUES):
+        return ()
+    return selective_error_status_case_variants(sorted(normalized))
+
+
 def _raw_trace_seed_candidates(
     filters: list[dict[str, Any]],
 ) -> list[_GraphRawTraceCandidate]:
@@ -340,6 +369,19 @@ def _raw_trace_seed_candidates(
 
     candidates: list[_GraphRawTraceCandidate] = []
     for filter_index, item in enumerate(filters or []):
+        status_seed_values = _selective_error_status_seed_values(item)
+        if status_seed_values:
+            param_name = f"graph_seed_{filter_index}_status"
+            candidates.append(
+                _GraphRawTraceCandidate(
+                    predicate=f"status IN %({param_name})s",
+                    params={param_name: status_seed_values},
+                    rank=0,
+                    filter_index=filter_index,
+                    unbounded_end=True,
+                )
+            )
+            continue
         config = item.get("filter_config") or item.get("filterConfig") or {}
         if not isinstance(config, dict):
             continue
@@ -484,19 +526,21 @@ def _select_raw_trace_seed_candidate(
         remaining_ms = total_budget_ms - elapsed_ms
         if remaining_ms < 100:
             break
-        estimate_params = {
+        estimate_params: dict[str, Any] = {
             "graph_seed_project_id": project_id,
             "graph_seed_start_date": start_date - timedelta(days=1),
-            "graph_seed_end_date": end_date + timedelta(days=1),
             **candidate.params,
         }
+        end_bound_sql = ""
+        if not candidate.unbounded_end:
+            estimate_params["graph_seed_end_date"] = end_date + timedelta(days=1)
+            end_bound_sql = "\n          AND start_time < %(graph_seed_end_date)s"
         estimate_query = f"""
         EXPLAIN ESTIMATE
         SELECT trace_id
         FROM spans
         PREWHERE project_id = toUUID(%(graph_seed_project_id)s)
-          AND start_time >= %(graph_seed_start_date)s
-          AND start_time < %(graph_seed_end_date)s
+          AND start_time >= %(graph_seed_start_date)s{end_bound_sql}
         WHERE is_deleted = 0
           AND ({candidate.predicate})
         GROUP BY trace_id
@@ -2262,6 +2306,9 @@ def _fetch_direct_raw_system_metric_graph(
         ),
         raw_trace_candidate_params=(
             seed_candidate.params if seed_candidate is not None else None
+        ),
+        raw_trace_candidate_unbounded_end=(
+            seed_candidate.unbounded_end if seed_candidate is not None else False
         ),
         metric_id=metric_id,
     )

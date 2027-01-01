@@ -2023,6 +2023,7 @@ def _column_plan(
     value_type: str,
     nullable: bool,
     scope: str,
+    source_metric: str | None = None,
 ) -> LatestFilterPredicate:
     _, config = _parts(item)
     filter_type = str(
@@ -2101,6 +2102,7 @@ def _column_plan(
             if operation in _POSITIVE_RAW_WITNESS_OPS
             else None
         ),
+        source_metric=source_metric,
     )
 
 
@@ -2653,6 +2655,7 @@ def _system_metric_plan(
         value_type=value_type,
         nullable=nullable,
         scope=scope,
+        source_metric="status" if trace_mode and column == "status" else None,
     )
 
 
@@ -2711,6 +2714,7 @@ def compile_trace_filter_plans(
                     value_type=value_type,
                     nullable=nullable,
                     scope="root",
+                    source_metric="status" if key == "status" else None,
                 )
             )
         elif key in _TRACE_ANY_SPAN_COLUMNS:

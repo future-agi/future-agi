@@ -265,6 +265,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         raw_replica_shard_count: int = 1,
         raw_trace_candidate_predicate: str = "",
         raw_trace_candidate_params: dict[str, Any] | None = None,
+        raw_trace_candidate_unbounded_end: bool = False,
         split_by: str | None = None,
         metric_id: str | None = None,
         **kwargs: Any,
@@ -303,6 +304,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             raw_trace_candidate_predicate or ""
         ).strip()
         self.raw_trace_candidate_params = dict(raw_trace_candidate_params or {})
+        self.raw_trace_candidate_unbounded_end = bool(raw_trace_candidate_unbounded_end)
         if (
             self.raw_replica_shard_cluster
             and _SAFE_CLUSTER_NAME_RE.fullmatch(self.raw_replica_shard_cluster) is None
@@ -950,6 +952,48 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             default=None,
         )
 
+    def _trace_status_live_error_mode(self) -> str:
+        """Classify how native trace ``status`` filters use live-error trace IDs.
+
+        Returns one of ``""``, ``"include"``, ``"exclude"``, ``"both"``, or
+        ``"inline"`` so trace graphs can prune or exclude live ``ERROR`` traces
+        using a compact ``idx_status``-seeded version collapse without running
+        ``argMax`` across non-error spans and without capping late child errors
+        at ``end_date``.
+        """
+        if self.observe_type != "trace":
+            return ""
+        from tracer.services.clickhouse.query_builders.filters import (
+            is_native_trace_status_filter,
+            trace_status_filter_matches_error,
+            trace_status_filter_matches_only_error,
+        )
+
+        has_status = False
+        must_include = False
+        must_exclude = False
+        for item in self.filters:
+            if not is_native_trace_status_filter(item):
+                continue
+            has_status = True
+            config = item.get("filter_config") or item.get("filterConfig") or {}
+            raw_op = config.get("filter_op") or config.get("filterOp")
+            filter_op = str(raw_op) if raw_op is not None else None
+            raw_value = config.get("filter_value", config.get("filterValue"))
+            if trace_status_filter_matches_only_error(filter_op, raw_value):
+                must_include = True
+            elif not trace_status_filter_matches_error(filter_op, raw_value):
+                must_exclude = True
+        if not has_status:
+            return ""
+        if must_include and must_exclude:
+            return "both"
+        if must_include:
+            return "include"
+        if must_exclude:
+            return "exclude"
+        return "inline"
+
     def _exact_latest_scalar_source(
         self,
         *,
@@ -961,6 +1005,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         candidate_span_predicate: str = "",
         candidate_partition: bool = False,
         with_version: bool = False,
+        live_error_trace_mode: str = "",
     ) -> str:
         """Collapse physical versions to one narrow current-row tuple.
 
@@ -1026,17 +1071,71 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             if candidate_trace_ids_param
             else ""
         )
-        if self.raw_trace_candidate_predicate and not candidate_trace_ids_param:
+        skip_status_raw_seed = live_error_trace_mode in {
+            "include",
+            "both",
+        } and self.raw_trace_candidate_predicate.startswith("status IN ")
+        if (
+            self.raw_trace_candidate_predicate
+            and not candidate_trace_ids_param
+            and not skip_status_raw_seed
+        ):
             self.params.update(self.raw_trace_candidate_params)
+            seed_end_clause = (
+                ""
+                if self.raw_trace_candidate_unbounded_end
+                else f"\n                        AND start_time < %({scan_end_param})s"
+            )
             candidate_trace_fragment = f"""
                   AND trace_id IN (
                       SELECT trace_id FROM {self.RAW_TABLE}
                       PREWHERE {self.project_filter_sql()}
-                        AND start_time >= %({scan_start_param})s
-                        AND start_time < %({scan_end_param})s
+                        AND start_time >= %({scan_start_param})s{seed_end_clause}
                       WHERE is_deleted = 0 AND ({self.raw_trace_candidate_predicate})
                       GROUP BY trace_id
                   )"""
+        if (
+            live_error_trace_mode in {"include", "exclude", "both"}
+            and not candidate_trace_ids_param
+        ):
+            live_error_subquery = f"""(
+                      SELECT DISTINCT trace_id
+                      FROM (
+                          SELECT
+                              trace_id,
+                              argMax(is_deleted, _version) AS latest_is_deleted,
+                              argMax(status, _version) AS latest_status
+                          FROM {self.RAW_TABLE}
+                          PREWHERE {self.project_filter_sql()}
+                            AND start_time >= %(graph_live_error_start_date)s
+                          WHERE id IN (
+                              SELECT id
+                              FROM {self.RAW_TABLE}
+                              PREWHERE {self.project_filter_sql()}
+                                AND start_time >= %(graph_live_error_start_date)s
+                              WHERE is_deleted = 0
+                                AND status IN %(graph_live_error_status_values)s
+                              GROUP BY id
+                          )
+                          GROUP BY
+                              project_id,
+                              observation_type,
+                              service_name,
+                              toStartOfHour(start_time),
+                              trace_id,
+                              id
+                      ) AS graph_live_error_candidate_spans
+                      WHERE latest_is_deleted = 0
+                        AND upperUTF8(toString(ifNull(latest_status, ''))) = 'ERROR'
+                  )"""
+            if live_error_trace_mode in {"include", "both"}:
+                candidate_trace_fragment += (
+                    f"\n                  AND trace_id IN {live_error_subquery}"
+                )
+            if live_error_trace_mode in {"exclude", "both"}:
+                candidate_trace_fragment += (
+                    f"\n                  AND trace_id NOT IN {live_error_subquery}"
+                )
         candidate_span_fragment = ""
         if candidate_span_predicate or candidate_partition:
             seed_start = (
@@ -1099,6 +1198,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         scan_start_param: str,
         scan_end_param: str,
         with_version: bool = False,
+        live_error_trace_mode: str = "",
     ) -> str:
         """Project append-only physical span rows to the graph scalars.
 
@@ -1156,8 +1256,16 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 "%(graph_replica_shard_count)s) = shardNum() - 1"
             )
 
+        set_operator = "GLOBAL IN" if self.raw_replica_shard_cluster else "IN"
+        not_set_operator = (
+            "GLOBAL NOT IN" if self.raw_replica_shard_cluster else "NOT IN"
+        )
         candidate_trace_fragment = ""
-        if self.raw_trace_candidate_predicate:
+        skip_status_raw_seed = live_error_trace_mode in {
+            "include",
+            "both",
+        } and self.raw_trace_candidate_predicate.startswith("status IN ")
+        if self.raw_trace_candidate_predicate and not skip_status_raw_seed:
             if self.observe_type != "trace":
                 raise ValueError("raw trace candidates require trace graph mode")
             duplicate_params = set(self.params).intersection(
@@ -1172,18 +1280,66 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             # required only when the source is a cluster table. On a single
             # node it forces that same temporary set where a plain IN lets the
             # reader use the subquery as an index condition instead.
-            set_operator = "GLOBAL IN" if self.raw_replica_shard_cluster else "IN"
+            seed_end_clause = (
+                ""
+                if self.raw_trace_candidate_unbounded_end
+                else (
+                    "\n                    AND start_time < "
+                    f"{self._exact_bound_sql(scan_end_param)}"
+                )
+            )
+            seed_start = self._exact_bound_sql(scan_start_param)
             candidate_trace_fragment = f"""
               AND trace_id {set_operator} (
                   SELECT trace_id
                   FROM {candidate_source}
                   PREWHERE project_id = toUUID(%(project_id)s)
-                    AND start_time >= {self._exact_bound_sql(scan_start_param)}
-                    AND start_time < {self._exact_bound_sql(scan_end_param)}{replica_predicate}
+                    AND start_time >= {seed_start}{seed_end_clause}{replica_predicate}
                   WHERE is_deleted = 0
                     AND ({self.raw_trace_candidate_predicate})
                   GROUP BY trace_id
               )"""
+        if live_error_trace_mode in {"include", "exclude", "both"}:
+            live_err_start = "start_time >= %(graph_live_error_start_date)s"
+            live_error_subquery = f"""(
+                  SELECT DISTINCT trace_id
+                  FROM (
+                      SELECT
+                          trace_id,
+                          argMax(is_deleted, _version) AS latest_is_deleted,
+                          argMax(status, _version) AS latest_status
+                      FROM {source}
+                      PREWHERE {self.project_filter_sql()}
+                        AND {live_err_start}{replica_predicate}
+                      WHERE id {set_operator} (
+                          SELECT id
+                          FROM {candidate_source}
+                          PREWHERE {self.project_filter_sql()}
+                            AND {live_err_start}{replica_predicate}
+                          WHERE is_deleted = 0
+                            AND status IN %(graph_live_error_status_values)s
+                          GROUP BY id
+                      )
+                      GROUP BY
+                          project_id,
+                          observation_type,
+                          service_name,
+                          toStartOfHour(start_time),
+                          trace_id,
+                          id
+                  ) AS graph_live_error_candidate_spans
+                  WHERE latest_is_deleted = 0
+                    AND upperUTF8(toString(ifNull(latest_status, ''))) = 'ERROR'
+              )"""
+            if live_error_trace_mode in {"include", "both"}:
+                candidate_trace_fragment += (
+                    f"\n              AND trace_id {set_operator} {live_error_subquery}"
+                )
+            if live_error_trace_mode in {"exclude", "both"}:
+                candidate_trace_fragment += (
+                    f"\n              AND trace_id {not_set_operator} "
+                    f"{live_error_subquery}"
+                )
 
         return f"""(
             SELECT
@@ -1203,6 +1359,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         scan_start_param: str,
         scan_end_param: str,
         with_version: bool = False,
+        live_error_trace_mode: str = "",
     ) -> str:
         if self.resolve_span_versions:
             # Replay the complete replacement-key hours before applying mutable
@@ -1224,6 +1381,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 scan_start_param="graph_scalar_scan_start",
                 scan_end_param="graph_scalar_scan_end",
                 with_version=with_version,
+                live_error_trace_mode=live_error_trace_mode,
             )
         return self._raw_scalar_source(
             row_predicates=row_predicates,
@@ -1231,6 +1389,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             scan_start_param=scan_start_param,
             scan_end_param=scan_end_param,
             with_version=with_version,
+            live_error_trace_mode=live_error_trace_mode,
         )
 
     def build_exact_trace_contribution_batch(
@@ -1578,6 +1737,40 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         )
 
         if self.observe_type == "trace" and row_predicates:
+            from tracer.services.clickhouse.query_builders import exact_graph_predicates
+            from tracer.services.clickhouse.query_builders.filters import (
+                TRACE_ERROR_STATUS_PREDICATE,
+                TRACE_ERROR_STATUS_VALUES,
+            )
+
+            live_error_trace_mode = (
+                self._trace_status_live_error_mode()
+                if TRACE_ERROR_STATUS_PREDICATE in row_predicates
+                else ""
+            )
+            effective_row_predicates = row_predicates
+            error_predicate_indices: tuple[int, ...] = ()
+            if live_error_trace_mode:
+                self.params["graph_live_error_start_date"] = (
+                    self.start_date - timedelta(days=1)
+                ).replace(minute=0, second=0, microsecond=0)
+                self.params["graph_live_error_status_values"] = (
+                    TRACE_ERROR_STATUS_VALUES
+                )
+                error_predicate_indices = tuple(
+                    index
+                    for index, predicate in enumerate(row_predicates)
+                    if predicate == TRACE_ERROR_STATUS_PREDICATE
+                )
+                if live_error_trace_mode in {"include", "both"}:
+                    replacement_pred = "1 = 1"
+                else:
+                    replacement_pred = "0 = 1"
+                effective_row_predicates = tuple(
+                    replacement_pred if pred == TRACE_ERROR_STATUS_PREDICATE else pred
+                    for pred in row_predicates
+                )
+
             local_match_columns = ",\n".join(
                 "                max(toUInt8(ifNull(("
                 + f"graph_row_match_{index} = 1"
@@ -1587,20 +1780,77 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                     else "), 0))) "
                 )
                 + f"AS graph_bucket_match_{index}"
-                for index in range(len(row_predicates))
+                for index in range(len(effective_row_predicates))
             )
             trace_match_columns = ",\n".join(
                 f"                max(graph_bucket_match_{index}) "
                 f"AS graph_match_{index}"
-                for index in range(len(row_predicates))
-            )
-            from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
-                match_condition_terms,
+                for index in range(len(effective_row_predicates))
             )
 
             match_having = "\n              AND ".join(
-                match_condition_terms(match_condition_groups, "graph_match_")
+                exact_graph_predicates.match_condition_terms(
+                    match_condition_groups, "graph_match_"
+                )
             )
+            if live_error_trace_mode == "inline" and error_predicate_indices:
+                inline_source = self.RAW_TABLE
+                inline_candidate_source = f"{self.RAW_TABLE} AS graph_seed_spans"
+                inline_replica = ""
+                inline_set_op = "IN"
+                if self.raw_replica_shard_cluster and not self.resolve_span_versions:
+                    inline_source = (
+                        f"cluster('{self.raw_replica_shard_cluster}', "
+                        f"currentDatabase(), {self.RAW_TABLE}) AS spans"
+                    )
+                    inline_candidate_source = (
+                        f"cluster('{self.raw_replica_shard_cluster}', "
+                        f"currentDatabase(), {self.RAW_TABLE}) AS graph_seed_spans"
+                    )
+                    self.params["graph_replica_shard_count"] = (
+                        self.raw_replica_shard_count
+                    )
+                    inline_replica = (
+                        "\n                  AND modulo(toRelativeDayNum(start_time), "
+                        "%(graph_replica_shard_count)s) = shardNum() - 1"
+                    )
+                    inline_set_op = "GLOBAL IN"
+                inline_err_start = "start_time >= %(graph_live_error_start_date)s"
+                inline_error_expr = f"""trace_id {inline_set_op} (
+                  SELECT DISTINCT trace_id
+                  FROM (
+                      SELECT
+                          trace_id,
+                          argMax(is_deleted, _version) AS latest_is_deleted,
+                          argMax(status, _version) AS latest_status
+                      FROM {inline_source}
+                      PREWHERE {self.project_filter_sql()}
+                        AND {inline_err_start}{inline_replica}
+                      WHERE id {inline_set_op} (
+                          SELECT id
+                          FROM {inline_candidate_source}
+                          PREWHERE {self.project_filter_sql()}
+                            AND {inline_err_start}{inline_replica}
+                          WHERE is_deleted = 0
+                            AND status IN %(graph_live_error_status_values)s
+                          GROUP BY id
+                      )
+                      GROUP BY
+                          project_id,
+                          observation_type,
+                          service_name,
+                          toStartOfHour(start_time),
+                          trace_id,
+                          id
+                  ) AS graph_live_error_candidate_spans
+                  WHERE latest_is_deleted = 0
+                    AND upperUTF8(toString(ifNull(latest_status, ''))) = 'ERROR'
+              )"""
+                for error_index in error_predicate_indices:
+                    match_having = match_having.replace(
+                        f"graph_match_{error_index} = 1",
+                        inline_error_expr,
+                    )
             sentinel_bucket = (
                 f"{bucket_fn}(toDateTime64('1970-01-01 00:00:00', 6, 'UTC'))"
             )
@@ -1609,11 +1859,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             )
             self.params["graph_witness_end_date"] = self.end_date + timedelta(days=1)
             latest_source = self._graph_scalar_source(
-                row_predicates=row_predicates,
+                row_predicates=effective_row_predicates,
                 contribution_predicates=contribution_predicates,
                 scan_start_param="graph_witness_start_date",
                 scan_end_param="graph_witness_end_date",
                 with_version=root_contribution,
+                live_error_trace_mode=live_error_trace_mode,
             )
 
             # A voice call contributes its root once per bucket. A re-polled
