@@ -2175,7 +2175,7 @@
     },
     {
       "name": "delete_datasets",
-      "description": "Delete whole datasets, together with all their experiments and results. No tool brings them back. If one ID is not found, nothing is deleted. To remove only some rows use delete_dataset_rows, and for one column delete_dataset_column.",
+      "description": "Delete whole datasets, together with all their experiments and results. No tool brings them back. If one ID is not found, nothing is deleted. To remove only some rows use delete_dataset_rows, and for one column delete_dataset_column. If the user did not name the dataset, or it holds rows they do not expect, ask first.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
@@ -3103,7 +3103,7 @@
     },
     {
       "name": "set_default_prompt_version",
-      "description": "Make one saved version of a prompt its default, for example to publish a new version or go back to an old one. Applications that load the prompt by name, without a version or label, get that text from then on. The text of the versions does not change. This does not move labels such as Production.",
+      "description": "Make one saved version of a prompt its default, for example to publish a new version or go back to an old one. Applications that load the prompt by name, without a version or label, get that text from then on. The text of the versions does not change. This does not move labels such as Production. If the user did not name this version, or the results you have seen speak against it, tell them and ask first.",
       "group": "prompts",
       "inputSchema": {
         "type": "object",
@@ -28886,7 +28886,7 @@
     },
     {
       "name": "run_sql",
-      "description": "Count, sum, rank or group trace data with one read-only ClickHouse SELECT: cost by model, latency percentiles, errors per day, eval pass rates, spend per customer. Returns the first 100 rows. For more rows, or when a query needs more than about 12 seconds and only its job id comes back, call get_sql_result with that id and the project_id, through run_read_tool if it is not in your list. Each user can run one query at a time, for at most 30 seconds. To read what was said, use search_traces.",
+      "description": "Count, sum, rank or group trace data with one read-only ClickHouse SELECT: cost by model, latency percentiles, errors per day, eval pass rates, spend per customer. Returns the first 100 rows. For more rows, or when a query needs more than about 12 seconds and only its job id comes back, call get_sql_result with that id and the project_id, through run_read_tool if it is not in your list. Each user can run one query at a time, for at most 30 seconds. Error texts, tags and true/false attributes are not in these tables: use search_traces and get_span for them, and to read what was said.",
       "group": "observability",
       "inputSchema": {
         "type": "object",
@@ -28900,7 +28900,7 @@
             "type": "string",
             "maxLength": 32768,
             "minLength": 1,
-            "description": "One SELECT or UNION; CTEs, joins and window functions work. Tables: spans (id, trace_id, session_id, user_id, name, start_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number), eval_results (span_id, trace_id, config_id, score, passed), traces, sessions, users, annotations. user_id and attributes such as attrs_string['plan_tier'] are often only on a trace's first span, so cost per user or attribute takes them from the whole trace. Evals join on spans.id = eval_results.span_id; trace_id is String in spans, UUID elsewhere. An alias equal to a column name breaks ORDER BY. Example by attribute: SELECT plan, sum(cost) AS total_cost FROM (SELECT cost, max(attrs_string['plan_tier']) OVER (PARTITION BY trace_id) AS plan FROM spans) GROUP BY plan ORDER BY total_cost DESC. Or by model: SELECT model, count() AS n, sum(cost) AS total_cost FROM spans GROUP BY model ORDER BY total_cost DESC"
+            "description": "One SELECT or UNION; CTEs, joins and window functions work. Tables: spans (id, trace_id, session_id, user_id, name, start_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number), eval_results (span_id, trace_id, config_id, score, passed), traces, sessions, users, annotations. user_id and attributes such as attrs_string['plan_tier'] are often only on a trace's first span, so cost per user or attribute takes them from the whole trace. The user ID of your own app is users.external_id, joined on users.id = spans.user_id. Evals join on spans.id = eval_results.span_id; trace_id is String in spans, UUID elsewhere. An alias equal to a column name breaks ORDER BY. Example by attribute: SELECT plan, sum(cost) AS total_cost FROM (SELECT cost, max(attrs_string['plan_tier']) OVER (PARTITION BY trace_id) AS plan FROM spans) GROUP BY plan ORDER BY total_cost DESC. Or by model: SELECT model, count() AS n, sum(cost) AS total_cost FROM spans GROUP BY model ORDER BY total_cost DESC"
           },
           "start": {
             "type": "string",

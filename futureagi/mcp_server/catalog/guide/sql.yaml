@@ -5,13 +5,14 @@ run_sql:
     latency percentiles, errors per day, eval pass rates, spend per customer. Returns the first 100
     rows. For more rows, or when a query needs more than about 12 seconds and only its job id comes
     back, call get_sql_result with that id and the project_id, through run_read_tool if it is not in
-    your list. Each user can run one query at a time, for at most 30 seconds. To read what was said,
-    use search_traces.
+    your list. Each user can run one query at a time, for at most 30 seconds. Error texts, tags and
+    true/false attributes are not in these tables: use search_traces and get_span for them, and to
+    read what was said.
   keywords: [totals, how many, average, p95, slowest, analytics, breakdown]
   params:
     project_id: 'ID of an observe project from list_projects.'
     sql: >-
-      One SELECT or UNION; CTEs, joins and window functions work. Tables: spans (id, trace_id, session_id, user_id, name, start_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number), eval_results (span_id, trace_id, config_id, score, passed), traces, sessions, users, annotations. user_id and attributes such as attrs_string['plan_tier'] are often only on a trace's first span, so cost per user or attribute takes them from the whole trace. Evals join on spans.id = eval_results.span_id; trace_id is String in spans, UUID elsewhere. An alias equal to a column name breaks ORDER BY. Example by attribute: SELECT plan, sum(cost) AS total_cost FROM (SELECT cost, max(attrs_string['plan_tier']) OVER (PARTITION BY trace_id) AS plan FROM spans) GROUP BY plan ORDER BY total_cost DESC. Or by model: SELECT model, count() AS n, sum(cost) AS total_cost FROM spans GROUP BY model ORDER BY total_cost DESC
+      One SELECT or UNION; CTEs, joins and window functions work. Tables: spans (id, trace_id, session_id, user_id, name, start_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number), eval_results (span_id, trace_id, config_id, score, passed), traces, sessions, users, annotations. user_id and attributes such as attrs_string['plan_tier'] are often only on a trace's first span, so cost per user or attribute takes them from the whole trace. The user ID of your own app is users.external_id, joined on users.id = spans.user_id. Evals join on spans.id = eval_results.span_id; trace_id is String in spans, UUID elsewhere. An alias equal to a column name breaks ORDER BY. Example by attribute: SELECT plan, sum(cost) AS total_cost FROM (SELECT cost, max(attrs_string['plan_tier']) OVER (PARTITION BY trace_id) AS plan FROM spans) GROUP BY plan ORDER BY total_cost DESC. Or by model: SELECT model, count() AS n, sum(cost) AS total_cost FROM spans GROUP BY model ORDER BY total_cost DESC
     start: 'Inclusive ISO 8601 start, for example 2026-12-24T00:00:00Z. Every table holds only rows from start to end. For sessions or users active then, count distinct session_id or user_id in spans; first_seen in sessions and users can be later than the real start.'
     end: 'Exclusive end, at most 31 days after start.'
     reuse: 'false runs an identical query anew; true returns its result again for 60 seconds.'

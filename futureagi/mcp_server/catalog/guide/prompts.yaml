@@ -140,7 +140,8 @@ set_default_prompt_version:
     Make one saved version of a prompt its default, for example to publish a new version or
     go back to an old one. Applications that load the prompt by name, without a version or
     label, get that text from then on. The text of the versions does not change. This does
-    not move labels such as Production.
+    not move labels such as Production. If the user did not name this version, or the
+    results you have seen speak against it, tell them and ask first.
   keywords: [roll back, go live, publish prompt, promote, deploy prompt, live version, revert]
   require: [version_name]
   drop: [version_id]

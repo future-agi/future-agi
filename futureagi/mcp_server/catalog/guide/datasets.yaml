@@ -275,7 +275,8 @@ delete_datasets:
   description: >
     Delete whole datasets, together with all their experiments and results. No tool brings
     them back. If one ID is not found, nothing is deleted. To remove only some rows use
-    delete_dataset_rows, and for one column delete_dataset_column.
+    delete_dataset_rows, and for one column delete_dataset_column. If the user did not name
+    the dataset, or it holds rows they do not expect, ask first.
   keywords: [clean up, drop table, erase, get rid of, test copies]
   params:
     dataset_ids: '1 to 50 IDs from list_datasets.'
