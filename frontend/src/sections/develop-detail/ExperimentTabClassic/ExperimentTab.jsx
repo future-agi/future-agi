@@ -1,7 +1,7 @@
 import { Box, Typography } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import axios, { endpoints } from "src/utils/axios";
 import { DataTable, DataTablePagination } from "src/components/data-table";
@@ -56,7 +56,7 @@ const ExperimentTab = React.forwardRef(
           },
         }),
       select: (res) => res?.data,
-      keepPreviousData: true,
+      placeholderData: keepPreviousData,
       refetchOnWindowFocus: false,
     });
 

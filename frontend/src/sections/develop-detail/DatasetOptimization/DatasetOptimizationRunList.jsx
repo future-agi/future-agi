@@ -24,6 +24,8 @@ import EmptyLayout from "../../../components/EmptyLayout/EmptyLayout";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import ContentSkeleton from "src/components/content-skeleton";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 
 const NoRowsOverlay = ({ title }) => <EmptyContent title={title} />;
 
@@ -38,6 +40,13 @@ const DatasetOptimizationRunList = ({
   onSelectOptimization,
 }) => {
   const { role } = useAuthContext();
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  const canStartOptimization =
+    Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]) &&
+    (!datasetId || access?.status === "loading" || access?.can?.run !== false);
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const [page, setPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
@@ -62,7 +71,13 @@ const DatasetOptimizationRunList = ({
     return params;
   }, [datasetId, columnId, pageLimit]);
 
-  const { data: hasData, isLoading: isCheckingData } = useQuery({
+  const {
+    data: hasData,
+    isLoading: isCheckingData,
+    isError: isCheckError,
+    error: checkError,
+    refetch: refetchCheck,
+  } = useQuery({
     queryKey: ["dataset-optimization-runs", datasetId, columnId, pageLimit, 1],
     queryFn: () =>
       axios.get(endpoints.develop.datasetOptimization.list, {
@@ -76,6 +91,7 @@ const DatasetOptimizationRunList = ({
       return total > 0;
     },
     staleTime: 30 * 1000,
+    retry: false,
   });
 
   const dataSource = useMemo(
@@ -235,6 +251,38 @@ const DatasetOptimizationRunList = ({
     );
   }
 
+  if (isCheckError) {
+    const status = checkError?.response?.status ?? checkError?.statusCode;
+    const detail =
+      checkError?.response?.data?.detail ||
+      checkError?.response?.data?.result ||
+      checkError?.response?.data?.message ||
+      checkError?.message ||
+      "Failed to load optimization runs.";
+    return (
+      <EmptyLayout
+        icon="/assets/icons/navbar/ic_dash_tasks.svg"
+        title={
+          status === 403
+            ? "Optimization is unavailable"
+            : "Couldn't load optimization runs"
+        }
+        description={detail}
+        action={
+          status === 403 ? null : (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => refetchCheck()}
+            >
+              Retry
+            </Button>
+          )
+        }
+      />
+    );
+  }
+
   if (!hasData) {
     return (
       <EmptyLayout
@@ -264,7 +312,7 @@ const DatasetOptimizationRunList = ({
                 />
               }
               onClick={onCreateClick}
-              disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}
+              disabled={!canStartOptimization}
             >
               Run Optimization
             </Button>
@@ -303,7 +351,7 @@ const DatasetOptimizationRunList = ({
               <SvgColor src="/assets/icons/navbar/ic_optimize.svg" width={14} />
             }
             onClick={onCreateClick}
-            disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}
+            disabled={!canStartOptimization}
             sx={{
               py: 0.5,
               px: 1.5,

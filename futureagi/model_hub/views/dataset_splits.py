@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from model_hub.models.choices import CellStatus
 from model_hub.models.dataset_splits import DatasetSplit
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.serializers.dataset_splits import (
@@ -24,6 +25,7 @@ from model_hub.serializers.dataset_splits import (
     DatasetSplitUpdateResponseSerializer,
     DatasetSplitWriteSerializer,
 )
+from model_hub.services.dataset_csv_export import ordered_export_columns
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_splits import (
     change_membership,
@@ -171,9 +173,12 @@ class DatasetSplitExportView(APIView):
                 .values_list("id", flat=True)[:5001]
             )
             columns = dict(
-                Column.no_workspace_objects.filter(
-                    dataset=dataset, deleted=False
-                ).values_list("id", "name")[:201]
+                ordered_export_columns(
+                    dataset,
+                    columns_qs=Column.no_workspace_objects.filter(
+                        dataset=dataset, deleted=False
+                    ),
+                )[:201]
             )
             if (
                 len(row_ids) > 5000
@@ -191,9 +196,11 @@ class DatasetSplitExportView(APIView):
                 column_id__in=columns,
                 deleted=False,
             )
-            for row_id, column_id, value in cells.values_list(
-                "row_id", "column_id", "value"
+            for row_id, column_id, value, cell_status in cells.values_list(
+                "row_id", "column_id", "value", "status"
             ).iterator(chunk_size=500):
+                if cell_status == CellStatus.ERROR.value:
+                    value = ""
                 size += len((value or "").encode("utf-8"))
                 if size > 16 * 1024 * 1024:
                     raise SplitExportTooLarge()

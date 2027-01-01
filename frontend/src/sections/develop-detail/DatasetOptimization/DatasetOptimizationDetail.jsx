@@ -1,4 +1,4 @@
-import { Box, Breadcrumbs, Button, Stack, Typography } from "@mui/material";
+import { Alert, Box, Breadcrumbs, Button, Stack, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect } from "react";
@@ -48,22 +48,29 @@ const DatasetOptimizationDetail = ({
   onSelectTrial,
 }) => {
   // Fetch optimization details - same query pattern as simulation
-  const { data: optimizationData, isPending: isPendingOptimizationData } =
-    useQuery({
-      queryKey: ["dataset-optimization-details", optimizationId],
-      queryFn: () =>
-        axios.get(endpoints.develop.datasetOptimization.detail(optimizationId)),
-      enabled: !!optimizationId,
-      refetchInterval: ({ state }) => {
-        const result = state?.data?.data?.result;
-        if (AgentPromptOptimizerRefetchStates.includes(result?.status)) {
-          return 5000;
-        }
-        return false;
-      },
-      select: (data) =>
-        normalizeDatasetOptimizationDetail(data?.data?.result ?? {}),
-    });
+  const {
+    data: optimizationData,
+    isPending: isPendingOptimizationData,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["dataset-optimization-details", optimizationId],
+    queryFn: () =>
+      axios.get(endpoints.develop.datasetOptimization.detail(optimizationId)),
+    enabled: !!optimizationId,
+    retry: false,
+    refetchInterval: ({ state }) => {
+      if (state?.status === "error") return false;
+      const result = state?.data?.data?.result;
+      if (AgentPromptOptimizerRefetchStates.includes(result?.status)) {
+        return 5000;
+      }
+      return false;
+    },
+    select: (data) =>
+      normalizeDatasetOptimizationDetail(data?.data?.result ?? {}),
+  });
 
   const handleTrialClick = (trialId) => {
     onSelectTrial?.(trialId);
@@ -114,79 +121,112 @@ const DatasetOptimizationDetail = ({
         </Typography>
       </Breadcrumbs>
 
-      {/* Dataset-specific header component (without simulation rerun button) */}
-      <DatasetOptimizationHeaderComponent
-        optimization={optimizationData}
-        isLoading={isPendingOptimizationData}
-      />
-      <ShowComponent
-        condition={
-          optimizationData?.status !== AgentPromptOptimizerStatus.CANCELLED
-        }
-      >
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            height: "100%",
-            overflow: "auto",
-          }}
-        >
-          {/* Steps component - uses dataset optimization endpoints */}
-          <DatasetOptimizingSteps
-            status={optimizationData?.status}
-            optimizationId={optimizationId}
+      {isError ? (
+        <Stack spacing={2} alignItems="flex-start" sx={{ maxWidth: 560 }}>
+          <Alert severity="error" sx={{ width: "100%" }}>
+            {error?.response?.data?.detail ||
+              error?.response?.data?.result ||
+              error?.response?.data?.message ||
+              error?.message ||
+              "Couldn't load this optimization run."}
+          </Alert>
+          <Stack direction="row" spacing={1}>
+            <Button variant="outlined" size="small" onClick={onBack}>
+              Back to Optimization Runs
+            </Button>
+            {(error?.response?.status ?? error?.statusCode) !== 404 &&
+              (error?.response?.status ?? error?.statusCode) !== 403 && (
+                <Button
+                  variant="contained"
+                  size="small"
+                  onClick={() => refetch()}
+                >
+                  Retry
+                </Button>
+              )}
+          </Stack>
+        </Stack>
+      ) : (
+        <>
+          {/* Dataset-specific header component (without simulation rerun button) */}
+          <DatasetOptimizationHeaderComponent
+            optimization={optimizationData}
+            isLoading={isPendingOptimizationData}
           />
-
-          {/* Failed runs may retain successful trials, never a final result. */}
-          {optimizationData?.status === AgentPromptOptimizerStatus.FAILED &&
-            optimizationData?.w6 && (
-              <Typography role="status" typography="s1" color="warning.main">
-                Incomplete — best-so-far trials are not a final result.
-              </Typography>
-            )}
-          {/* W6 C6: the trials as runs, best so far and Promote best. */}
-          <OptimizationTrialRuns optimization={optimizationData} />
-
-          {/* Loading/Error state - reuse from simulation */}
           <ShowComponent
             condition={
-              optimizationData?.status !== AgentPromptOptimizerStatus.COMPLETED
+              optimizationData?.status !== AgentPromptOptimizerStatus.CANCELLED
             }
           >
-            <OptmizationLoaderComponent
-              optimizationStatus={optimizationData?.status}
-              reason={optimizationData?.errorMessage}
-            />
-          </ShowComponent>
-
-          {/* Results - only show when completed */}
-          <ShowComponent
-            condition={
-              optimizationData?.status === AgentPromptOptimizerStatus.COMPLETED
-            }
-          >
-            <DatasetOptimizationResultGraph optimizationId={optimizationId} />
-            <DatasetOptimizationResultProvider>
-              <DatasetOptimizationResultBar
-                optimizationData={optimizationData}
-              />
-              <DatasetOptimizationResultGrid
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 2,
+                height: "100%",
+                overflow: "auto",
+              }}
+            >
+              {/* Steps component - uses dataset optimization endpoints */}
+              <DatasetOptimizingSteps
+                status={optimizationData?.status}
                 optimizationId={optimizationId}
-                onTrialClick={handleTrialClick}
               />
-            </DatasetOptimizationResultProvider>
+
+              {/* Failed runs may retain successful trials, never a final result. */}
+              {optimizationData?.status === AgentPromptOptimizerStatus.FAILED &&
+                optimizationData?.w6 && (
+                  <Typography role="status" typography="s1" color="warning.main">
+                    Incomplete — best-so-far trials are not a final result.
+                  </Typography>
+                )}
+              {/* W6 C6: the trials as runs, best so far and Promote best. */}
+              <OptimizationTrialRuns optimization={optimizationData} />
+
+              {/* Loading/Error state - reuse from simulation */}
+              <ShowComponent
+                condition={
+                  optimizationData?.status !==
+                  AgentPromptOptimizerStatus.COMPLETED
+                }
+              >
+                <OptmizationLoaderComponent
+                  optimizationStatus={optimizationData?.status}
+                  reason={optimizationData?.errorMessage}
+                />
+              </ShowComponent>
+
+              {/* Results - only show when completed */}
+              <ShowComponent
+                condition={
+                  optimizationData?.status ===
+                  AgentPromptOptimizerStatus.COMPLETED
+                }
+              >
+                <DatasetOptimizationResultGraph
+                  optimizationId={optimizationId}
+                />
+                <DatasetOptimizationResultProvider>
+                  <DatasetOptimizationResultBar
+                    optimizationData={optimizationData}
+                  />
+                  <DatasetOptimizationResultGrid
+                    optimizationId={optimizationId}
+                    onTrialClick={handleTrialClick}
+                  />
+                </DatasetOptimizationResultProvider>
+              </ShowComponent>
+            </Box>
           </ShowComponent>
-        </Box>
-      </ShowComponent>
-      <ShowComponent
-        condition={
-          optimizationData?.status === AgentPromptOptimizerStatus.CANCELLED
-        }
-      >
-        <DatasetOptimizationCancelled optimization={optimizationData} />
-      </ShowComponent>
+          <ShowComponent
+            condition={
+              optimizationData?.status === AgentPromptOptimizerStatus.CANCELLED
+            }
+          >
+            <DatasetOptimizationCancelled optimization={optimizationData} />
+          </ShowComponent>
+        </>
+      )}
     </Stack>
   );
 };

@@ -166,7 +166,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         queryset = queryset.filter(optimizer_algorithm__isnull=False)
 
         if self.action == "list":
-            queryset = queryset.annotate(trial_count=Count("trials"))
+            queryset = queryset.annotate(
+                trial_count=Count("trials", filter=Q(trials__deleted=False))
+            )
 
         return queryset
 
@@ -231,7 +233,6 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(f"Error listing DatasetOptimizationRuns: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
 
-    @transaction.atomic
     def create(self, request, *args, **kwargs):
         try:
             # The API receives the model as top-level `optimizer_model_id`;
@@ -255,13 +256,16 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             if not serializer.is_valid():
                 return self._gm.bad_request(format_validation_error(serializer.errors))
 
-            self.perform_create(serializer)
-            run_instance = serializer.instance
+            with transaction.atomic():
+                self.perform_create(serializer)
+                run_instance = serializer.instance
 
-            # Create optimization steps
-            create_dataset_optimization_steps(str(run_instance.id))
+                # Create optimization steps inside the same transaction so the
+                # worker sees both the run and its steps once committed.
+                create_dataset_optimization_steps(str(run_instance.id))
 
-            # Start the Temporal workflow
+            # Start the Temporal workflow outside the transaction so the worker
+            # cannot race ahead of an uncommitted DB transaction.
             try:
                 from tfc.temporal.dataset_optimization.client import (
                     start_dataset_optimization_workflow,
@@ -272,10 +276,14 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                 logger.exception(
                     f"Failed to start Temporal workflow for DatasetOptimization {run_instance.id}: {e}"
                 )
-                # Mark run as failed
-                run_instance.mark_as_failed(
-                    error_message=get_error_message("FAILED_TO_OPTIMISE_PROMPT")
-                )
+                try:
+                    run_instance.mark_as_failed(
+                        error_message=get_error_message("FAILED_TO_OPTIMISE_PROMPT")
+                    )
+                except Exception:
+                    logger.exception(
+                        f"Failed to mark DatasetOptimization {run_instance.id} as failed"
+                    )
                 return self._gm.bad_request(
                     get_error_message("FAILED_TO_OPTIMISE_PROMPT")
                 )

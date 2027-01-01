@@ -52,6 +52,7 @@ vi.mock("../StepperComponentExperiment/ReviewStep", () => ({
   default: () => null,
 }));
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { runOnRowsTarget } from "src/sections/common/RunSources/runOnRows";
 import { useRunExperimentStore } from "src/sections/develop-detail/states";
 import { withExperimentRows } from "../../DataTab/Versions/experimentRowsUrl";
@@ -163,4 +164,32 @@ it("opens on every row when the link names none", async () => {
   expect(store().openRunExperiment).toBe(true);
   expect(store().prefill.row_ids).toBeUndefined();
   expect(h.snack).not.toHaveBeenCalled();
+});
+
+it("refuses ?new_experiment=1 and strips URL params for a Viewer", async () => {
+  window.history.replaceState(
+    null,
+    "",
+    `/dashboard/develop/${DATASET}?tab=data&new_experiment=1`,
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <AuthContext.Provider value={{ authenticated: true, role: "Viewer" }}>
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="/dashboard/develop/:dataset"
+              element={<RunExperiment />}
+            />
+          </Routes>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </AuthContext.Provider>,
+  );
+  await waitFor(() => expect(h.snack).toHaveBeenCalled());
+  expect(store().openRunExperiment).toBe(false);
+  expect(window.location.search).toBe("?tab=data");
 });

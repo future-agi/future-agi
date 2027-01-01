@@ -1,6 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { endpoints } from "src/utils/axios";
-import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import {
+  isDevelopEndpointOffered,
+  resolveDevelopDatasetAccess,
+} from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import {
+  PERMISSIONS,
+  RolePermission,
+  viewerCant,
+} from "src/utils/rolePermissionMapping";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -46,11 +57,19 @@ import { TrainingSetButton } from "./TrainingSetDialog";
 import SplitCatalogState from "./SplitCatalogState";
 
 /** Inline text cell: commits on blur / Enter, Esc reverts. */
-const InlineText = ({ value, placeholder, onCommit, validate, maxLength }) => {
+const InlineText = ({
+  value,
+  placeholder,
+  onCommit,
+  validate,
+  maxLength,
+  disabled = false,
+}) => {
   const [draft, setDraft] = useState(value ?? "");
   useEffect(() => setDraft(value ?? ""), [value]);
   const error = validate ? validate(draft) : null;
   const commit = () => {
+    if (disabled) return;
     const next = draft.trim();
     if (error || next === (value ?? "")) {
       setDraft(value ?? "");
@@ -62,6 +81,7 @@ const InlineText = ({ value, placeholder, onCommit, validate, maxLength }) => {
     <TextField
       size="small"
       fullWidth
+      disabled={disabled}
       value={draft}
       placeholder={placeholder}
       error={Boolean(error)}
@@ -91,10 +111,11 @@ InlineText.propTypes = {
   onCommit: PropTypes.func,
   validate: PropTypes.func,
   maxLength: PropTypes.number,
+  disabled: PropTypes.bool,
 };
 
 /** 8 colour swatches. */
-const ColourPicker = ({ value, onChange }) => {
+const ColourPicker = ({ value, onChange, disabled = false }) => {
   const theme = useTheme();
   const [anchor, setAnchor] = useState(null);
   const current = splitChipColors(value, theme);
@@ -106,20 +127,23 @@ const ColourPicker = ({ value, onChange }) => {
         size="small"
         arrow
       >
-        <IconButton
-          size="small"
-          onClick={(e) => setAnchor(e.currentTarget)}
-          aria-label="Change colour"
-        >
-          <Box
-            sx={{
-              width: 14,
-              height: 14,
-              borderRadius: "50%",
-              bgcolor: current.dot,
-            }}
-          />
-        </IconButton>
+        <span>
+          <IconButton
+            size="small"
+            disabled={disabled}
+            onClick={(e) => !disabled && setAnchor(e.currentTarget)}
+            aria-label="Change colour"
+          >
+            <Box
+              sx={{
+                width: 14,
+                height: 14,
+                borderRadius: "50%",
+                bgcolor: current.dot,
+              }}
+            />
+          </IconButton>
+        </span>
       </CustomTooltip>
       <Popover
         open={Boolean(anchor)}
@@ -172,15 +196,24 @@ const ColourPicker = ({ value, onChange }) => {
   );
 };
 
-ColourPicker.propTypes = { value: PropTypes.string, onChange: PropTypes.func };
+ColourPicker.propTypes = {
+  value: PropTypes.string,
+  onChange: PropTypes.func,
+  disabled: PropTypes.bool,
+};
 
-/**
- * Manage splits (area-datasets §6): rename, colour and description apply
- * immediately and are not versioned; deleting a split takes it off its rows
- * and saves that as a new version.
- */
-const ManageSplitsDialog = ({ datasetId }) => {
+const ManageSplitsDialogBody = ({ datasetId, access }) => {
   const { open, setOpen } = useManageSplitsStore();
+  const { role } = useSafeAuthContext();
+  const roleCanEdit =
+    !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+  const aclCanEdit =
+    !access || access.status !== "ready" || access.can?.edit !== false;
+  const canEdit = roleCanEdit && aclCanEdit;
+  const editDenyReason = !roleCanEdit
+    ? viewerCant("manage splits")
+    : access?.reason?.("edit") ||
+      "Your access to this dataset doesn't include Edit.";
   const { data, isPending, isError, isFetching, refetch } = useDatasetSplits(
     datasetId,
     { enabled: open && isDevelopEndpointOffered(endpoints?.develop?.splits?.list) },
@@ -208,7 +241,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
   const newError = newName ? nameError(null)(newName) : null;
 
   const addSplit = async () => {
-    if (catalogUnavailable || !newName || newError) return;
+    if (!canEdit || catalogUnavailable || !newName || newError) return;
     try {
       await create({ name: newName.trim(), color: nextSplitColor(splits) });
       setNewName("");
@@ -219,7 +252,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
 
   const doDelete = async () => {
     const split = confirm;
-    if (!split) return;
+    if (!canEdit || !split) return;
     try {
       await remove(split.id);
       const view = useDataGridViewStore.getState().view(datasetId);
@@ -303,15 +336,21 @@ const ManageSplitsDialog = ({ datasetId }) => {
                     <TableCell>
                       <ColourPicker
                         value={s.color}
-                        onChange={(color) => update({ splitId: s.id, color })}
+                        disabled={!canEdit}
+                        onChange={(color) =>
+                          canEdit && update({ splitId: s.id, color })
+                        }
                       />
                     </TableCell>
                     <TableCell>
                       <InlineText
                         value={s.name}
                         maxLength={30}
+                        disabled={!canEdit}
                         validate={nameError(s.id)}
-                        onCommit={(name) => update({ splitId: s.id, name })}
+                        onCommit={(name) =>
+                          canEdit && update({ splitId: s.id, name })
+                        }
                       />
                     </TableCell>
                     <TableCell>
@@ -319,8 +358,9 @@ const ManageSplitsDialog = ({ datasetId }) => {
                         value={s.description}
                         placeholder="Add a description"
                         maxLength={200}
+                        disabled={!canEdit}
                         onCommit={(description) =>
-                          update({ splitId: s.id, description })
+                          canEdit && update({ splitId: s.id, description })
                         }
                       />
                     </TableCell>
@@ -335,20 +375,23 @@ const ManageSplitsDialog = ({ datasetId }) => {
                     <TableCell>
                       <CustomTooltip
                         show
-                        title="Delete split"
+                        title={canEdit ? "Delete split" : editDenyReason}
                         size="small"
                         arrow
                       >
-                        <IconButton
-                          size="small"
-                          onClick={() => setConfirm(s)}
-                          aria-label={`Delete ${s.name}`}
-                        >
-                          <Iconify
-                            icon="solar:trash-bin-trash-linear"
-                            width={14}
-                          />
-                        </IconButton>
+                        <span>
+                          <IconButton
+                            size="small"
+                            disabled={!canEdit}
+                            onClick={() => canEdit && setConfirm(s)}
+                            aria-label={`Delete ${s.name}`}
+                          >
+                            <Iconify
+                              icon="solar:trash-bin-trash-linear"
+                              width={14}
+                            />
+                          </IconButton>
+                        </span>
                       </CustomTooltip>
                     </TableCell>
                   </TableRow>
@@ -373,7 +416,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
             <TextField
               size="small"
               placeholder="New split name, e.g. edge-cases"
-              disabled={catalogUnavailable}
+              disabled={!canEdit || catalogUnavailable}
               value={newName}
               error={Boolean(newError)}
               helperText={newError || " "}
@@ -382,21 +425,32 @@ const ManageSplitsDialog = ({ datasetId }) => {
               sx={{ width: 280 }}
               InputProps={{ sx: { typography: "s2", height: 32 } }}
             />
-            <LoadingButton
-              size="small"
-              variant="outlined"
-              loading={creating}
-              disabled={catalogUnavailable || !newName || Boolean(newError)}
-              onClick={addSplit}
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
-            >
-              Create split
-            </LoadingButton>
+            <CustomTooltip show={!canEdit} title={editDenyReason}>
+              <span>
+                <LoadingButton
+                  size="small"
+                  variant="outlined"
+                  loading={creating}
+                  disabled={
+                    !canEdit ||
+                    catalogUnavailable ||
+                    !newName ||
+                    Boolean(newError)
+                  }
+                  onClick={addSplit}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                >
+                  Create split
+                </LoadingButton>
+              </span>
+            </CustomTooltip>
             <Box sx={{ flex: 1 }} />
-            <TrainingSetButton
-              datasetId={datasetId}
-              splits={catalogUnavailable ? [] : splits}
-            />
+            {canEdit && (
+              <TrainingSetButton
+                datasetId={datasetId}
+                splits={catalogUnavailable ? [] : splits}
+              />
+            )}
             <Button
               variant="contained"
               color="primary"
@@ -437,6 +491,37 @@ const ManageSplitsDialog = ({ datasetId }) => {
         }
       />
     </>
+  );
+};
+
+ManageSplitsDialogBody.propTypes = {
+  datasetId: PropTypes.string.isRequired,
+  access: PropTypes.object,
+};
+
+const ManageSplitsDialogWithAccess = ({ datasetId }) => {
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  return <ManageSplitsDialogBody datasetId={datasetId} access={access} />;
+};
+
+ManageSplitsDialogWithAccess.propTypes = {
+  datasetId: PropTypes.string.isRequired,
+};
+
+/**
+ * Manage splits (area-datasets §6): rename, colour and description apply
+ * immediately and are not versioned; deleting a split takes it off its rows
+ * and saves that as a new version.
+ */
+const ManageSplitsDialog = ({ datasetId }) => {
+  const hasQueryClient = Boolean(useContext(QueryClientContext));
+  return hasQueryClient ? (
+    <ManageSplitsDialogWithAccess datasetId={datasetId} />
+  ) : (
+    <ManageSplitsDialogBody datasetId={datasetId} access={null} />
   );
 };
 

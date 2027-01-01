@@ -207,9 +207,14 @@ const EnhancedDatasetSummaryTab = ({
           </SegmentedTabs>
         </Box>
 
-        {/* IT-R5 G2 P4: Split and Filter only once there is data. */}
+        {/* IT-R5 G2 P4: Split and Filter only once there is data, or while
+            a split/version/filter is active so the user can always clear it. */}
         <Box
-          display={noEvalsYet ? "none" : "flex"}
+          display={
+            noEvalsYet && !scoped && appliedFilter.length === 0
+              ? "none"
+              : "flex"
+          }
           gap={1}
           alignItems="flex-start"
         >

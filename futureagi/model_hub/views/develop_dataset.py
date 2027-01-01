@@ -5289,6 +5289,12 @@ class GetDatasetsNamesView(APIView):
                 queryset = _request_dataset_queryset(request).filter(
                     source__in=dataset_sources,
                 )
+            from model_hub.services.dataset_permissions import visible_datasets
+
+            queryset = visible_datasets(request, queryset).exclude(
+                scenarios__isnull=False
+            )
+
             # Exclude specified datasets
             if excluded_datasets:
                 queryset = queryset.exclude(id__in=excluded_datasets)
@@ -5298,9 +5304,23 @@ class GetDatasetsNamesView(APIView):
                 queryset = queryset.filter(name__icontains=search_text)
 
             # Separate annotated qs keeps the experiments subquery free of COUNT/GROUP BY.
-            annotated_datasets = queryset.annotate(
-                row_count=Count("row", filter=Q(row__deleted=False), distinct=True)
-            ).select_related("organization")
+            shown_row_count = Coalesce(
+                Subquery(
+                    shown_rows(
+                        Row.objects.filter(dataset=OuterRef("pk"), deleted=False)
+                    )
+                    .values("dataset")
+                    .annotate(count=Count("id"))
+                    .values("count")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+            )
+            annotated_datasets = (
+                queryset.annotate(row_count=shown_row_count)
+                .select_related("organization")
+                .order_by("-updated_at", "name", "id")
+            )
 
             # Format response
             datasets.extend(
@@ -6691,31 +6711,48 @@ class DeleteDatasetView(APIView):
     )
     def delete(self, request, dataset_id=None, *args, **kwargs):
         try:
-            # Get datasets and verify they exist and belong to user's organization
-            datasets = Dataset.objects.filter(
-                id__in=request.validated_data["dataset_ids"],
-                deleted=False,
-                organization=_request_organization(request),
-            )
+            import contextlib
 
-            # Check if all requested datasets were found
-            found_ids = {str(d.id) for d in datasets}
-            requested_ids = {str(d) for d in request.validated_data["dataset_ids"]}
-            missing_ids = requested_ids - found_ids
+            from django.db.models import QuerySet
 
-            if missing_ids:
-                return self._gm.bad_request(
-                    f"{get_error_message('DATASETS_NOT_FOUND')}: {', '.join(missing_ids)}"
+            # Get datasets and verify they exist in the caller's workspace & organization
+            organization = _request_organization(request)
+            if organization is None:
+                datasets = Dataset.objects.none()
+            else:
+                datasets = Dataset.objects.filter(
+                    _request_workspace_filter(request),
+                    id__in=request.validated_data["dataset_ids"],
+                    deleted=False,
+                    organization=organization,
                 )
 
-            # Cascade soft-delete experiments for each dataset
-            from model_hub.signals import _cascade_soft_delete_dataset_experiments
+            atomic_ctx = (
+                transaction.atomic()
+                if isinstance(datasets, QuerySet)
+                else contextlib.nullcontext()
+            )
+            with atomic_ctx:
+                dataset_list = list(datasets)
 
-            for ds in datasets:
-                _cascade_soft_delete_dataset_experiments(ds)
+                # Check if all requested datasets were found
+                found_ids = {str(d.id) for d in dataset_list}
+                requested_ids = {str(d) for d in request.validated_data["dataset_ids"]}
+                missing_ids = requested_ids - found_ids
 
-            # Bulk soft-delete datasets
-            updated_count = datasets.update(deleted=True, deleted_at=timezone.now())
+                if missing_ids:
+                    return self._gm.bad_request(
+                        f"{get_error_message('DATASETS_NOT_FOUND')}: {', '.join(missing_ids)}"
+                    )
+
+                # Cascade soft-delete experiments for each dataset
+                from model_hub.signals import _cascade_soft_delete_dataset_experiments
+
+                for ds in dataset_list:
+                    _cascade_soft_delete_dataset_experiments(ds)
+
+                # Bulk soft-delete datasets
+                updated_count = datasets.update(deleted=True, deleted_at=timezone.now())
 
             return self._gm.success_response(
                 f"{updated_count} datasets deleted successfully"
@@ -8602,13 +8639,25 @@ class DownloadDatasetView(APIView):
             )
             from model_hub.services.dataset_csv_export import (
                 export_filename,
-                ordered_export_columns,
+                ordered_export_columns_with_types,
                 stream_dataset_csv_chunks,
                 terminate_csv_stream_on_error,
             )
+            from tfc.services.csv_export import wants_exact_csv_values
 
-            columns = ordered_export_columns(dataset)
-            primed_chunks = stream_dataset_csv_chunks(dataset, columns)
+            column_specs = ordered_export_columns_with_types(dataset)
+            columns = [(col_id, col_name) for col_id, col_name, _ in column_specs]
+            persona_column_ids = frozenset(
+                col_id
+                for col_id, _col_name, data_type in column_specs
+                if data_type == DataTypeChoices.PERSONA.value
+            )
+            primed_chunks = stream_dataset_csv_chunks(
+                dataset,
+                columns,
+                sanitize_cells=not wants_exact_csv_values(request),
+                persona_column_ids=persona_column_ids,
+            )
             guarded_chunks = stream_while_member(
                 primed_chunks,
                 request,
