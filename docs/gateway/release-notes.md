@@ -7,6 +7,20 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A Bedrock stream that is cut at the start of an event is a failed read
+
+- When the connection closed within the first 8 bytes of an event, the gateway took it for
+  the normal end of the stream. It is now a failed read, as a cut later in an event is. The
+  caller got a 502 before too; its message now says that the connection closed.
+- On credits, a stream that is cut there before any event is charged at its hold, as for a
+  cut later in the first event. Before, it cost nothing.
+- An answer that already has its `finish_reason` stays whole.
+
+**Who notices:** callers that stream from Amazon Bedrock. **What to do:** nothing.
+
+Proof: `TestReadEventStreamMessage_CutPrelude`, `TestABedrockStreamCutAtTheStartOfAMessage`,
+`TestABedrockStreamCutBeforeAnyEventCostsItsHold`.
+
 ### The gateway keeps the last token counts of a stream
 
 - On `/v1beta/models/{model}:streamGenerateContent` and `/v1/messages`, the provider's own stream
