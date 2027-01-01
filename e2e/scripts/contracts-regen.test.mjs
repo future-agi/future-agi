@@ -175,6 +175,7 @@ test('the patch pathspec covers what api-contracts.yml collects and every contra
     'frontend/src/api/contracts/api-surface.generated.js',
     'frontend/src/api/contracts/openapi-contract.generated.js',
     'frontend/src/api/contracts/read-query-routes.generated.ts',
+    'frontend/src/api/contracts/strict-body.generated.js',
     'frontend/src/generated/api-contracts/api.ts',
     'frontend/src/generated/api-contracts/api.zod.ts',
     'frontend/src/generated/api-contracts/api.schemas.ts',
