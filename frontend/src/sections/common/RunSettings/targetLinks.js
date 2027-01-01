@@ -12,8 +12,12 @@
  * read `target` stay the same as in the other reads of runs.
  */
 export const withRecordedTarget = (run) =>
-  run?.recorded_target && !run.target_type
-    ? { ...run, ...run.recorded_target }
+  run?.recorded_target && (!run.target_type || !run.target)
+    ? {
+        ...run,
+        target_type: run.target_type ?? run.recorded_target.target_type,
+        target: run.target ?? run.recorded_target.target,
+      }
     : run;
 
 /** `/dashboard/workbench/create/<prompt>?tab=Playground&version=V3`, or null. */

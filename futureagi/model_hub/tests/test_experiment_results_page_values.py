@@ -331,3 +331,71 @@ def test_the_grid_the_row_panel_and_the_traces_carry_the_tokens(
         assert trace["latency_ms"] == 1250.0
         assert trace["tokens"] == tokens
         assert trace["cost_usd"] == 0.012
+
+
+def test_catalog_and_experiment_detail_expose_recorded_target_and_variant_id(
+    auth_client, native_world
+):
+    from model_hub.serializers.results_runs import (
+        CanonicalRunSerializer,
+        ResultsRunsQuerySerializer,
+    )
+
+    assert ResultsRunsQuerySerializer(data={"include": "target"}).is_valid()
+    w = native_world
+    run = recorded_run(w)
+    catalog = result(
+        read(
+            auth_client,
+            w["dataset"],
+            "dataset-results-runs",
+            include="metrics,config,lineage",
+        )
+    )
+    [shown] = catalog["results"]
+    version = w["config"].prompt_version
+    assert shown["run_id"] == str(run.id)
+    assert shown["native_variant_id"] == str(w["variant"].id)
+    assert shown["recorded_target"] == {
+        "target_type": "prompt",
+        "target": {
+            "prompt_id": str(version.original_template_id),
+            "prompt_name": version.original_template.name,
+            "prompt_version_id": str(version.id),
+            "prompt_version_name": version.template_version,
+            "model": "model-a",
+            "model_params": {"temperature": 0.2},
+        },
+    }
+    assert "target" not in shown and "target_type" not in shown
+
+    serialized = CanonicalRunSerializer(shown).data
+    assert serialized["native_variant_id"] == str(w["variant"].id)
+    assert serialized["recorded_target"] == shown["recorded_target"]
+
+    detail = auth_client.get(f"/model-hub/experiments/v2/{w['experiment'].id}/")
+    assert detail.status_code == 200, detail.data
+    [detail_run] = detail.data["result"]["runs"]
+    assert detail_run["run_id"] == str(run.id)
+    assert detail_run["native_variant_id"] == str(w["variant"].id)
+    assert detail_run["recorded_target"] == shown["recorded_target"]
+
+
+def test_leaderboard_name_includes_prompt_when_run_name_is_model():
+    from model_hub.services.leaderboards import _leaderboard_run_name
+
+    prompt_run = {
+        "label": "#29",
+        "name": "stub-support",
+        "recorded_target": {
+            "target_type": "prompt",
+            "target": {
+                "prompt_name": "Friendly steps",
+                "prompt_version_name": "v1",
+                "model": "stub-support",
+            },
+        },
+    }
+    assert _leaderboard_run_name(prompt_run) == "stub-support · Friendly steps v1"
+    custom = {**prompt_run, "name": "Reply A"}
+    assert _leaderboard_run_name(custom) == "Reply A"
