@@ -2218,6 +2218,19 @@ async def test_gateway_rejects_differently_priced_aliases_and_model_used_header(
         direct_metering.models_match("openrouter/openai/gpt-4o", "gpt-4o-2024-05-13")
         is False
     )
+    # Differently priced cached_input_per_1M_tokens and unpriced aliases must be rejected.
+    assert (
+        direct_metering.models_match(
+            "openrouter/anthropic/claude-opus-5.5", "claude-opus-5.5"
+        )
+        is False
+    )
+    assert (
+        direct_metering.models_match(
+            "vertex_ai/unknown-synthetic-model", "unknown-synthetic-model"
+        )
+        is False
+    )
     # Exact model and identically priced prefixless Vertex alias still match.
     assert (
         direct_metering.models_match("vertex_ai/gemini-3.8-flash", "gemini-3.8-flash")

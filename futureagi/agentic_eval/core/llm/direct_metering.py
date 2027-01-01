@@ -68,8 +68,10 @@ def _pricing_signature(model_name: str) -> tuple[object, ...] | None:
         return (
             pricing.get("input_per_1M_tokens"),
             pricing.get("output_per_1M_tokens"),
+            pricing.get("cached_input_per_1M_tokens"),
             pricing.get("cache_read_per_1M_tokens"),
             pricing.get("cache_creation_per_1M_tokens"),
+            pricing.get("input_per_image", pricing.get("image_input_per_image")),
         )
     except Exception:
         return None
@@ -117,8 +119,12 @@ def models_match(requested: str, served: str | None) -> bool:
     if not same_base:
         return False
 
-    # Any non-identical model name must carry identical catalog pricing rates.
-    return _pricing_signature(requested) == _pricing_signature(served)
+    # Any non-identical model name must have available, identical catalog pricing rates.
+    req_price = _pricing_signature(requested)
+    srv_price = _pricing_signature(served)
+    if req_price is None or srv_price is None:
+        return False
+    return req_price == srv_price
 
 
 def has_unresolved_call(job) -> bool:

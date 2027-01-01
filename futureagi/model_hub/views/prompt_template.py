@@ -4830,8 +4830,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         cost_is_unknown,
                     )
 
-                    call_counts = getattr(agent_llm, "_call_counts", None) or {}
-                    missing_usage = int(call_counts.get("missing_usage", 0) or 0)
+                    call_counts = getattr(agent_llm, "_call_counts", None)
+                    raw_missing = (
+                        call_counts.get("missing_usage", 0)
+                        if isinstance(call_counts, dict)
+                        else 0
+                    )
+                    missing_usage = (
+                        raw_missing
+                        if isinstance(raw_missing, int)
+                        and not isinstance(raw_missing, bool)
+                        else 0
+                    )
                     llm_cost = getattr(agent_llm, "cost", None) or {}
                     actual_cost = llm_cost.get("total_cost")
                     valid_cost = (
