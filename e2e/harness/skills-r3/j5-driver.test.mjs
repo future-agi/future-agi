@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDriver, requireNativeDelivery } from '../../benchmarks/context-hub/drivers/j5.mjs';
+import { runProbeCommand } from '../../../bin/lib/context-load-probe.mjs';
+import { assertNativeCapture, createDriver, requireNativeDelivery } from '../../benchmarks/context-hub/drivers/j5.mjs';
 import { assertCodexBoundary, observeCodexLoad } from '../../lib/skills-r3/j5-native-fixture.mjs';
 
 const ids = Array.from({ length: 33 }, (_, index) => String(1000 + index));
@@ -30,6 +31,69 @@ test('empty or duplicated populations cannot qualify native delivery', () => {
   // Only 33 followers, or those plus the four pins adopted at their release.
   assert.throws(() => requireNativeDelivery(installed.slice(1), ids.slice(1), 'synthetic-v1'), /native_delivery_included_population/);
   assert.throws(() => requireNativeDelivery(installed, [...ids.slice(1), ids[1]], 'synthetic-v1'), /native_delivery_duplicate_target/);
+});
+
+function failedCommand(error) {
+  return Object.assign(Promise.reject(error), { child: { stdin: null } });
+}
+
+test('native startup retries a refused spawn without losing stdin EOF or changing the command', async () => {
+  const options = { signal: new AbortController().signal, timeout: 60_000 };
+  const args = ['exec', '--json'];
+  let attempts = 0; let ended = 0;
+  const result = await runProbeCommand('/host', args, options, (binary, argv, opts) => {
+    assert.equal(binary, '/host'); assert.equal(argv, args); assert.equal(opts, options);
+    if (++attempts === 1) return failedCommand({ syscall: 'spawn /host', code: 'EAGAIN' });
+    return Object.assign(Promise.resolve({ stdout: 'events' }), { child: { stdin: { end() { ended++; } } } });
+  });
+  assert.equal(attempts, 2); assert.equal(ended, 1); assert.equal(result.stdout, 'events');
+});
+
+test('native startup bounds resource retries and never replays a started host', async () => {
+  for (const [error, reason, count] of [
+    [{ syscall: 'spawn', code: 'EMFILE' }, 'native_exec_spawn_emfile', 3],
+    [{ syscall: 'spawn /host', code: 'ENOENT' }, 'native_exec_spawn_enoent', 1],
+    [{ code: 1, stderr: 'private' }, 'native_exec_exit_1', 1],
+    [{ killed: true, signal: 'SIGTERM' }, 'native_exec_timeout', 1],
+  ]) {
+    let attempts = 0;
+    await assert.rejects(runProbeCommand('/host', ['exec'], {}, () => {
+      attempts++;
+      if (error.syscall === 'spawn') throw error;
+      return failedCommand(error);
+    }), { message: reason });
+    assert.equal(attempts, count);
+  }
+});
+
+test('abort wins over a transient native startup failure', async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  await assert.rejects(runProbeCommand('/host', ['--version'], { signal: controller.signal }, () => {
+    attempts++;
+    controller.abort(new Error('campaign_cancelled'));
+    return failedCommand({ syscall: 'spawn /host', code: 'EAGAIN' });
+  }), /campaign_cancelled/);
+  assert.equal(attempts, 1);
+});
+
+test('native capture requires the raw successful turn and reviewed instructions even after startup', () => {
+  const receipt = { requests: [{ input: [{ content: 'reviewed' }] }], process_events: [{ type: 'turn.completed' }] };
+  assertNativeCapture(receipt, 'reviewed');
+  assert.throws(() => assertNativeCapture(undefined, 'reviewed'), /load_check_failed:no_capture/);
+  assert.throws(() => assertNativeCapture({ ...receipt, error: 'native_preimage_changed' }, 'reviewed'),
+    { message: 'load_check_failed:native_preimage_changed' });
+  assert.throws(() => assertNativeCapture({ error: 'Command failed: /private/path' }, 'reviewed'),
+    { message: 'load_check_failed:probe_error' });
+  assert.throws(() => assertNativeCapture({ error: 'ENOENT: /private/path' }, 'reviewed'),
+    { message: 'load_check_failed:native_io_enoent' });
+  assert.throws(() => assertNativeCapture({ error: 'native_private_token' }, 'reviewed'),
+    { message: 'load_check_failed:probe_error' });
+  assert.throws(() => assertNativeCapture(receipt, 'different'), /native_instruction_delivery_missing/);
+  assert.throws(() => assertNativeCapture({ ...receipt, requests: [...receipt.requests, ...receipt.requests] }, 'reviewed'),
+    /unexpected_native_calls/);
+  assert.throws(() => assertNativeCapture({ ...receipt, process_events: [{ type: 'turn.failed' }] }, 'reviewed'),
+    /native_turn_not_completed/);
 });
 
 test('a model reply and successful turn cannot substitute for captured instructions', () => {
