@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.31.4",
-    "sha256": "8646f57a4e4c0d898e455d973d2adfa59f126fa6afcf2adf0de75e6c709e10e2"
+    "version": "2026.12.31.5",
+    "sha256": "d7c61de61732c5b4787f5495e8212337748194805a738edf2712f33679466ace"
   },
   "servers": [
     {
@@ -42550,7 +42550,7 @@
       }
     },
     {
-      "catalogRef": "linkedin/futureagi-rest@1.0.1",
+      "catalogRef": "linkedin/futureagi-rest@3.0.1",
       "app": "linkedin",
       "provider": "futureagi-rest",
       "default": true,
@@ -42560,7 +42560,7 @@
       "server": {
         "url": "https://{connectorsHost}/linkedin/mcp",
         "transport": "http",
-        "catalog_ref": "linkedin/futureagi-rest@1.0.1"
+        "catalog_ref": "linkedin/futureagi-rest@3.0.1"
       }
     },
     {
@@ -66285,7 +66285,7 @@
       }
     },
     {
-      "catalogRef": "spotify/futureagi-rest@1.0.1",
+      "catalogRef": "spotify/futureagi-rest@3.0.0",
       "app": "spotify",
       "provider": "futureagi-rest",
       "default": true,
@@ -66303,7 +66303,7 @@
       "server": {
         "url": "https://{connectorsHost}/spotify/mcp",
         "transport": "http",
-        "catalog_ref": "spotify/futureagi-rest@1.0.1"
+        "catalog_ref": "spotify/futureagi-rest@3.0.0"
       }
     },
     {
@@ -73899,7 +73899,7 @@
       }
     },
     {
-      "catalogRef": "youtube/futureagi-rest@1.0.1",
+      "catalogRef": "youtube/futureagi-rest@2.0.0",
       "app": "youtube",
       "provider": "futureagi-rest",
       "default": true,
@@ -73909,7 +73909,7 @@
       "server": {
         "url": "https://{connectorsHost}/youtube/mcp",
         "transport": "http",
-        "catalog_ref": "youtube/futureagi-rest@1.0.1"
+        "catalog_ref": "youtube/futureagi-rest@2.0.0"
       }
     },
     {

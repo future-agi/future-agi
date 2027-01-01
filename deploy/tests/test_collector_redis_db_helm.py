@@ -328,3 +328,32 @@ def test_compose_collector_redis_db_matches_backend_redis_url():
         assert collector_db == backend_db, (
             f"{compose_name}: fi-collector DB {collector_db} != backend REDIS_URL DB {backend_db}"
         )
+
+
+def test_helm_collector_cloud_deployment_follows_config_extra_env():
+    default_env = _env_map(_helm_render(), "fi-collector")
+    assert "CLOUD_DEPLOYMENT" not in default_env
+
+    cloud_docs = _render_with_values(
+        {"config": {"extraEnv": {"CLOUD_DEPLOYMENT": "US"}}},
+        "bundled.yaml",
+    )
+    assert _env_map(cloud_docs, "fi-collector")["CLOUD_DEPLOYMENT"] == "US"
+
+    override_docs = _render_with_values(
+        {
+            "config": {"extraEnv": {"CLOUD_DEPLOYMENT": "US"}},
+            "fiCollector": {"extraEnv": {"CLOUD_DEPLOYMENT": "false"}},
+        },
+        "bundled.yaml",
+    )
+    assert _env_map(override_docs, "fi-collector")["CLOUD_DEPLOYMENT"] == "false"
+
+    blank_docs = _render_with_values(
+        {
+            "config": {"extraEnv": {"CLOUD_DEPLOYMENT": "US"}},
+            "fiCollector": {"extraEnv": {"CLOUD_DEPLOYMENT": ""}},
+        },
+        "bundled.yaml",
+    )
+    assert _env_map(blank_docs, "fi-collector").get("CLOUD_DEPLOYMENT", "") == ""

@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
 
 import AdmissionBindingsEditor from "./AdmissionBindingsEditor";
@@ -19,7 +19,17 @@ vi.mock("../../hooks/useGatewayAdmin", () => ({
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
-afterEach(() => vi.restoreAllMocks());
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const KEYS = {
   status: "ready",
