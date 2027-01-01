@@ -7,7 +7,7 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
-import functools
+import threading
 from typing import Any
 
 import structlog
@@ -484,23 +484,52 @@ def _normalize_code_source(code: str) -> str:
     return code.replace("\r\n", "\n").strip()
 
 
-@functools.lru_cache(maxsize=1)
+# Callers that arrive while the cache is empty wait for one read of the eval
+# definitions instead of each parsing every file. `lru_cache` does not do that:
+# it runs the function once per concurrent caller.
+_system_yaml_code_sources_lock = threading.Lock()
+_system_yaml_code_sources_cache: frozenset[str] | None = None
+
+
 def _system_yaml_code_sources() -> frozenset[str]:
     """Normalized code bodies shipped under model_hub/system_evals/, and the
-    earlier ones a user's unchanged copy may still hold."""
+    earlier ones a user's unchanged copy may still hold.
+
+    Read once per process. A read that raises is not cached.
+    """
+    global _system_yaml_code_sources_cache  # noqa: PLW0603 - module-level lazy cache
+    sources = _system_yaml_code_sources_cache
+    if sources is not None:
+        return sources
+
     from agentic_eval.core_evals.fi_evals.function.earlier_builtin_code import (
         EARLIER_BUILTIN_CODE,
     )
     from model_hub.management.commands.seed_system_evals import load_yaml_evals
 
-    codes = {_normalize_code_source(body) for body in EARLIER_BUILTIN_CODE}
-    for item in load_yaml_evals():
-        cfg = item.get("config")
-        if isinstance(cfg, dict):
-            body = cfg.get("code")
-            if isinstance(body, str) and body.strip():
-                codes.add(_normalize_code_source(body))
-    return frozenset(codes)
+    with _system_yaml_code_sources_lock:
+        sources = _system_yaml_code_sources_cache
+        if sources is not None:
+            return sources
+        codes = {_normalize_code_source(body) for body in EARLIER_BUILTIN_CODE}
+        for item in load_yaml_evals():
+            cfg = item.get("config")
+            if isinstance(cfg, dict):
+                body = cfg.get("code")
+                if isinstance(body, str) and body.strip():
+                    codes.add(_normalize_code_source(body))
+        sources = frozenset(codes)
+        _system_yaml_code_sources_cache = sources
+        return sources
+
+
+def _clear_system_yaml_code_sources() -> None:
+    global _system_yaml_code_sources_cache  # noqa: PLW0603 - module-level lazy cache
+    with _system_yaml_code_sources_lock:
+        _system_yaml_code_sources_cache = None
+
+
+_system_yaml_code_sources.cache_clear = _clear_system_yaml_code_sources  # type: ignore[attr-defined]
 
 
 def _matches_db_system_code(eval_template: Any, normalized_code: str) -> bool | None:
