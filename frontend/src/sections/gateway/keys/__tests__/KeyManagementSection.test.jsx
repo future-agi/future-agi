@@ -286,7 +286,12 @@ function renderPage(path = "/dashboard/gateway/keys") {
 const rowFor = (name) =>
   screen.getAllByTestId("ag-row").find((row) => within(row).queryByText(name));
 
-afterEach(() => vi.restoreAllMocks());
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 // setupTests stubs window.matchMedia with vi.fn().mockImplementation(...), and
 // the vi.restoreAllMocks() above takes that implementation away after the
@@ -311,6 +316,8 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   state.role = "Owner";
   state.organizationId = "org-a";
   state.organizationReady = true;

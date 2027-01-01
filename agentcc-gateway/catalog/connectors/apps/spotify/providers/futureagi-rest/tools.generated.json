@@ -386,7 +386,7 @@
     {
       "name": "get_playback_state",
       "title": "Get the playback state",
-      "description": "Return the connected user's current playback: the device, whether it is playing, the progress and the track or episode. It returns nothing when no device is active. It only reads; it never plays or pauses.",
+      "description": "Return the connected user's current playback: the device, whether it is playing, the progress and the track or episode. It returns nothing when no device is active. It only reads.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -412,31 +412,36 @@
       }
     },
     {
-      "name": "get_currently_playing",
-      "title": "Get the currently playing item",
-      "description": "Return the track or episode the connected user is playing right now, with its progress. It returns nothing when nothing is playing. It only reads.",
+      "name": "pause_playback",
+      "title": "Pause playback",
+      "description": "Pause the connected user's current Spotify playback.",
       "annotations": {
-        "readOnlyHint": true,
+        "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "posture": "auto",
+      "posture": "ask",
       "scopes": [
-        "user-read-currently-playing"
+        "user-modify-playback-state"
       ],
       "operation": {
-        "method": "GET",
-        "path": "/v1/me/player/currently-playing"
+        "method": "PUT",
+        "path": "/v1/me/player/pause"
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Optional Spotify device id to pause.",
+            "examples": [
+              "0d1841b0976bae2a3a310dd74c0f3df354899bc8"
+            ]
+          }
+        },
         "additionalProperties": false,
         "x-origin": "https://api.spotify.com"
-      },
-      "response": {
-        "maxBytes": 25000
       }
     }
   ]

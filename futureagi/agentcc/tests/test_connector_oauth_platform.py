@@ -9,12 +9,13 @@ from unittest.mock import patch
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agentcc import mcp_features
-from agentcc.services import connector_oauth_readiness
+from agentcc.services import connector_k2, connector_oauth_readiness
 from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT,
     OAUTH_NOT_BUILT_REASON,
     _credential_plan,
     classify_oauth_readiness,
+    classify_one_click_mode,
     enrich_app_one_click,
     is_rest_provider,
     search_and_paginate_catalog,
@@ -451,3 +452,92 @@ def test_the_gateways_own_switches_are_read_from_its_config():
     # An older gateway reports none of them: nothing is taken as off.
     config["mcp"] = {"enabled": True}
     assert "mcp_features_off" not in probe_gateway_runtime_capabilities(client)
+
+
+def test_flagship_platform_oauth_readiness_with_and_without_clients(monkeypatch):
+    _clear_platform_oauth_env(monkeypatch)
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    groups = {"youtube": "google", "linkedin": "linkedin", "spotify": "spotify"}
+    for app_id, group in groups.items():
+        provider = next(
+            p for p in by_id[app_id]["providers"] if p.get("id") == "futureagi-rest"
+        )
+        assert (
+            classify_one_click_mode(
+                app_id,
+                provider,
+                rest_runtime_configured=True,
+                upstream_oauth=True,
+                k2_apps=True,
+                clients={},
+            )
+            is None
+        )
+        installed = {
+            group: connector_oauth_readiness.PlatformOAuthClient(
+                group=group,
+                client_id=f"{group}-platform-id",
+                client_secret=f"{group}-platform-secret",
+            )
+        }
+        assert (
+            classify_one_click_mode(
+                app_id,
+                provider,
+                rest_runtime_configured=True,
+                upstream_oauth=True,
+                k2_apps=True,
+                clients=installed,
+            )
+            == "oauth_platform"
+        )
+
+
+def test_flagship_pilot_records_keep_platform_admission_and_pkce_contract(monkeypatch):
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    expected = {"youtube": True, "linkedin": False, "spotify": True}
+    for app_id, pkce in expected.items():
+        provider = next(
+            p for p in by_id[app_id]["providers"] if p.get("id") == "futureagi-rest"
+        )
+        assert connector_k2.pilot({}, provider=provider).pkce is pkce
+        assert connector_k2.gateway_admits(provider)
+
+
+def test_pilot_provider_rejects_non_string_app_values_without_type_error(monkeypatch):
+    declared_providers = set(connector_k2.DECLARED_PILOTS.values())
+    providers = sorted(declared_providers | {connector_k2.PROVIDER_ID})
+    for bad_app in (None, [], {}, 123):
+        for provider_id in (*providers, None):
+            record = {"app": bad_app, "id": provider_id}
+            monkeypatch.setattr(
+                connector_k2.connector_catalog,
+                "provider_record",
+                lambda _entry, r=record: r,
+            )
+            assert connector_k2.pilot_provider({"catalog_ref": "bad/ref"}) is False
+
+
+def test_pilot_provider_accepts_pilot_groups_and_declared_pilots(monkeypatch):
+    cases: list[tuple[str, str | None, bool]] = [
+        ("gmail", connector_k2.PROVIDER_ID, True),
+        ("youtube", connector_k2.PROVIDER_ID, True),
+        ("discord", "oauth", True),
+        ("linkedin", connector_k2.PROVIDER_ID, True),
+        ("spotify", connector_k2.PROVIDER_ID, True),
+        ("discord", connector_k2.PROVIDER_ID, False),
+        ("unknown-app", connector_k2.PROVIDER_ID, False),
+        ("unknown-app", "oauth", False),
+        ("discord", None, False),
+        ("gmail", None, False),
+    ]
+    for app_id, provider_id, expected in cases:
+        record = {"app": app_id, "id": provider_id}
+        monkeypatch.setattr(
+            connector_k2.connector_catalog,
+            "provider_record",
+            lambda _entry, r=record: r,
+        )
+        assert connector_k2.pilot_provider({"catalog_ref": "test/ref"}) is expected
