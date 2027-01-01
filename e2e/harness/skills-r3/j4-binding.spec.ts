@@ -67,11 +67,12 @@ test('J4 public pinned target changes fence an approved packet, including ABA', 
     revision: submitted.revision, expected_fingerprint: preview.fingerprint, decision: 'approve', comment: 'Synthetic exact target decision.',
   });
   const changedBody = { ...body, configuration: { ...body.configuration, tools_digest: `sha256:${'f'.repeat(64)}` } };
-  const changed = await call(author, 'PATCH', `contexts/bindings/${binding.id}/`, { revision: 1, binding: changedBody });
+  await call(author, 'PATCH', `contexts/bindings/${binding.id}/`, { revision: 1, binding: changedBody }, 403);
+  const changed = await call(reviewer, 'PATCH', `contexts/bindings/${binding.id}/`, { revision: 1, binding: changedBody });
   expect(changed.configuration_digest).not.toBe(binding.configuration_digest);
   const execute = { revision: submitted.revision, expected_fingerprint: preview.fingerprint };
   await call(reviewer, 'POST', `release-requests/${submitted.id}/execute/`, execute, 409);
-  const restored = await call(author, 'PATCH', `contexts/bindings/${binding.id}/`, { revision: 2, binding: body });
+  const restored = await call(reviewer, 'PATCH', `contexts/bindings/${binding.id}/`, { revision: 2, binding: body });
   expect(restored.configuration_digest).toBe(binding.configuration_digest);
   expect(restored.revision).toBe(3);
   await call(reviewer, 'POST', `release-requests/${submitted.id}/execute/`, execute, 409);
