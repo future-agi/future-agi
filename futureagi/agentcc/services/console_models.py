@@ -709,10 +709,17 @@ def list_console_models(organization, workspace=None, *, user=None):
                     info.get("context_length"),
                 )
                 continue
+            raw_managed_provider = str(info.get("provider") or "")
+            is_managed_vercel = "vercel" in raw_managed_provider.lower()
+            if is_managed_vercel and (
+                model_id.lower().startswith("vercel/")
+                or str(info.get("vendor") or "").strip().lower() == "vercel"
+            ):
+                continue
             rows[model_id] = _row(
                 model_id,
                 info.get("name"),
-                str(info.get("provider") or ""),
+                "future_agi" if is_managed_vercel else raw_managed_provider,
                 info.get("vendor"),
                 "managed",
                 ["managed"],

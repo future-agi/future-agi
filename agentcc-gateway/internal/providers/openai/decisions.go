@@ -40,13 +40,17 @@ func (p *Provider) vercelSystemOneEndpoint() string {
 // errors never surface as customer BYOK key or customer credit errors.
 func (p *Provider) VercelSystemOne(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, models.ErrGatewayTimeout(managedDecisionVendor + " request timed out")
+		apiErr := models.ErrGatewayTimeout(managedDecisionVendor + " request timed out")
+		apiErr.ProviderRejected = true
+		return nil, apiErr
 	}
 	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.vercelSystemOneEndpoint(), bytes.NewReader(req.Body))
 	if err != nil {
-		return nil, models.ErrInternal("decision model: could not create systemone request")
+		apiErr := models.ErrInternal("decision model: could not create systemone request")
+		apiErr.ProviderRejected = true
+		return nil, apiErr
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
