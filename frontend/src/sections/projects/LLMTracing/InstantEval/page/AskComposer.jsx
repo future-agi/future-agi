@@ -55,6 +55,7 @@ import {
 } from "../instantEvalUnits";
 import { useInstantEvals } from "../useInstantEval";
 import { useJevAvailability } from "../useJevAvailability";
+import { CREDENTIAL_MODE } from "src/sections/develop-detail/Common/modelAccess";
 import {
   examplesFor,
   presetLabels as examplePresetLabels,
@@ -1346,6 +1347,11 @@ export default function AskComposer({
   // Whether answers cost credits here; where they don't, no credit figure
   // or billing line is shown.
   const billed = creditsPerAnswer(estimate) != null;
+  // Server estimate wins when it declares credential_mode; otherwise fall back
+  // to the preflight availability check.
+  const managedMode =
+    estimate?.credential_mode === CREDENTIAL_MODE.MANAGED ||
+    (estimate?.credential_mode == null && jev.mode === CREDENTIAL_MODE.MANAGED);
   const filled = Math.max(1, questions.filter((q) => q.question.trim()).length);
   const sizes = offeredSizes(estimate, filled);
   const sampling = sizes.length > 0;
@@ -1690,7 +1696,9 @@ export default function AskComposer({
           ? `No ${meta.plural} to read`
           : costLine(cost, unit, estimate),
         "Saved as a reusable Jev evaluator",
-        "TypeSafe bills its tokens to your own key",
+        managedMode
+          ? "Billed to your Future AGI credits"
+          : "TypeSafe bills its tokens to your own key",
       ].filter(Boolean)
     : [VIEWER_CANT_RUN];
   // The drawer's words, as the design words them: "That is about 6,000
@@ -2331,10 +2339,11 @@ export default function AskComposer({
                 <>
                   Each question is saved as a Jev evaluator you can reuse or
                   edit.
-                  {billed
-                    ? " Every answer is billed as one eval run;"
-                    : ""}{" "}
-                  TypeSafe bills its tokens to your own key.
+                  {managedMode
+                    ? billed
+                      ? " Every answer is billed as one eval run plus model usage from your Future AGI credits."
+                      : " Model usage is billed to your Future AGI credits."
+                    : `${billed ? " Every answer is billed as one eval run;" : ""} TypeSafe bills its tokens to your own key.`}
                 </>
               ) : (
                 VIEWER_CANT_RUN

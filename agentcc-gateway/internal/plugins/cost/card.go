@@ -35,7 +35,7 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 	if rc.EndpointType == "decision" {
 		// Only a decision price prices a decision call, never a chat card of
 		// the same name (decisionCard).
-		return p.decisionCard(rc, a, usage)
+		return p.decisionCard(rc, a, serving, managed, usage)
 	}
 	if !managed {
 		if card, ok := p.orgCard(rc, a, endpointID(rc, a)); ok {

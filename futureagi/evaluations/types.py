@@ -58,7 +58,10 @@ class DecisionCost(TypedDict):
     completion_cost: float
     total_cost: float
     pricing_source: Literal[
-        "jev_flat_fee", "decision_catalog_estimate", "provider_usage"
+        "jev_flat_fee",
+        "decision_catalog_estimate",
+        "provider_usage",
+        "gateway_managed",
     ]
 
 
@@ -67,6 +70,8 @@ class DecisionConnection(TypedDict):
     provider: str
     label: str
     is_available: bool
+    credential_mode: Literal["byok", "managed", "unavailable"]
+    payer: Literal["own_provider_key", "future_agi_credits"] | None
 
 
 class DecisionModelGroup(TypedDict):

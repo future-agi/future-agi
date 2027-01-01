@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { CREDENTIAL_MODE } from "src/sections/develop-detail/Common/modelAccess";
 import {
   FORMAT_LABEL,
   JEV_INFO_LINE,
@@ -77,15 +78,43 @@ export default function DecisionQuestionEditor({
   // What the gateway answers this body on this route with the workspace's
   // keys (the same checks the decision call goes through).
   const { rows: modelRows, isLoading: modelsLoading } = useDecisionModels();
+  const activeRow = useMemo(
+    () => (dm ? modelRows.find((r) => r.id === dm.id) : null),
+    [dm, modelRows],
+  );
+  const isManagedJev = Boolean(
+    dm?.provider === "typesafe" &&
+      activeRow?.ready &&
+      activeRow?.credential_mode === CREDENTIAL_MODE.MANAGED,
+  );
   const gateway = useMemo(() => {
     if (!body || modelsLoading) return null;
     const keyed = [
-      ...new Set(modelRows.filter((r) => r.ready).map((r) => r.provider)),
+      ...new Set(
+        modelRows
+          .filter(
+            (r) => r.ready && r.credential_mode !== CREDENTIAL_MODE.MANAGED,
+          )
+          .map((r) => r.provider),
+      ),
+    ];
+    const managed = [
+      ...new Set(
+        modelRows
+          .filter(
+            (r) =>
+              r.ready &&
+              r.provider === "typesafe" &&
+              r.credential_mode === CREDENTIAL_MODE.MANAGED,
+          )
+          .map((r) => r.provider),
+      ),
     ];
     return routeDecision({
       route: value?.route ?? "/v1/decisions",
       body,
       keyedProviders: keyed,
+      managedProviders: managed,
     });
   }, [body, modelRows, modelsLoading, value?.route]);
   // The gateway's own line already says a refusal it shares a code with.
@@ -177,9 +206,13 @@ export default function DecisionQuestionEditor({
         </Typography>
       </Stack>
       <Typography typography="s3" color="text.secondary">
-        {`Runs on your ${dm.keyName} key and bills it per token; no Future AGI credits. Each row's mapped values are the ${
-          dm.format === "openai" ? "input" : "state"
-        }; the question below is asked once per row.`}
+        {isManagedJev
+          ? `Runs on Future AGI credits and bills per token. Each row's mapped values are the ${
+              dm.format === "openai" ? "input" : "state"
+            }; the question below is asked once per row.`
+          : `Runs on your ${dm.keyName} key and bills it per token; no Future AGI credits. Each row's mapped values are the ${
+              dm.format === "openai" ? "input" : "state"
+            }; the question below is asked once per row.`}
       </Typography>
       {dm.provider === "typesafe" ? (
         <Typography
@@ -441,7 +474,11 @@ export default function DecisionQuestionEditor({
           onClick={() => setShowBody((v) => !v)}
           startIcon={
             <Iconify
-              icon={showBody ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+              icon={
+                showBody
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
               width={13}
             />
           }

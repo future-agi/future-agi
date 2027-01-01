@@ -524,5 +524,36 @@
       "name": "body_over_the_cap",
       "returned": { "status": 413, "code": "request_too_large" }
     }
+  ],
+  "managed_gateway_error_cases": [
+    {
+      "name": "managed_not_enabled",
+      "returned": { "status": 403, "code": "managed_not_enabled" }
+    },
+    {
+      "name": "managed_non_jev_byok_required",
+      "returned": { "status": 403, "code": "byok_required" }
+    },
+    {
+      "name": "managed_model_not_allowed",
+      "returned": { "status": 403, "code": "model_not_permitted" }
+    },
+    {
+      "name": "managed_credits_exhausted",
+      "returned": { "status": 402, "code": "managed_credits_exhausted" }
+    },
+    {
+      "name": "managed_credits_insufficient",
+      "returned": { "status": 402, "code": "managed_credits_insufficient" }
+    },
+    {
+      "name": "managed_vercel_billing_unavailable",
+      "upstream": { "status": 402 },
+      "returned": {
+        "status": 503,
+        "code": "managed_billing_unavailable",
+        "retry_after": "30"
+      }
+    }
   ]
 }
