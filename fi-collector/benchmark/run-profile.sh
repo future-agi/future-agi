@@ -49,6 +49,29 @@ case "$profile" in
       --batch-size "$batch" --concurrency "$concurrency" --settle 2m)
     verify=(--verify-chunk 1000000 --verify-query-timeout 2m --verify-timeout 1h --durable-lag-timeout 1h --verify-max-memory 4294967296
       --direct-probe-interval 2s --direct-probe-min-age 10s --direct-probe-after-settle 20) ;;
+  launch5k | launch20k)
+    # Launch throughput steps: 30 minutes at 5K or 20K spans/s, batch 500. Byte
+    # ceilings keep the burst profile's ratio (about 6.7 KB per span).
+    if [[ "$profile" == launch5k ]]; then
+      rate=5000 concurrency=8 max_bytes=60000000000 verify_budget=2h
+    else
+      rate=20000 concurrency=24 max_bytes=240000000000 verify_budget=4h
+    fi
+    batch=500
+    load=(--rate "$rate" --duration 30m --max-duration 30m --max-bytes "$max_bytes"
+      --batch-size "$batch" --concurrency "$concurrency" --settle 2m)
+    verify=(--verify-chunk 1000000 --verify-query-timeout 5m --verify-timeout "$verify_budget" --durable-lag-timeout "$verify_budget" --verify-max-memory 4294967296
+      --direct-probe-interval 10s --direct-probe-min-age 30s --direct-probe-after-settle 20) ;;
+  launch20k-req)
+    # Request shape of the 20K-user launch: ONE process at 2,500 spans/s in
+    # batches of 5 (500 POST/s). Run 8 at once with distinct run IDs
+    # (bin/loadtest does) for 20K spans/s and ~4,000 POST/s. Keep-alive reuse
+    # means ~500 connections, so connection churn is not measured.
+    rate=2500 batch=5 concurrency=64
+    load=(--rate "$rate" --duration 30m --max-duration 30m --max-bytes 30000000000
+      --batch-size "$batch" --concurrency "$concurrency" --settle 2m)
+    verify=(--verify-chunk 1000000 --verify-query-timeout 5m --verify-timeout 2h --durable-lag-timeout 2h --verify-max-memory 4294967296
+      --direct-probe-interval 10s --direct-probe-min-age 30s --direct-probe-after-settle 20) ;;
   recovery)
     # Operator-run recovery case on an ISOLATED stack. This script never stops,
     # pauses or kills anything: YOU perform each disruption and declare it in
@@ -65,7 +88,7 @@ case "$profile" in
       --direct-probe-interval 10s --direct-probe-min-age 30s --direct-probe-after-settle 20)
     read -r -a declared <<<"$BENCH_DECLARED_FAULTS"
     for fault in "${declared[@]}"; do verify+=(--declare-fault "$fault"); done ;;
-  *) echo 'profile must be smoke, sustained, burst or recovery' >&2; exit 2 ;;
+  *) echo 'profile must be smoke, sustained, burst, launch5k, launch20k, launch20k-req or recovery' >&2; exit 2 ;;
 esac
 
 args=(

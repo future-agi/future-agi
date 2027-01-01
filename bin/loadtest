@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# One-command load test: runs the trace-ingest driver (fi-collector/benchmark/
+# run-profile.sh) for a profile, then the per-component report
+# (loadtest/report/collect.mjs). See loadtest/README.md.
+#
+# Safety lives in each driver: this script keeps no allowlist and only passes
+# --allow-host / --confirm-remote / --confirm-load through. Offline (a plan,
+# no traffic) unless --execute is given. Synthetic tenants only; seeding is
+# external.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+die() { printf 'loadtest: %s\n' "$*" >&2; exit 2; }
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: bin/loadtest <profile> --run-id <16-hex> [--execute]
+         [--allow-host HOST]... [--confirm-remote RUN_ID] [--confirm-load RUN_ID]
+         [--prometheus URL] [--backend-image TAG] [--results DIR]
+Profiles: smoke, launch5k, launch20k, launch20k-req (8 processes), sustained, burst.
+Collector settings come from the BENCH_* variables run-profile.sh reads
+(BENCH_PROJECT_ID, BENCH_PROJECT_NAME, BENCH_OTLP_URL, ...). For
+launch20k-req, BENCH_GRPC_URL sends half of the processes over OTLP/gRPC.
+EOF
+  exit 2
+}
+
+(($#)) || usage
+profile="$1"; shift
+[[ "$profile" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "invalid profile name"
+run_id="" execute=0 confirm_remote="" confirm_load="" prometheus="" backend_image=""
+results="${LOADTEST_RESULTS:-$ROOT/loadtest/results}"
+allow_hosts=()
+while (($#)); do
+  case "$1" in
+    --run-id) run_id="${2:?--run-id needs a value}"; shift 2 ;;
+    --execute) execute=1; shift ;;
+    --allow-host) allow_hosts+=("${2:?--allow-host needs a value}"); shift 2 ;;
+    --confirm-remote) confirm_remote="${2:?--confirm-remote needs a value}"; shift 2 ;;
+    --confirm-load) confirm_load="${2:?--confirm-load needs a value}"; shift 2 ;;
+    --prometheus) prometheus="${2:?--prometheus needs a value}"; shift 2 ;;
+    --backend-image) backend_image="${2:?--backend-image needs a value}"; shift 2 ;;
+    --results) results="${2:?--results needs a value}"; shift 2 ;;
+    -h | --help) usage ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+[[ "$run_id" =~ ^[0-9a-f]{16}$ ]] || die "--run-id must be 16 lowercase hexadecimal characters"
+[[ "$results" == /* ]] || results="$PWD/$results"
+
+# launch20k-req is 8 processes, each needing its own run ID. Child IDs are the
+# first 16 hex characters of sha256("<run id>:<n>"); a confirm equal to the
+# base run ID is re-issued as the child's own ID, any other value is passed as
+# given so otlpbench refuses it.
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+child_ids=("$run_id")
+if [[ "$profile" == launch20k-req ]]; then
+  child_ids=()
+  for n in 0 1 2 3 4 5 6 7; do
+    child_ids+=("$(printf '%s:%s' "$run_id" "$n" | sha256 | cut -c1-16)")
+  done
+fi
+confirm_for() { # <given confirm> <child id>
+  if [[ -z "$1" ]]; then return; fi
+  if [[ "$1" == "$run_id" ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+
+hosts_csv=""
+if ((${#allow_hosts[@]})); then hosts_csv="$(IFS=,; printf '%s' "${allow_hosts[*]}")"; fi
+dir="$results/$run_id"
+if ((execute)); then
+  [[ ! -e "$dir" ]] || die "$dir exists; use a new run ID"
+  mkdir -p "$dir"
+fi
+
+# Plans run one after another in the foreground. An executed profile runs its
+# processes at once, each in its own process group, so INT/TERM reaches
+# otlpbench under `go run` (which does not forward signals). With more than one
+# process, each logs to its own file.
+pids=()
+interrupted=0
+signal_children() {
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do kill -INT -- "-$pid" 2>/dev/null || true; done
+}
+stop_children() { interrupted=1; signal_children; }
+# HUP too: the children are in their own process groups, so a lost terminal
+# would otherwise leave them sending load.
+trap stop_children INT TERM HUP
+parallel=$execute
+many=$((${#child_ids[@]} > 1))
+failed=0
+# A process that ran load writes its result and exits 1 when anything was
+# rejected; that run is still reported. A process with no result, or whose
+# preflight failed (it writes a result but sends nothing), stops.
+ran_load() { [[ -s "$1" ]] && ! grep -q '"status": *"preflight-failed"' "$1"; }
+child_failed() { # <child id> <message>
+  printf 'loadtest: %s\n' "$2" >&2
+  failed=1
+  local result="$dir/collector-$1.json" reason=""
+  if ((execute)) && ran_load "$result"; then return; fi
+  if ((execute)) && [[ -s "$result" ]]; then
+    if ((many)); then reason="$(grep -m1 '^otlpbench:' "$dir/collector-$1.log" 2>/dev/null || true)"; fi
+    printf 'loadtest: process %s failed its preflight and sent no load%s\n' "$1" "${reason:+: ${reason#otlpbench: }}" >&2
+  fi
+  exit 1
+}
+if ((parallel)); then set -m; fi
+for i in "${!child_ids[@]}"; do
+  child="${child_ids[$i]}"
+  extra=()
+  if ((execute)); then extra+=(--execute --out "$dir/collector-$child.json"); fi
+  cr="$(confirm_for "$confirm_remote" "$child")"
+  cl="$(confirm_for "$confirm_load" "$child")"
+  if [[ -n "$cr" ]]; then extra+=(--confirm-remote "$cr"); fi
+  if [[ -n "$cl" ]]; then extra+=(--confirm-load "$cl"); fi
+  child_env=(BENCH_RUN_ID="$child")
+  if [[ -n "$hosts_csv" ]]; then child_env+=(BENCH_ALLOW_HOSTS="$hosts_csv"); fi
+  if [[ -n "${BENCH_VERIFY_CHECKPOINT:-}" ]]; then
+    if ((${#child_ids[@]} > 1)); then child_env+=(BENCH_VERIFY_CHECKPOINT="$BENCH_VERIFY_CHECKPOINT.$child"); fi
+  elif ((execute)); then
+    child_env+=(BENCH_VERIFY_CHECKPOINT="$dir/collector-$child.checkpoint")
+  fi
+  if [[ "$profile" == launch20k-req && -n "${BENCH_GRPC_URL:-}" ]] && ((i >= 4)); then
+    child_env+=(BENCH_ENCODING=grpc BENCH_OTLP_URL="$BENCH_GRPC_URL")
+  fi
+  cmd=(env "${child_env[@]}" bash "$ROOT/fi-collector/benchmark/run-profile.sh" "$profile" ${extra[@]+"${extra[@]}"})
+  if ((parallel && many)); then
+    "${cmd[@]}" >"$dir/collector-$child.log" 2>&1 &
+    pids+=("$!")
+  elif ((parallel)); then
+    "${cmd[@]}" &
+    pids+=("$!")
+  elif ! "${cmd[@]}"; then
+    child_failed "$child" "collector process $child failed"
+  fi
+done
+set +m
+# A process that exits without a result stops the others: its share of the
+# load never ran, and the run fails without a report anyway.
+if ((${#pids[@]} > 1)); then
+  while :; do
+    running=0
+    for i in "${!pids[@]}"; do
+      if kill -0 "${pids[$i]}" 2>/dev/null; then running=1
+      elif ! ran_load "$dir/collector-${child_ids[$i]}.json"; then signal_children; break 2; fi
+    done
+    ((running)) || break
+    sleep 1 || true
+  done
+fi
+# A trapped signal interrupts `wait`; wait again until the process is gone.
+rcs=()
+for i in "${!pids[@]}"; do
+  rc=0
+  wait "${pids[$i]}" || rc=$?
+  while kill -0 "${pids[$i]}" 2>/dev/null; do rc=0; wait "${pids[$i]}" || rc=$?; done
+  rcs+=("$rc")
+done
+if ((interrupted)); then printf 'loadtest: interrupted\n' >&2; exit 130; fi
+for i in "${!pids[@]}"; do
+  child="${child_ids[$i]}"
+  log=""
+  if ((many)); then log=" (log: $dir/collector-$child.log)"; fi
+  if ((rcs[i])); then child_failed "$child" "collector process $child failed$log"; fi
+done
+pids=()
+if ((!execute)); then
+  printf 'loadtest: offline plan only; add --execute to send traffic\n' >&2
+  exit 0
+fi
+
+report=(--run-id "$run_id" --profile "$profile" --results-root "$results")
+# The launch steps are 30-minute runs; otlpbench withholds a headline under 1h
+# unless told the profile's own minimum.
+publish=()
+if [[ "$profile" == launch* ]]; then publish+=(--min-sustained 30m); fi
+for child in "${child_ids[@]}"; do
+  (cd "$ROOT/fi-collector" && go run ./cmd/otlpbench publish ${publish[@]+"${publish[@]}"} \
+    --markdown "$dir/collector-$child.publication.md" --json "$dir/collector-$child.publication.json" \
+    --telemetry "$dir/collector-$child.json.telemetry.jsonl" "$dir/collector-$child.json")
+  report+=(--publication "$dir/collector-$child.publication.json")
+done
+if [[ -n "$prometheus" ]]; then report+=(--prometheus "$prometheus"); fi
+for host in "${allow_hosts[@]+"${allow_hosts[@]}"}"; do report+=(--allow-host "$host"); done
+if [[ -n "$backend_image" ]]; then report+=(--backend-image "$backend_image"); fi
+node "$ROOT/loadtest/report/collect.mjs" "${report[@]}"
+if ((failed)); then
+  printf 'loadtest: a collector process did not complete the profile cleanly; see the report\n' >&2
+  exit 1
+fi
