@@ -59,7 +59,10 @@ from model_hub.models.develop_dataset import (
     Row,
 )
 from model_hub.serializers.develop_dataset import ColumnSerializer
-from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
+from model_hub.utils.kb_helpers import (  # noqa: E402
+    is_kb_deleted_or_cancelled,
+    update_kb_status_from_files,
+)
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -1021,6 +1024,9 @@ def ingest_files_to_s3(files, kb_id, org):
         file_errors = {}
         latest_error = None
         kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
+        if kb_file.status == StatusType.DELETING.value:
+            logger.info("kb_deleted_or_cancelled_skip_ingestion", kb_id=kb_id)
+            return None
         kb_file.status = StatusType.PROCESSING.value
         kb_file.save(update_fields=["status", "updated_at"])
 
@@ -1069,33 +1075,13 @@ def ingest_files_to_s3(files, kb_id, org):
             logger.info(f"KB {kb_id} was deleted/cancelled, skipping status update")
             return None
 
-        if docs:
-            Files.objects.filter(id__in=docs).update(status=StatusType.COMPLETED.value)
-        # Keep each file's own error so the files table can show why it failed.
-        for failed_file in Files.objects.filter(id__in=list(file_errors)):
-            Files.objects.filter(id=failed_file.id).update(
-                status=StatusType.FAILED.value,
-                metadata=_file_metadata_with_error(
-                    failed_file.metadata, file_errors[str(failed_file.id)]
-                ),
-            )
-
-        kb_file.refresh_from_db()
-        file_statuses = list(kb_file.files.values_list("status", flat=True))
-        kb_file.last_error = latest_error[:10000] if latest_error else None
-
-        if any(status == StatusType.PROCESSING.value for status in file_statuses):
-            kb_file.status = StatusType.PROCESSING.value
-        elif all(status == StatusType.FAILED.value for status in file_statuses):
-            kb_file.status = StatusType.FAILED.value
-        elif any(status == StatusType.FAILED.value for status in file_statuses):
-            kb_file.status = StatusType.PARTIAL_COMPLETED.value
-        elif all(status == StatusType.COMPLETED.value for status in file_statuses):
-            kb_file.status = StatusType.COMPLETED.value
-        else:
-            kb_file.status = StatusType.COMPLETED.value
-
-        kb_file.save(update_fields=["status", "last_error", "updated_at"])
+        update_kb_status_from_files(
+            kb_id,
+            completed_file_ids=docs,
+            failed_file_errors=file_errors,
+            last_error=latest_error,
+            metadata_updater=_file_metadata_with_error,
+        )
 
         return docs
 
