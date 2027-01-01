@@ -117,7 +117,7 @@ func geminiCallParts(t *testing.T, body []byte) (calls []*geminiPart, responseNa
 	if err != nil {
 		t.Fatal(err)
 	}
-	gr, _ := translateRequest(canonical)
+	gr, _, _ := translateRequest(canonical)
 	for _, content := range gr.Contents {
 		for i := range content.Parts {
 			if content.Parts[i].FunctionCall != nil {

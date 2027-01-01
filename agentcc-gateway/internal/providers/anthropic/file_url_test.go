@@ -24,7 +24,12 @@ func TestFileURLIsADocumentBlock(t *testing.T) {
 		if tc.want == "" {
 			want = `[` + text + `,` + text + `]`
 		}
-		got, err := json.Marshal(translateVisionContent(json.RawMessage(`[` + text + `,` + tc.part + `,` + text + `]`)))
+		blocks, err := translateVisionContent(json.RawMessage(`[` + text + `,` + tc.part + `,` + text + `]`))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		got, err := json.Marshal(blocks)
 		if err != nil || string(got) != want {
 			t.Errorf("%s: %v\n%s, want\n%s", tc.name, err, got, want)
 		}

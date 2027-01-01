@@ -38,7 +38,7 @@ func TestTranslateRequest_NormalizesEmptyAndMalformedToolCallArgs(t *testing.T) 
 					},
 				},
 			}
-			gr, _ := translateRequest(req)
+			gr, _, _ := translateRequest(req)
 			raw, err := json.Marshal(gr)
 			if err != nil {
 				t.Fatalf("json.Marshal failed: %v", err)
@@ -65,7 +65,7 @@ func TestTranslateRequest_NormalizesEmptyAndMalformedToolCallArgs(t *testing.T) 
 // Gemini 3 wants back with it.
 func TestTranslateRequest_SignedCallWithoutReadableArgs(t *testing.T) {
 	for _, args := range []string{"", "null", "{bad", `{"city":`} {
-		gr, _ := translateRequest(&models.ChatCompletionRequest{
+		gr, _, _ := translateRequest(&models.ChatCompletionRequest{
 			Model: "gemini-3.8-flash",
 			Messages: []models.Message{
 				{Role: "user", Content: json.RawMessage(`"weather?"`)},

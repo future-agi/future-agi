@@ -3,15 +3,20 @@ package gemini
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -376,9 +381,8 @@ func toolName(tool models.Tool) string {
 // upstream with no tools, and the model would answer as if the capability had
 // never been asked for. That is what a caller pays for and cannot see.
 //
-// Kept apart from translateRequest so that function keeps its signature: it
-// has one job and many callers, and a validation error does not belong in its
-// return values.
+// Kept apart from translateRequest, which refuses only content that it cannot
+// translate: the tools are checked before a request waits for its slot.
 func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
 	return rejectUnsupportedTools(tools, true)
 }
@@ -525,15 +529,27 @@ type geminiErrorDetail struct {
 
 // --- Translation functions ---
 
-func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string) {
+// translateRequest is req in Gemini's shape, and the model it goes to. The error is
+// the refusal of content that Gemini cannot be sent.
+func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string, error) {
 	gr := &geminiRequest{}
 
 	model := resolveModelName(req.Model)
 
+	// MessagesFor leaves the files in tool results out of this form.
+	if req.AsBefore {
+		for _, msg := range req.Messages {
+			if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+				return nil, "", err
+			}
+		}
+	}
 	messages := models.MessagesFor(models.RouteGemini, req)
 	if !takesResultMedia(model) {
 		messages = common.PicturesAfterToolResults(messages, func(part json.RawMessage) bool {
-			return len(resultMedia(slices.Concat([]byte("["), part, []byte("]")))) > 0
+			media, err := resultMedia(slices.Concat([]byte("["), part, []byte("]")))
+			// A refused part moves too, so that translating it below returns the error.
+			return err != nil || len(media) > 0
 		})
 	}
 
@@ -564,6 +580,9 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	for _, msg := range messages {
 		if msg.Role == "system" || msg.Role == "developer" {
 			if leadingSystem {
+				if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+					return nil, "", err
+				}
 				text := extractTextContent(msg.Content)
 				if text != "" {
 					systemParts = append(systemParts, geminiPart{Text: text})
@@ -571,11 +590,14 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 				continue
 			}
 
-			var inlineParts []geminiPart
-			if parts := translateVisionContent(msg.Content); len(parts) > 0 {
-				inlineParts = parts
-			} else if text := extractTextContent(msg.Content); text != "" {
-				inlineParts = []geminiPart{{Text: text}}
+			inlineParts, err := translateVisionContent(msg.Content)
+			if err != nil {
+				return nil, "", err
+			}
+			if len(inlineParts) == 0 {
+				if text := extractTextContent(msg.Content); text != "" {
+					inlineParts = []geminiPart{{Text: text}}
+				}
 			}
 			inlineParts = filterUsableParts(inlineParts)
 			if len(inlineParts) == 0 {
@@ -593,7 +615,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 		leadingSystem = false
 		noteCalls(msg)
-		gc := translateMessage(msg, toolCallNames)
+		gc, err := translateMessage(msg, toolCallNames)
+		if err != nil {
+			return nil, "", err
+		}
 		gc.Parts = filterUsableParts(gc.Parts)
 		if blankUser = len(gc.Parts) == 0 && gc.Role == "user"; len(gc.Parts) == 0 {
 			continue
@@ -753,7 +778,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		}
 	}
 
-	return gr, model
+	return gr, model, nil
 }
 
 // buildThinkingConfig derives a Gemini thinkingConfig from the opt-in request
@@ -977,11 +1002,15 @@ func takesResultMedia(model string) bool {
 }
 
 // resultMedia is the pictures and files in a tool result.
-func resultMedia(content json.RawMessage) []geminiPart {
-	return slices.DeleteFunc(translateVisionContent(content), func(p geminiPart) bool { return p.InlineData == nil && p.FileData == nil })
+func resultMedia(content json.RawMessage) ([]geminiPart, error) {
+	parts, err := translateVisionContent(content)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(parts, func(p geminiPart) bool { return p.InlineData == nil && p.FileData == nil }), nil
 }
 
-func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {
+func translateMessage(msg models.Message, toolCallNames map[string]string) (geminiContent, error) {
 	gc := geminiContent{
 		Role: mapRoleToGemini(msg.Role),
 	}
@@ -1019,6 +1048,10 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 		if msg.IsError {
 			key = "error"
 		}
+		media, err := resultMedia(msg.Content)
+		if err != nil {
+			return geminiContent{}, err
+		}
 		gc.Parts = []geminiPart{
 			{
 				FunctionResponse: &geminiFuncResponse{
@@ -1026,15 +1059,18 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 					given:    msg.Name,
 					Name:     funcName,
 					Response: json.RawMessage(fmt.Sprintf(`{"%s":%s}`, key, mustMarshal(text))),
-					Parts:    resultMedia(msg.Content),
+					Parts:    media,
 				},
 			},
 		}
-		return gc
+		return gc, nil
 	}
 
 	// Handle assistant messages with tool calls.
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+		if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+			return geminiContent{}, err
+		}
 		for i, tc := range msg.ToolCalls {
 			// Recover the thoughtSignature we smuggled through the id on the
 			// outbound response (see translateResponse). Without a signature on
@@ -1069,19 +1105,23 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 		if text != "" {
 			gc.Parts = append([]geminiPart{{Text: text}}, gc.Parts...)
 		}
-		return gc
+		return gc, nil
 	}
 
 	// Standard message: check vision content first (handles both text + images),
 	// then fall back to text-only. Leave Parts empty when nothing usable remains
 	// so translateRequest can drop the turn instead of emitting {}.
-	if parts := translateVisionContent(msg.Content); len(parts) > 0 {
+	parts, err := translateVisionContent(msg.Content)
+	if err != nil {
+		return geminiContent{}, err
+	}
+	if len(parts) > 0 {
 		gc.Parts = parts
 	} else if text := extractTextContent(msg.Content); text != "" {
 		gc.Parts = []geminiPart{{Text: text}}
 	}
 
-	return gc
+	return gc, nil
 }
 
 // translateVisionContent converts OpenAI vision content parts to Gemini parts.
@@ -1090,9 +1130,9 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
 // Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
 // Gemini: [{text:"..."}, {inlineData:{mimeType:"image/png",data:"..."}}]
-func translateVisionContent(content json.RawMessage) []geminiPart {
+func translateVisionContent(content json.RawMessage) ([]geminiPart, error) {
 	if len(content) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var parts []struct {
@@ -1115,7 +1155,7 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	// Only process if we find multimodal content parts (image_url, input_audio, or file).
@@ -1129,7 +1169,7 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 		}
 	}
 	if !hasMultimodal {
-		return nil
+		return nil, nil
 	}
 
 	var geminiParts []geminiPart
@@ -1163,14 +1203,22 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 			}
 			// ``file_data`` is a data URI (``data:<mime>;base64,<b64>``) —
 			// used for uploaded PDFs and documents that the caller has
-			// already base64-encoded. ``file_id`` carries a fetchable URL
-			// (Gemini will fetch it via fileUri). Either is acceptable.
+			// already base64-encoded. ``file_id`` is accepted when it is
+			// itself an address that Gemini can fetch (geminiFileURI).
 			// ``file_url`` is the link of a Responses ``input_file``.
-			if p.File.FileData != "" {
-				if part := parseImageURLToPart(p.File.FileData); part != nil {
-					geminiParts = append(geminiParts, *part)
-					continue
-				}
+			//
+			// An id of the caller's OpenAI account means nothing to Gemini. Beside
+			// one, a file_data must be well-formed to stand for the file. With no
+			// such id, one that is not is Gemini's to refuse, as before.
+			uri := geminiFileURI(p.File.FileID)
+			opaque := p.File.FileID != "" && uri == ""
+			readData := parseImageURLToPart
+			if opaque {
+				readData = geminiInlineFilePart
+			}
+			if part := readData(p.File.FileData); part != nil {
+				geminiParts = append(geminiParts, *part)
+				continue
 			}
 			if link := models.FileLink(p.File.FileURL); link != "" {
 				geminiParts = append(geminiParts, geminiPart{
@@ -1181,7 +1229,10 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 				})
 				continue
 			}
-			if p.File.FileData != "" || p.File.FileID == "" {
+			if opaque {
+				return nil, models.ErrBadRequest("unsupported_content", "gemini: a file part with an OpenAI file_id cannot be forwarded to Gemini; send file_data or file_url instead")
+			}
+			if uri == "" || p.File.FileData != "" { // an address beside a file_data is left out
 				continue
 			}
 			// ``format`` carries the MIME type (e.g. "video/mp4"); fall
@@ -1193,12 +1244,114 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 			geminiParts = append(geminiParts, geminiPart{
 				FileData: &geminiFileData{
 					MimeType: mimeType,
-					FileURI:  p.File.FileID,
+					FileURI:  uri,
 				},
 			})
 		}
 	}
-	return geminiParts
+	return geminiParts, nil
+}
+
+// rejectOpaqueFileIDs is the refusal of a file part in content that Gemini cannot be
+// sent, for a message of which only the text is sent: such a part must not go missing
+// without a word.
+func rejectOpaqueFileIDs(content json.RawMessage) error {
+	_, err := translateVisionContent(content)
+	return err
+}
+
+// geminiInlineFilePart is the part for the file_data of a file part, nil when it is none
+// that Gemini can be sent: a data URI with a media type and data in base64, or a web
+// address. Both are sent as they stand.
+func geminiInlineFilePart(fileData string) *geminiPart {
+	if strings.HasPrefix(fileData, "data:") {
+		if mediaType, data := parseDataURI(fileData); !isMediaType(mediaType) || !isValidBase64Data(data) {
+			return nil
+		}
+	} else if models.FileLink(fileData) == "" {
+		return nil
+	}
+	return parseImageURLToPart(fileData)
+}
+
+// isMediaType reports whether s is a type and a subtype, with nothing around them.
+func isMediaType(s string) bool {
+	parsed, _, err := mime.ParseMediaType(s)
+	return err == nil && strings.EqualFold(parsed, s) && strings.Contains(s, "/")
+}
+
+// isValidBase64Data reports whether data is padded standard base64 of at least one byte.
+// Line breaks in it are allowed, as in MIME. The padding is checked here because the
+// decoder reads in blocks and can miss data that follows it.
+func isValidBase64Data(data string) bool {
+	if digits := strings.TrimRight(data, "=\r\n"); digits == "" || strings.Contains(digits, "=") {
+		return false
+	}
+	_, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	return err == nil
+}
+
+// geminiFileURI is the address in the file_id of a file part, "" when it is none that
+// Gemini or Vertex AI can load: a web address, or an object in Google Cloud Storage.
+func geminiFileURI(id string) string {
+	if isValidGCSURI(id) {
+		return id
+	}
+	return models.FileLink(id)
+}
+
+// isValidGCSURI reports whether raw is gs://<bucket>/<object> with names that Google Cloud
+// Storage allows. Space around it is refused and not cut off: at the end it could belong
+// to the object's name, and the address would then name another object.
+func isValidGCSURI(raw string) bool {
+	const scheme = "gs://"
+	if len(raw) <= len(scheme) || !strings.EqualFold(raw[:len(scheme)], scheme) || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	bucket, object, ok := strings.Cut(raw[len(scheme):], "/")
+	return ok && isGCSBucketName(bucket) && isGCSObjectName(object)
+}
+
+// isGCSBucketName follows https://cloud.google.com/storage/docs/buckets#naming.
+func isGCSBucketName(bucket string) bool {
+	maxLen := 63
+	if strings.Contains(bucket, ".") {
+		maxLen = 222
+	}
+	if len(bucket) < 3 || len(bucket) > maxLen {
+		return false
+	}
+	alphanumeric := func(c byte) bool { return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' }
+	for i := range len(bucket) {
+		if c := bucket[i]; !alphanumeric(c) && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	if !alphanumeric(bucket[0]) || !alphanumeric(bucket[len(bucket)-1]) {
+		return false
+	}
+	for label := range strings.SplitSeq(bucket, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+	}
+	if _, err := netip.ParseAddr(bucket); err == nil {
+		return false
+	}
+	return !strings.HasPrefix(bucket, "goog") && !strings.Contains(bucket, "google") && !strings.Contains(bucket, "g00gle")
+}
+
+// isGCSObjectName follows https://cloud.google.com/storage/docs/objects#naming, and
+// refuses every ASCII control character, not only the line breaks. The name is no path
+// of a web address: %, # and ? stand for themselves.
+func isGCSObjectName(object string) bool {
+	if object == "" || len(object) > 1024 || !utf8.ValidString(object) {
+		return false
+	}
+	if object == "." || object == ".." || strings.HasPrefix(object, ".well-known/acme-challenge/") {
+		return false
+	}
+	return !strings.ContainsFunc(object, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
 // parseImageURLToPart converts an image URL to the appropriate Gemini part.
