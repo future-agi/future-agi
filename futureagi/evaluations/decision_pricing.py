@@ -7,6 +7,7 @@ The existing general evaluator billing path adds its configured per-run fee.
 """
 
 from decimal import Decimal
+from typing import Literal
 
 from evaluations.decision_models import get_decision_model
 from evaluations.types import DecisionCost, DecisionUsage
@@ -75,7 +76,9 @@ def calculate_decision_cost(
         rate = Decimal(_ROUTER_INPUT[spec.group])
     tokens = usage.get("input_tokens", usage.get("prompt_tokens", 0))
     cost = Decimal(tokens) * rate / Decimal(1000000)
-    source = "decision_catalog_estimate"
+    source: Literal["decision_catalog_estimate", "provider_usage"] = (
+        "decision_catalog_estimate"
+    )
     if spec.connection == "openrouter" and provider_cost is not None:
         cost = Decimal(str(provider_cost))
         if not cost.is_finite() or cost < 0:

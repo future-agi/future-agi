@@ -1,13 +1,19 @@
-"""Unit tests for internal platform prompt generation / improvement LLM resolution."""
+"""Unit tests for prompt generation / improvement LLM resolution."""
 
 import asyncio
+import json
+import re
 import uuid
+from contextlib import nullcontext
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.conf import settings
+from django.utils import timezone
 
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core.utils.model_config import ModelConfigs
@@ -17,14 +23,28 @@ from ee.agenthub.prompt_generate_agent.prompt_generate import (
     PromptSuggestionGenerator,
 )
 from model_hub.models.api_key import ApiKey
-from model_hub.utils import async_generate_prompt_runner, async_improve_prompt_runner
+from model_hub.utils import (
+    async_generate_prompt_runner,
+    async_improve_prompt_runner,
+    direct_prompt_settlement,
+)
 from model_hub.utils.direct_prompt_settlement import PROVIDER_REFUSED_MESSAGE
 from model_hub.utils.prompt_generate_llm import (
     DEFAULT_PLATFORM_MODEL,
     DEFAULT_PLATFORM_PROVIDER,
+    MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE,
     PromptGenerateCredentialsError,
+    _has_platform_gateway,
+    _lookup_org_byok_key,
+    _utcnow,
     configure_prompt_generator_llm,
     resolve_prompt_generate_llm_config,
+)
+from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
+from sockets.direct_prompt_job import DirectPromptJob
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    workspace_context,
 )
 
 
@@ -45,8 +65,97 @@ def _clear_provider_env(monkeypatch):
         "OPENROUTER_API_KEY",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
+        "GORQ_API_KEY",
+        "GROQ_API_KEY",
+        "XAI_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
+
+
+def _use_cloud_gateway(monkeypatch):
+    """FutureAGI Cloud with its internal gateway and no other credentials."""
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm._is_cloud_deployment", lambda: True
+    )
+    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+
+
+def _use_self_hosted_install(monkeypatch):
+    """A fresh self-hosted install: every installer sets the local gateway key."""
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-local-test-key")
+
+
+_SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "client_email": "prompts@self-hosted-project.iam.gserviceaccount.com",
+    "private_key": "synthetic-private-key",
+    "token_uri": "https://oauth2.googleapis.com/token",
+}
+_AUTHORIZED_USER = {
+    "type": "authorized_user",
+    "client_id": "synthetic-client-id",
+    "client_secret": "synthetic-client-secret",
+    "refresh_token": "synthetic-refresh-token",
+}
+# One complete credentials file of each supported kind.
+_GOOGLE_CREDENTIALS = (
+    _SERVICE_ACCOUNT,
+    _AUTHORIZED_USER,
+    {
+        "type": "external_account",
+        "audience": "//iam.googleapis.com/projects/1/locations/global/pool",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "token_url": "https://sts.googleapis.com/v1/token",
+        "credential_source": {"file": "/var/run/token"},
+    },
+    {
+        **_AUTHORIZED_USER,
+        "type": "external_account_authorized_user",
+        "token_url": "https://sts.googleapis.com/v1/oauthtoken",
+    },
+    {
+        "type": "impersonated_service_account",
+        "service_account_impersonation_url": (
+            "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
+            "prompts@self-hosted-project.iam.gserviceaccount.com:generateAccessToken"
+        ),
+        "source_credentials": _AUTHORIZED_USER,
+    },
+)
+
+
+def _external_account(source, **fields):
+    """A complete external account file, apart from its ``credential_source``."""
+    account = next(c for c in _GOOGLE_CREDENTIALS if c["type"] == "external_account")
+    return {**account, "credential_source": source, **fields}
+
+
+def _assert_shown_in_the_ui(message):
+    """The rules of isShowableText in frontend/src/utils/safeMessage.js.
+
+    The UI replaces a message that breaks one by "Something went wrong".
+    """
+    assert isinstance(message, str)
+    assert 0 < len(message) <= 220  # the UI allows 240
+    assert message.isascii()
+    assert not re.search(r"[\r\n]", message)
+    assert not re.search(
+        r"DB::|ClickHouse|Stack\s*trace|Traceback|Code:\s*\d+|maximum:\s*\d+"
+        r"|elapsed\s+\d+",
+        message,
+        re.IGNORECASE,
+    )
+    assert not re.search(r"\bSELECT\s|\bselect\s+\*", message)
+
+
+def _use_vertex_file(monkeypatch, tmp_path, content):
+    """Point the deployment at a Google credentials file with ``content``."""
+    path = tmp_path / "vertex.json"
+    path.write_text(json.dumps(content), encoding="utf-8")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(path))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "self-hosted-project")
 
 
 def test_prompt_generators_default_to_internal_gemini_3_8_flash(monkeypatch):
@@ -68,8 +177,7 @@ def test_prompt_generators_default_to_internal_gemini_3_8_flash(monkeypatch):
 
 
 def test_resolve_uses_platform_gemini_flash_on_internal_gateway(monkeypatch):
-    _clear_provider_env(monkeypatch)
-    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+    _use_cloud_gateway(monkeypatch)
     # Even if a stale Bedrock ARN is present in env, hosted platform gateway
     # uses FutureAGI's internal Vertex Gemini Flash directly.
     monkeypatch.setenv(
@@ -92,8 +200,7 @@ def test_resolve_uses_platform_gemini_flash_on_internal_gateway(monkeypatch):
 def test_resolve_supports_gemini_4_neon_via_env_override_on_platform_gateway(
     monkeypatch,
 ):
-    _clear_provider_env(monkeypatch)
-    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+    _use_cloud_gateway(monkeypatch)
     monkeypatch.setenv("PROMPT_GENERATE_MODEL", "vertex_ai/gemini-4-neon")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-attach-on-gateway")
 
@@ -131,9 +238,7 @@ def test_resolve_uses_direct_vertex_creds_and_ignores_empty_or_malformed_json(
         with pytest.raises(PromptGenerateCredentialsError):
             resolve_prompt_generate_llm_config(default_model_name="")
 
-    real_creds = tmp_path / "vertex.json"
-    real_creds.write_text('{"type": "service_account"}', encoding="utf-8")
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(real_creds))
+    _use_vertex_file(monkeypatch, tmp_path, _SERVICE_ACCOUNT)
 
     resolved = resolve_prompt_generate_llm_config()
     assert resolved.source == "platform_default"
@@ -245,31 +350,916 @@ def test_resolve_keeps_bedrock_fallback_on_self_hosted_without_gateway(monkeypat
 
 
 @pytest.mark.django_db
-def test_resolve_never_uses_customer_byok_keys(monkeypatch, organization, workspace):
-    _clear_provider_env(monkeypatch)
+def test_cloud_never_uses_customer_byok_keys(monkeypatch, organization, workspace):
+    _use_cloud_gateway(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-openai")
     ApiKey.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
         provider="openai",
         key="sk-customer-byok-key",
     )
+    scope = {
+        "organization_id": str(organization.id),
+        "workspace_id": str(workspace.id),
+    }
+    generator = SimpleNamespace(
+        _config=ModelConfigs.VERTEX_GEMINI_3_8_FLASH, llm=None, organization_id=None
+    )
 
-    with pytest.raises(PromptGenerateCredentialsError):
-        resolve_prompt_generate_llm_config(
-            default_model_name="",
+    with (
+        patch(
+            "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+            side_effect=AssertionError("Cloud must not read customer keys"),
+        ),
+        patch("agentic_eval.core.llm.llm.LLM") as mock_llm,
+    ):
+        resolved = configure_prompt_generator_llm(generator, **scope)
+        monkeypatch.setenv("PROMPT_GENERATE_MODEL", "gpt-5.1")
+        override = resolve_prompt_generate_llm_config(**scope)
+
+    assert resolved.source == "platform_default"
+    assert resolved.provider == "vertex_ai"
+    assert resolved.model_name == "vertex_ai/gemini-3.8-flash"
+    assert resolved.api_key is None
+    assert mock_llm.call_args.kwargs["api_key"] is None
+    assert mock_llm.call_args.kwargs["require_gateway"] is True
+    assert (override.source, override.provider) == ("env_override", "openai")
+    assert override.api_key is None
+
+
+def test_self_hosted_local_gateway_key_is_not_the_platform_gateway(monkeypatch):
+    from ee.usage.services.gateway_llm_client import _resolve_gateway_config
+
+    _use_self_hosted_install(monkeypatch)
+
+    # The gateway client alone cannot tell this install from Cloud.
+    assert _resolve_gateway_config()[1:] == ("gw-local-test-key", "cloud")
+    assert _has_platform_gateway() is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("saved_in", ["workspace", "organization", "gateway"])
+def test_self_hosted_uses_the_saved_provider_key(
+    saved_in, monkeypatch, organization, workspace
+):
+    from agentcc.models.provider_credential import AgentccProviderCredential
+    from agentic_eval.core.llm.llm import LLM
+    from integrations.services.credentials import CredentialManager
+
+    _use_self_hosted_install(monkeypatch)
+    # A saved key goes before a deployment key, also of an earlier provider.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-env")
+    if saved_in == "gateway":
+        AgentccProviderCredential.no_workspace_objects.create(
+            organization=organization,
+            provider_name="openai",
+            encrypted_credentials=CredentialManager.encrypt(
+                {"api_key": "sk-org-openai"}
+            ),
+            base_url="https://api.openai.com",
+            extra_config={},
+            models_list=[],
+        )
+    else:
+        ApiKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace if saved_in == "workspace" else None,
+            provider="openai",
+            key="sk-org-openai",
+        )
+
+    generator = PromptGenerator()
+    with (
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=MagicMock(),
+        ) as gateway,
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=MagicMock(),
+        ),
+    ):
+        resolved = configure_prompt_generator_llm(
+            generator,
             organization_id=str(organization.id),
             workspace_id=str(workspace.id),
         )
 
-    # On platform gateway, customer BYOK is still completely ignored.
-    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
-    resolved = resolve_prompt_generate_llm_config(
-        organization_id=str(organization.id),
-        workspace_id=str(workspace.id),
+    assert resolved.source == "org_byok_fallback"
+    assert resolved.provider == "openai"
+    assert resolved.model_name == "gpt-4o-mini"
+    assert resolved.api_key == "sk-org-openai"
+    assert resolved.max_tokens == 8100
+    llm: Any = generator.llm
+    assert isinstance(llm, LLM)
+    assert llm.api_key == "sk-org-openai"
+    gateway.assert_called_once()
+    assert llm._gateway_client is None
+    assert llm._async_gateway_client is None
+
+
+@pytest.mark.django_db
+def test_org_key_the_provider_rejected_is_skipped_until_it_works_again(
+    organization, workspace
+):
+    row = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider="openai",
+        key="sk-customer-saved",
+        auth_failed_at=timezone.now(),
     )
+    scope = {"organization_id": organization.id, "workspace_id": workspace.id}
+
+    assert _lookup_org_byok_key("openai", **scope) is None
+
+    ApiKey.no_workspace_objects.filter(pk=row.pk).update(auth_failed_at=None)
+    assert _lookup_org_byok_key("openai", **scope) == "sk-customer-saved"
+
+
+def _save_key(store, organization, workspace, key, provider="openai"):
+    """Save ``key`` in ``workspace``, or for the whole organization when None."""
+    from agentcc.models.provider_credential import AgentccProviderCredential
+    from integrations.services.credentials import CredentialManager
+
+    row: Any
+    if store == "model_hub":
+        row = ApiKey(
+            organization=organization, workspace=workspace, provider=provider, key=key
+        )
+    else:
+        row = AgentccProviderCredential(
+            organization=organization,
+            workspace=workspace,
+            provider_name=provider,
+            encrypted_credentials=CredentialManager.encrypt({"api_key": key}),
+            base_url=f"https://api.{provider}.com",
+        )
+    row.disable_auto_workspace_assignment = True
+    row.save()
+    saved = type(row).no_workspace_objects.get(pk=row.pk)
+    assert saved.workspace_id == (workspace.id if workspace else None)
+
+
+@pytest.fixture
+def team_workspaces(user, organization):
+    """Two workspaces that are not the default one, with no context bound.
+
+    The default workspace's managers also show organization-wide rows, so it
+    would hide a lookup that depends on the bound workspace.
+    """
+    from accounts.models.workspace import Workspace
+
+    workspaces = [
+        Workspace.objects.create(
+            name=f"{name} {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        for name in ("Own", "Sibling")
+    ]
+    clear_workspace_context()
+    yield workspaces
+    clear_workspace_context()
+
+
+def _context(bound, workspace, organization):
+    """Suggestions run with the request's workspace bound, the jobs with none."""
+    if not bound:
+        return nullcontext()
+    return workspace_context(workspace, organization=organization)
+
+
+_BOTH_STORES = pytest.mark.parametrize("store", ["model_hub", "gateway"])
+_BOTH_CONTEXTS = pytest.mark.parametrize("bound", [True, False], ids=["request", "job"])
+
+
+@pytest.mark.django_db
+@_BOTH_STORES
+@_BOTH_CONTEXTS
+def test_a_key_saved_in_another_workspace_is_never_used(
+    store, bound, monkeypatch, organization, team_workspaces
+):
+    _use_self_hosted_install(monkeypatch)
+    own, sibling = team_workspaces
+    scope = {"organization_id": str(organization.id), "workspace_id": str(own.id)}
+    _save_key(store, organization, sibling, "sk-sibling")
+
+    with _context(bound, own, organization):
+        assert _lookup_org_byok_key("openai", **scope) is None
+        with pytest.raises(PromptGenerateCredentialsError) as missing:
+            resolve_prompt_generate_llm_config(**scope)
+        monkeypatch.setenv("PROMPT_GENERATE_MODEL", "gpt-5.1")
+        with pytest.raises(PromptGenerateCredentialsError, match="OPENAI_API_KEY"):
+            resolve_prompt_generate_llm_config(**scope)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env-openai")
+        override = resolve_prompt_generate_llm_config(**scope)
+        monkeypatch.delenv("PROMPT_GENERATE_MODEL")
+        from_env = resolve_prompt_generate_llm_config(**scope)
+
+    assert str(missing.value) == MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE
+    assert (override.source, override.api_key) == ("env_override", "sk-env-openai")
+    assert (from_env.source, from_env.api_key) == ("env_fallback", "sk-env-openai")
+
+    # The next provider's organization-wide key goes before the deployment key.
+    _save_key(store, organization, None, "sk-org-anthropic", provider="anthropic")
+    with _context(bound, own, organization):
+        saved = resolve_prompt_generate_llm_config(**scope)
+
+    assert (saved.source, saved.provider) == ("org_byok_fallback", "anthropic")
+    assert saved.api_key == "sk-org-anthropic"
+
+
+@pytest.mark.django_db
+@_BOTH_STORES
+@_BOTH_CONTEXTS
+def test_without_a_workspace_only_an_organization_wide_key_is_used(
+    store, bound, monkeypatch, organization, team_workspaces
+):
+    _use_self_hosted_install(monkeypatch)
+    own, _sibling = team_workspaces
+    _save_key(store, organization, own, "sk-own")
+
+    with _context(bound, own, organization):
+        assert (
+            _lookup_org_byok_key(
+                "openai", organization_id=organization.id, workspace_id=own.id
+            )
+            == "sk-own"
+        )
+        assert _lookup_org_byok_key("openai", organization_id=organization.id) is None
+        with pytest.raises(PromptGenerateCredentialsError):
+            resolve_prompt_generate_llm_config(organization_id=organization.id)
+
+
+@pytest.mark.django_db
+@_BOTH_STORES
+@_BOTH_CONTEXTS
+def test_an_organization_wide_key_is_used_in_every_workspace(
+    store, bound, monkeypatch, organization, team_workspaces
+):
+    _use_self_hosted_install(monkeypatch)
+    own, _sibling = team_workspaces
+    _save_key(store, organization, None, "sk-org")
+
+    for workspace_id in (own.id, None):
+        scope = {"organization_id": organization.id, "workspace_id": workspace_id}
+        with _context(bound, own, organization):
+            monkeypatch.delenv("PROMPT_GENERATE_MODEL", raising=False)
+            default = resolve_prompt_generate_llm_config(**scope)
+            monkeypatch.setenv("PROMPT_GENERATE_MODEL", "gpt-5.1")
+            override = resolve_prompt_generate_llm_config(**scope)
+
+        assert (default.source, default.api_key) == ("org_byok_fallback", "sk-org")
+        assert (override.source, override.api_key) == ("env_override", "sk-org")
+
+
+@pytest.mark.django_db
+@_BOTH_CONTEXTS
+def test_the_workspace_key_goes_before_a_newer_organization_wide_key(
+    bound, organization, team_workspaces
+):
+    own, sibling = team_workspaces
+    _save_key("model_hub", organization, own, "sk-own")
+    _save_key("model_hub", organization, None, "sk-org")
+    _save_key("model_hub", organization, sibling, "sk-sibling")
+
+    with _context(bound, own, organization):
+        key = _lookup_org_byok_key(
+            "openai", organization_id=organization.id, workspace_id=own.id
+        )
+
+    assert key == "sk-own"
+
+
+@pytest.mark.django_db
+@_BOTH_CONTEXTS
+@pytest.mark.parametrize(
+    ("own_store", "org_store"), [("gateway", "model_hub"), ("model_hub", "gateway")]
+)
+def test_the_workspace_key_goes_before_an_organization_wide_key_of_the_other_store(
+    own_store, org_store, bound, monkeypatch, organization, team_workspaces
+):
+    _use_self_hosted_install(monkeypatch)
+    own, sibling = team_workspaces
+    _save_key(own_store, organization, own, "sk-own")
+    _save_key(org_store, organization, None, "sk-org")
+
+    # Another workspace, or none, still gets the organization-wide key.
+    for workspace_id, expected in (
+        (own.id, "sk-own"),
+        (sibling.id, "sk-org"),
+        (None, "sk-org"),
+    ):
+        scope = {"organization_id": organization.id, "workspace_id": workspace_id}
+        with _context(bound, own, organization):
+            monkeypatch.delenv("PROMPT_GENERATE_MODEL", raising=False)
+            default = resolve_prompt_generate_llm_config(**scope)
+            monkeypatch.setenv("PROMPT_GENERATE_MODEL", "gpt-5.1")
+            override = resolve_prompt_generate_llm_config(**scope)
+
+        assert (default.source, default.api_key) == ("org_byok_fallback", expected)
+        assert (override.source, override.api_key) == ("env_override", expected)
+
+
+@pytest.mark.django_db
+@_BOTH_CONTEXTS
+@pytest.mark.parametrize("in_workspace", [True, False], ids=["workspace", "org"])
+def test_model_hub_goes_before_the_gateway_in_the_same_scope(
+    in_workspace, bound, organization, team_workspaces
+):
+    own, _sibling = team_workspaces
+    saved_in = own if in_workspace else None
+    _save_key("model_hub", organization, saved_in, "sk-model-hub")
+    _save_key("gateway", organization, saved_in, "sk-gateway")
+
+    with _context(bound, own, organization):
+        key = _lookup_org_byok_key(
+            "openai", organization_id=organization.id, workspace_id=own.id
+        )
+
+    assert key == "sk-model-hub"
+
+
+@pytest.mark.django_db
+@_BOTH_CONTEXTS
+def test_an_unusable_workspace_key_does_not_hide_the_organization_wide_key(
+    bound, organization, team_workspaces
+):
+    """A rejected key and a key for another base URL are skipped in each store."""
+    from agentcc.models.provider_credential import AgentccProviderCredential
+
+    own, _sibling = team_workspaces
+    _save_key("model_hub", organization, own, "sk-rejected")
+    ApiKey.no_workspace_objects.update(auth_failed_at=timezone.now())
+    _save_key("gateway", organization, own, "sk-custom-host")
+    AgentccProviderCredential.no_workspace_objects.update(
+        base_url="https://llm.internal.example.com"
+    )
+    _save_key("model_hub", organization, None, "sk-org")
+
+    with _context(bound, own, organization):
+        key = _lookup_org_byok_key(
+            "openai", organization_id=organization.id, workspace_id=own.id
+        )
+
+    assert key == "sk-org"
+
+
+def test_self_hosted_uses_the_deployment_key_without_a_saved_key(monkeypatch):
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-openai")
+
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key", return_value=None
+    ) as lookup:
+        resolved = resolve_prompt_generate_llm_config(
+            organization_id="org-1", workspace_id="ws-1"
+        )
+
+    assert [call.args[0] for call in lookup.call_args_list] == [
+        "openrouter",
+        "openai",
+        "anthropic",
+    ]
+    assert resolved.source == "env_fallback"
+    assert resolved.provider == "openai"
+    assert resolved.model_name == "gpt-4o-mini"
+    assert resolved.api_key == "sk-env-openai"
+
+
+def test_self_hosted_prefers_vertex_then_bedrock_over_a_saved_key(
+    monkeypatch, tmp_path
+):
+    _use_self_hosted_install(monkeypatch)
+    _use_vertex_file(monkeypatch, tmp_path, _SERVICE_ACCOUNT)
+    monkeypatch.setenv(
+        "BEDROCK_SONNET_ARN",
+        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/test",
+    )
+
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+        return_value="sk-org",
+    ):
+        vertex = resolve_prompt_generate_llm_config(organization_id="org-1")
+        monkeypatch.delenv("GOOGLE_CLOUD_PROJECT")
+        bedrock = resolve_prompt_generate_llm_config(organization_id="org-1")
+        monkeypatch.delenv("BEDROCK_SONNET_ARN")
+        saved = resolve_prompt_generate_llm_config(organization_id="org-1")
+
+    assert (vertex.source, vertex.api_key) == ("platform_default", None)
+    assert (bedrock.source, bedrock.api_key) == ("bedrock_default", None)
+    assert (saved.source, saved.api_key) == ("org_byok_fallback", "sk-org")
+
+
+@pytest.mark.parametrize("credential", _GOOGLE_CREDENTIALS, ids=lambda c: c["type"])
+def test_self_hosted_uses_vertex_only_with_a_complete_credentials_file(
+    credential, monkeypatch, tmp_path
+):
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-openai")
+    _use_vertex_file(monkeypatch, tmp_path, credential)
+    assert resolve_prompt_generate_llm_config().source == "platform_default"
+
+    incomplete = [
+        {name: value for name, value in credential.items() if name != missing}
+        for missing in credential
+    ]
+    incomplete += [{**credential, name: " "} for name in credential]
+    for content in incomplete:
+        _use_vertex_file(monkeypatch, tmp_path, content)
+        resolved = resolve_prompt_generate_llm_config()
+        assert (resolved.source, resolved.api_key) == (
+            "env_fallback",
+            "sk-env-openai",
+        ), content
+
+
+_AWS_TOKEN_TYPE = "urn:ietf:params:aws:token-type:aws4_request"
+_AWS_SOURCE_WITHOUT_ID = {
+    "url": "http://169.254.169.254/latest/meta-data/iam/security-credentials",
+    "regional_cred_verification_url": (
+        "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"
+    ),
+}
+_AWS_SOURCE = {"environment_id": "aws1", **_AWS_SOURCE_WITHOUT_ID}
+_FILE_SOURCE = {"file": "/var/run/token"}
+_URL_SOURCE = {"url": "http://localhost:8080/token"}
+_JSON_FORMAT = {"type": "json", "subject_token_field_name": "id_token"}
+_BOTH_CERTIFICATE_OPTIONS = {
+    "certificate_config_location": "/etc/certificate.json",
+    "use_default_certificate_config": True,
+}
+
+
+def _assert_vertex_is_used(monkeypatch, tmp_path, content):
+    """Both the automatic choice and a Vertex AI override use the file."""
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-openai")
+    _use_vertex_file(monkeypatch, tmp_path, content)
+
+    default = resolve_prompt_generate_llm_config()
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", "vertex_ai/gemini-4-neon")
+    override = resolve_prompt_generate_llm_config()
+
+    assert (default.source, default.provider) == ("platform_default", "vertex_ai")
+    assert (override.source, override.provider) == ("env_override", "vertex_ai")
+    assert default.api_key is None
+    assert override.api_key is None
+
+
+def _assert_vertex_is_not_used(monkeypatch, tmp_path, content):
+    """The automatic choice skips the file and a Vertex AI override is refused."""
+    _use_self_hosted_install(monkeypatch)
+    _use_vertex_file(monkeypatch, tmp_path, content)
+    monkeypatch.setenv(
+        "BEDROCK_SONNET_ARN",
+        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/test",
+    )
+
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+        return_value="sk-org",
+    ):
+        bedrock = resolve_prompt_generate_llm_config(organization_id="org-1")
+        monkeypatch.delenv("BEDROCK_SONNET_ARN")
+        saved = resolve_prompt_generate_llm_config(organization_id="org-1")
+        monkeypatch.setenv("PROMPT_GENERATE_MODEL", "vertex_ai/gemini-4-neon")
+        generator = PromptGenerator()
+        with pytest.raises(PromptGenerateCredentialsError) as refused:
+            configure_prompt_generator_llm(generator, organization_id="org-1")
+
+    assert bedrock.source == "bedrock_default"
+    assert (saved.source, saved.api_key) == ("org_byok_fallback", "sk-org")
+    assert "requires Vertex AI credentials" in str(refused.value)
+    assert "GOOGLE_APPLICATION_CREDENTIALS" in str(refused.value)
+    assert generator.llm is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _external_account({"file": "/var/run/token", "format": {"type": "text"}}),
+        _external_account({**_FILE_SOURCE, "format": _JSON_FORMAT}),
+        _external_account({"url": "http://localhost:8080/token"}),
+        _external_account({"executable": {"command": "/usr/bin/get-token --json"}}),
+        _external_account({"certificate": {"use_default_certificate_config": True}}),
+        _external_account(
+            {"certificate": {"certificate_config_location": "/etc/certificate.json"}}
+        ),
+        _external_account(_AWS_SOURCE, subject_token_type=_AWS_TOKEN_TYPE),
+    ],
+    ids=[
+        "file",
+        "json-file",
+        "url",
+        "executable",
+        "certificate",
+        "certificate-file",
+        "aws",
+    ],
+)
+def test_self_hosted_vertex_accepts_each_external_account_source(
+    content, monkeypatch, tmp_path
+):
+    _assert_vertex_is_used(monkeypatch, tmp_path, content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # An external account whose source says nothing about where the token is.
+        _external_account({"format": {"type": "text"}}),
+        _external_account({"file": "  "}),
+        _external_account({"file": ["/var/run/token"]}),
+        _external_account({"url": ""}),
+        _external_account({"executable": {"command": " "}}),
+        _external_account({"executable": "/usr/bin/get-token"}),
+        _external_account({"certificate": {"use_default_certificate_config": False}}),
+        _external_account(
+            {**_AWS_SOURCE, "environment_id": " "}, subject_token_type=_AWS_TOKEN_TYPE
+        ),
+        _external_account(
+            {**_AWS_SOURCE, "regional_cred_verification_url": ""},
+            subject_token_type=_AWS_TOKEN_TYPE,
+        ),
+        # The AWS token type needs an AWS source, and its "url" is not a token URL.
+        _external_account(_AWS_SOURCE_WITHOUT_ID, subject_token_type=_AWS_TOKEN_TYPE),
+        _external_account(_FILE_SOURCE, subject_token_type=_AWS_TOKEN_TYPE),
+        _external_account(
+            {**_AWS_SOURCE, "environment_id": "aws2"},
+            subject_token_type=_AWS_TOKEN_TYPE,
+        ),
+        # Any other token type cannot have an AWS source.
+        _external_account(_AWS_SOURCE),
+        # A JSON token needs the name of its field.
+        _external_account({**_FILE_SOURCE, "format": {"type": "json"}}),
+        _external_account({**_URL_SOURCE, "format": {"type": "json"}}),
+        _external_account(
+            {**_FILE_SOURCE, "format": {**_JSON_FORMAT, "subject_token_field_name": ""}}
+        ),
+        _external_account({**_FILE_SOURCE, "format": {"type": "xml"}}),
+        _external_account({**_FILE_SOURCE, "format": "json"}),
+        # Only one source, and only one certificate option.
+        _external_account({**_FILE_SOURCE, **_URL_SOURCE}),
+        _external_account(
+            {**_FILE_SOURCE, "certificate": {"use_default_certificate_config": True}}
+        ),
+        _external_account({"certificate": _BOTH_CERTIFICATE_OPTIONS}),
+        {"type": "service_account"},
+        {"type": ["service_account"]},
+        {**_SERVICE_ACCOUNT, "type": "unknown"},
+        {**_GOOGLE_CREDENTIALS[-1], "source_credentials": {"type": "authorized_user"}},
+        # google-auth does not impersonate from an impersonated credential.
+        {**_GOOGLE_CREDENTIALS[-1], "source_credentials": _GOOGLE_CREDENTIALS[-1]},
+    ],
+)
+def test_self_hosted_incomplete_vertex_file_does_not_hide_other_credentials(
+    content, monkeypatch, tmp_path
+):
+    _assert_vertex_is_not_used(monkeypatch, tmp_path, content)
+
+
+_REFRESHABLE_USER = next(
+    c for c in _GOOGLE_CREDENTIALS if c["type"] == "external_account_authorized_user"
+)
+
+
+def _token_user(**fields):
+    """An external account user with an access token and no refresh fields."""
+    return {
+        "type": "external_account_authorized_user",
+        "token": "synthetic-access-token",
+        "expiry": "2027-01-01T13:00:00Z",
+        **fields,
+    }
+
+
+def _impersonated_from(source):
+    """A complete impersonation file, apart from its ``source_credentials``."""
+    return {**_GOOGLE_CREDENTIALS[-1], "source_credentials": source}
+
+
+@pytest.fixture
+def noon(monkeypatch):
+    """Stop the resolver's clock at 2027-01-01 12:00 UTC."""
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm._utcnow",
+        lambda: datetime(2027, 1, 1, 12, 0),
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _token_user(),
+        _token_user(expiry="2027-01-01T13:00:00.123456Z"),
+        _token_user(expiry="2027-01-01T12:05:01Z"),
+        _REFRESHABLE_USER,
+        {**_token_user(expiry="2027-01-01T11:00:00Z"), **_REFRESHABLE_USER},
+    ],
+    ids=[
+        "fresh-token",
+        "fraction-of-a-second",
+        "just-over-the-margin",
+        "refreshable",
+        "expired-token-but-refreshable",
+    ],
+)
+def test_self_hosted_vertex_impersonates_from_an_external_account_user(
+    source, noon, monkeypatch, tmp_path
+):
+    _assert_vertex_is_used(monkeypatch, tmp_path, _impersonated_from(source))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _impersonated_from(_token_user(expiry="2027-01-01T11:00:00Z")),
+        _impersonated_from(_token_user(expiry="2027-01-01T12:01:00Z")),
+        _impersonated_from(_token_user(expiry="2027-01-01T12:05:00Z")),
+        _impersonated_from(_token_user(expiry=None)),
+        _impersonated_from(_token_user(expiry="")),
+        _impersonated_from(_token_user(expiry="tomorrow")),
+        _impersonated_from(_token_user(expiry="2027-13-01T13:00:00Z")),
+        _impersonated_from(_token_user(expiry="2027-01-01T13:00:00+00:00")),
+        _impersonated_from(_token_user(expiry=1798808400)),
+        _impersonated_from(_token_user(token=" ")),
+        _impersonated_from(_token_user(token=None)),
+        _impersonated_from(_token_user(type="authorized_user")),
+        # On its own, a user credential is refreshed when it is loaded.
+        _token_user(),
+    ],
+    ids=[
+        "expired",
+        "expires-in-a-minute",
+        "expires-at-the-margin",
+        "no-expiry",
+        "blank-expiry",
+        "expiry-not-a-date",
+        "expiry-not-a-real-date",
+        "expiry-with-an-offset",
+        "expiry-not-text",
+        "blank-token",
+        "no-token",
+        "other-user-type",
+        "standalone-token",
+    ],
+)
+def test_self_hosted_vertex_skips_a_user_token_it_cannot_rely_on(
+    content, noon, monkeypatch, tmp_path
+):
+    _assert_vertex_is_not_used(monkeypatch, tmp_path, content)
+
+
+def test_the_token_clock_is_utc_without_a_timezone():
+    now = _utcnow()
+
+    assert now.tzinfo is None
+    assert abs(timezone.now().replace(tzinfo=None) - now) < timedelta(minutes=1)
+
+
+def test_self_hosted_vertex_claude_override_never_uses_an_anthropic_key(
+    monkeypatch, tmp_path
+):
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-env")
+    model = "vertex_ai/claude-3-5-sonnet-v2@20241022"
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", model)
+
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+        side_effect=AssertionError("a Vertex AI override must not read saved keys"),
+    ):
+        _use_vertex_file(monkeypatch, tmp_path, _SERVICE_ACCOUNT)
+        resolved = resolve_prompt_generate_llm_config(organization_id="org-1")
+        _use_vertex_file(monkeypatch, tmp_path, {"type": "service_account"})
+        with pytest.raises(PromptGenerateCredentialsError) as refused:
+            resolve_prompt_generate_llm_config(organization_id="org-1")
+
+    assert (resolved.source, resolved.provider) == ("env_override", "vertex_ai")
+    assert resolved.model_name == model
+    assert resolved.api_key is None
+    assert "requires Vertex AI credentials" in str(refused.value)
+    assert "ANTHROPIC_API_KEY" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("model", "explicit", "provider"),
+    [
+        ("vertex_ai/claude-3-5-sonnet-v2@20241022", None, "vertex_ai"),
+        ("VERTEX_AI/claude-3-5-sonnet-v2@20241022", None, "vertex_ai"),
+        ("vertex_ai/claude-3-5-sonnet-v2@20241022", "anthropic", "anthropic"),
+        ("openrouter/anthropic/claude-sonnet-4-6", None, "openrouter"),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/claude",
+            None,
+            "aws_bedrock_anthropic",
+        ),
+        ("bedrock/anthropic.claude-sonnet-4-6", None, "aws_bedrock_anthropic"),
+        ("anthropic/claude-sonnet-4-6", None, "anthropic"),
+        ("claude-sonnet-4-6", None, "anthropic"),
+    ],
+)
+def test_self_hosted_claude_override_uses_the_provider_its_name_gives(
+    model, explicit, provider, monkeypatch, tmp_path
+):
+    _use_self_hosted_install(monkeypatch)
+    _use_vertex_file(monkeypatch, tmp_path, _SERVICE_ACCOUNT)
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", model)
+    if explicit is not None:
+        monkeypatch.setenv("PROMPT_GENERATE_PROVIDER", explicit)
+
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+        return_value="sk-saved",
+    ):
+        resolved = resolve_prompt_generate_llm_config(organization_id="org-1")
+
+    assert resolved.provider == provider
+    uses_saved_key = provider in ("anthropic", "openrouter")
+    assert resolved.api_key == ("sk-saved" if uses_saved_key else None)
+
+
+def test_self_hosted_vertex_calls_skip_the_local_gateway(monkeypatch, tmp_path):
+    _use_self_hosted_install(monkeypatch)
+    _use_vertex_file(monkeypatch, tmp_path, _SERVICE_ACCOUNT)
+
+    generator = PromptGenerator()
+    with (
+        patch("agentic_eval.core.llm.llm.genai.Client"),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=MagicMock(),
+        ),
+    ):
+        resolved = configure_prompt_generator_llm(generator)
+
     assert resolved.source == "platform_default"
-    assert resolved.provider == "vertex_ai"
-    assert resolved.model_name == "vertex_ai/gemini-3.8-flash"
+    llm: Any = generator.llm
+    assert llm._gateway_client is None
+    assert llm._async_gateway_client is None
+
+
+@pytest.mark.parametrize(
+    ("model", "provider", "env_var"),
+    [
+        ("openrouter/openai/gpt-4o-mini", "openrouter", "OPENROUTER_API_KEY"),
+        ("gpt-5.1", "openai", "OPENAI_API_KEY"),
+        ("anthropic/claude-sonnet-4-6", "anthropic", "ANTHROPIC_API_KEY"),
+        ("groq/llama-3.3-70b-versatile", "groq", "GORQ_API_KEY"),
+        ("groq/llama-3.3-70b-versatile", "groq", "GROQ_API_KEY"),
+    ],
+)
+def test_self_hosted_override_uses_the_saved_key_then_the_deployment_key(
+    model, provider, env_var, monkeypatch
+):
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", model)
+    saved: dict[str, str] = {}
+
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+        side_effect=lambda name, **_scope: saved.get(name),
+    ):
+        with pytest.raises(PromptGenerateCredentialsError) as missing:
+            resolve_prompt_generate_llm_config(organization_id="org-1")
+        monkeypatch.setenv(env_var, "env-key")
+        from_env = resolve_prompt_generate_llm_config(organization_id="org-1")
+        saved[provider] = "saved-key"
+        from_org = resolve_prompt_generate_llm_config(organization_id="org-1")
+
+    assert "Provider API Keys" in str(missing.value)
+    assert env_var in str(missing.value)
+    assert (from_env.source, from_env.provider) == ("env_override", provider)
+    assert from_env.api_key == "env-key"
+    assert from_org.api_key == "saved-key"
+
+
+@pytest.fixture
+def local_gateway_clients():
+    with (
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=MagicMock(),
+        ),
+    ):
+        yield
+
+
+@pytest.mark.parametrize(
+    ("saved_key", "env_key"),
+    [("sk-xai", None), ("sk-xai", "sk-xai"), ("sk-xai", " sk-xai "), (None, "sk-xai")],
+    ids=["saved", "same", "same-with-spaces", "environment"],
+)
+@pytest.mark.usefixtures("local_gateway_clients")
+def test_self_hosted_xai_override_calls_xai_with_its_key(
+    saved_key, env_key, monkeypatch
+):
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", "xai/grok-3")
+    if env_key is not None:
+        monkeypatch.setenv("XAI_API_KEY", env_key)
+
+    generator = PromptGenerator()
+    with patch(
+        "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+        return_value=saved_key,
+    ):
+        resolved = configure_prompt_generator_llm(generator, organization_id="org-1")
+
+    assert (resolved.source, resolved.provider) == ("env_override", "xai")
+    assert resolved.api_key == "sk-xai"
+    llm: Any = generator.llm
+    for client in (llm.llm_client, llm.llm_client_async):
+        assert client.api_key.strip() == "sk-xai"
+        assert client.base_url.host == "api.x.ai"
+
+    response = SimpleNamespace(
+        model="grok-3",
+        usage=SimpleNamespace(prompt_tokens=3, completion_tokens=1, total_tokens=4),
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="answer"), finish_reason="stop"
+            )
+        ],
+    )
+    messages = [{"role": "user", "content": "Hello"}]
+    llm.llm_client = MagicMock()
+    llm.llm_client.chat.completions.create.return_value = response
+    llm.llm_client_async = MagicMock()
+    llm.llm_client_async.chat.completions.create = AsyncMock(return_value=response)
+
+    assert llm._get_completion_content(messages) == "answer"
+    answer = async_to_sync(llm._get_completion_content_async)(messages)
+    assert answer == "answer"
+    llm.llm_client.chat.completions.create.assert_called_once()
+    llm.llm_client_async.chat.completions.create.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("model", "provider"), [("xai/grok-3", None), ("grok-3", None), ("custom", "xai")]
+)
+@pytest.mark.usefixtures("local_gateway_clients")
+def test_self_hosted_xai_override_reports_two_different_keys(
+    model, provider, monkeypatch
+):
+    from agentic_eval.core.llm.llm import LLM
+
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", model)
+    if provider is not None:
+        monkeypatch.setenv("PROMPT_GENERATE_PROVIDER", provider)
+    monkeypatch.setenv("XAI_API_KEY", "sk-environment")
+
+    # LLM uses neither key when they differ, so there is no client to call.
+    llm: Any = LLM(provider="xai", model_name=model, api_key="sk-saved")
+    assert llm.llm_client is None
+    assert llm.llm_client_async is None
+
+    generator = PromptGenerator()
+    with (
+        patch(
+            "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+            return_value="sk-saved",
+        ),
+        pytest.raises(PromptGenerateCredentialsError) as conflict,
+    ):
+        configure_prompt_generator_llm(generator, organization_id="org-1")
+
+    message = str(conflict.value)
+    assert "two different xAI API keys" in message
+    assert "saved xAI key" in message
+    assert "XAI_API_KEY environment variable" in message
+    assert "sk-saved" not in message
+    assert "sk-environment" not in message
+    assert generator.llm is None
+
+
+def test_self_hosted_bedrock_override_needs_no_api_key(monkeypatch):
+    _use_self_hosted_install(monkeypatch)
+    arn = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/test"
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", arn)
+
+    resolved = resolve_prompt_generate_llm_config()
+
+    assert (resolved.source, resolved.provider) == (
+        "env_override",
+        "aws_bedrock_anthropic",
+    )
+    assert resolved.model_name == arn
     assert resolved.api_key is None
 
 
@@ -287,19 +1277,260 @@ def test_resolve_falls_back_to_env_provider_keys_in_deterministic_order(monkeypa
 
 
 def test_resolve_raises_actionable_error_when_no_credentials_exist(monkeypatch):
-    _clear_provider_env(monkeypatch)
+    _use_self_hosted_install(monkeypatch)
 
     with pytest.raises(PromptGenerateCredentialsError) as exc_info:
         resolve_prompt_generate_llm_config(default_model_name="")
 
-    assert "No platform LLM credentials are configured" in str(exc_info.value)
+    message = str(exc_info.value)
+    assert message == MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE
+    assert message == (
+        "No prompt credentials. Add an OpenRouter, OpenAI, or Anthropic key in "
+        "Provider API Keys or AI Gateway > Providers, or ask your administrator to "
+        "configure Vertex AI, Bedrock, or a deployment key."
+    )
+    _assert_shown_in_the_ui(message)
+
+
+# The model name is the deployment's own text: it can be long and is not shown.
+_LONG_NAME = "ClickHouse SELECT \n" + "m" * 300
+
+
+@pytest.mark.parametrize(
+    ("model", "provider", "remedy"),
+    [
+        (None, None, "Provider API Keys"),
+        (f"vertex_ai/{_LONG_NAME}", None, "GOOGLE_APPLICATION_CREDENTIALS"),
+        (f"vertex_ai/claude-{_LONG_NAME}", None, "GOOGLE_APPLICATION_CREDENTIALS"),
+        (_LONG_NAME, "vertex_ai", "GOOGLE_CLOUD_PROJECT"),
+        (f"openrouter/{_LONG_NAME}", None, "OPENROUTER_API_KEY"),
+        (_LONG_NAME, "openai", "OPENAI_API_KEY"),
+        (f"anthropic/{_LONG_NAME}", None, "ANTHROPIC_API_KEY"),
+        (f"groq/{_LONG_NAME}", None, "GORQ_API_KEY or GROQ_API_KEY"),
+        (f"xai/{_LONG_NAME}", None, "XAI_API_KEY"),
+    ],
+    ids=[
+        "default",
+        "vertex",
+        "vertex-claude",
+        "vertex-by-provider",
+        "openrouter",
+        "openai",
+        "anthropic",
+        "groq",
+        "xai",
+    ],
+)
+def test_every_missing_credentials_message_is_shown_in_the_ui(
+    model, provider, remedy, monkeypatch
+):
+    _use_self_hosted_install(monkeypatch)
+    if model is not None:
+        monkeypatch.setenv("PROMPT_GENERATE_MODEL", model)
+    if provider is not None:
+        monkeypatch.setenv("PROMPT_GENERATE_PROVIDER", provider)
+
+    with pytest.raises(PromptGenerateCredentialsError) as missing:
+        resolve_prompt_generate_llm_config()
+
+    _assert_shown_in_the_ui(str(missing.value))
+    assert remedy in str(missing.value)
+
+
+def test_the_xai_conflict_and_cloud_gateway_messages_are_shown_in_the_ui(monkeypatch):
+    _use_self_hosted_install(monkeypatch)
+    monkeypatch.setenv("PROMPT_GENERATE_MODEL", f"xai/{_LONG_NAME}")
+    monkeypatch.setenv("XAI_API_KEY", "sk-environment")
+    with (
+        patch(
+            "model_hub.utils.prompt_generate_llm._lookup_org_byok_key",
+            return_value="sk-saved",
+        ),
+        pytest.raises(PromptGenerateCredentialsError) as conflict,
+    ):
+        resolve_prompt_generate_llm_config(organization_id="org-1")
+
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm._is_cloud_deployment", lambda: True
+    )
+    with pytest.raises(PromptGenerateCredentialsError) as no_gateway:
+        resolve_prompt_generate_llm_config()
+
+    assert "two different xAI API keys" in str(conflict.value)
+    _assert_shown_in_the_ui(str(conflict.value))
+    assert "AGENTCC_INTERNAL_API_KEY" in str(no_gateway.value)
+    _assert_shown_in_the_ui(str(no_gateway.value))
+
+
+_PROMPT_RUNNERS = pytest.mark.parametrize(
+    ("runner", "kind", "id_field", "request_fields"),
+    [
+        (
+            async_generate_prompt_runner,
+            "generate",
+            "generation_id",
+            {"description": "Write a prompt"},
+        ),
+        (
+            async_improve_prompt_runner,
+            "improve",
+            "improve_id",
+            {
+                "original_prompt": "Answer",
+                "improvement_suggestions": "Shorter",
+                "examples": None,
+            },
+        ),
+    ],
+    ids=["generate", "improve"],
+)
+
+
+def _recording_ws_manager(organization):
+    frames: list[dict[str, Any]] = []
+
+    async def send_json(frame):
+        frames.append(frame)
+
+    manager = WebSocketDirectManager(
+        organization_id=organization.id,
+        channel_name="test-channel",
+        session_uuid="session-1",
+        channel_layer=None,
+        consumer_send_json_func=send_json,
+    )
+    return manager, frames
+
+
+@pytest.mark.django_db(transaction=True)
+@_PROMPT_RUNNERS
+def test_self_hosted_direct_run_shows_the_missing_credentials_message(
+    runner, kind, id_field, request_fields, monkeypatch, organization, workspace
+):
+    """The direct stream ends in one error frame with the message, not a retry hint."""
+    from ee.usage.models.usage import APICallLog
+
+    _use_self_hosted_install(monkeypatch)
+    run_uuid = uuid.uuid4()
+    job = DirectPromptJob(
+        kind=kind,
+        job_id=f"{kind}_{run_uuid}",
+        workspace_id=str(workspace.id),
+        org_id=str(organization.id),
+        session_uuid="session-1",
+        renew=AsyncMock(return_value=True),
+        on_denied=AsyncMock(),
+    )
+    row = APICallLog.objects.create(
+        log_id=run_uuid,
+        organization=organization,
+        workspace=workspace,
+        status="processing",
+        cost=0,
+        config='{"input_tokens": 3}',
+        source="run_prompt_gen" if kind == "generate" else "run_prompt_improve",
+    )
+    monkeypatch.setattr(direct_prompt_settlement, "_admit", lambda *_args: row)
+    manager, frames = _recording_ws_manager(organization)
+    manager.direct_job = job
+    clear_workspace_context()
+
+    async_to_sync(getattr(runner, f"{kind}_prompt_async"))(
+        organization_id=str(organization.id),
+        user_id=None,
+        uid=None,
+        workspace=workspace,
+        ws_manager=manager,
+        **{id_field: job.job_id},
+        **request_fields,
+    )
+
+    assert job.outcome == "failed"
+    assert [frame["type"] for frame in frames] == ["execution_started", "error"]
+    assert frames[-1] == {
+        "type": "error",
+        "status": "error",
+        "message": MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE,
+        id_field: job.job_id,
+        "session_uuid": "session-1",
+    }
+    row.refresh_from_db()
+    assert row.status == "error"
+
+
+@pytest.mark.django_db(transaction=True)
+@_PROMPT_RUNNERS
+def test_self_hosted_non_direct_run_shows_the_missing_credentials_message(
+    runner, kind, id_field, request_fields, monkeypatch, organization, workspace
+):
+    _use_self_hosted_install(monkeypatch)
+    manager, frames = _recording_ws_manager(organization)
+
+    with (
+        patch("ee.usage.services.metering.check_usage", None, create=True),
+        patch.object(runner, "log_and_deduct_cost_for_api_request") as deduct,
+    ):
+        async_to_sync(getattr(runner, f"{kind}_prompt_async"))(
+            organization_id=str(organization.id),
+            user_id=None,
+            uid=None,
+            workspace=workspace,
+            ws_manager=manager,
+            **{id_field: "run-1"},
+            **request_fields,
+        )
+
+    deduct.assert_not_called()
+    assert frames == [
+        {
+            "type": f"{kind}_prompt",
+            id_field: "run-1",
+            "status": "error",
+            "error": MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE,
+            "session_uuid": "session-1",
+        }
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        (None, MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE),
+        ("vertex_ai/claude-3-5-sonnet-v2@20241022", "GOOGLE_APPLICATION_CREDENTIALS"),
+        ("groq/llama-3.3-70b-versatile", "GORQ_API_KEY or GROQ_API_KEY"),
+    ],
+    ids=["default", "vertex-override", "groq-override"],
+)
+def test_self_hosted_suggestions_return_the_missing_credentials_message(
+    model, expected, auth_client, monkeypatch
+):
+    _use_self_hosted_install(monkeypatch)
+    if model is not None:
+        monkeypatch.setenv("PROMPT_GENERATE_MODEL", model)
+
+    with patch(
+        "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request"
+    ) as deduct:
+        response = auth_client.post(
+            "/model-hub/prompt-templates/analyze-prompt/",
+            {"prompt": "Hello", "explanation": "Be clearer"},
+            format="json",
+        )
+
+    assert response.status_code == 400
+    if model is None:
+        assert response.data["message"] == expected
+    assert expected in response.data["message"]
+    _assert_shown_in_the_ui(response.data["message"])
+    deduct.assert_not_called()
 
 
 def test_configure_prompt_generator_llm_omits_org_id_on_llm_and_keeps_billing_org(
     monkeypatch,
 ):
-    _clear_provider_env(monkeypatch)
-    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+    _use_cloud_gateway(monkeypatch)
 
     generator = SimpleNamespace(
         _config=ModelConfigs.VERTEX_GEMINI_3_8_FLASH,
@@ -327,7 +1558,7 @@ def test_configure_prompt_generator_llm_omits_org_id_on_llm_and_keeps_billing_or
         provider="vertex_ai",
         api_key=None,
         org_id=None,
-        require_gateway=False,
+        require_gateway=True,
     )
 
 
@@ -929,7 +2160,7 @@ async def test_async_generate_prompt_runner_emits_error_when_credentials_missing
     ws_manager.send_generate_prompt_error_message.assert_awaited_once()
     call_kwargs = ws_manager.send_generate_prompt_error_message.call_args.kwargs
     assert call_kwargs["generation_id"] == "gen-1"
-    assert "No platform LLM credentials" in call_kwargs["error"]
+    assert call_kwargs["error"] == MISSING_PROMPT_GENERATE_CREDENTIALS_MESSAGE
     fake_generator._generate_prompt_async.assert_not_awaited()
 
 

@@ -287,6 +287,13 @@ class CloudGatewayRouting(GatewayClientRouting):
         if _off_reason() is not None:
             raise ManagedRouteDenied("MANAGED_ROUTE_UNAVAILABLE")
 
+    def systemone_endpoint(self) -> tuple[str, str]:
+        """(URL, Bearer token) for internal-service /v1/systemone managed calls."""
+        self.before_send()
+        url = gateway._get_setting("AGENTCC_INTERNAL_SERVICE_URL").rstrip("/")
+        token = gateway._get_setting("AGENTCC_INTERNAL_SERVICE_TOKEN")
+        return f"{url}/v1/systemone", token
+
     def client(self, *, is_async):
         self.before_send()
         from openai import (

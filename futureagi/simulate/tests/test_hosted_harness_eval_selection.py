@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
@@ -317,6 +320,66 @@ def test_only_definitions_that_set_the_flag_are_offered(monkeypatch):
     )
     assert harness_evals.offerable_eval_names() == frozenset({"offered"})
     harness_evals._offerable_eval_names_cache = None
+
+
+def _offers_read_together(callers=20):
+    """What `callers` threads get when they all ask for the offer at once."""
+    start = threading.Barrier(callers)
+
+    def _read(_caller):
+        start.wait(timeout=10)
+        return offerable_eval_names()
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        return list(pool.map(_read, range(callers)))
+
+
+def test_concurrent_first_reads_load_the_definitions_once(monkeypatch):
+    import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
+
+    reads = []
+
+    def _slow_read():
+        reads.append(threading.get_ident())
+        # Long enough for every other caller to find the cache still empty.
+        time.sleep(0.2)
+        return [{"name": "offered", "offered_in_environments": True}]
+
+    harness_evals._offerable_eval_names_cache = None
+    monkeypatch.setattr(seed_system_evals, "load_yaml_evals", _slow_read)
+    offers = _offers_read_together()
+    assert len(reads) == 1
+    assert offers[0] == frozenset({"offered"})
+    assert all(offer is offers[0] for offer in offers)
+
+
+@pytest.mark.parametrize("first_read", ["unreadable", "empty"])
+def test_a_waiting_caller_retries_a_failed_first_read(monkeypatch, first_read):
+    """Only the caller whose own read failed gets the empty answer; the next
+    one reads again, and the rest share what it found."""
+    import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
+
+    reads = []
+
+    def _fails_once():
+        reads.append(threading.get_ident())
+        # Every read is slow: without the lock, all callers would read at once
+        # instead of waiting for the failed read and then for the retry.
+        time.sleep(0.2)
+        if len(reads) > 1:
+            return [{"name": "offered", "offered_in_environments": True}]
+        if first_read == "unreadable":
+            raise OSError("gone")
+        return []
+
+    harness_evals._offerable_eval_names_cache = None
+    monkeypatch.setattr(seed_system_evals, "load_yaml_evals", _fails_once)
+    offers = _offers_read_together()
+    assert len(reads) == 2
+    assert offers.count(frozenset()) == 1
+    assert offers.count(frozenset({"offered"})) == len(offers) - 1
 
 
 def test_offered_templates_sorts_even_when_the_queryset_does_not(monkeypatch):

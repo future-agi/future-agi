@@ -666,10 +666,14 @@ def launch_gate(
         return
     for model in dict.fromkeys(question.decision_model for question in priced):
         _check_grader(model, organization)
-    for model in dict.fromkeys(question.decision_model for question in priced):
+    modes = [
         _check_key(model, organization, workspace_id)
+        for model in dict.fromkeys(question.decision_model for question in priced)
+    ]
     _check_credits(
-        organization, priced_answers if priced_answers is not None else answers
+        organization,
+        priced_answers if priced_answers is not None else answers,
+        uses_managed="managed" in modes,
     )
 
 
@@ -735,13 +739,14 @@ def _check_grader(model: str, organization: Any) -> None:
         raise LaunchRefused(*refusal)
 
 
-def _check_key(model: str, organization: Any, workspace_id: Any) -> None:
+def _check_key(model: str, organization: Any, workspace_id: Any) -> str:
     from agentic_eval.core_evals.run_prompt.litellm_models import (
         MissingProviderKeyError,
         missing_provider_key_message,
     )
     from evaluations.decision_models import get_decision_model
     from evaluations.engine import instance
+    from simulate.ee_boundary import resolve_jev_route
     from tfc.ee_gates import describe_jev_error, is_jev_model
     from tfc.middleware.workspace_context import (
         get_current_workspace,
@@ -760,9 +765,10 @@ def _check_key(model: str, organization: Any, workspace_id: Any) -> None:
     set_workspace_context(workspace=None)
     try:
         if is_jev_model(model):
-            instance._get_typesafe_api_key(org_id, workspace)
-        else:
-            instance._get_decision_api_key(model, org_id, workspace)
+            route = resolve_jev_route(model, org_id, workspace)
+            return str(getattr(route, "mode", "byok"))
+        instance._get_decision_api_key(model, org_id, workspace)
+        return "byok"
     except MissingProviderKeyError as missing:
         raise LaunchRefused(
             "JEV_KEY_MISSING", str(missing), settings_path=AI_PROVIDERS_SETTINGS_PATH
@@ -782,13 +788,18 @@ def _check_key(model: str, organization: Any, workspace_id: Any) -> None:
         set_workspace_context(workspace=scope)
 
 
-def _check_credits(organization: Any, answers: int) -> None:
+def _check_credits(
+    organization: Any, answers: int, *, uses_managed: bool = False
+) -> None:
+    from simulate.ee_boundary import check_managed_jev_wallet
     from tracer.services import instant_eval_run
 
     try:
         rate = instant_eval_run.credits_per_answer_for_org(organization)
         credits = None if rate is None else round(answers * rate, 2)
         refused = instant_eval_run.check_credits(organization, credits)
+        if refused is None and uses_managed:
+            refused = check_managed_jev_wallet(organization.id)
     except instant_eval_run.CreditCheckUnavailable:
         raise LaunchRefused(
             "credit_check_unavailable",
@@ -799,6 +810,12 @@ def _check_credits(organization: Any, answers: int) -> None:
         from tracer.views.instant_eval_scale import CREDIT_MESSAGES
 
         code = getattr(refused, "error_code", None) or "INSTANT_EVAL_CREDITS"
+        if code == "JEV_CREDITS_EXHAUSTED":
+            raise LaunchRefused(
+                code,
+                getattr(refused, "reason", None) or CREDIT_MESSAGES[code],
+                credits_estimate=credits,
+            )
         # In the $1 credits the run page shows; ``credits`` are cents.
         needed = (
             "more credits"

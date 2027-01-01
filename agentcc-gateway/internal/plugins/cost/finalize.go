@@ -507,6 +507,8 @@ func implicitAttempt(rc *models.RequestContext) models.Attempt {
 		credType = models.CredentialManaged
 		if rc.Request != nil && rc.Request.Model != "" {
 			model = rc.Request.Model
+		} else if rc.DecisionRequest != nil && rc.DecisionRequest.UpstreamModel != "" {
+			model = rc.DecisionRequest.UpstreamModel
 		}
 	}
 	return models.Attempt{

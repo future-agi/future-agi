@@ -80,13 +80,19 @@ logger = structlog.get_logger(__name__)
 # 62: list the 43 CUA, simulation, voice, code-specialist and misc code evals
 #     that were hidden, and add 17 judges: reasoning (368-372), healthcare
 #     (373-376), finance (377-380) and sales (381-384).
-SYSTEM_EVALS_VERSION = 62
+# 63: answer_similarity's PhoneticSimilarity comparator uses standard Soundex
+#     (vowels separate repeated codes: Tymczak -> T522, Honeyman -> H555).
+SYSTEM_EVALS_VERSION = 63
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
 _SEED_EVALS_LOCK_KEY = 0x5EED_E7A1
 
 SYSTEM_EVALS_DIR = Path(__file__).resolve().parent.parent.parent / "system_evals"
+
+# The libyaml parser builds the same safe types as yaml.safe_load, much faster.
+# PyYAML leaves it out when it was built without libyaml.
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def load_yaml_evals():
@@ -99,7 +105,7 @@ def load_yaml_evals():
         for filepath in sorted(dirpath.glob("*.yaml")):
             try:
                 with open(filepath) as f:
-                    data = yaml.safe_load(f)
+                    data = yaml.load(f, Loader=_YAML_SAFE_LOADER)
                 if data:
                     data["_source_file"] = str(filepath.relative_to(SYSTEM_EVALS_DIR))
                     data["_track"] = subdir

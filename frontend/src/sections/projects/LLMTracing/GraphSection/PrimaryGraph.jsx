@@ -35,7 +35,12 @@ import {
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { escapeHtml } from "src/sections/dashboards/widgetUtils";
+import {
+  escapeHtml,
+  formatBucketTimestamp,
+  getBucketDateFormat,
+  isSubDayGranularity,
+} from "src/sections/dashboards/widgetUtils";
 import BoundedCursorPaginationControl from "src/components/BoundedCursorPaginationControl";
 import ReactApexChart from "react-apexcharts";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -1148,7 +1153,8 @@ const PrimaryGraph = ({
       xaxis: {
         type: "datetime",
         labels: {
-          datetimeUTC: false,
+          // Keep calendar ticks at UTC midnight and hourly ticks local.
+          datetimeUTC: !isSubDayGranularity(selectedInterval),
           style: { fontSize: "11px", colors: theme.palette.text.disabled },
           datetimeFormatter: {
             year: "yyyy",
@@ -1209,7 +1215,14 @@ const PrimaryGraph = ({
         shared: true,
         intersect: false,
         theme: theme.palette.mode,
-        x: { format: "dd MMM yyyy HH:mm" },
+        x: {
+          formatter: (value) =>
+            formatBucketTimestamp(
+              value,
+              getBucketDateFormat(selectedInterval),
+              selectedInterval,
+            ),
+        },
         y: {
           title: {
             formatter: (name) =>
@@ -1240,6 +1253,7 @@ const PrimaryGraph = ({
       barColor,
       theme,
       handleZoomed,
+      selectedInterval,
       trafficLabel,
       trafficSeriesName,
       metricData,

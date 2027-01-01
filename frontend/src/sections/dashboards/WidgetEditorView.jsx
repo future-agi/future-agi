@@ -5943,7 +5943,7 @@ function WidgetEditorBody() {
             !previewPreparing &&
             !previewFailureBlocksRendering
               ? (() => {
-                  const maxVal = barData.maxVal || 1;
+                  const { maxVal } = barData;
                   const allIndicesBar = previewSeries.map((_, idx) => idx);
                   const toggleBarSeries = (si) => {
                     const current = visibleSeries || new Set(allIndicesBar);
@@ -6127,15 +6127,10 @@ function WidgetEditorBody() {
                                           seriesColorMap,
                                           palette,
                                         );
-                                        const pct =
-                                          maxVal > 0
-                                            ? (Math.abs(seg.numericValue) /
-                                                maxVal) *
-                                              100
-                                            : 0;
-                                        const segWidth = isStacked
-                                          ? pct
-                                          : Math.max(pct, 1);
+                                        const segWidth =
+                                          (Math.abs(seg.numericValue) /
+                                            maxVal) *
+                                          100;
                                         return (
                                           <Box
                                             key={seg.key}

@@ -9680,6 +9680,10 @@ export const AgentccDecisionsModelsListResponse = zod.object({
           })
           .optional()
           .describe("Absent when the gateway has no price for the model."),
+        credential_mode: zod
+          .enum(["byok", "managed", "unavailable"])
+          .optional(),
+        payer: zod.enum(["own_provider_key", "future_agi_credits"]).optional(),
       }),
     ),
   }),
@@ -31692,6 +31696,12 @@ export const ModelHubApiModelsListListResponse = zod.object({
             provider: zod.string().min(1),
             label: zod.string().min(1),
             is_available: zod.boolean(),
+            credential_mode: zod
+              .enum(["byok", "managed", "unavailable"])
+              .optional(),
+            payer: zod
+              .enum(["own_provider_key", "future_agi_credits"])
+              .optional(),
           }),
         )
         .optional(),
@@ -188047,6 +188057,8 @@ export const TracerInstantEvalEstimateCreateResponse = zod.object({
       message: zod.string().min(1),
       sample_size: zod.number(),
     }),
+    credential_mode: zod.enum(["byok", "managed", "unavailable"]).optional(),
+    payer: zod.enum(["own_provider_key", "future_agi_credits"]).optional(),
   }),
 });
 

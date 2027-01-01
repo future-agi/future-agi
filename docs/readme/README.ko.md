@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud:
+
 ```bash
 fi-instrument python app.py      # uvicorn, celery 등 다른 명령에서도 작동
+```
+
+자체 호스팅에서는 `fi-instrument`, `init()`, `FI_AUTO_INSTRUMENT` 대신 `app.py`에서 `register()`로 추적을 설정한 다음 `python app.py`를 실행합니다.
+
+```python
+# app.py: 같은 OpenAI 호출을 register()로 추적
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 사이드바에서 <b>Tracing</b>을 열고 `my-agent`를 선택하면 호출의 입력, 출력, 토큰 수, 소요 시간을 볼 수 있습니다. 다음으로 [평가를 실행해 점수를 매기거나](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next) 에이전트의 [테스트 환경을 만들어 보세요](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next).
 
 <details>
 <summary><b>코드 한 줄로 설정하려면?</b></summary>
+
+아래 방법은 Future AGI Cloud용입니다. 자체 호스팅에서는 이 방법들이 `FI_TRACES_URL`을 지원할 때까지 3단계의 `register()`를 사용하세요.
 
 ```python
 import fi_instrumentation

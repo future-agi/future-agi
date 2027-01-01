@@ -35,10 +35,20 @@ func messagesRoutingTranslationUnsupported() *models.APIError {
 		"This Messages request contains native-only fields that cannot be sent to the provider of this model. Use a canonical-compatible Messages request, or a model of a provider that speaks the Messages API.")
 }
 
+func messagesContainerUploadUnsupported() *models.APIError {
+	return models.ErrBadRequest("unsupported_content",
+		"This /v1/messages route translates requests and cannot forward container_upload file references. Send the file as an inline document in a user message outside tool_result, or use native Anthropic passthrough with a key that can access the file.")
+}
+
 // messagesToolResultTranslationError applies the translator's nested tool-result
 // boundary (text and pictures) to ALL canonical routes, not only native providers with
 // routing enabled. Keep this separate from the native-field allowlist below:
 // canonical routes also support gateway metadata such as session_id.
+// A container_upload block is refused too, in any turn and in a tool result: it names a
+// file in an Anthropic account, and the translation has no form for it. Other
+// content that is refused here keeps its code, also beside such a block: a document, audio
+// or video in the same tool result, for one. Only the general code of a tool result gives
+// way to this one.
 // What the translator leaves out of a message besides is named in a header and refused
 // by nobody (messagesLeftOut). Native pass-through does not come here; Anthropic
 // validates its own requests.
@@ -47,11 +57,14 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 	if json.Unmarshal(body, &req) != nil {
 		return models.ErrBadRequest("invalid_request", "Invalid Messages request")
 	}
+	upload := false // a container_upload block outside a tool result
 	for _, turn := range req.Messages {
 		if messagesString(turn.Content) {
 			continue
 		}
-		if messagesHasSearchResult(turn.Content) {
+		// The source of a search_result is a string, which ContentBlock does not decode, so
+		// such a request has never been translated.
+		if messagesHasBlock(turn.Content, "search_result") {
 			return models.ErrBadRequest("messages_document_unsupported",
 				"search_result blocks can't be sent to this model's provider through /v1/messages. Put the text of the result in a text block, or use an Anthropic model.")
 		}
@@ -60,27 +73,33 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 			return models.ErrBadRequest("invalid_request", "Invalid Messages content")
 		}
 		for _, block := range blocks {
+			upload = upload || block.Type == "container_upload"
 			if block.Type == "tool_result" && block.Content != nil && !messagesResultTranslates(block.Content) {
 				if messagesToolResultHasMedia(block.Content) {
 					return models.ErrBadRequest(anthropicfmt.CodeToolResultMediaUnsupported,
 						"Documents, audio or video inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model, or put the document in a user content block outside tool_result.")
 				}
+				if messagesHasBlock(block.Content, "container_upload") {
+					return messagesContainerUploadUnsupported()
+				}
 				return messagesRoutingTranslationUnsupported()
 			}
 		}
 	}
+	if upload {
+		return messagesContainerUploadUnsupported()
+	}
 	return nil
 }
 
-// messagesHasSearchResult reports a search_result block. Its source is a string, which
-// ContentBlock does not decode, so such a request has never been translated.
-func messagesHasSearchResult(content json.RawMessage) bool {
+// messagesHasBlock reports a block of that kind in a list of content blocks.
+func messagesHasBlock(content json.RawMessage, kind string) bool {
 	var blocks []struct {
 		Type string `json:"type"`
 	}
 	_ = json.Unmarshal(content, &blocks) // malformed content has a refusal of its own
 	for _, block := range blocks {
-		if block.Type == "search_result" {
+		if block.Type == kind {
 			return true
 		}
 	}
