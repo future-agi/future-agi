@@ -221893,6 +221893,10 @@ export const usageV2CheckLimitCreateBodyDimensionMax = 64;
 export const usageV2CheckLimitCreateBodyAmountDefault = `1.0000`;
 export const usageV2CheckLimitCreateBodyPeriodMax = 7;
 
+export const usageV2CheckLimitCreateBodyPeriodRegExp = new RegExp(
+  "^20[0-9]{2}-(0[1-9]|1[0-2])$",
+);
+
 export const UsageV2CheckLimitCreateBody = zod.object({
   resource: zod
     .string()
@@ -221917,6 +221921,7 @@ export const UsageV2CheckLimitCreateBody = zod.object({
     .string()
     .min(1)
     .max(usageV2CheckLimitCreateBodyPeriodMax)
+    .regex(usageV2CheckLimitCreateBodyPeriodRegExp)
     .optional(),
 });
 
@@ -222639,6 +222644,10 @@ export const usageV2RetentionPreviewCreateBodyDaysMax = 3650;
 
 export const usageV2RetentionPreviewCreateBodyPeriodMax = 7;
 
+export const usageV2RetentionPreviewCreateBodyPeriodRegExp = new RegExp(
+  "^20[0-9]{2}-(0[1-9]|1[0-2])$",
+);
+
 export const UsageV2RetentionPreviewCreateBody = zod.object({
   data_type: zod
     .enum(["traces", "gateway_logs", "eval_results", "simulation_recordings"])
@@ -222652,6 +222661,7 @@ export const UsageV2RetentionPreviewCreateBody = zod.object({
     .string()
     .min(1)
     .max(usageV2RetentionPreviewCreateBodyPeriodMax)
+    .regex(usageV2RetentionPreviewCreateBodyPeriodRegExp)
     .optional(),
   gateway_log_storage_mode: zod
     .enum(["off", "raw_050", "observe_100"])
@@ -222667,6 +222677,9 @@ export const usageV2RetentionUpdateCreateBodyDaysMax = 3650;
 
 export const usageV2RetentionUpdateCreateBodyPeriodMax = 7;
 
+export const usageV2RetentionUpdateCreateBodyPeriodRegExp = new RegExp(
+  "^20[0-9]{2}-(0[1-9]|1[0-2])$",
+);
 export const usageV2RetentionUpdateCreateBodyConfirmDaysMax = 3650;
 
 export const UsageV2RetentionUpdateCreateBody = zod.object({
@@ -222682,6 +222695,7 @@ export const UsageV2RetentionUpdateCreateBody = zod.object({
     .string()
     .min(1)
     .max(usageV2RetentionUpdateCreateBodyPeriodMax)
+    .regex(usageV2RetentionUpdateCreateBodyPeriodRegExp)
     .optional(),
   gateway_log_storage_mode: zod
     .enum(["off", "raw_050", "observe_100"])

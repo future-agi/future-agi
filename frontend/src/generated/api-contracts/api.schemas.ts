@@ -98405,6 +98405,7 @@ export interface CheckLimitV2RequestApi {
   /**
    * @minLength 1
    * @maxLength 7
+   * @pattern ^20[0-9]{2}-(0[1-9]|1[0-2])$
    */
   period?: string;
 }
@@ -98741,6 +98742,7 @@ export interface RetentionPreviewV2RequestApi {
   /**
    * @minLength 1
    * @maxLength 7
+   * @pattern ^20[0-9]{2}-(0[1-9]|1[0-2])$
    */
   period?: string;
   gateway_log_storage_mode?: RetentionPreviewV2RequestApiGatewayLogStorageMode;
@@ -98775,6 +98777,7 @@ export interface RetentionUpdateV2RequestApi {
   /**
    * @minLength 1
    * @maxLength 7
+   * @pattern ^20[0-9]{2}-(0[1-9]|1[0-2])$
    */
   period?: string;
   gateway_log_storage_mode?: RetentionUpdateV2RequestApiGatewayLogStorageMode;
