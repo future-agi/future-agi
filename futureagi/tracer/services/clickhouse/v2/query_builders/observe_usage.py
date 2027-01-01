@@ -122,19 +122,30 @@ class ObserveUsageFilterBuilderV2(ClickHouseFilterBuilderV2):
         # tuple membership so identical trace IDs cannot pool or cross-match.
         identity = "project_id, trace_id" if self._org_scoped else "trace_id"
         lhs = f"({identity})" if self._org_scoped else identity
+        usage_agg = usage_aggregate_sql(coverage="usage_coverage", materialized=True)
+        usage_coverage = usage_coverage_sql(attrs="attrs_string", include_summary=True)
         return f"""{lhs} IN (
             SELECT {identity} FROM (
-                SELECT project_id, trace_id, {usage_aggregate_sql(coverage="usage_coverage")}
+                SELECT project_id, trace_id,
+                       usage_metrics.2 AS usage_cost,
+                       usage_metrics.3 AS usage_total_tokens,
+                       usage_metrics.4 AS usage_prompt_tokens,
+                       usage_metrics.5 AS usage_completion_tokens
                 FROM (
-                    SELECT id, parent_span_id, name, observation_type, project_id,
-                           cost, total_tokens, prompt_tokens, completion_tokens, trace_id,
-                           {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage
-                    FROM spans FINAL
-                    PREWHERE {self._project_scope_predicate()}
-                        {self._candidate_filter("trace_id")}
-                    WHERE is_deleted = 0
-                ) AS live_usage_spans
-                GROUP BY project_id, trace_id
+                    SELECT project_id, trace_id, {usage_agg}
+                    FROM (
+                        SELECT id, parent_span_id, name, observation_type, project_id,
+                               cost, total_tokens, prompt_tokens, completion_tokens,
+                               trace_id,
+                               {usage_coverage} AS usage_coverage
+                        FROM spans FINAL
+                        PREWHERE {self._project_scope_predicate()}
+                            {self._candidate_filter("trace_id")}
+                        WHERE is_deleted = 0
+                    ) AS live_usage_spans
+                    GROUP BY project_id, trace_id
+                ) AS trace_usage_grouped
+                ARRAY JOIN trace_usage_metrics AS usage_metrics
             ) AS trace_usage
             WHERE {predicate}
         )"""
@@ -286,6 +297,12 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                 ["project_id", "trace_id", "parent_span_id", *fields, *USAGE_COLUMNS]
             )
         )
+        usage_agg = usage_aggregate_sql(
+            prefix="live.",
+            coverage="live.usage_coverage",
+            materialized=True,
+        )
+        usage_coverage = usage_coverage_sql(attrs="attrs_string", include_summary=True)
         source = f"""
             SELECT project_id, trace_id,
                 root.1 AS root_span_id, root.2 AS start_time,
@@ -297,28 +314,36 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                 usage_cost AS cost, usage_total_tokens AS total_tokens,
                 usage_prompt_tokens AS prompt_tokens, usage_completion_tokens AS completion_tokens
             FROM (
-                SELECT project_id, trace_id,
-                    argMaxIf(tuple({root_fields}),
-                        tuple(live.start_time, live.id, live.observation_type, live.service_name),
-                        {root_condition}) AS root,
-                    {usage_aggregate_sql(prefix="live.", coverage="live.usage_coverage")}
+                SELECT project_id, trace_id, root,
+                    usage_metrics.2 AS usage_cost,
+                    usage_metrics.3 AS usage_total_tokens,
+                    usage_metrics.4 AS usage_prompt_tokens,
+                    usage_metrics.5 AS usage_completion_tokens
                 FROM (
-                    SELECT {source_columns},
-                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}{content_select}
-                    FROM spans FINAL
-                    PREWHERE {self.project_filter_sql()}{id_condition}
-                        AND start_time >= fromUnixTimestamp64Micro(%(usage_span_floor_us)s)
-                        AND start_time < fromUnixTimestamp64Micro(%(usage_span_ceil_us)s)
-                        AND trace_id IN (
-                            SELECT trace_id FROM spans
-                            PREWHERE {self.project_filter_sql()}
-                                AND {time_condition}
-                            WHERE parent_span_id IS NULL OR parent_span_id = ''
-                        )
-                    WHERE is_deleted = 0
-                ) AS live
-                GROUP BY project_id, trace_id
-                HAVING countIf({root_condition}) > 0{sim_having}{content_having}
+                    SELECT project_id, trace_id,
+                        argMaxIf(tuple({root_fields}),
+                            tuple(live.start_time, live.id, live.observation_type, live.service_name),
+                            {root_condition}) AS root,
+                        {usage_agg}
+                    FROM (
+                        SELECT {source_columns},
+                            {usage_coverage} AS usage_coverage{sim_select}{content_select}
+                        FROM spans FINAL
+                        PREWHERE {self.project_filter_sql()}{id_condition}
+                            AND start_time >= fromUnixTimestamp64Micro(%(usage_span_floor_us)s)
+                            AND start_time < fromUnixTimestamp64Micro(%(usage_span_ceil_us)s)
+                            AND trace_id IN (
+                                SELECT trace_id FROM spans
+                                PREWHERE {self.project_filter_sql()}
+                                    AND {time_condition}
+                                WHERE parent_span_id IS NULL OR parent_span_id = ''
+                            )
+                        WHERE is_deleted = 0
+                    ) AS live
+                    GROUP BY project_id, trace_id
+                    HAVING countIf({root_condition}) > 0{sim_having}{content_having}
+                ) AS trace_usage
+                ARRAY JOIN trace_usage_metrics AS usage_metrics
             ) AS usage_roots
             WHERE {predicate or "1 = 1"}
         """
