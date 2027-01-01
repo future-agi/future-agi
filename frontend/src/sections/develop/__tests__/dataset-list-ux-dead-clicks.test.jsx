@@ -30,6 +30,7 @@ import { NameCell, RowMenu } from "../DatasetListCells";
 import DatasetCardList from "../DatasetCardList";
 import { datasetListColumns } from "../datasetListColumns";
 import { DATASET_LIST_COLUMNS } from "../datasetList";
+import { DATASET_FIELDS } from "../organize/datasetFields";
 import { groupColumnOf, groupOfColumn } from "../organize/datasetListView";
 import { tableGroups, withGroupCondition } from "../organize/groupFilter";
 import RealMoveToFolderDialog from "../organize/RealMoveToFolderDialog";
@@ -454,13 +455,90 @@ describe("Grouped Show all, Cmd/middle-click row open & deleted columns suppress
       { field, filters: existing, onShowAll },
     );
     groups[0].onShowAll();
-    expect(onShowAll).toHaveBeenCalledWith(next, expect.objectContaining({ key: "Asha Rao" }));
+    expect(onShowAll).toHaveBeenCalledWith(
+      next,
+      expect.objectContaining({ key: "Asha Rao" }),
+    );
   });
 
-  it("DataTable forwards mouse event on Cmd-click and handles middle-click (auxclick) on rows", () => {
+  it("withGroupCondition preserves distinct predicates on multivalued fields (tag=billing + Show all qa) and deduplicates exact matches", () => {
+    const tagField = DATASET_FIELDS.find((f) => f.id === "tag");
+    expect(tagField?.multi).toBe(true);
+    const billing = {
+      column_id: "tag",
+      filter_config: {
+        filter_type: "categorical",
+        filter_op: "in",
+        filter_value: ["billing"],
+      },
+    };
+    const expanded = withGroupCondition([billing], tagField, { key: "qa" });
+    expect(expanded).toEqual([
+      billing,
+      {
+        column_id: "tag",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["qa"],
+        },
+      },
+    ]);
+    // Repeated Show all on the same group does not duplicate the condition.
+    expect(withGroupCondition(expanded, tagField, { key: "qa" })).toEqual(
+      expanded,
+    );
+  });
+
+  it("DataTable keeps actions cell padding: 0 even when pinnedRight='actions' under horizontal overflow", async () => {
+    const proto = HTMLElement.prototype;
+    const own = (k, v) =>
+      Object.defineProperty(proto, k, {
+        configurable: true,
+        get() {
+          return this.classList?.contains("MuiDataGrid-virtualScroller")
+            ? v
+            : 0;
+        },
+      });
+    own("scrollWidth", 1200);
+    own("clientWidth", 600);
+    try {
+      render(
+        <DataTable
+          ariaLabel="Datasets"
+          columns={[
+            { id: "name", accessorKey: "name", header: "Name", size: 800 },
+            { id: "actions", header: "", size: 48, enableSorting: false },
+          ]}
+          data={[{ id: "ds-1", name: "Golden" }]}
+          rowCount={1}
+          pinnedRight="actions"
+          showScrollbar
+        />,
+      );
+      await screen.findByText("Golden");
+      const cell = document.querySelector(
+        '.MuiDataGrid-cell[data-field="actions"]',
+      );
+      await waitFor(() =>
+        expect(getComputedStyle(cell).position).toBe("sticky"),
+      );
+      expect(getComputedStyle(cell).paddingLeft).toBe("0px");
+      expect(getComputedStyle(cell).paddingRight).toBe("0px");
+    } finally {
+      delete proto.scrollWidth;
+      delete proto.clientWidth;
+    }
+  });
+
+  it("DataTable forwards mouse event on Cmd-click and makes middle-click opt-in via onRowAuxClick", () => {
     const onRowClick = vi.fn();
-    const columns = [{ id: "name", accessorKey: "name", header: "Name", meta: { flex: 1 } }];
-    render(
+    const onRowAuxClick = vi.fn();
+    const columns = [
+      { id: "name", accessorKey: "name", header: "Name", meta: { flex: 1 } },
+    ];
+    const { rerender } = render(
       <DataTable
         ariaLabel="Datasets"
         columns={columns}
@@ -476,16 +554,35 @@ describe("Grouped Show all, Cmd/middle-click row open & deleted columns suppress
       expect.objectContaining({ metaKey: true }),
     );
 
+    // Without onRowAuxClick, middle-click never triggers onRowClick for shared callers.
     onRowClick.mockClear();
     const rowEl = document.querySelector('.MuiDataGrid-row[data-id="ds-1"]');
     fireEvent(
       rowEl,
       new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
     );
-    expect(onRowClick).toHaveBeenCalledWith(
+    expect(onRowClick).not.toHaveBeenCalled();
+
+    // With opt-in onRowAuxClick, middle-click delivers the row and event.
+    rerender(
+      <DataTable
+        ariaLabel="Datasets"
+        columns={columns}
+        data={[{ id: "ds-1", name: "Golden" }]}
+        rowCount={1}
+        onRowClick={onRowClick}
+        onRowAuxClick={onRowAuxClick}
+      />,
+    );
+    fireEvent(
+      document.querySelector('.MuiDataGrid-row[data-id="ds-1"]'),
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    );
+    expect(onRowAuxClick).toHaveBeenCalledWith(
       expect.objectContaining({ id: "ds-1" }),
       expect.objectContaining({ button: 1 }),
     );
+    expect(onRowClick).not.toHaveBeenCalled();
   });
 
   it("useDatasetColumnsLite suppresses fetches for deleting datasets and cancels cached queries", async () => {

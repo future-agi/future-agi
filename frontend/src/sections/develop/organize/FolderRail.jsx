@@ -34,8 +34,10 @@ const Count = ({ n }) => (
 Count.propTypes = { n: PropTypes.number };
 
 // Design-system row actions (css-baseline `.row-hover-action`): shown on
-// row hover or keyboard focus, and while their menu is open.
+// row hover or keyboard focus, and while their menu is open. Pointer events
+// are disabled locally at rest so hidden ⋯ buttons never steal folder clicks.
 const SHOW_ROW_ACTION = {
+  "& .row-hover-action": { pointerEvents: "none" },
   "&:hover .row-hover-action, &:focus-within .row-hover-action": {
     opacity: 1,
     pointerEvents: "auto",
@@ -43,6 +45,9 @@ const SHOW_ROW_ACTION = {
   "& .row-hover-action[aria-expanded='true']": {
     opacity: 1,
     pointerEvents: "auto",
+  },
+  "@media (hover: none)": {
+    "& .row-hover-action": { opacity: 1, pointerEvents: "auto" },
   },
 };
 

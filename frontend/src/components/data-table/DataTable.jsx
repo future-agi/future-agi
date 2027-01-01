@@ -127,9 +127,11 @@ export default function DataTable({
   headerHeight: headerHeightProp,
   enableSelection = false,
   // Additive (R3 P1): row class (active/focus ring), right-click per row,
-  // a custom empty overlay node and the grid's accessible name.
+  // opt-in middle-click per row, a custom empty overlay node and the grid's
+  // accessible name.
   getRowClassName,
   onRowContextMenu,
+  onRowAuxClick,
   emptyContent,
   ariaLabel,
   // Additive (one view, ONE-VIEW-SPEC §3.2 / §3.10): `layout` from
@@ -650,6 +652,7 @@ export default function DataTable({
         right: 0,
         zIndex: 2,
         bgcolor: "background.paper",
+        ...(pinRight.field === "actions" ? { padding: "0px" } : {}),
         ...edge,
       };
       out[`& .MuiDataGrid-row:hover .MuiDataGrid-cell${sel}`] = tint(
@@ -891,7 +894,7 @@ export default function DataTable({
         aria-label={ariaLabel}
         slots={slots}
         slotProps={
-          onRowContextMenu || onRowClick
+          onRowContextMenu || onRowAuxClick
             ? {
                 row: {
                   ...(onRowContextMenu
@@ -904,7 +907,7 @@ export default function DataTable({
                         },
                       }
                     : {}),
-                  ...(onRowClick
+                  ...(onRowAuxClick
                     ? {
                         onAuxClick: (event) => {
                           if (event.button !== 1) return;
@@ -917,7 +920,7 @@ export default function DataTable({
                           const row = findRowFromEvent(event);
                           if (!row || row.__group) return;
                           event.preventDefault();
-                          onRowClick(row, event);
+                          onRowAuxClick(row, event);
                         },
                       }
                     : {}),
@@ -1004,7 +1007,7 @@ export default function DataTable({
           // Actions column owns its full cell hit area so missing ⋮ by 2 px
           // never navigates away via row click.
           '& .MuiDataGrid-cell[data-field="actions"]': {
-            padding: 0,
+            padding: "0px",
           },
           // W9 A3: group header rows: a quiet band, no checkbox; clicking
           // anywhere on the row toggles the group when onToggleGroup is wired.
@@ -1042,6 +1045,11 @@ export default function DataTable({
               }
             : {}),
           ...pinSx,
+          // Keep actions cell zero padding even when pinnedRight="actions"
+          // applies sticky styles via pinSx under horizontal overflow.
+          '&& .MuiDataGrid-cell[data-field="actions"]': {
+            padding: "0px",
+          },
           ...(Object.keys(scrollerSx).length
             ? { "& .MuiDataGrid-virtualScroller": scrollerSx }
             : {}),

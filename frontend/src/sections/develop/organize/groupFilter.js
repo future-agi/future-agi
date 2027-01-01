@@ -63,14 +63,25 @@ export function groupCondition(field, group) {
   };
 }
 
+const sameCondition = (a, b) =>
+  a?.column_id === b?.column_id &&
+  a?.filter_config?.filter_op === b?.filter_config?.filter_op &&
+  JSON.stringify(a?.filter_config?.filter_value ?? null) ===
+    JSON.stringify(b?.filter_config?.filter_value ?? null);
+
 /**
- * Filters with any existing condition for `field.id` replaced by `group`'s
- * condition, so repeated `Show all` clicks never accumulate duplicates.
+ * Adds `group`'s condition to `filters` without accumulating duplicates.
+ * For multivalued fields (`tag`, `agent`), preserves distinct predicates
+ * (e.g. `tag=billing` when expanding group `qa`) and deduplicates exact
+ * matches; for single-valued fields, replaces any previous condition on the
+ * same field.
  */
 export function withGroupCondition(filters, field, group) {
   const next = groupCondition(field, group);
-  const rest = (filters ?? []).filter((c) => c?.column_id !== field.id);
-  return [...rest, next];
+  const list = filters ?? [];
+  if (list.some((c) => sameCondition(c, next))) return list;
+  if (field?.multi) return [...list, next];
+  return [...list.filter((c) => c?.column_id !== field.id), next];
 }
 
 /**

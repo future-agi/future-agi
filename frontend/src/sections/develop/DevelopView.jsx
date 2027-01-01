@@ -1466,11 +1466,12 @@ const DevelopView = () => {
                   setSelectedIds(selected.map((item) => item.id))
                 }
                 onRowClick={(row, event) => {
-                  const newTab = Boolean(
-                    event?.metaKey || event?.ctrlKey || event?.button === 1,
-                  );
+                  const newTab = Boolean(event?.metaKey || event?.ctrlKey);
                   if (!newTab) setActiveId(row.id);
                   openDataset(row, { newTab });
+                }}
+                onRowAuxClick={(row, event) => {
+                  if (event?.button === 1) openDataset(row, { newTab: true });
                 }}
                 onRowContextMenu={(row, e) =>
                   setContextMenu({ row, x: e.clientX, y: e.clientY })
