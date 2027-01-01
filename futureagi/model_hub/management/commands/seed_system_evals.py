@@ -82,7 +82,8 @@ logger = structlog.get_logger(__name__)
 #     (373-376), finance (377-380) and sales (381-384).
 # 63: answer_similarity's PhoneticSimilarity comparator uses standard Soundex
 #     (vowels separate repeated codes: Tymczak -> T522, Honeyman -> H555).
-SYSTEM_EVALS_VERSION = 63
+# 64: count repeated actions in order-independent trajectory_match scores.
+SYSTEM_EVALS_VERSION = 64
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
