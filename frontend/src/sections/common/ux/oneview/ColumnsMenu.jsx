@@ -65,24 +65,52 @@ const tip = (title, node) => <ClickTip title={title}>{node}</ClickTip>;
 // IT-R5 G3 (S3): why a column has a lock.
 export const LOCK_TIP = "Row and Input stay frozen so you never lose the row";
 
+/** Context-aware lock tooltip so non-grid lists (e.g. Dataset List) never show grid copy. */
+export const lockTipOf = (col) =>
+  col?.lockReason ??
+  (col?.id === "row" || col?.id === "input"
+    ? LOCK_TIP
+    : `${col?.label ?? "This column"} is always shown`);
+
 /**
  * IT-R5 G3 (S3): the share of the grid's width its frozen columns take
- * (0..1), from the widest grid on the page; null when there is none.
+ * (0..1), from the widest grid on the page (AG Grid or MUI DataGrid);
+ * null when there is none.
  */
 export function frozenShare(
   doc = typeof document === "undefined" ? null : document,
 ) {
   if (!doc) return null;
-  const roots = [...doc.querySelectorAll(".ag-root-wrapper")].filter(
+  const agRoots = [...doc.querySelectorAll(".ag-root-wrapper")].filter(
     (r) => r.getBoundingClientRect().width > 0,
   );
-  const root = roots.sort(
+  if (agRoots.length) {
+    const root = agRoots.sort(
+      (a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width,
+    )[0];
+    const total = root.getBoundingClientRect().width;
+    const pinned = root.querySelector(".ag-pinned-left-header");
+    const w = pinned ? pinned.getBoundingClientRect().width : 0;
+    return total > 0 ? w / total : null;
+  }
+  const muiRoots = [...doc.querySelectorAll(".MuiDataGrid-root")].filter(
+    (r) => r.getBoundingClientRect().width > 0,
+  );
+  const muiRoot = muiRoots.sort(
     (a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width,
   )[0];
-  if (!root) return null;
-  const total = root.getBoundingClientRect().width;
-  const pinned = root.querySelector(".ag-pinned-left-header");
-  const w = pinned ? pinned.getBoundingClientRect().width : 0;
+  if (!muiRoot) return null;
+  const total = muiRoot.getBoundingClientRect().width;
+  const firstRow = muiRoot.querySelector(".MuiDataGrid-row");
+  if (!firstRow) return 0;
+  let w = 0;
+  firstRow.querySelectorAll(".MuiDataGrid-cell").forEach((cell) => {
+    const style =
+      typeof window !== "undefined" ? window.getComputedStyle(cell) : null;
+    if (style?.position === "sticky" && style.left !== "auto") {
+      w += cell.getBoundingClientRect().width;
+    }
+  });
   return total > 0 ? w / total : null;
 }
 
@@ -185,7 +213,7 @@ function ColumnRow({
       </Typography>
       {col.locked &&
         tip(
-          LOCK_TIP,
+          lockTipOf(col),
           <Box
             component="span"
             aria-label="Always shown"

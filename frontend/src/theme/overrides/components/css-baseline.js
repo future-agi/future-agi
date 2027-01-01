@@ -30,6 +30,7 @@ export function cssBaseline(theme) {
         // with className="row-hover-action".
         ".row-hover-action": {
           opacity: 0,
+          pointerEvents: "none",
           transition: "opacity 120ms",
         },
         [[
@@ -42,9 +43,10 @@ export function cssBaseline(theme) {
           ".row-hover-action:focus-visible",
         ].join(", ")]: {
           opacity: 1,
+          pointerEvents: "auto",
         },
         "@media (hover: none)": {
-          ".row-hover-action": { opacity: 1 },
+          ".row-hover-action": { opacity: 1, pointerEvents: "auto" },
         },
         "#root, #__next": {
           width: "100%",

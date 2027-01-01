@@ -204,4 +204,18 @@ describe("the Datasets page on the real backend", () => {
     await waitFor(() => expect(h.viewMenu?.savedViews).toBeDefined());
     expect(h.viewMenu.savedViews.canShare).toBe(canShare);
   });
+
+  it("marks View modified when Starred is active and resets starred + search on Reset view", async () => {
+    renderWithRouter(
+      <QueryClientProvider client={client}>
+        <DevelopView />
+      </QueryClientProvider>,
+      { route: "/dashboard/develop?starred=1&q=Tickets" },
+    );
+    await waitFor(() => expect(h.table?.data).toHaveLength(1));
+    expect(h.viewMenu.isModified).toBe(true);
+    h.viewMenu.onReset();
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(h.viewMenu.isModified).toBe(false);
+  });
 });

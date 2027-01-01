@@ -23,6 +23,7 @@ import { useLocation, useNavigate } from "react-router";
 import { handedDeleteOf } from "./deleteHandoff";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
 import ListToolbar from "src/components/list-toolbar";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
@@ -272,8 +273,15 @@ const DevelopView = () => {
     return { filters: [], error: null };
   }, [view.f, caps.listFilters, caps.listFolders, serverListQuery]);
   const setFilters = useCallback(
-    (next) => setView({ f: urlFromFilters(next), page: 0 }),
-    [setView],
+    (next) =>
+      setView({
+        f: urlFromFilters(next),
+        ...(caps.real && next.some((c) => c?.column_id === "starred")
+          ? { starred: false }
+          : {}),
+        page: 0,
+      }),
+    [setView, caps.real],
   );
   // The list never asks for a Group by the server would refuse.
   const queryGroup =
@@ -317,7 +325,7 @@ const DevelopView = () => {
   const railOwn = railRest.length !== filters.length;
   const railQ = useDatasetListQuery(
     { pageSize: 1, search: view.q || null, filters: urlFromFilters(railRest) },
-    { enabled: railOwn },
+    { enabled: railOwn && !(caps.real && caps.listFolders) },
   );
   const railData =
     caps.real && caps.listFolders
@@ -657,8 +665,10 @@ const DevelopView = () => {
     const next = folderPickAfterMutation(current, change);
     if (next !== current) setFilters(withRailPick(filters, next));
   });
+  const hasFolders = Boolean(railData?.folders?.length);
   const railShown =
-    caps.listFolders && (caps.real || Boolean(railData?.folders?.length));
+    caps.listFolders &&
+    (hasFolders || (caps.real && folderInventory.isError));
 
   const columns = useMemo(
     () =>
@@ -667,8 +677,9 @@ const DevelopView = () => {
         rowActions,
         canEdit,
         canDelete,
-        draggable: canEdit && railShown,
-        extra: caps.real ? [] : datasetOrgColumns({ metadataKeys }),
+        draggable: canEdit && railShown && hasFolders,
+        starsAvailable: stars.available,
+        extra: serverListQuery ? datasetOrgColumns({ metadataKeys }) : [],
         real: caps.real,
       }),
     [
@@ -677,6 +688,9 @@ const DevelopView = () => {
       canEdit,
       canDelete,
       railShown,
+      hasFolders,
+      stars.available,
+      serverListQuery,
       metadataKeys,
       caps.real,
     ],
@@ -1179,8 +1193,12 @@ const DevelopView = () => {
                 }
               : undefined
           }
-          isModified={filtered || Boolean(groupBy)}
-          onReset={() => setView({ f: "", group: "", page: 0 })}
+          isModified={filtered || Boolean(groupBy) || starredOnly || searching}
+          onReset={() => {
+            cancelPendingSearch();
+            setSearchInput("");
+            setView({ f: "", group: "", q: "", starred: false, page: 0 });
+          }}
         />
         {pick.kind === "folder" && (
           <FolderBreadcrumb path={pick.path} onPick={pickRail} />
@@ -1199,24 +1217,37 @@ const DevelopView = () => {
             More
           </Button>
         )}
-        {caps.real && caps.listFolders && !phone && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={!canEdit}
-            startIcon={<Iconify icon="solar:add-folder-linear" width={14} />}
-            onClick={() => folderActions.open("create", "")}
-            sx={{
-              flexShrink: 0,
-              whiteSpace: "nowrap",
-              color: "text.secondary",
-              borderColor: "divider",
-            }}
-          >
-            New folder
-          </Button>
-        )}
+        {caps.real && caps.listFolders && !phone && (() => {
+          const newFolderBtn = (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canEdit}
+              startIcon={<Iconify icon="solar:add-folder-linear" width={14} />}
+              onClick={() => folderActions.open("create", "")}
+              sx={{
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+                color: "text.secondary",
+                borderColor: "divider",
+              }}
+            >
+              New folder
+            </Button>
+          );
+          return canEdit ? (
+            newFolderBtn
+          ) : (
+            <CustomTooltip
+              show
+              title="Viewers can't create folders"
+              size="small"
+            >
+              <span>{newFolderBtn}</span>
+            </CustomTooltip>
+          );
+        })()}
         {newButton}
       </ListToolbar>
       {phone && (
@@ -1287,7 +1318,7 @@ const DevelopView = () => {
       <FolderDndProvider selected={selectedItems} canEdit={canEdit}>
         <Box
           sx={{
-            flex: 1,
+            flex: !listBusy && !isError && !phone && items.length > 0 ? "0 1 auto" : 1,
             minHeight: 0,
             display: "flex",
             flexDirection: phone ? "column" : "row",
@@ -1301,7 +1332,13 @@ const DevelopView = () => {
                 width: phone ? "100%" : 208,
                 flexShrink: 0,
                 overflowY: "auto",
-                ...(phone && { maxHeight: 160 }),
+                ...(phone
+                  ? { maxHeight: 160 }
+                  : {
+                      pr: 1.5,
+                      borderRight: "1px solid",
+                      borderColor: "divider",
+                    }),
               }}
             >
               {caps.real && folderInventory.isError && (
@@ -1342,7 +1379,7 @@ const DevelopView = () => {
               <DatasetListSkeleton
                 phone={phone}
                 bars={layout.visibleIds.length - 1}
-                rail={caps.listFolders && caps.real}
+                rail={railShown}
               />
             ) : phone ? (
               items.length ? (
@@ -1406,6 +1443,7 @@ const DevelopView = () => {
                 headerMenu
                 enableSelection
                 selectOnHover
+                fitContent
                 rowHeight={dsSize.row.twoLine}
                 // the interface contract: Group by as full-width group rows (`Show all n` on a
                 // group larger than it shows); a column header's Group by is
@@ -1489,6 +1527,7 @@ const DevelopView = () => {
             pageSizeOptions={PAGE_SIZES}
             onPageChange={(p) => setView({ page: p })}
             onPageSizeChange={(size) => setView({ size, page: 0 })}
+            sx={{ borderTop: "none", py: 0, px: 0, minHeight: 0 }}
           />
         )}
       </Box>

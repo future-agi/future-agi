@@ -39,7 +39,7 @@ export const isMenuKey = (e) =>
 export function useHeaderMenu(layout, opts = {}) {
   const [state, setState] = useState(null); // {columnId, anchorPosition}
   const [columnsAt, setColumnsAt] = useState(null); // anchorPosition
-  const { sort, onSort, group, onGroup } = opts;
+  const { sort, onSort, group, onGroup, canFreeze } = opts;
 
   const close = useCallback(() => setState(null), []);
   const open = useCallback((columnId, target) => {
@@ -53,13 +53,14 @@ export function useHeaderMenu(layout, opts = {}) {
         onSort,
         group,
         onGroup,
+        canFreeze,
         onColumns: () => {
           // A ColumnsMenu / ViewMenu on the page opens; else our own panel.
           const at = state?.anchorPosition ?? null;
           if (!layout.openMenu?.()) setColumnsAt(at ?? { top: 120, left: 320 });
         },
       }),
-    [layout, sort, onSort, group, onGroup, state],
+    [layout, sort, onSort, group, onGroup, canFreeze, state],
   );
 
   const headerProps = useCallback(
@@ -175,15 +176,9 @@ export function HeaderMenuButton({ label, open = false, onOpen, sx }) {
         ml: 0.25,
         color: "text.secondary",
         flexShrink: 0,
-        // At rest it takes no room, so the sort arrow sits right after the
-        // label; the header's hover or focus opens it up.
-        ".MuiDataGrid-columnHeader:not(:hover):not(:focus-within) &": {
-          width: 0,
-          p: 0,
-          ml: 0,
-          overflow: "hidden",
-          opacity: 0,
-        },
+        // Keep its steady width so hovering right-aligned headers never shifts
+        // the label sideways; OneViewStyles fades and disables pointer events
+        // while hidden.
         ...sx,
       }}
     >

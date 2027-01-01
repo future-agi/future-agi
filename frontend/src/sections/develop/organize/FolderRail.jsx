@@ -38,8 +38,12 @@ Count.propTypes = { n: PropTypes.number };
 const SHOW_ROW_ACTION = {
   "&:hover .row-hover-action, &:focus-within .row-hover-action": {
     opacity: 1,
+    pointerEvents: "auto",
   },
-  "& .row-hover-action[aria-expanded='true']": { opacity: 1 },
+  "& .row-hover-action[aria-expanded='true']": {
+    opacity: 1,
+    pointerEvents: "auto",
+  },
 };
 
 function RailRow({
