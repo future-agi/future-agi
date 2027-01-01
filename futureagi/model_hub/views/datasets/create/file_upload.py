@@ -47,6 +47,16 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreationProgressResponseSerializer,
     LocalFileDatasetCreateStartedResponseSerializer,
 )
+from model_hub.services.dataset_job_writes import save_from_job
+from model_hub.services.file_import_state import (
+    ACTIVE_FILE_IMPORT_STATUSES,
+    IMPORT_DISPATCH_ERROR_MESSAGE,
+    IMPORT_INTERRUPTED_ERROR_MESSAGE,
+    mark_file_import_failed,
+    purge_incomplete_import_data,
+    record_file_import_workflow_id,
+    refresh_file_import_status,
+)
 from model_hub.services.file_media_dispatch import (
     MEDIA_FAILURE_MESSAGE,
     dispatch_import_media,
@@ -63,6 +73,7 @@ from model_hub.views.utils.dataset_limit import (
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import no_workspace_q
@@ -507,9 +518,20 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
     except Exception as e:
         traceback.print_exc()
         logger.exception(f"Error in bulk cell creation: {e}")
-        return 0, len(column_mapping)
+        raise
     finally:
         close_old_connections()
+
+
+def _current_temporal_workflow_id() -> str | None:
+    try:
+        from temporalio import activity
+
+        if activity.in_activity():
+            return activity.info().workflow_id
+    except Exception:  # noqa: BLE001 - outside a Temporal activity there is no ID
+        return None
+    return None
 
 
 def _resume_import_media_dispatch(dataset):
@@ -521,12 +543,18 @@ def _resume_import_media_dispatch(dataset):
         )
 
 
-@temporal_activity(time_limit=3600 * 2, queue="tasks_l")
+@temporal_activity(
+    time_limit=3600 * 2,
+    queue="tasks_l",
+    workflow_class=MarksFailedTaskWorkflow,
+)
 @file_import_activity
 def process_dataset_from_file(dataset_id, file_url, original_filename):
     """
-    Celery task to process dataset creation from uploaded file in background
+    Background activity to process dataset creation from an uploaded file.
     """
+    attempt_id = str(uuid.uuid4())
+    workflow_id = _current_temporal_workflow_id()
     try:
         close_old_connections()
 
@@ -535,23 +563,61 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
         # Update dataset metadata to show processing started; if table publication
         # already completed, only resume pending media dispatch without re-importing.
         with transaction.atomic():
-            dataset = Dataset.no_workspace_objects.select_for_update(of=("self",)).get(
-                id=dataset_id
+            dataset = (
+                Dataset.no_workspace_objects.select_for_update(
+                    of=("self",), no_key=True
+                )
+                .filter(id=dataset_id)
+                .first()
             )
-            dataset_config = dict(dataset.dataset_config or {})
+            if dataset is None:
+                logger.info(
+                    "Dataset was deleted; its file is not imported",
+                    dataset_id=str(dataset_id),
+                )
+                return
+            dataset_config = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
             if dataset_config.get("file_processing_status") == "completed":
                 _resume_import_media_dispatch(dataset)
                 return
+            purged = purge_incomplete_import_data(dataset.id)
+            if any(purged.values()):
+                logger.warning(
+                    "dataset_import_retry_purged_partial_data",
+                    dataset_id=str(dataset_id),
+                    attempt_id=attempt_id,
+                    purged_cells=purged["cells"],
+                    purged_rows=purged["rows"],
+                    purged_columns=purged["columns"],
+                )
             dataset_config.update(
                 {
                     "file_processing_status": "processing",
                     "file_processing_started_at": pd.Timestamp.now().isoformat(),
+                    "file_processing_attempt_id": attempt_id,
                     "original_filename": original_filename,
                     "file_url": file_url,
                 }
             )
+            if workflow_id:
+                dataset_config["file_processing_workflow_id"] = workflow_id
+            dataset_config.pop("file_processing_error", None)
+            dataset_config.pop("file_processing_failed_at", None)
             dataset.dataset_config = dataset_config
-            dataset.save(update_fields=["dataset_config"])
+            dataset.column_order = []
+            dataset.column_config = {}
+            dataset.save(
+                update_fields=[
+                    "dataset_config",
+                    "column_order",
+                    "column_config",
+                    "updated_at",
+                ]
+            )
 
         # Download file from Minio to temporary location
         temp_file_path = download_file_from_minio(
@@ -582,15 +648,9 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             data.columns = data.columns.str.strip()
 
-            # Convert empty or whitespace-only strings to None (pandas will convert to NaN)
-            # while preserving legitimate leading/trailing whitespace in non-empty cells
-            # so persisted text values match the upload preview parser.
+            # Strip whitespace, as "Add rows" from a file and the Hugging Face import do,
+            # and convert empty strings to None (pandas will convert to NaN)
             def process_value(x):
-                if isinstance(x, str):
-                    return None if x.strip() == "" else x
-                return x
-
-            def strip_value(x):
                 if isinstance(x, str):
                     stripped = x.strip()
                     return None if stripped == "" else stripped
@@ -610,10 +670,7 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Prepare columns
             for column_name in data.columns:
                 column_id = uuid.uuid4()
-                stripped_column = data[column_name].map(strip_value)
-                data_type = determine_data_type(stripped_column)
-                if data_type != DataTypeChoices.TEXT.value:
-                    data[column_name] = stripped_column
+                data_type = determine_data_type(data[column_name])
                 status = StatusType.RUNNING.value
                 if data_type in [
                     DataTypeChoices.IMAGE.value,
@@ -644,26 +701,59 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 rows_to_create.append(Row(id=row_id, dataset=dataset, order=i))
                 row_mapping[index] = str(row_id)
 
-            # Bulk create columns and rows
+            # Bulk create columns and rows under the dataset row lock so a retry
+            # or superseded attempt can never duplicate schema or rows.
             with transaction.atomic():
+                locked_dataset = (
+                    Dataset.no_workspace_objects.select_for_update(
+                        of=("self",), no_key=True
+                    )
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                if locked_dataset is None:
+                    logger.info(
+                        "Dataset was deleted; its import stops",
+                        dataset_id=str(dataset_id),
+                    )
+                    return
+                locked_config = (
+                    dict(locked_dataset.dataset_config)
+                    if isinstance(locked_dataset.dataset_config, dict)
+                    else {}
+                )
+                if locked_config.get("file_processing_status") == "completed":
+                    _resume_import_media_dispatch(locked_dataset)
+                    return
+                if locked_config.get("file_processing_attempt_id") != attempt_id:
+                    logger.info(
+                        "dataset_import_attempt_superseded",
+                        dataset_id=str(dataset_id),
+                        attempt_id=attempt_id,
+                    )
+                    return
+                purge_incomplete_import_data(locked_dataset.id)
                 Column.objects.bulk_create(columns_to_create)
                 Row.objects.bulk_create(rows_to_create)
 
-                # Update dataset configuration
-                dataset.column_order = column_order
-                dataset.column_config = column_config
-                dataset.save()
-
-            # Update progress
-            dataset_config.update(
-                {
-                    "file_processing_status": "creating_cells",
-                    "total_rows": len(data),
-                    "total_columns": len(data.columns),
-                }
-            )
-            dataset.dataset_config = dataset_config
-            dataset.save()
+                # Update dataset configuration and progress
+                saved = save_from_job(
+                    dataset_id,
+                    {
+                        "file_processing_status": "creating_cells",
+                        "total_rows": len(data),
+                        "total_columns": len(data.columns),
+                    },
+                    column_order=column_order,
+                    column_config=column_config,
+                )
+                if saved is None:
+                    logger.info(
+                        "Dataset was deleted; its import stops",
+                        dataset_id=str(dataset_id),
+                    )
+                    transaction.set_rollback(True)
+                    return
 
             # Process cells in bulk
             completed_cols, error_cols = handle_columns_bulk(
@@ -693,10 +783,34 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Commit completed publication and media handoff intent atomically;
             # schedule media dispatch outside the transaction via on_commit.
             with transaction.atomic():
-                dataset = Dataset.no_workspace_objects.select_for_update(
-                    of=("self",)
-                ).get(id=dataset_id)
-                dataset_config = dict(dataset.dataset_config or {})
+                locked_dataset = (
+                    Dataset.no_workspace_objects.select_for_update(
+                        of=("self",), no_key=True
+                    )
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                if locked_dataset is None:
+                    logger.info(
+                        "Dataset was deleted; its import stops",
+                        dataset_id=str(dataset_id),
+                    )
+                    return
+                dataset_config = (
+                    dict(locked_dataset.dataset_config)
+                    if isinstance(locked_dataset.dataset_config, dict)
+                    else {}
+                )
+                if dataset_config.get("file_processing_status") == "completed":
+                    _resume_import_media_dispatch(locked_dataset)
+                    return
+                if dataset_config.get("file_processing_attempt_id") != attempt_id:
+                    logger.info(
+                        "dataset_import_attempt_superseded",
+                        dataset_id=str(dataset_id),
+                        attempt_id=attempt_id,
+                    )
+                    return
                 dataset_config.update(
                     {
                         "file_processing_status": "completed",
@@ -714,9 +828,9 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 dataset_config.pop("file_processing_failed_at", None)
                 if has_media_cells:
                     dataset_config["file_media_dispatch_status"] = "pending"
-                dataset.dataset_config = dataset_config
-                dataset.save(update_fields=["dataset_config"])
-                _resume_import_media_dispatch(dataset)
+                locked_dataset.dataset_config = dataset_config
+                locked_dataset.save(update_fields=["dataset_config", "updated_at"])
+                _resume_import_media_dispatch(locked_dataset)
 
             logger.info(f"Successfully completed processing for dataset {dataset_id}")
 
@@ -732,31 +846,49 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             error_class=type(e).__name__,
         )
 
-        # Update dataset with error status only if publication has not completed;
-        # a post-commit media dispatch failure leaves publication intact.
+        # Update dataset with error status only if publication has not completed
+        # and no newer attempt has taken ownership; a post-commit media dispatch
+        # failure leaves publication intact.
         try:
-            with transaction.atomic():
-                dataset = Dataset.no_workspace_objects.select_for_update(
-                    of=("self",)
-                ).get(id=dataset_id)
-                dataset_config = dict(dataset.dataset_config or {})
-                if dataset_config.get("file_processing_status") != "completed":
-                    dataset_config.update(
-                        {
-                            "file_processing_status": "failed",
-                            "file_processing_error": str(e),
-                            "file_processing_failed_at": pd.Timestamp.now().isoformat(),
-                        }
-                    )
-                    dataset.dataset_config = dataset_config
-                    dataset.save(update_fields=["dataset_config"])
+            mark_file_import_failed(
+                dataset_id,
+                error_message=str(e) or IMPORT_INTERRUPTED_ERROR_MESSAGE,
+                expected_attempt_id=attempt_id,
+                allow_unset_attempt_id=True,
+            )
         except Exception as save_error:
             logger.exception(f"Error updating dataset status: {str(save_error)}")
 
-        # Re-raise for Celery retry mechanism
+        # Re-raise for workflow retry mechanism
         raise
     finally:
         close_old_connections()
+
+
+@failure_marker("process_dataset_from_file")
+def mark_dataset_file_import_failed(
+    dataset_id,
+    file_url=None,
+    original_filename=None,
+    *,
+    expected_workflow_id: str | None = None,
+):
+    """Mark failed a file import whose job died without recording its end."""
+    workflow_id = expected_workflow_id or _current_temporal_workflow_id()
+    marked = mark_file_import_failed(
+        dataset_id,
+        error_message=IMPORT_INTERRUPTED_ERROR_MESSAGE,
+        expected_workflow_id=workflow_id,
+        allow_unset_workflow_id=True,
+        require_unset_workflow_id=workflow_id is None,
+        only_if_active=True,
+    )
+    logger.warning(
+        "dataset_file_import_job_died_marked_failed",
+        dataset_id=str(dataset_id),
+        workflow_id=workflow_id,
+        marked_failed=marked,
+    )
 
 
 @temporal_activity(time_limit=1800, queue="tasks_l", max_retries=3)
@@ -1292,7 +1424,20 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 call_log_row.save()
 
             # Start background processing
-            process_dataset_from_file.delay(str(dataset.id), file_url, file.name)
+            try:
+                task_result = process_dataset_from_file.delay(
+                    str(dataset.id), file_url, file.name
+                )
+            except Exception:
+                mark_file_import_failed(
+                    dataset.id,
+                    error_message=IMPORT_DISPATCH_ERROR_MESSAGE,
+                    expected_attempt_id=None,
+                    require_unset_workflow_id=True,
+                    only_if_active=True,
+                )
+                raise
+            record_file_import_workflow_id(dataset.id, getattr(task_result, "id", None))
 
             if request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
@@ -1358,13 +1503,14 @@ class DatasetCreationProgressView(APIView):
                     "This endpoint is only for file-based datasets"
                 )
 
+            refresh_file_import_status(dataset)
             dataset_config = refresh_media_dispatch(dataset)
 
             # Extract processing status information
             status = dataset_config.get("file_processing_status", "unknown")
 
             # Determine if processing is still ongoing
-            is_processing = status in ["queued", "processing", "creating_cells"]
+            is_processing = status in ACTIVE_FILE_IMPORT_STATUSES
             is_completed = status == "completed"
             is_failed = status == "failed"
 

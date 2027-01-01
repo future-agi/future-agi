@@ -28,6 +28,7 @@ import {
 import { Route, Routes } from "react-router-dom";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -35,6 +36,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { setTopicsLiveOverride } from "src/sections/topics/topicsLiveFlag";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { useScreenChoices } from "./screenChoices";
 import TracesDrawer from "./TracesDrawer";
@@ -70,7 +72,14 @@ const canPress = (name) =>
     expect(button(name)).not.toHaveAttribute("aria-busy");
   });
 
-beforeEach(resetApp);
+beforeEach(() => {
+  resetApp();
+  setTopicsLiveOverride(false);
+});
+afterEach(() => {
+  cleanup();
+  setTopicsLiveOverride(null);
+});
 
 describe("What is asked for, and when", () => {
   it("asks for the first page alone and for nothing else until its words are drawn", async () => {

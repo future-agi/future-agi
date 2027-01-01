@@ -46,6 +46,8 @@ type anthropicOutputFormat struct {
 type anthropicMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	from *models.Message // the message of the request, the first one when several were joined
 }
 
 type anthropicContentBlock struct {
@@ -167,10 +169,11 @@ type anthropicErrorDetail struct {
 
 func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, error) {
 	ar := &anthropicRequest{
-		Model:       resolveModelName(req.Model),
-		Temperature: req.Temperature,
-		TopP:        req.TopP,
-		Stream:      req.Stream,
+		Model:  resolveModelName(req.Model),
+		Stream: req.Stream,
+	}
+	if models.ClaudeTakesSampling(req.Model) {
+		ar.Temperature, ar.TopP = req.Temperature, req.TopP
 	}
 
 	// Set max_tokens (required by Anthropic).
@@ -201,9 +204,26 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemStrings []string
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
+	var turn *userTurn // the last message as read for joining, nil until that is needed
+	// MessagesFor leaves the files in tool results out of this form.
+	if req.AsBefore {
+		for _, msg := range req.Messages {
+			if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+				return nil, err
+			}
+		}
+	}
 	messages := models.MessagesFor(models.RouteMessages, req)
-	for _, msg := range messages {
+	for i, msg := range messages {
+		// Checked after MessagesFor: it turns function messages into tool results and
+		// leaves audio out of those.
+		if err := rejectInputAudio(msg); err != nil {
+			return nil, err
+		}
 		if msg.Role == "system" || msg.Role == "developer" {
+			if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+				return nil, err
+			}
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
 				joined := joinTextParts(parts)
@@ -228,21 +248,24 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		if err != nil {
 			return nil, fmt.Errorf("translating message: %w", err)
 		}
+		am.from = &messages[i]
 		// Anthropic represents OpenAI tool turns as user messages. Consecutive
 		// tool results must be one user turn, and a tool result immediately
 		// following a user turn belongs in that same turn. Keeping all blocks
 		// together preserves parallel tool calls and avoids adjacent user turns,
 		// which Anthropic rejects.
-		if am.Role == "user" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
-			previous := ar.Messages[len(ar.Messages)-1]
-			if canMergeAnthropicUserMessages(previous, am) {
-				if merged, ok := mergeAnthropicUserMessages(previous, am); ok {
-					ar.Messages[len(ar.Messages)-1] = merged
-					continue
-				}
+		var next *userTurn
+		if last := len(ar.Messages) - 1; am.Role == "user" && last >= 0 && ar.Messages[last].Role == "user" {
+			if turn == nil {
+				turn = readUserTurn(ar.Messages[last].Content)
+			}
+			next = readUserTurn(am.Content)
+			if turn.join(next) {
+				ar.Messages[last].Content = turn.blocks
+				continue
 			}
 		}
-		ar.Messages = append(ar.Messages, am)
+		ar.Messages, turn = append(ar.Messages, am), next
 	}
 
 	if hasSystemCacheControl {
@@ -311,6 +334,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		}
 		ar.ToolChoice = tc
 	}
+	if ar.ToolChoice != nil && (ar.ToolChoice.Type == "any" || ar.ToolChoice.Type == "tool") && !models.ClaudeTakesForcedTool(req.Model) {
+		// Leaving it out would change what the caller asked for.
+		return nil, models.ErrToolRefusal("unsupported_tool_choice", "this model does not support a tool_choice that forces a tool call; use \"auto\" and name the tool in the prompt")
+	}
 	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(ar.Tools) > 0 && (ar.ToolChoice == nil || ar.ToolChoice.Type != "none") {
 		if ar.ToolChoice == nil {
 			ar.ToolChoice = &anthropicToolChoice{Type: "auto"}
@@ -336,55 +363,47 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	return ar, nil
 }
 
-// mergeAnthropicUserMessages combines two translated user turns when their
-// content is a block array (the normal representation emitted by this file).
-// A quoted legacy string is promoted to a text block so a tool result can still
-// be coalesced without changing its visible content. Unknown content is left as
-// separate messages rather than being discarded.
-func canMergeAnthropicUserMessages(left, right anthropicMessage) bool {
+// userTurn is a translated user message that others can join. Each message is decoded and
+// encoded once, however many join.
+type userTurn struct {
+	blocks          json.RawMessage // the block array, nil when the content is not one
+	marked, results bool            // it has a cache mark, a tool result
+}
+
+func readUserTurn(content json.RawMessage) *userTurn {
+	blocks, ok := anthropicContentBlocks(content)
+	if !ok {
+		return &userTurn{}
+	}
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return &userTurn{}
+	}
+	return &userTurn{
+		blocks:  encoded,
+		marked:  slices.ContainsFunc(blocks, func(b anthropicContentBlock) bool { return len(b.CacheControl) > 0 }),
+		results: slices.ContainsFunc(blocks, func(b anthropicContentBlock) bool { return b.Type == "tool_result" }),
+	}
+}
+
+// join adds the blocks of next to t when both contents are block arrays (the normal
+// representation emitted by this file). A quoted legacy string counts as a text block, so
+// a tool result can still join it without changing its visible content. Unknown content
+// stays a message of its own rather than being discarded.
+func (t *userTurn) join(next *userTurn) bool {
 	// Preserve explicit prompt-cache boundaries between ordinary user turns.
 	// Tool results still merge across those boundaries, and ordinary adjacent
 	// turns without cache markers are coalesced for Anthropic's role contract.
-	if hasAnthropicCacheControl(left) || hasAnthropicCacheControl(right) {
-		return hasAnthropicToolResult(left) || hasAnthropicToolResult(right)
+	if t.blocks == nil || next.blocks == nil || (t.marked || next.marked) && !t.results && !next.results {
+		return false
 	}
+	if len(t.blocks) == len("[]") {
+		t.blocks = next.blocks
+	} else if len(next.blocks) > len("[]") {
+		t.blocks = append(append(t.blocks[:len(t.blocks)-1], ','), next.blocks[1:]...)
+	}
+	t.marked, t.results = t.marked || next.marked, t.results || next.results
 	return true
-}
-
-func hasAnthropicCacheControl(msg anthropicMessage) bool {
-	blocks, ok := anthropicContentBlocks(msg.Content)
-	if !ok {
-		return false
-	}
-	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return len(block.CacheControl) > 0 })
-}
-
-func hasAnthropicToolResult(msg anthropicMessage) bool {
-	blocks, ok := anthropicContentBlocks(msg.Content)
-	if !ok {
-		return false
-	}
-	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return block.Type == "tool_result" })
-}
-
-func mergeAnthropicUserMessages(left, right anthropicMessage) (anthropicMessage, bool) {
-	leftBlocks, ok := anthropicContentBlocks(left.Content)
-	if !ok {
-		return anthropicMessage{}, false
-	}
-	rightBlocks, ok := anthropicContentBlocks(right.Content)
-	if !ok {
-		return anthropicMessage{}, false
-	}
-	blocks := make([]anthropicContentBlock, 0, len(leftBlocks)+len(rightBlocks))
-	blocks = append(blocks, leftBlocks...)
-	blocks = append(blocks, rightBlocks...)
-	content, err := json.Marshal(blocks)
-	if err != nil {
-		return anthropicMessage{}, false
-	}
-	left.Content = content
-	return left, true
 }
 
 func anthropicContentBlocks(raw json.RawMessage) ([]anthropicContentBlock, bool) {
@@ -419,7 +438,11 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 			ToolUseID:    common.SanitizeToolID(msg.ToolCallID),
 			CacheControl: msg.BlockMark(0).Control(),
 		}
-		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		blocks, err := translateVisionContent(msg.Content)
+		if err != nil {
+			return anthropicMessage{}, err
+		}
+		blocks = slices.DeleteFunc(blocks, func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
 			blocks = textBlocksPreservingCacheControl(extractTextParts(msg.Content))
 		}
@@ -441,6 +464,9 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 	// Handle assistant messages with tool calls.
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+		if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+			return anthropicMessage{}, err
+		}
 		var blocks []anthropicContentBlock
 
 		// Add text content if present.
@@ -474,7 +500,11 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 	// Standard message: check for vision content first (handles both text + images),
 	// then fall back to text-only, then pass-through.
-	if blocks := translateVisionContent(msg.Content); blocks != nil {
+	blocks, err := translateVisionContent(msg.Content)
+	if err != nil {
+		return anthropicMessage{}, err
+	}
+	if blocks != nil {
 		content, _ := json.Marshal(blocks)
 		am.Content = content
 	} else if parts := extractTextParts(msg.Content); len(parts) > 0 {
@@ -494,7 +524,6 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 // translateVisionContent converts OpenAI vision content parts to Anthropic format.
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
-// OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
 // OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
 // Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
@@ -506,10 +535,12 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // A file part whose file_data is an inline data: URI for a PDF or an image maps
 // onto an Anthropic base64 document or image block (see inlineFileBlock), and one
 // with an http(s) file_url onto a document block with that address. Any other
-// file part keeps the file_id handling.
-func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
+// file part keeps the file_id handling: an http(s) address is sent as one, and
+// an id of the caller's OpenAI account, which Anthropic cannot read, is refused.
+// An input_audio part has no form here: rejectInputAudio refuses it beforehand.
+func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, error) {
 	if len(content) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var parts []struct {
@@ -520,10 +551,6 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			URL    string `json:"url"`
 			Detail string `json:"detail,omitempty"`
 		} `json:"image_url"`
-		InputAudio *struct {
-			Data   string `json:"data"`
-			Format string `json:"format"`
-		} `json:"input_audio"`
 		File *struct {
 			FileID   string `json:"file_id"`
 			FileData string `json:"file_data"`
@@ -532,21 +559,20 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
-		return nil
+		return nil, nil
 	}
 
-	// Only process if we find multimodal content parts (image_url, input_audio, or file).
+	// Only process if we find multimodal content parts (image_url or file).
 	hasMultimodal := false
 	for _, p := range parts {
 		if (p.Type == "image_url" && p.ImageURL != nil) ||
-			(p.Type == "input_audio" && p.InputAudio != nil) ||
 			(p.Type == "file" && p.File != nil) {
 			hasMultimodal = true
 			break
 		}
 	}
 	if !hasMultimodal {
-		return nil
+		return nil, nil
 	}
 
 	var blocks []anthropicContentBlock
@@ -564,14 +590,6 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 				block.CacheControl = cc
 				blocks = append(blocks, *block)
 			}
-		case "input_audio":
-			// Anthropic does not support audio input — skip and warn rather
-			// than sending audio as type:"image" which will always be rejected.
-			if p.InputAudio != nil {
-				slog.Warn("anthropic: input_audio content type not supported, skipping part",
-					"format", p.InputAudio.Format)
-			}
-			continue
 		case "file":
 			if p.File == nil {
 				continue
@@ -593,6 +611,9 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			if p.File.FileID == "" {
 				continue
 			}
+			if models.FileLink(p.File.FileID) == "" { // names no provider: MiniMax gets this form, too
+				return nil, models.ErrBadRequest("unsupported_content", "a file part with an OpenAI file_id cannot be forwarded to this provider; send file_data or file_url instead")
+			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
 			// Pass through as a URL-based source block.
 			blocks = append(blocks, anthropicContentBlock{
@@ -605,7 +626,33 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			})
 		}
 	}
-	return blocks
+	return blocks, nil
+}
+
+// rejectOpaqueFileIDs is the refusal of a file part in content that Anthropic cannot be
+// sent, for a message of which only the text is sent: such a part must not go missing
+// without a word.
+func rejectOpaqueFileIDs(content json.RawMessage) error {
+	_, err := translateVisionContent(content)
+	return err
+}
+
+// rejectInputAudio is the refusal of a message with an input_audio part, which the
+// Messages API has no place for, whatever the part holds. A tool result is not refused
+// for one: MessagesFor leaves it out. Nothing was sent, so the refusal says nothing about
+// the provider's health.
+func rejectInputAudio(msg models.Message) error {
+	if msg.Role == "tool" || !models.HasMedia(msg) {
+		return nil
+	}
+	for _, part := range msg.ParsedContent().Parts {
+		if part.Type == "input_audio" { // names no provider: MiniMax gets this form, too
+			err := models.ErrBadRequest("unsupported_content", "input_audio content parts are not supported by this provider")
+			err.NotSent = true
+			return err
+		}
+	}
+	return nil
 }
 
 // inlineFileBlock maps a file part's inline file_data onto an Anthropic base64

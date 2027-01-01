@@ -7,7 +7,7 @@
 schema: "connector-manifest/v1#provider"
 app: scrapfly
 id: api-key
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -42,3 +42,62 @@ sources:
   - fact: auth.credentialParts
     url: https://raw.githubusercontent.com/scrapfly/scrapfly-mcp/main/README.md
     fetchedAt: 2026-11-21
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Scrapfly-Webhook-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "crawler_finished"
+      description: "A crawl finishes."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Scrapfly-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Scrapfly-Webhook-Job-Id"
+        eventTypeHeader: "X-Scrapfly-Crawl-Event-Name"
+      sources:
+        - { fact: event, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+    - event: "crawler_cancelled"
+      description: "A crawl is cancelled."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Scrapfly-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Scrapfly-Webhook-Job-Id"
+        eventTypeHeader: "X-Scrapfly-Crawl-Event-Name"
+      sources:
+        - { fact: event, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://scrapfly.io/docs/crawler-api/webhook", fetchedAt: 2026-12-31 }

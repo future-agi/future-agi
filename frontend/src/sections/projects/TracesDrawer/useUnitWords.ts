@@ -167,7 +167,9 @@ export default function useUnitWords(
     enabled: Boolean(enabled && projectId && id),
   });
   const { refetch } = query;
-  const answer = (query.data ?? null) as TopicTranscriptApi | null;
+  const answer = (query.data ?? null) as
+    | (TopicTranscriptApi & { content_unavailable?: boolean | null })
+    | null;
   const exchanges = useMemo(
     () => (answer ? exchangesOf(answer) : []),
     [answer],

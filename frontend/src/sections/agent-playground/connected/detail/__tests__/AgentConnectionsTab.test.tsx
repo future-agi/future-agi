@@ -461,7 +461,7 @@ describe("AgentConnectionsTab", () => {
   it("requires re-entering the API key when changing host on an authenticated endpoint agent and saves both", async () => {
     const endpointAgent = {
       ...HOSTED_AGENT_DETAIL,
-      id: "endpoint-auth-1",
+      id: "endpoint-keyed-1",
       agent_type: "text",
       agent_kind: "endpoint",
       provider: "others",
@@ -526,7 +526,7 @@ describe("AgentConnectionsTab", () => {
   it("allows moving an authenticated endpoint agent to a new host without an API key", async () => {
     const endpointAgent = {
       ...HOSTED_AGENT_DETAIL,
-      id: "endpoint-auth-clear",
+      id: "endpoint-keyed-clear",
       agent_type: "text",
       agent_kind: "endpoint",
       provider: "others",

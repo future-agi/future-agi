@@ -19,7 +19,12 @@ import { paths } from "src/routes/paths";
 import { CARD_QUERY } from "../components/useCardLayout";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
-import { ORG_DIALOG_KEYS, budgetRows } from "../budgets/budgetLevels";
+import {
+  ORG_DIALOG_KEYS,
+  budgetRows,
+  effectiveOrgLimit,
+  entryAction,
+} from "../budgets/budgetLevels";
 import {
   ALERT_PERCENT_ERROR,
   isOrgAlertEntryValid,
@@ -144,6 +149,8 @@ const DialogOrgBudgets = ({ budgets, effectiveOrgBudget = undefined }) => {
 // ---------------------------------------------------------------------------
 const BudgetsConfigTab = ({
   budgets,
+  // The budgets as they are saved, without what is typed since.
+  savedBudgets = undefined,
   costTracking,
   onBudgetsChange,
   onCostTrackingChange,
@@ -196,18 +203,31 @@ const BudgetsConfigTab = ({
   } = orgBudgetAlert(budgetConfig, alertEntry);
   const alertNumber = Number(alertPercent);
 
+  // An organization limit stored without a flag or an action only warns.
+  const storedHardLimit = budgetConfig.hard_limit ?? budgetConfig.hardLimit;
+  const storedOrgAction =
+    entryAction(budgetConfig) ||
+    entryAction(budgetConfig.organization ?? budgetConfig.org);
+  const hasOrgLimit =
+    effectiveOrgLimit(budgetConfig) > 0 || Number(budgetConfig.orgLimit) > 0;
+  const hardLimitShown =
+    storedHardLimit ??
+    (storedOrgAction ? storedOrgAction === "block" : !hasOrgLimit);
+
   const updateBudget = (key, value) => {
     if (key === "enabled" && value === false && admissionActive) return;
-    // The Hard limit switch shows ON when no flag is stored, but the gateway
-    // reads a missing hard_limit as warn-only. Save the value it shows.
-    const shownHardLimit =
-      key !== "enabled" &&
+    // A first limit saves the ON that the switch shows. A limit stored without
+    // a flag only warns, and an edit of it keeps that: the explicit false also
+    // holds while the field is cleared and typed again.
+    const hardLimit =
+      key === "org_limit" &&
       !dialogOrgBudget &&
-      budgetConfig.hard_limit === undefined &&
-      budgetConfig.hardLimit === undefined
-        ? { hard_limit: true }
+      storedHardLimit == null &&
+      !storedOrgAction &&
+      (hasOrgLimit || value > 0)
+        ? { hard_limit: !hasOrgLimit }
         : {};
-    onBudgetsChange({ ...budgetConfig, ...shownHardLimit, [key]: value });
+    onBudgetsChange({ ...budgetConfig, ...hardLimit, [key]: value });
   };
 
   const handleAlertInput = (e) => {
@@ -285,6 +305,21 @@ const BudgetsConfigTab = ({
           Deactivate daily admission caps in the Admission cap activation panel
           below before turning per-org budgets off.
         </Alert>
+      )}
+
+      {enabled && (
+        <Typography
+          component="p"
+          typography="s3"
+          color="text.secondary"
+          data-testid="budgets-unpriced-models-note"
+          sx={{ mb: 1.5 }}
+        >
+          Under blocking (hard) budgets, calls to models without a price count
+          conservatively (at the highest prior call, or the full budget limit if
+          no priced call has been recorded yet). Add model prices under Custom
+          pricing below to count them at actual cost.
+        </Typography>
       )}
 
       {enabled && (
@@ -419,9 +454,7 @@ const BudgetsConfigTab = ({
                 control={
                   <Switch
                     size="small"
-                    checked={
-                      budgetConfig.hard_limit ?? budgetConfig.hardLimit ?? true
-                    }
+                    checked={hardLimitShown}
                     onChange={(e) =>
                       updateBudget("hard_limit", e.target.checked)
                     }
@@ -443,6 +476,7 @@ const BudgetsConfigTab = ({
               <BudgetScopeSection
                 {...scope}
                 entries={budgetConfig[scope.levelKey]}
+                saved={savedBudgets?.[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
                 apiKeysLoading={
@@ -480,7 +514,8 @@ const BudgetsConfigTab = ({
         sx={{ mb: 1.5 }}
       >
         Override default model pricing for cost calculations, for negotiated
-        enterprise rates or self-hosted models.
+        enterprise rates or self-hosted models. Add prices for unpriced models
+        here so blocking budgets count them at actual cost.
       </Typography>
 
       <FormControlLabel

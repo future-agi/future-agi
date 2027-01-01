@@ -148,19 +148,16 @@ func TestEstimateStringTokens(t *testing.T) {
 	}
 }
 
-func TestEstimateStringTokens_DenseText(t *testing.T) {
-	// Ordinary English fixtures stay unchanged.
-	if got := estimateStringTokens("hello world"); got != 3 {
-		t.Fatalf("hello world = %d, want 3", got)
-	}
-	if got := estimateStringTokens("hi"); got != 1 {
-		t.Fatalf("hi = %d, want 1", got)
-	}
-	if got := estimateStringTokens("internationalization"); got != 5 {
-		t.Fatalf("internationalization = %d, want 5", got)
+func TestEstimateDenseTokens(t *testing.T) {
+	// Ordinary English counts the same in both.
+	for text, want := range map[string]int{"hello world": 3, "hi": 1, "internationalization": 5} {
+		if got, dense := estimateStringTokens(text), estimateDenseStringTokens(text); got != want || dense != want {
+			t.Fatalf("%s = %d, dense %d, want %d", text, got, dense, want)
+		}
 	}
 
-	// Dense prompts must estimate substantially above the ~4 chars/token heuristic.
+	// Dense text estimates substantially above the ~4 chars/token heuristic in
+	// EstimateDenseTokens, and stays at it in EstimateTokens.
 	var jsonItems []map[string]any
 	for i := 0; i < 40; i++ {
 		jsonItems = append(jsonItems, map[string]any{"id": i, "val": float64(i)*12345.678 + 0.5})
@@ -193,7 +190,13 @@ func TestEstimateStringTokens_DenseText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			baseline := (len(tc.input) + 3) / 4
-			got := estimateStringTokens(tc.input)
+			content, _ := json.Marshal(tc.input)
+			message := []models.Message{{Role: "user", Content: content}}
+			const overhead = 3 + 1 + 3 // the message, its role and the reply primer
+			if got := EstimateTokens(message) - overhead; got != max(baseline, len(strings.Fields(tc.input))*13/10) {
+				t.Errorf("%s: got %d tokens, want one for four characters (%d)", tc.name, got, baseline)
+			}
+			got := EstimateDenseTokens(message) - overhead
 			ratio := float64(got) / float64(baseline)
 			if ratio < tc.minRatio {
 				t.Fatalf("%s: got %d tokens (%.2fx of len/4=%d), want >= %.2fx", tc.name, got, ratio, baseline, tc.minRatio)

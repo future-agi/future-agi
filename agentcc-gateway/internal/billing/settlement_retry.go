@@ -644,7 +644,9 @@ type fileSpoolEnvelope struct {
 }
 
 // NewFileSettlementSpool creates (if needed) and returns a file-backed spool
-// under dir.
+// under dir. It verifies dir is writable so read-only mounts and unprivileged
+// container filesystems fail fast at startup rather than on the first failed
+// settlement.
 func NewFileSettlementSpool(dir string) (*FileSettlementSpool, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -653,7 +655,28 @@ func NewFileSettlementSpool(dir string) (*FileSettlementSpool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create settlement spool dir: %w", err)
 	}
+	probe, err := os.CreateTemp(dir, ".settle-probe-*.tmp")
+	if err != nil {
+		return nil, fmt.Errorf("settlement spool dir not writable: %w", err)
+	}
+	probePath := probe.Name()
+	closeErr := probe.Close()
+	removeErr := os.Remove(probePath)
+	if closeErr != nil {
+		return nil, fmt.Errorf("close settlement spool write probe: %w", closeErr)
+	}
+	if removeErr != nil {
+		return nil, fmt.Errorf("remove settlement spool write probe: %w", removeErr)
+	}
 	return &FileSettlementSpool{dir: dir}, nil
+}
+
+// Dir returns the directory backing this settlement spool.
+func (s *FileSettlementSpool) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
 }
 
 func (s *FileSettlementSpool) pathFor(key string) string {

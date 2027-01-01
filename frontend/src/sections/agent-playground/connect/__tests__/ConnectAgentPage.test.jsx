@@ -26,6 +26,7 @@ import {
   LIVE_FRAMEWORK_IDS,
   PAGE_CATALOG_ITEMS,
 } from "../connectSources";
+import { ALK_TOGGLE_LABEL } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mockNavigate = vi.fn();
@@ -73,6 +74,11 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", async (importOriginal) => ({
 }));
 
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
+
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: { voice_provider_import_enabled: true } }),
+}));
 
 vi.mock("../useConnectPreflight", () => ({
   default: () => ({
@@ -575,9 +581,9 @@ describe("ConnectAgentPage", () => {
     });
     renderPage();
 
-    expect(
-      screen.getByTestId("connect-agent-viewer-banner"),
-    ).toHaveTextContent(/view-only access/i);
+    expect(screen.getByTestId("connect-agent-viewer-banner")).toHaveTextContent(
+      /view-only access/i,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Python SDK" }));
     expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
@@ -999,6 +1005,42 @@ describe("ConnectAgentPage", () => {
       },
       expect.any(Object),
     );
+  });
+
+  it.each(["github", "upload"])(
+    "offers to run the agent locally when connecting by %s, closed at first",
+    (source) => {
+      sessionStorage.clear();
+      renderPage(`/dashboard/agents/connect?source=${source}`);
+
+      expect(
+        screen.getByRole("button", { name: ALK_TOGGLE_LABEL }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByText("What leaves your machine")).toBeNull();
+    },
+  );
+
+  it("uses the picked repository's name in the local run command", () => {
+    sessionStorage.clear();
+    mockGitHubConnection.mockReturnValue({
+      data: CONNECTION,
+      isLoading: false,
+      isError: false,
+    });
+    mockRepositories.mockReturnValue({
+      data: [REPOSITORY],
+      isFetching: false,
+      isError: false,
+    });
+    renderPage("/dashboard/agents/connect?source=github");
+
+    fireEvent.click(screen.getByRole("button", { name: ALK_TOGGLE_LABEL }));
+    const section = screen.getByTestId("run-with-alk");
+    expect(section).toHaveTextContent("--path ./your-repo --count");
+
+    fireEvent.mouseDown(screen.getByPlaceholderText("Choose a repository"));
+    fireEvent.click(screen.getByText("acme/support-agent"));
+    expect(section).toHaveTextContent("--path ./support-agent --count");
   });
 
   it("takes a public repository link instead of the app", () => {

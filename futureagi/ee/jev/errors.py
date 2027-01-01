@@ -19,6 +19,16 @@ _GATEWAY_MESSAGES = {
         "TypeSafe rejected the API key saved under Settings → AI Providers. "
         "Update the key and try again."
     ),
+    "JEV_CREDITS_EXHAUSTED": (
+        "Not enough Future AGI credits to run Jev. Add credits in "
+        "Settings → Billing, or add your own TypeSafe API key under "
+        "Settings → AI Providers."
+    ),
+    "JEV_MANAGED_DENIED": (
+        "Future AGI credits cannot run this Jev model for your organization. "
+        "Add your own TypeSafe API key under Settings → AI Providers or "
+        "contact your administrator."
+    ),
     "JEV_RATE_LIMITED": "TypeSafe's rate limit was reached. Try again shortly.",
     "JEV_TIMEOUT": "TypeSafe didn't respond in time. Try again.",
 }

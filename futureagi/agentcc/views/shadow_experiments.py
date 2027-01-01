@@ -12,9 +12,11 @@ from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.shadow import (
+    AgentccShadowExperimentListResponseSerializer,
     AgentccShadowExperimentSerializer,
     AgentccShadowResultSerializer,
 )
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
@@ -56,6 +58,7 @@ class AgentccShadowExperimentViewSet(
             qs = qs.filter(status=status)
         return qs
 
+    @validated_request(responses={200: AgentccShadowExperimentListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
@@ -84,7 +87,7 @@ class AgentccShadowExperimentViewSet(
         from agentcc.models.shadow_experiment import AgentccShadowExperiment
         from tfc.ee_gating import EEResource, check_ee_can_create
 
-        current_count = AgentccShadowExperiment.objects.filter(
+        current_count = AgentccShadowExperiment.no_workspace_objects.filter(
             organization=org, deleted=False
         ).count()
         check_ee_can_create(

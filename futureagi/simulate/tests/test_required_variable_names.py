@@ -469,6 +469,21 @@ def test_a_seeded_name_with_no_value_is_missing_until_the_version_holds_one(agen
     ]
 
 
+def test_a_setting_of_the_agents_own_that_it_requires_is_named(agent):
+    """The reading says the agent cannot run without it, so its absence is named
+    although such names are not asked for by default. The runner's own are not."""
+    contract = _contract("GIT_SHA", "ENV", "OPENAI_API_KEY", "PATH", "ALK_MODE")
+    required = reading_required_names(contract, {})
+    assert required == ["ENV", "GIT_SHA", "OPENAI_API_KEY"]
+
+    version = _connect(agent, secret_values={"OPENAI_API_KEY": "val-a"})
+    HarnessAgentVersionRuntime.objects.filter(agent_version=version).update(
+        required_variable_names=[*required, "PATH"]
+    )
+
+    assert missing_required_names(_runtime(version)) == ["ENV", "GIT_SHA"]
+
+
 def _create_environment(user, workspace, check, key):
     payload = HarnessJobCreateSerializer(data=_vapi()).run_validation(_vapi())
     payload.pop("credential_values")

@@ -10,6 +10,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import PropTypes from "prop-types";
 import Actions from "./Actions";
 import { StatusCell, TrendChartCell } from "./AlertCells";
 import FilterChipsRenderer from "../../../../common/EvalsTasks/Renderers/FilterChipsRenderer";
@@ -147,15 +148,15 @@ const matchMedia = (query) =>
     removeListener() {},
   };
 
-export default function AlertsListView() {
+export default function AlertsListView({ isMainPage, projectId }) {
   const queryClient = useQueryClient();
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"), { matchMedia });
   const listRef = useRef(null);
   const {
     handleOpenSheetView,
-    selectedProject: observeId,
-    mainPage,
+    selectedProject: storeObserveId,
+    mainPage: storeMainPage,
     searchQuery,
     setHasData,
     selectedRows,
@@ -165,6 +166,9 @@ export default function AlertsListView() {
     setRefreshFn,
     columns: storeColumns,
   } = useAlertStore();
+  const mainPage = isMainPage ?? storeMainPage;
+  const resolvedObserveId = projectId ?? storeObserveId;
+  const observeId = mainPage ? null : resolvedObserveId;
 
   const debouncedSearchTerm = useDebounce(searchQuery, 300);
   const { activeFilters } = useAlertFilterShallow();
@@ -232,17 +236,25 @@ export default function AlertsListView() {
   }, [refreshFn, setRefreshFn]);
 
   // Fetch data
-  const { data, isLoading, isError, isFetching, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isError,
+    isFetching,
+    isFetchedAfterMount,
+    isStale,
+    refetch,
+  } = useQuery({
     queryKey: [
       "alerts-list",
       page,
       pageSize,
       debouncedSearchTerm,
       extractedFilterObject,
-      mainPage ? null : observeId,
+      observeId,
       mainPage,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const rawParams = {
         page_number: page,
         page_size: pageSize,
@@ -251,6 +263,7 @@ export default function AlertsListView() {
         ...extractedFilterObject,
       };
       return axios.get(endpoints.project.getMonitorList(), {
+        signal,
         params: rawParams,
         paramsSerializer: (params) => {
           const searchParams = new URLSearchParams();
@@ -316,7 +329,17 @@ export default function AlertsListView() {
     if (data) {
       setTotalRows(total);
       setCurrentPageAlertList(items);
-      setHasData(total > 0 || !!debouncedSearchTerm || !!extractedFilterObject);
+      const nextHasData =
+        total > 0 || !!debouncedSearchTerm || !!extractedFilterObject;
+      // Never unmount the list on a stale cached empty page while a refetch is
+      // in flight, pending on mount, or errored; doing so aborts the active
+      // AbortSignal query or hides the retryable error state behind empty UI.
+      if (
+        nextHasData ||
+        (!isFetching && !isError && (isFetchedAfterMount || !isStale))
+      ) {
+        setHasData(nextHasData);
+      }
       // Set column config from server
       const excludedKeys = ["created_at", "updated_at"];
       const filteredColumns = data?.column_config?.filter(
@@ -332,6 +355,10 @@ export default function AlertsListView() {
     total,
     debouncedSearchTerm,
     extractedFilterObject,
+    isError,
+    isFetching,
+    isFetchedAfterMount,
+    isStale,
     setTotalRows,
     setCurrentPageAlertList,
     setHasData,
@@ -607,7 +634,7 @@ export default function AlertsListView() {
           </Typography>
         )}
 
-        {isError && !data ? (
+        {isError && (!data || items.length === 0) ? (
           <ErrorState
             role="alert"
             title="Couldn't load alerts"
@@ -668,3 +695,8 @@ export default function AlertsListView() {
     </>
   );
 }
+
+AlertsListView.propTypes = {
+  isMainPage: PropTypes.bool,
+  projectId: PropTypes.string,
+};

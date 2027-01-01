@@ -1,9 +1,11 @@
 """Check the workspace predicate on its own and together with organization scope."""
 
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection, models
 
@@ -24,6 +26,31 @@ from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     _default_workspace_q,
 )
+
+
+@contextmanager
+def _temporary_models():
+    """Unregister the ``tfc`` models that are defined inside the block.
+
+    A stub left in the app registry keeps its foreign keys to Organization and
+    Workspace. A later test that deletes either one would then query the stub's
+    table, which was rolled back with the test that created it.
+    """
+    registered = apps.all_models["tfc"]
+    before = set(registered)
+    try:
+        yield
+    finally:
+        for name in set(registered) - before:
+            del registered[name]
+        # Every installed model caches its reverse relations; drop those too.
+        apps.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _unregister_stub_models():
+    with _temporary_models():
+        yield
 
 
 def _table(name):
@@ -115,6 +142,31 @@ def _view(mixin, model, workspace, organization=None, user=None):
 
 def _ids(qs):
     return set(qs.values_list("name", flat=True))
+
+
+def _related_models(model):
+    return {relation.related_model for relation in model._meta.related_objects}
+
+
+def _stub_tables(models_):
+    tables = {model._meta.db_table for model in models_}
+    return {table for table in tables if table.startswith("csr3667_")}
+
+
+def test_stub_models_leave_no_registry_or_relation_entries():
+    before = dict(apps.all_models["tfc"])
+    with _temporary_models():
+        row = _org_workspace_row()
+        project, child = _project_pair()
+        assert {row, project, child} <= set(apps.all_models["tfc"].values())
+        # Reading the relations also fills the caches that cleanup must clear.
+        for target in (Organization, Workspace):
+            assert {row, project} <= _related_models(target)
+
+    assert apps.all_models["tfc"] == before
+    assert _stub_tables(apps.all_models["tfc"].values()) == set()
+    for target in (Organization, Workspace):
+        assert _stub_tables(_related_models(target)) == set()
 
 
 @pytest.mark.django_db

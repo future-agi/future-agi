@@ -101,6 +101,7 @@ class DevelopOptimizer:
                     column=column,
                     dataset=self.dataset,
                     row__dataset=self.dataset,
+                    row__deleted=False,
                     deleted=False,
                 )
                 cell_values_strings = []
@@ -166,6 +167,14 @@ class DevelopOptimizer:
                             properties={
                                 "source": "optimisation",
                                 "source_id": str(self.optimize_dataset.id),
+                                "workspace_id": str(
+                                    getattr(
+                                        getattr(self, "dataset", None),
+                                        "workspace_id",
+                                        None,
+                                    )
+                                    or ""
+                                ),
                             },
                         )
                     )

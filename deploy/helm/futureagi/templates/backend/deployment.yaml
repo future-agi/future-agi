@@ -10,6 +10,9 @@ application divides what a pod may hold (Topics' reader connections) by it. */ -
 {{- $componentEnv := mergeOverwrite (dict) $omegaEnvFromPins (dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true" "GRANIAN_WORKERS" (toString $b.granian.workers)) $omegaIssuerEnv $omegaHostEventsEnv -}}
 {{- $env := include "futureagi.env.python" (dict "root" . "component" $componentEnv "overrides" $b.extraEnv) -}}
 {{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) -}}
+{{- $connectorOAuthEnabled := and (eq (include "futureagi.agentccConnectors.enabled" .) "true") (ne (dig "oauthClients" "existingSecret" "" (.Values.agentccConnectors | default dict)) "") -}}
+{{- $connectorOAuthSecret := dig "oauthClients" "existingSecret" "" (.Values.agentccConnectors | default dict) -}}
+{{- $connectorOAuthKey := dig "oauthClients" "key" "oauth-clients.json" (.Values.agentccConnectors | default dict) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,6 +38,7 @@ spec:
     metadata:
       labels:
         {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+        {{- include "futureagi.rollout.label" . | nindent 8 }}
         {{- if $omegaHostEventsEnv }}
         {{- include "futureagi.omega.hostEvents.senderLabel" . | nindent 8 }}
         {{- end }}
@@ -55,8 +59,33 @@ spec:
       securityContext:
         {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $b.podSecurityContext) | nindent 8 }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $b "spread" true "component" "backend" "multi" (include "futureagi.multiReplica" $b))) "indent" 6) }}
-      {{- if $b.collectStatic }}
+      {{- if or $b.collectStatic $connectorOAuthEnabled }}
       initContainers:
+        {{- if $connectorOAuthEnabled }}
+        # Kubernetes Secret projections are symlinks and mode 0644. Copy the
+        # selected key into a private in-memory file before Django opens it.
+        - name: connector-oauth-clients
+          image: {{ $image }}
+          imagePullPolicy: {{ $pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - >-
+              cp -L /var/run/futureagi-connector-oauth-source/oauth-clients.json
+              /run/futureagi-connectors/oauth-clients.json &&
+              chmod 0600 /run/futureagi-connectors/oauth-clients.json
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext:
+            {{- $containerSecurity | nindent 12 }}
+          volumeMounts:
+            - name: connector-oauth-source
+              mountPath: /var/run/futureagi-connector-oauth-source
+              readOnly: true
+            - name: connector-oauth-clients
+              mountPath: /run/futureagi-connectors
+        {{- end }}
+        {{- if $b.collectStatic }}
         # Static files of /admin and /docs (WhiteNoise serves them from STATIC_ROOT).
         - name: collectstatic
           image: {{ $image }}
@@ -76,6 +105,12 @@ spec:
             {{- $containerSecurity | nindent 12 }}
           volumeMounts:
             {{- include "futureagi.python.volumeMounts" . | trim | nindent 12 }}
+            {{- if $connectorOAuthEnabled }}
+            - name: connector-oauth-clients
+              mountPath: /run/futureagi-connectors
+              readOnly: true
+            {{- end }}
+        {{- end }}
       {{- end }}
       containers:
         - name: backend
@@ -159,6 +194,11 @@ spec:
             {{- with $b.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if $connectorOAuthEnabled }}
+            - name: connector-oauth-clients
+              mountPath: /run/futureagi-connectors
+              readOnly: true
+            {{- end }}
         {{- with include "futureagi.omega.backend.tlsSidecar" . | trim }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -169,4 +209,16 @@ spec:
         {{- end }}
         {{- with $b.extraVolumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $connectorOAuthEnabled }}
+        - name: connector-oauth-source
+          secret:
+            secretName: {{ $connectorOAuthSecret }}
+            items:
+              - key: {{ $connectorOAuthKey }}
+                path: oauth-clients.json
+        - name: connector-oauth-clients
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         {{- end }}

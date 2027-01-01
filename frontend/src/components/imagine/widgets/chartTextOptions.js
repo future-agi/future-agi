@@ -1,10 +1,20 @@
 import {
   chartText,
   escapedLegendFormatter,
-  escapedTooltip,
+  escapedTooltip as baseEscapedTooltip,
 } from "src/components/charts/chartTextOptions";
 
-export { chartText, escapedLegendFormatter, escapedTooltip };
+export { chartText, escapedLegendFormatter };
+
+// Line and area charts pass the 1-based position of the point, not its
+// category; ApexCharts keeps the category names in globals.categoryLabels.
+const tooltipHeading = (value, { dataPointIndex, w } = {}) =>
+  chartText(w?.globals?.categoryLabels?.[dataPointIndex] ?? value);
+
+export const escapedTooltip = {
+  ...baseEscapedTooltip,
+  x: { formatter: tooltipHeading },
+};
 
 const toNumber = (v) => {
   const n = Number(v);

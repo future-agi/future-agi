@@ -478,7 +478,7 @@ type TelemetryConfig struct {
 
 // RuntimeTokensConfig is to let the gateway accept signed short-lived tokens
 // from the Future AGI managed runtime in place of a virtual key. Nothing
-// accepts them yet, so enabling it is refused (see unapplied.go).
+// accepts them yet, so enabling it does nothing (see unapplied.go).
 type RuntimeTokensConfig struct {
 	Enabled    bool              `yaml:"enabled" json:"enabled"`
 	Issuer     string            `yaml:"issuer" json:"issuer"`
@@ -1210,7 +1210,8 @@ type ServerConfig struct {
 	// Twilio (twilio-sha1), are verified against it plus the path and query
 	// exactly as received; it must match the URL registered with the vendor
 	// character for character. Unset, those trigger endpoints answer 503 and
-	// other vendors are unaffected. Read at start-up.
+	// other vendors are unaffected. It is also the base of the webhook
+	// addresses that webhook setup shows. Read at start-up.
 	ConnectorTriggerPublicURL string `yaml:"connector_trigger_public_url" json:"connector_trigger_public_url"`
 }
 
@@ -1759,7 +1760,10 @@ type BudgetsConfig struct {
 	// before it is sent (a transcription, a page count). A call to a trusted
 	// vendor (OpenRouter, Perplexity, xAI) for a model with no price holds it
 	// too, as the answer states the cost. A model with no price at any other
-	// provider holds nothing, also when the answer states a cost.
+	// provider holds nothing, also when the answer states a cost. On a route
+	// other than chat it is the most such a call holds: once the budget has
+	// recorded a cost, the dearest call since the gateway's start counts instead
+	// when that is less.
 	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
 

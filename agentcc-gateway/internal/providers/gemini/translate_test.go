@@ -40,7 +40,7 @@ func TestTranslateRequest_BasicChat(t *testing.T) {
 		},
 	}
 
-	gr, model := translateRequest(req)
+	gr, model, _ := translateRequest(req)
 
 	if model != "gemini-1.5-pro" {
 		t.Errorf("model = %q, want %q", model, "gemini-1.5-pro")
@@ -71,7 +71,7 @@ func TestTranslateRequest_SystemInstruction(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.SystemInstruction == nil {
 		t.Fatal("SystemInstruction should not be nil")
@@ -101,7 +101,7 @@ func TestTranslateRequest_MultipleSystemMessages(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.SystemInstruction == nil {
 		t.Fatal("SystemInstruction should not be nil")
@@ -151,8 +151,8 @@ func TestTranslateRequest_MidConversationSystemPreservesSystemPrefix(t *testing.
 		},
 	}
 
-	gr1, _ := translateRequest(turn1)
-	gr2, _ := translateRequest(turn2)
+	gr1, _, _ := translateRequest(turn1)
+	gr2, _, _ := translateRequest(turn2)
 
 	// SystemInstruction must stay byte-identical across turns so Gemini/Vertex
 	// implicit prefix caching is not invalidated by mid-conversation reminders.
@@ -201,7 +201,7 @@ func TestTranslateRequest_MidConversationSystemAfterAssistantAndBeforeUser(t *te
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 {
 		t.Fatalf("SystemInstruction = %+v, want 1 leading part", gr.SystemInstruction)
@@ -253,13 +253,13 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.SystemInstruction != nil {
 		t.Fatalf("SystemInstruction = %+v, want nil when no leading system message", gr.SystemInstruction)
 	}
-	if len(gr.Contents) != 3 {
-		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
+	if len(gr.Contents) != 2 {
+		t.Fatalf("contents length = %d, want 2", len(gr.Contents))
 	}
 	if gr.Contents[0].Role != "user" || len(gr.Contents[0].Parts) != 2 {
 		t.Fatalf("contents[0] = %+v, want user with 2 coalesced parts", gr.Contents[0])
@@ -269,9 +269,6 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 	}
 	if gr.Contents[1].Role != "model" {
 		t.Errorf("contents[1].Role = %q, want %q", gr.Contents[1].Role, "model")
-	}
-	if gr.Contents[2].Role != "user" || len(gr.Contents[2].Parts) != 1 || gr.Contents[2].Parts[0].Text != emptyContentsFallbackText {
-		t.Errorf("contents[2] = %+v, want trailing fallback user turn", gr.Contents[2])
 	}
 }
 
@@ -308,7 +305,7 @@ func TestTranslateRequest_ParallelToolResultsShareOneTurnBeforeMidConversationSy
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 || gr.SystemInstruction.Parts[0].Text != "Base system prompt." {
 		t.Fatalf("SystemInstruction = %+v, want only leading system prompt", gr.SystemInstruction)
@@ -358,7 +355,7 @@ func TestTranslateRequest_MidConversationSystemBetweenToolCallAndToolResult(t *t
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 || gr.SystemInstruction.Parts[0].Text != "Base system prompt." {
 		t.Fatalf("SystemInstruction = %+v, want leading system prompt only", gr.SystemInstruction)
@@ -385,7 +382,7 @@ func TestTranslateRequest_RoleMapping_AssistantToModel(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if len(gr.Contents) != 3 {
 		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
@@ -415,7 +412,7 @@ func TestTranslateRequest_GenerationConfig(t *testing.T) {
 		Stop:        mustJSON([]string{"STOP", "END"}),
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig == nil {
 		t.Fatal("GenerationConfig should not be nil")
@@ -446,7 +443,7 @@ func TestTranslateRequest_MaxCompletionTokensFallback(t *testing.T) {
 		MaxCompletionTokens: &maxCompTokens,
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.MaxOutputTokens == nil || *gr.GenerationConfig.MaxOutputTokens != 2048 {
 		t.Errorf("MaxOutputTokens = %v, want 2048 (from MaxCompletionTokens)",
@@ -464,7 +461,7 @@ func TestTranslateRequest_MaxTokensTakesPrecedence(t *testing.T) {
 		MaxCompletionTokens: &maxCompTokens,
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.MaxOutputTokens == nil || *gr.GenerationConfig.MaxOutputTokens != 512 {
 		t.Errorf("MaxOutputTokens = %v, want 512 (MaxTokens takes precedence)",
@@ -479,7 +476,7 @@ func TestTranslateRequest_StopSingleString(t *testing.T) {
 		Stop:     mustJSON("HALT"),
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if len(gr.GenerationConfig.StopSequences) != 1 {
 		t.Fatalf("StopSequences length = %d, want 1", len(gr.GenerationConfig.StopSequences))
@@ -506,7 +503,7 @@ func TestTranslateRequest_Tools(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if len(gr.Tools) != 1 {
 		t.Fatalf("Tools length = %d, want 1", len(gr.Tools))
@@ -557,7 +554,7 @@ func TestTranslateRequest_NormalizesJSONToolSchemaForGemini(t *testing.T) {
 		}},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	got := string(gr.Tools[0].FunctionDeclarations[0].ParametersJSONSchema)
 	sent, _ := models.GeminiToolSchema(params, false)
@@ -588,7 +585,7 @@ func TestTranslateRequest_ToolsSkipNonFunction(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if len(gr.Tools) != 1 {
 		t.Fatalf("Tools length = %d, want 1", len(gr.Tools))
@@ -612,7 +609,7 @@ func TestTranslateRequest_ToolsRemoveUnsupportedVertexSchemaKeywords(t *testing.
 		}},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 	got := string(gr.Tools[0].FunctionDeclarations[0].ParametersJSONSchema)
 	for _, unsupported := range []string{"$schema", "exclusiveMinimum", "propertyNames"} {
 		if strings.Contains(got, unsupported) {
@@ -631,7 +628,7 @@ func TestTranslateRequest_ResponseFormatJSON(t *testing.T) {
 		ResponseFormat: &models.ResponseFormat{Type: "json_object"},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.ResponseMimeType != "application/json" {
 		t.Errorf("ResponseMimeType = %q, want %q", gr.GenerationConfig.ResponseMimeType, "application/json")
@@ -650,7 +647,7 @@ func TestTranslateRequest_JSONSchema(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.ResponseMimeType != "application/json" {
 		t.Errorf("ResponseMimeType = %q, want %q", gr.GenerationConfig.ResponseMimeType, "application/json")
@@ -692,7 +689,7 @@ func TestTranslateRequest_JSONSchema_WithoutSchemaWrapper(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.ResponseMimeType != "application/json" {
 		t.Errorf("ResponseMimeType = %q, want %q", gr.GenerationConfig.ResponseMimeType, "application/json")
@@ -720,7 +717,7 @@ func TestTranslateRequest_JSONSchema_EmptySchema(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.ResponseMimeType != "application/json" {
 		t.Errorf("ResponseMimeType = %q, want %q", gr.GenerationConfig.ResponseMimeType, "application/json")
@@ -738,7 +735,7 @@ func TestTranslateRequest_JSONObject_PreservedBehavior(t *testing.T) {
 		ResponseFormat: &models.ResponseFormat{Type: "json_object"},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.ResponseMimeType != "application/json" {
 		t.Errorf("ResponseMimeType = %q, want %q", gr.GenerationConfig.ResponseMimeType, "application/json")
@@ -755,7 +752,7 @@ func TestTranslateRequest_ResponseFormatText(t *testing.T) {
 		ResponseFormat: &models.ResponseFormat{Type: "text"},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig.ResponseMimeType != "" {
 		t.Errorf("ResponseMimeType = %q, want empty for type=text", gr.GenerationConfig.ResponseMimeType)
@@ -768,7 +765,7 @@ func TestTranslateRequest_ModelNameWithPrefix(t *testing.T) {
 		Messages: []models.Message{{Role: "user", Content: mustJSON("Hello")}},
 	}
 
-	_, model := translateRequest(req)
+	_, model, _ := translateRequest(req)
 
 	if model != "gemini-1.5-pro" {
 		t.Errorf("model = %q, want %q (prefix stripped)", model, "gemini-1.5-pro")
@@ -794,7 +791,7 @@ func TestTranslateRequest_BlankUserTurns(t *testing.T) {
 		}, `[{"role":"model","parts":[{"text":"Hi, how can I help?"}]},{"role":"user","parts":[{"text":"Help me"}]}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
+			gr, _, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
 			if got := string(mustJSON(gr.Contents)); got != tc.want {
 				t.Errorf("contents = %s, want %s", got, tc.want)
 			}
@@ -808,7 +805,7 @@ func TestTranslateRequest_EmptyMessages(t *testing.T) {
 		Messages: []models.Message{},
 	}
 
-	gr, model := translateRequest(req)
+	gr, model, _ := translateRequest(req)
 
 	if model != "gemini-1.5-pro" {
 		t.Errorf("model = %q, want %q", model, "gemini-1.5-pro")
@@ -828,7 +825,7 @@ func TestTranslateRequest_NilGenerationFields(t *testing.T) {
 		Messages: []models.Message{{Role: "user", Content: mustJSON("Hi")}},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 
 	if gr.GenerationConfig == nil {
 		t.Fatal("GenerationConfig should not be nil even with no config fields")
@@ -854,7 +851,7 @@ func TestTranslateMessage_UserMessage(t *testing.T) {
 		Content: mustJSON("Hello there"),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "user" {
 		t.Errorf("Role = %q, want %q", gc.Role, "user")
@@ -873,7 +870,7 @@ func TestTranslateMessage_AssistantToModel(t *testing.T) {
 		Content: mustJSON("I can help with that."),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "model" {
 		t.Errorf("Role = %q, want %q (assistant->model)", gc.Role, "model")
@@ -893,7 +890,7 @@ func TestTranslateMessage_ToolResult(t *testing.T) {
 		Content: mustJSON("72°F and sunny"),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "user" {
 		t.Errorf("Role = %q, want %q (tool -> user for function responses)", gc.Role, "user")
@@ -930,7 +927,7 @@ func TestTranslateMessage_ToolResult_ResolvesNameFromIDMap(t *testing.T) {
 	}
 	names := map[string]string{"call_0::sig::abc123": "get_weather"}
 
-	gc := translateMessage(msg, names)
+	gc, _ := translateMessage(msg, names)
 
 	if gc.Parts[0].FunctionResponse == nil {
 		t.Fatal("FunctionResponse should not be nil")
@@ -949,7 +946,7 @@ func TestTranslateMessage_ToolResult_StemFallbackStripsSignature(t *testing.T) {
 		Content:    mustJSON("ok"),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if got := gc.Parts[0].FunctionResponse.Name; got != "call_0" {
 		t.Errorf("FunctionResponse.Name = %q, want %q (stem, signature stripped)", got, "call_0")
@@ -972,7 +969,7 @@ func TestTranslateMessage_AssistantWithToolCalls(t *testing.T) {
 		},
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "model" {
 		t.Errorf("Role = %q, want %q", gc.Role, "model")
@@ -1024,7 +1021,7 @@ func TestTranslateMessage_AssistantWithMultipleToolCalls(t *testing.T) {
 		},
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "model" {
 		t.Errorf("Role = %q, want %q", gc.Role, "model")
@@ -1059,7 +1056,7 @@ func TestTranslateMessage_EmptyContent(t *testing.T) {
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			gc := translateMessage(models.Message{Role: testCase.role, Content: testCase.content}, nil)
+			gc, _ := translateMessage(models.Message{Role: testCase.role, Content: testCase.content}, nil)
 			if gc.Role != testCase.wantRole {
 				t.Errorf("Role = %q, want %q", gc.Role, testCase.wantRole)
 			}
@@ -1267,7 +1264,6 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 				{role: "model", parts: []string{"text:a1"}},
 				{role: "user", parts: []string{"text:u2"}},
 				{role: "model", parts: []string{"text:a3"}},
-				{role: "user", parts: []string{"text:."}},
 			},
 		},
 		{
@@ -1298,7 +1294,6 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 			wantTurns: []expectedTurn{
 				{role: "user", parts: []string{"text:u0"}},
 				{role: "model", parts: []string{"text:a1", "text:a2"}},
-				{role: "user", parts: []string{"text:."}},
 			},
 		},
 		{
@@ -1381,7 +1376,7 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			gr, _ := translateRequest(&models.ChatCompletionRequest{
+			gr, _, _ := translateRequest(&models.ChatCompletionRequest{
 				Model:    "gemini-3-flash-preview",
 				Messages: testCase.messages,
 			})
@@ -1529,7 +1524,7 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
+			gr, _, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
 			if !tc.badHistory {
 				assertNoEmptyMarshalledParts(t, gr)
 			}
@@ -1562,7 +1557,7 @@ func TestTranslateRequest_SignedCallBeforeSeparateText(t *testing.T) {
 	const signature = "c2lnbmF0dXJl"
 	id := packToolCallID("call_a", signature)
 
-	gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: []models.Message{
+	gr, _, _ := translateRequest(&models.ChatCompletionRequest{Messages: []models.Message{
 		{Role: "user", Content: mustJSON("ask")},
 		{Role: "assistant", ToolCalls: []models.ToolCall{{ID: id, Type: "function", Function: models.FunctionCall{Name: "lookup", Arguments: `{}`}}}},
 		{Role: "tool", ToolCallID: id, Content: mustJSON("ok")},
@@ -1591,7 +1586,7 @@ func TestTranslateVisionContent_Gemini_WithImages(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}
 	]`)
 
-	parts := translateVisionContent(content)
+	parts, _ := translateVisionContent(content)
 	if parts == nil {
 		t.Fatal("expected non-nil parts for content with images")
 	}
@@ -1626,7 +1621,7 @@ func TestTranslateVisionContent_Gemini_MultipleImages(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,xyz="}}
 	]`)
 
-	parts := translateVisionContent(content)
+	parts, _ := translateVisionContent(content)
 	if parts == nil {
 		t.Fatal("expected non-nil parts")
 	}
@@ -1652,7 +1647,7 @@ func TestTranslateVisionContent_Gemini_HTTPUrl(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"https://example.com/image.png"}}
 	]`)
 
-	parts := translateVisionContent(content)
+	parts, _ := translateVisionContent(content)
 	if parts == nil {
 		t.Fatal("expected non-nil parts (has image_url)")
 	}
@@ -1683,7 +1678,7 @@ func TestTranslateVisionContent_Gemini_FileDataInlinePdf(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x","filename":"doc.pdf"}}
 	]`)
 
-	parts := translateVisionContent(content)
+	parts, _ := translateVisionContent(content)
 	if parts == nil {
 		t.Fatal("expected non-nil parts (has file block)")
 	}
@@ -1707,7 +1702,7 @@ func TestTranslateVisionContent_Gemini_FileIDWithDefaultMime(t *testing.T) {
 	content := json.RawMessage(`[
 		{"type":"file","file":{"file_id":"https://example.com/doc.pdf"}}
 	]`)
-	parts := translateVisionContent(content)
+	parts, _ := translateVisionContent(content)
 	if len(parts) != 1 || parts[0].FileData == nil {
 		t.Fatalf("expected 1 fileData part, got %+v", parts)
 	}
@@ -1723,21 +1718,21 @@ func TestTranslateVisionContent_Gemini_FileIDWithDefaultMime(t *testing.T) {
 func TestTranslateVisionContent_Gemini_NoImages(t *testing.T) {
 	content := json.RawMessage(`[{"type":"text","text":"Just text"}]`)
 
-	parts := translateVisionContent(content)
+	parts, _ := translateVisionContent(content)
 	if parts != nil {
 		t.Errorf("expected nil for text-only content array, got %d parts", len(parts))
 	}
 }
 
 func TestTranslateVisionContent_Gemini_EmptyContent(t *testing.T) {
-	parts := translateVisionContent(nil)
+	parts, _ := translateVisionContent(nil)
 	if parts != nil {
 		t.Errorf("expected nil for nil content, got %d parts", len(parts))
 	}
 }
 
 func TestTranslateVisionContent_Gemini_InvalidJSON(t *testing.T) {
-	parts := translateVisionContent(json.RawMessage(`{not valid`))
+	parts, _ := translateVisionContent(json.RawMessage(`{not valid`))
 	if parts != nil {
 		t.Errorf("expected nil for invalid JSON, got %d parts", len(parts))
 	}
@@ -1906,7 +1901,7 @@ func TestTranslateMessage_Gemini_VisionContent_ImageOnly(t *testing.T) {
 		]`),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "user" {
 		t.Errorf("Role = %q, want %q", gc.Role, "user")
@@ -1935,7 +1930,7 @@ func TestTranslateMessage_Gemini_VisionContent_WithText(t *testing.T) {
 		]`),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "user" {
 		t.Errorf("Role = %q, want %q", gc.Role, "user")
@@ -1962,7 +1957,7 @@ func TestTranslateMessage_Gemini_VisionContent_TextOnlyFallback(t *testing.T) {
 		Content: json.RawMessage(`[{"type":"text","text":"Just a text message"}]`),
 	}
 
-	gc := translateMessage(msg, nil)
+	gc, _ := translateMessage(msg, nil)
 
 	if gc.Role != "user" {
 		t.Errorf("Role = %q, want %q", gc.Role, "user")
@@ -2185,7 +2180,7 @@ func TestTranslateRequest_ToolCallIDsRoundTripAcrossRounds(t *testing.T) {
 		}
 	}
 
-	gr, _ := translateRequest(&models.ChatCompletionRequest{Model: "gemini-3", Messages: msgs})
+	gr, _, _ := translateRequest(&models.ChatCompletionRequest{Model: "gemini-3", Messages: msgs})
 
 	var sigs, names []string
 	for _, c := range gr.Contents {
@@ -3450,7 +3445,9 @@ func TestTranslateResponse_PreservesCachedTokensWithoutInventingCacheHits(t *tes
 	}
 }
 
-func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
+// A chat that ends with a turn of the assistant keeps that end, so that the model can
+// go on with it.
+func TestTranslateRequest_TrailingModelTurnStaysLast(t *testing.T) {
 	tests := []struct {
 		name      string
 		messages  []models.Message
@@ -3463,16 +3460,16 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 				{Role: "user", Content: mustJSON("Extract JSON")},
 				{Role: "assistant", Content: mustJSON("{")},
 			},
-			wantRoles: []string{"user", "model", "user"},
-			wantTexts: []string{"Extract JSON", "{", emptyContentsFallbackText},
+			wantRoles: []string{"user", "model"},
+			wantTexts: []string{"Extract JSON", "{"},
 		},
 		{
 			name: "single assistant turn",
 			messages: []models.Message{
 				{Role: "assistant", Content: mustJSON("Previous reply")},
 			},
-			wantRoles: []string{"model", "user"},
-			wantTexts: []string{"Previous reply", emptyContentsFallbackText},
+			wantRoles: []string{"model"},
+			wantTexts: []string{"Previous reply"},
 		},
 		{
 			name: "empty mid-conversation system after assistant",
@@ -3481,14 +3478,14 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 				{Role: "assistant", Content: mustJSON("hello")},
 				{Role: "system", Content: mustJSON("")},
 			},
-			wantRoles: []string{"user", "model", "user"},
-			wantTexts: []string{"hi", "hello", emptyContentsFallbackText},
+			wantRoles: []string{"user", "model"},
+			wantTexts: []string{"hi", "hello"},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			gr, _ := translateRequest(&models.ChatCompletionRequest{
+			gr, _, _ := translateRequest(&models.ChatCompletionRequest{
 				Model:    "vertex_ai/gemini-3.8-flash",
 				Messages: tc.messages,
 			})
@@ -3520,14 +3517,14 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RequestToCanonical failed: %v", err)
 		}
-		gr, _ := translateRequest(canonical)
+		gr, _, _ := translateRequest(canonical)
 		assertNoEmptyMarshalledParts(t, gr)
-		if len(gr.Contents) != 3 {
-			t.Fatalf("len(gr.Contents) = %d, want 3 (%+v)", len(gr.Contents), gr.Contents)
+		if len(gr.Contents) != 2 {
+			t.Fatalf("len(gr.Contents) = %d, want 2 (%+v)", len(gr.Contents), gr.Contents)
 		}
 		last := gr.Contents[len(gr.Contents)-1]
-		if last.Role != "user" || len(last.Parts) != 1 || last.Parts[0].Text != emptyContentsFallbackText {
-			t.Fatalf("last turn = %+v, want user(%q)", last, emptyContentsFallbackText)
+		if last.Role != "model" || len(last.Parts) != 1 || last.Parts[0].Text != "Here is the summary:" {
+			t.Fatalf("last turn = %+v, want the assistant's", last)
 		}
 	})
 }
@@ -3549,7 +3546,7 @@ func TestTranslateRequest_ManyMessagesInOneTurn(t *testing.T) {
 
 	translate := func(messages []models.Message) (*geminiRequest, time.Duration) {
 		start := time.Now()
-		gr, _ := translateRequest(&models.ChatCompletionRequest{Model: "gemini-2.5-flash", Messages: messages})
+		gr, _, _ := translateRequest(&models.ChatCompletionRequest{Model: "gemini-2.5-flash", Messages: messages})
 		return gr, time.Since(start)
 	}
 	_, apart := translate(slices.Repeat([]models.Message{text("user"), text("assistant")}, n/2))
@@ -3560,7 +3557,7 @@ func TestTranslateRequest_ManyMessagesInOneTurn(t *testing.T) {
 		want     []int // parts per turn
 	}{
 		{"user", slices.Repeat([]models.Message{text("user")}, n), []int{n}},
-		{"assistant", slices.Repeat([]models.Message{text("assistant")}, n), []int{n, 1}},
+		{"assistant", slices.Repeat([]models.Message{text("assistant")}, n), []int{n}},
 		{"text before the results", slices.Concat([]models.Message{calls, text("system")}, results), []int{n, n, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

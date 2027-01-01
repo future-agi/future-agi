@@ -25,7 +25,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
-from accounts.invite_tokens import invite_token_generator
+from accounts.invite_tokens import invite_token_generator, record_accept_link_sent
 from accounts.models.blocked_email_domain import BlockedEmailDomain
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -1062,6 +1062,7 @@ def send_invite_email(
     }
     template = "existing_user_invite.html"
     link = None
+    has_accept_link = False
     if not existing.is_active:
         template = "invite_user.html"
         if (
@@ -1093,6 +1094,7 @@ def send_invite_email(
         and offer.accepted_by_id in (None, existing.pk)
     ):
         context["invite_link"] = build_existing_user_invite_accept_link(existing, offer)
+        has_accept_link = True
 
     recipient = existing.email
     user_id = str(existing.pk)
@@ -1101,6 +1103,8 @@ def send_invite_email(
     def deliver():
         try:
             email_helper(subject, template, context, [recipient])
+            if has_accept_link:
+                record_accept_link_sent(offer)
         except Exception as exc:  # noqa: BLE001 - mail failures log the class only
             logger.error(
                 "invite_email_failed",
@@ -1518,9 +1522,10 @@ def _run_post_registration(
 
 def existing_member_access_will_change(existing_user, organization, workspace_access):
     """Check if re-inviting an existing active member would actually grant new
-    access. Only workspace access counts: an invite keeps their org role."""
+    access. Only a workspace they are not in yet counts: an invite keeps their
+    org role and the role they hold in each of their workspaces, and an
+    organization Admin or Owner is in every workspace already."""
     from accounts.models.workspace import WorkspaceMembership
-    from tfc.constants.levels import Level
 
     existing_membership = OrganizationMembership.no_workspace_objects.filter(
         user=existing_user,
@@ -1529,19 +1534,16 @@ def existing_member_access_will_change(existing_user, organization, workspace_ac
     ).first()
     if not existing_membership:
         return True
+    if existing_user.has_global_workspace_access(organization):
+        return False
 
     for ws_entry in workspace_access:
-        ws_id = ws_entry.get("workspace_id")
-        ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
-        workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
+        if not WorkspaceMembership.no_workspace_objects.filter(
             user=existing_user,
-            workspace_id=ws_id,
+            workspace_id=ws_entry.get("workspace_id"),
             workspace__organization=organization,
             is_active=True,
-        ).first()
-        if not workspace_membership:
-            return True
-        if workspace_membership.level_or_legacy < ws_level:
+        ).exists():
             return True
 
     return False

@@ -25,12 +25,14 @@ const (
 	StatePurposeApproval         = "approval"
 	StatePurposeConnect          = "connect"
 	StatePurposeConnectorTrigger = "connector_trigger"
+	// The signing secrets that vendors issue for their webhooks.
+	StatePurposeConnectorTriggerSecret = "connector_trigger_secret"
 )
 
 var statePurposes = []string{
 	StatePurposeSession, StatePurposeCursor, StatePurposeRequestState,
 	StatePurposeTokenCache, StatePurposeApproval, StatePurposeConnect,
-	StatePurposeConnectorTrigger,
+	StatePurposeConnectorTrigger, StatePurposeConnectorTriggerSecret,
 }
 
 // minStateKeyBytes matches config.MinMCPStateKeyBytes.

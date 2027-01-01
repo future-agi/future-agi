@@ -466,7 +466,8 @@ function ReportTopicPage() {
       {explore && !noSessions && (
         <TopicDetailSummary key={topic.id} topic={topic} run={run} />
       )}
-      {canWrite && explore && !noSessions && (
+      {/* The same four working steps with or without the explore views. */}
+      {canWrite && (closeLoop || explore) && !noSessions && (
         <Suspense fallback={<Skeleton variant="rounded" height={110} />}>
           <TopicFixPlan
             projectId={observeId}
@@ -480,7 +481,8 @@ function ReportTopicPage() {
           />
         </Suspense>
       )}
-      {closeLoop && !explore && (
+      {/* A Viewer reads the numbers and has no steps. */}
+      {closeLoop && !explore && !canWrite && (
         <CloseLoop
           key={`close-loop-${topicId}`}
           projectId={observeId}

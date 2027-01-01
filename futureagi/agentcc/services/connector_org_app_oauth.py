@@ -1,4 +1,6 @@
-"""Declared per-user OAuth sign-in for vendor MCP connectors using an org's own app."""
+"""Declared OAuth sign-in for vendor MCP connectors that take only a client
+registered in advance: the organization's own app, else Future AGI's installed
+platform client."""
 
 from __future__ import annotations
 
@@ -12,6 +14,9 @@ from agentcc.services import connector_catalog_oauth as catalog
 from agentcc.services import connector_k2
 from agentcc.services import connector_oauth_clients as clients
 from agentcc.services import connector_oauth_discovery as discovery
+from agentcc.services import mcp_connect_clients as connect_clients
+from agentcc.services import mcp_shared_oauth as shared_account
+from agentcc.services import microsoft_connect_gate as microsoft
 
 logger = structlog.get_logger(__name__)
 
@@ -20,13 +25,38 @@ ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 
 
 def is_org_app_server(entry: object) -> bool:
-    """Return True when entry is a per-user server whose catalog provider uses org OAuth."""
+    """Return True when entry is a server people sign in to, each with their own
+    account or all with the organization's one, whose catalog provider takes only
+    a client registered in advance."""
     if not isinstance(entry, Mapping):
         return False
     credential = entry.get("credential")
-    if not isinstance(credential, Mapping) or credential.get("mode") != PER_USER:
+    if not isinstance(credential, Mapping):
         return False
-    return catalog.oauth2_by_org_app(catalog.provider_record(entry))
+    shared = shared_account.is_shared_oauth(entry)
+    if credential.get("mode") != PER_USER and not shared:
+        return False
+    record = catalog.provider_record(entry)
+    if record is None or not catalog.oauth2_by_org_app(record):
+        return False
+    modes = record.get("accountModes")
+    return not shared or (isinstance(modes, list) and "agent" in modes)
+
+
+def signed_in_as_declared(
+    entry: object, issuer: str | None, client_id: str, *, org_only: bool
+) -> bool:
+    """Whether a grant came from the sign-in that entry's record declares, so
+    that the endpoints declared there are this grant's. Always for
+    the organization's own app (``org_only``). Otherwise, for the platform's
+    client, only when ``issuer`` is where the record signs in and did not
+    register ``client_id`` itself: any other grant keeps its issuer's metadata."""
+    if not is_org_app_server(entry):
+        return False
+    return org_only or (
+        connect_clients.signs_in_at(entry, issuer)  # type: ignore[arg-type]
+        and not connect_clients.registered_by(issuer, client_id)
+    )
 
 
 def declared(entry: object) -> connector_k2.Pilot | None:
@@ -91,6 +121,7 @@ def _declared(entry: Mapping[str, object]) -> connector_k2.Pilot | None:
         return None
     group_raw = oauth2.get("clientGroup")
     client_group = group_raw if isinstance(group_raw, str) and group_raw else app_id
+    pkce = bool(oauth2.get("pkce", True))
     parts = urlsplit(authorize)
     return connector_k2.Pilot(
         app_id=app_id,
@@ -101,6 +132,7 @@ def _declared(entry: Mapping[str, object]) -> connector_k2.Pilot | None:
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes),
         authorize_params=params,
+        pkce=pkce,
     )
 
 
@@ -120,10 +152,24 @@ def required_message(app_id: str) -> str:
     )
 
 
+def _declared_endpoints(entry: Mapping[str, object]) -> tuple[str, str | None]:
+    """The record's token and revocation URLs as the catalog writes them, URL
+    variables unfilled: ``clients.resolve`` withholds the platform's client from
+    a host that a variable sets, which a filled-in URL would hide."""
+    record = catalog.provider_record(entry) or {}
+    auth = record.get("auth")
+    oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+    spec = oauth2 if isinstance(oauth2, Mapping) else {}
+    revocation = spec.get("revocation")
+    revoke = revocation.get("url") if isinstance(revocation, Mapping) else None
+    return str(spec.get("tokenUrl") or ""), str(revoke) if revoke else None
+
+
 def resolve_org_app_sign_in(
     org: Organization, server_id: str, entry: Mapping[str, object]
 ) -> tuple[discovery.Discovery, clients.ClientRef] | None:
-    """Resolve (Discovery, ClientRef) for an org-app OAuth server, failing closed."""
+    """Resolve (Discovery, ClientRef) for an org-app OAuth server, failing closed.
+    The organization's own client wins over the platform's."""
     spec = declared(entry)
     if spec is None:
         if is_org_app_server(entry):
@@ -131,15 +177,18 @@ def resolve_org_app_sign_in(
                 "sign_in_not_served", "catalogue sign-in is not served", 409
             )
         return None
+    token_url, revocation_url = _declared_endpoints(entry)
     try:
         chosen = clients.resolve(
             org,
             spec.app_id,
             spec.client_group,
-            token_url=spec.token_url,
-            revocation_url=spec.revocation_url or None,
+            token_url=token_url,
+            revocation_url=revocation_url,
             server_id=server_id,
-            platform=False,
+            platform=microsoft.platform_allowed(
+                entry, app_id=spec.app_id, client_group=spec.client_group
+            ),
         )
     except clients.OrgClientUnreadable as exc:
         raise discovery.ConnectRefused(

@@ -1,6 +1,7 @@
 import uuid
 
 import pytest
+from django.test import override_settings
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -8,7 +9,10 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+from tfc.capabilities import service as capabilities_service
+from tfc.capabilities import testing as capability_testing
 from tfc.constants.roles import OrganizationRoles
+from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 from tracer.models.observability_provider import (
     ObservabilityProvider,
     ProviderChoices,
@@ -16,6 +20,8 @@ from tracer.models.observability_provider import (
 from tracer.models.project import Project
 
 PROVIDERS_PATH = "/tracer/observability-provider/"
+
+preserve_capability_service = capability_testing.preserve_capability_service
 
 
 def result(response):
@@ -94,6 +100,37 @@ def test_observability_provider_crud_and_project_workspace(
     assert delete_response.status_code == status.HTTP_200_OK
     provider = ObservabilityProvider.all_objects.get(id=created["id"])
     assert provider.deleted is True
+
+
+@pytest.mark.django_db
+def test_self_hosted_default_turns_call_import_on(
+    auth_client, preserve_capability_service, monkeypatch
+):
+    monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    capabilities_service.configure(
+        flavor=DeploymentFlavor.OSS,
+        location=DeploymentLocation.SELF_HOSTED,
+    )
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None):
+        created = auth_client.post(
+            PROVIDERS_PATH,
+            data={
+                "project_name": f"self-hosted-{uuid.uuid4().hex[:8]}",
+                "provider": ProviderChoices.VAPI,
+                "enabled": True,
+                "metadata": {"assistant_id": "assistant-self-hosted"},
+            },
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK, created.content
+        url = f"{PROVIDERS_PATH}{result(created)['id']}/"
+        paused = auth_client.patch(url, data={"enabled": False}, format="json")
+        resumed = auth_client.patch(url, data={"enabled": True}, format="json")
+
+    assert result(created)["enabled"] is True
+    assert result(paused)["enabled"] is False
+    assert resumed.status_code == status.HTTP_200_OK, resumed.content
+    assert result(resumed)["enabled"] is True
 
 
 @pytest.mark.django_db

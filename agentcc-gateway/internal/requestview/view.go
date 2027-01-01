@@ -100,6 +100,20 @@ func (v *View) SentFields() (sent models.SentFields) {
 	return sent
 }
 
+// settingMark leads each value of SentFields.Others that is a setting of the
+// request (leaveSetting). Any other value there is a slice of the body that
+// starts at its first byte, or a string the view encoded, so none starts with
+// white space, whatever the client sends.
+const settingMark = ' '
+
+// IsSetting says whether raw, one of SentFields.Others, is a setting of the
+// request, such as its metadata, its labels or a generation option, and no part
+// of the conversation. No message a check reads holds it, so a check that reads
+// messages alone leaves it out.
+func IsSetting(raw json.RawMessage) bool {
+	return len(raw) > 0 && raw[0] == settingMark
+}
+
 // UnreadTokens estimates the prompt tokens the provider counts and
 // ChatRequest leaves out: each document, audio or video, and, when the body
 // is read only in part, its text at four bytes to a token. It is 0 for a body
@@ -160,7 +174,7 @@ type chat struct {
 	// Per tool of req: where its description and its parameters are in the
 	// body, and both as read, to tell one a check rewrote (ApplyChecks).
 	tools []toolSite
-	sent  models.SentFields // slices of the body
+	sent  models.SentFields // slices of the body, and copies of its settings (leaveSetting)
 	// The size of each part the checks do not read (doc.media), and of the
 	// images' URLs, which hold inline image data (UnreadTokens).
 	media      []int
@@ -282,6 +296,14 @@ type builder struct {
 
 func newBuilder(d *doc) *builder {
 	return &builder{c: chat{req: &models.ChatCompletionRequest{}}, d: d}
+}
+
+// leaveSetting keeps raw, a setting of the request that no message holds, marked
+// as one (IsSetting). An absent one is left out.
+func (b *builder) leaveSetting(raw json.RawMessage) {
+	if !absent(raw) {
+		b.c.sent.Others = append(b.c.sent.Others, append(json.RawMessage{settingMark}, raw...))
+	}
 }
 
 // grow makes room for n more messages at once: a list that grows exists twice.

@@ -1,0 +1,75 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/forms-v1.discovery.json.gz
+tools:
+  - name: get_form
+    title: Read a form
+    description: Read the title, items and settings of a Google Form by its id, the part of the edit link
+      after /forms/d/.
+    operation:
+      id: forms.forms.get
+    params:
+      describe:
+        formId: The form id, from the edit link after /forms/d/.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/forms.body
+  - name: create_form
+    title: Create a form
+    description: 'Create a form with a title, for example {"info": {"title": "Event feedback"}}. Only
+      the title can be set here; add questions with batch_update_form.'
+    operation:
+      id: forms.forms.create
+    body:
+      fields:
+        - info.title
+      required:
+        - info.title
+      description: The form to create.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/forms.body
+  - name: batch_update_form
+    title: Change a form
+    description: 'Add, change, move or delete the questions and settings of a form with a list of requests,
+      for example {"requests": [{"createItem": {"item": {"title": "Your name", "questionItem": {"question":
+      {"textQuestion": {}}}}, "location": {"index": 0}}}]}.'
+    operation:
+      id: forms.forms.batchUpdate
+    params:
+      describe:
+        formId: The form id, from the edit link after /forms/d/.
+    body:
+      fields:
+        - requests
+        - includeFormInResponse
+      required:
+        - requests
+      description: The updates to apply, in order.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/forms.body
+  - name: list_responses
+    title: List form responses
+    description: List the submitted responses of a form with their answers. filter takes a submission
+      time, for example timestamp >= 2026-10-21T00:00:00Z. Pass nextPageToken back as pageToken for the
+      next page.
+    operation:
+      id: forms.forms.responses.list
+    params:
+      describe:
+        formId: The form id, from the edit link after /forms/d/.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/forms.responses.readonly

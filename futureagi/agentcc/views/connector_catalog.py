@@ -44,14 +44,14 @@ from agentcc.serializers.connector_quick_connect import (
     ConnectorQuickConnectResponseSerializer,
 )
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.services import connector_catalog as _catalog_service
 from agentcc.services import connector_managed_page as managed_page_service
 from agentcc.services import connector_quick_connect as quick_connect_service
+from agentcc.services import connector_tool_router as _tool_router
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
 from agentcc.services import managed_tool_pricing
-from agentcc.services.config_push import (
-    OrgConfigRejected,
-)
+from agentcc.services.config_push import OrgConfigRejected
 from agentcc.services.connector_catalog_filter import (
     enrich_app_one_click,
     filter_app_providers,
@@ -62,15 +62,33 @@ from agentcc.services.connector_catalog_filter import (
 from agentcc.services.connector_catalog_parts import bundle_path
 from agentcc.services.connector_oauth_readiness import (
     installed_client_groups_fingerprint,
+    load_platform_clients,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.mcp_server_health import reported_health
+from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE
+from agentcc.services.routing_key_rules import with_rejection_param
+from agentcc.views.mcp_probe import MCPProbeOrgThrottle
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
+_DEFAULT_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+)
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
+_GATEWAY_FALLBACK_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "agentcc-gateway"
+    / "catalog"
+    / "connectors"
+    / "dist"
+    / "catalog.json.gz"
+)
 _CACHE_LOCK = threading.Lock()
 _CACHED_KEY: (
     tuple[
@@ -115,6 +133,19 @@ def _rest_runtime_configured() -> bool | None:
     return None
 
 
+def _bundle_path() -> Path:
+    override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
+    if override:
+        return Path(override)
+    if _DEFAULT_BUNDLE_PATH.exists():
+        return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
+    if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
+        return _GATEWAY_FALLBACK_BUNDLE_PATH
+    return _DEFAULT_BUNDLE_PATH
+
+
 def _read_bundle_json(path: Path) -> dict[str, Any]:
     raw_bytes = path.read_bytes()
     if path.suffix == ".gz":
@@ -144,6 +175,14 @@ def _managed_vendor_env_fingerprint() -> tuple[str, ...]:
                 present.add(env_name)
     parts.extend(sorted(present))
     return tuple(parts)
+
+
+def clear_catalog_cache() -> None:
+    """Clear the in-process catalog bundle cache safely."""
+    global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
+    with _CACHE_LOCK:
+        _CACHED_KEY = None
+        _CACHED_BUNDLE = None
 
 
 _SIGN_IN_OFFER_KEYS = (
@@ -224,98 +263,113 @@ def _overlay_managed_pricing(
 
 
 def _load_catalog_bundle() -> dict[str, Any]:
-    """Load and cache the connector catalog JSON bundle if present on disk."""
+    """Load and cache the connector catalog JSON bundle if present on disk.
+
+    The lock intentionally covers the complete cold rebuild.  Catalog loading is
+    a single-flight operation: callers arriving during a rebuild wait, then
+    re-check the cache key and reuse the one bundle produced by the winner.
+    """
     global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
 
-    path = bundle_path()
-    try:
-        stat = path.stat()
-    except OSError:
-        return {
-            "version": "",
-            "sha256": "",
-            "source_commit": "",
-            "apps": [],
-        }
-
-    runtime_configured = _rest_runtime_configured()
-    clients_fp = installed_client_groups_fingerprint()
-    managed_fp = _managed_vendor_env_fingerprint()
-    key = (
-        str(path),
-        stat.st_mtime_ns,
-        stat.st_size,
-        runtime_configured,
-        clients_fp,
-        mcp_features.upstream_oauth_enabled(),
-        mcp_features.app_registration_enabled(),
-        mcp_features.dcr_one_click_enabled(),
-        mcp_features.k2_apps_enabled(),
-        microsoft_connect_gate.connect_enabled(),
-        managed_fp,
-    )
     with _CACHE_LOCK:
+        path = bundle_path()
+        try:
+            stat = path.stat()
+        except OSError:
+            return {
+                "version": "",
+                "sha256": "",
+                "source_commit": "",
+                "apps": [],
+            }
+
+        runtime_configured = _rest_runtime_configured()
+        # Resolve the platform client registry once and thread this immutable
+        # snapshot through every per-provider readiness check below.
+        clients = load_platform_clients()
+        clients_fp = installed_client_groups_fingerprint(clients=clients)
+        managed_fp = _managed_vendor_env_fingerprint()
+        key = (
+            str(path),
+            stat.st_mtime_ns,
+            stat.st_size,
+            runtime_configured,
+            clients_fp,
+            mcp_features.upstream_oauth_enabled(),
+            mcp_features.app_registration_enabled(),
+            mcp_features.dcr_one_click_enabled(),
+            mcp_features.k2_apps_enabled(),
+            microsoft_connect_gate.connect_enabled(),
+            managed_fp,
+        )
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
 
-    try:
-        raw = _read_bundle_json(path)
-    except (OSError, ValueError, TypeError):
-        return {
-            "version": "",
-            "sha256": "",
-            "source_commit": "",
-            "apps": [],
+        try:
+            raw = _catalog_service.read_bundle_json(path)
+        except (OSError, ValueError, TypeError):
+            return {
+                "version": "",
+                "sha256": "",
+                "source_commit": "",
+                "apps": [],
+            }
+
+        providers_by_app: dict[str, list[dict[str, Any]]] = {}
+        for provider in raw.get("providers") or []:
+            if not isinstance(provider, dict):
+                continue
+            app_id = provider.get("app")
+            if isinstance(app_id, str) and app_id:
+                providers_by_app.setdefault(app_id, []).append(provider)
+
+        apps: list[dict[str, Any]] = []
+        for app in raw.get("apps") or []:
+            if not isinstance(app, dict):
+                continue
+            app_id = app.get("id")
+            if not isinstance(app_id, str) or not app_id:
+                continue
+            providers = list(app.get("providers") or providers_by_app.get(app_id, []))
+            entry = filter_app_providers(
+                {
+                    **app,
+                    "id": app_id,
+                    "providers": providers,
+                },
+                rest_runtime_configured=runtime_configured,
+                clients=clients,
+            )
+            apps.append(entry)
+
+        enriched_apps = [
+            enrich_app_one_click(
+                _apply_effective_managed_readiness(
+                    entry,
+                    rest_runtime_configured=runtime_configured,
+                    clients=clients,
+                ),
+                rest_runtime_configured=runtime_configured,
+                clients=clients,
+            )
+            for entry in apps
+        ]
+        enriched_by_id = {
+            entry["id"]: entry for entry in enriched_apps if entry.get("id")
         }
-
-    providers_by_app: dict[str, list[dict[str, Any]]] = {}
-    for provider in raw.get("providers") or []:
-        if not isinstance(provider, dict):
-            continue
-        app_id = provider.get("app")
-        if isinstance(app_id, str) and app_id:
-            providers_by_app.setdefault(app_id, []).append(provider)
-
-    apps: list[dict[str, Any]] = []
-    for app in raw.get("apps") or []:
-        if not isinstance(app, dict):
-            continue
-        app_id = app.get("id")
-        if not isinstance(app_id, str) or not app_id:
-            continue
-        providers = list(app.get("providers") or providers_by_app.get(app_id, []))
-        entry = filter_app_providers(
-            {
-                **app,
-                "id": app_id,
-                "providers": providers,
-            },
-            rest_runtime_configured=runtime_configured,
-        )
-        apps.append(entry)
-
-    enriched_apps = [
-        enrich_app_one_click(
-            _apply_effective_managed_readiness(
-                entry, rest_runtime_configured=runtime_configured
+        bundle = {
+            "version": str(raw.get("version") or ""),
+            "sha256": str(raw.get("sha256") or ""),
+            "source_commit": str(
+                raw.get("sourceCommit") or raw.get("source_commit") or ""
             ),
-            rest_runtime_configured=runtime_configured,
-        )
-        for entry in apps
-    ]
-    enriched_by_id = {entry["id"]: entry for entry in enriched_apps if entry.get("id")}
-    bundle = {
-        "version": str(raw.get("version") or ""),
-        "sha256": str(raw.get("sha256") or ""),
-        "source_commit": str(raw.get("sourceCommit") or raw.get("source_commit") or ""),
-        "apps": apps,
-        "enriched_apps": enriched_apps,
-        "enriched_by_id": enriched_by_id,
-    }
-    with _CACHE_LOCK:
+            "apps": apps,
+            "enriched_apps": enriched_apps,
+            "enriched_by_id": enriched_by_id,
+        }
         _CACHED_KEY = key
         _CACHED_BUNDLE = bundle
-    return bundle
+        return bundle
 
 
 def _parse_catalog_ref(catalog_ref: Any) -> tuple[str, str]:
@@ -417,6 +471,20 @@ def _sign_in_servers(
     return result
 
 
+def _credential_mode(cfg: dict[str, Any]) -> str:
+    """How a saved server signs in: its credential's mode, ``shared`` for a key
+    saved in the entry itself, else ``none``."""
+    credential = cfg.get("credential")
+    mode = cfg.get("credential_mode") or (
+        credential.get("mode") if isinstance(credential, dict) else None
+    )
+    if mode:
+        return str(mode).strip()
+    auth = cfg.get("auth")
+    has_key = isinstance(auth, dict) and bool(auth.get("token") or auth.get("key"))
+    return "shared" if has_key else "none"
+
+
 def _org_catalog_servers_by_app(
     organization,
     apps_by_id: dict[str, dict[str, Any]] | None = None,
@@ -433,6 +501,7 @@ def _org_catalog_servers_by_app(
     """
     try:
         config_row = (
+            # The org's one config: the caller's workspace must not hide it.
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=organization, is_active=True, deleted=False
             )
@@ -490,7 +559,7 @@ def _org_catalog_servers_by_app(
             "server_id": server_key,
             "catalog_ref": catalog_ref,
             "provider": prov_ref or str(cfg.get("provider") or ""),
-            "credential_mode": str(cfg.get("credential_mode") or ""),
+            "credential_mode": _credential_mode(cfg),
             # The approval preview needs this: the gateway trusts a tool's
             # readOnlyHint only on a server marked trusted_annotations.
             "trusted_annotations": _server_trusts_annotations(cfg),
@@ -544,6 +613,77 @@ def _connected_app_ids(
         ):
             connected.add(app_id)
     return connected
+
+
+def _server_cards(
+    organization, user, apps_by_id: dict[str, dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """Per app, its servers: what the gateway reports of each, and what is
+    saved for it. A server whose key the push does not send is not connected,
+    whatever the gateway last reported."""
+    by_app = _org_catalog_servers_by_app(organization, apps_by_id, user)
+    if not by_app:
+        return by_app
+    saved = _catalog_service.saved_servers(organization, user)
+    return {
+        app_id: [
+            {
+                **card,
+                **saved[card["server_id"]],
+                "connected": bool(
+                    saved[card["server_id"]]["connected"]
+                    and card["reachable"] is not False
+                    and card["enabled"]
+                ),
+            }
+            if card["server_id"] in saved
+            else card
+            for card in cards
+        ]
+        for app_id, cards in by_app.items()
+    }
+
+
+def _with_connect_facts(organization, apps: list[dict[str, Any]]) -> list[dict]:
+    """``apps`` with how the org connects each: its providers' ``credential``,
+    URL variables, account modes and tools.
+
+    A catalogue record declares a key (``auth``); only the service's plan says
+    what this deployment can take and store. A provider without a plan gets no
+    ``credential``, so the console does not offer it."""
+    slots = managed_catalog.active_managed_vault_slots()
+    shown = []
+    for app in apps:
+        try:
+            card = _catalog_service.connect_card(
+                organization,
+                app["id"],
+                app.get("servers") or [],
+                active_vault_slots=slots,
+            )
+        except _catalog_service.CatalogUnavailable:
+            return apps
+        shown.append(app if card is None else _merged_card(app, card))
+    return shown
+
+
+def _merged_card(app: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
+    planned = {provider["id"]: provider for provider in card["providers"]}
+    held = "coming_soon" in (app.get("status"), card.get("status"))
+    default = app.get("default_provider")
+    return {
+        **app,
+        **card,
+        "providers": [
+            {**provider, **planned.get(provider.get("id"), {})}
+            for provider in app.get("providers") or []
+        ],
+        "default_provider": None
+        if held
+        else default
+        if default in planned
+        else card["default_provider"],
+    }
 
 
 class ConnectorCatalogQuerySerializer(serializers.Serializer):
@@ -633,7 +773,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             if isinstance(bundle.get("enriched_by_id"), dict)
             else {app["id"]: app for app in source_apps}
         )
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
+        servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
@@ -729,7 +869,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                 ),
                 "total_pages": paged["total_pages"],
                 "current_page": paged["page"],
-                "results": page_results,
+                "results": _with_connect_facts(org, page_results),
                 "catalog": {
                     "version": bundle["version"],
                     "sha256": bundle["sha256"],
@@ -755,7 +895,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
+        servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         runtime_flag = _rest_runtime_configured()
         enriched_by_id = bundle.get("enriched_by_id")
@@ -785,6 +925,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
                 else {}
             ),
         }
+        result = _with_connect_facts(org, [result])[0]
         if chain:
             result["resolved_from"] = app_id
         return self.gm.success_response(result)
@@ -1138,6 +1279,7 @@ def _apply_effective_managed_readiness(
     app: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
+    clients: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-rank an app card against live managed-provider readiness and emit
     per-provider ``credential.kind="managed_vendor"`` + ``managed_ready`` so
@@ -1182,6 +1324,7 @@ def _apply_effective_managed_readiness(
         app,
         rest_runtime_configured=runtime_flag,
         managed_ready_fn=_ready_fn,
+        clients=clients,
     )
     eff_providers = [
         _annotate_managed_provider_readiness(
@@ -1319,16 +1462,11 @@ _ADD_ERRORS = dict.fromkeys(
 
 
 # --- Connector catalog parity views (part-values, connection-scope, router, parity-summary) ---
-from agentcc.services import connector_catalog as _catalog_service  # noqa: E402
 from agentcc.services import (  # noqa: E402
     connector_k2,
     connector_tool_listing,
     microsoft_connect_gate,
 )
-from agentcc.services import connector_tool_router as _tool_router  # noqa: E402
-from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE  # noqa: E402
-from agentcc.services.routing_key_rules import with_rejection_param  # noqa: E402
-from agentcc.views.mcp_probe import MCPProbeOrgThrottle  # noqa: E402
 
 _PARITY_STATUS = (
     (_catalog_service.CatalogUnavailable, 503),
@@ -1348,6 +1486,17 @@ _PARITY_ERRORS = {
 }
 
 
+def _catalog_refusal(gm, error):
+    """The catalogue service's refusal, or the config writer's, as a response."""
+    if isinstance(error, OrgConfigRejected):
+        return with_rejection_param(gm.bad_request(error), error)
+    status_code = next(code for kind, code in _PARITY_STATUS if isinstance(error, kind))
+    return with_rejection_param(
+        gm.custom_error_response(status_code, str(error), code=error.code),
+        error,
+    )
+
+
 class _CatalogParityView(RefusesSupportWritesMixin, APIView):
     """Reads need a login in the org; writes an org gateway admin."""
 
@@ -1362,15 +1511,7 @@ class _CatalogParityView(RefusesSupportWritesMixin, APIView):
         return permissions
 
     def _refused(self, error):
-        if isinstance(error, OrgConfigRejected):
-            return with_rejection_param(self._gm.bad_request(error), error)
-        status_code = next(
-            code for kind, code in _PARITY_STATUS if isinstance(error, kind)
-        )
-        return with_rejection_param(
-            self._gm.custom_error_response(status_code, str(error), code=error.code),
-            error,
-        )
+        return _catalog_refusal(self._gm, error)
 
     def _no_org(self):
         return self._gm.bad_request("Organization context is required")
@@ -1531,6 +1672,8 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
             return self.gm.bad_request(
                 log_credential_write_refused(e, endpoint="connector_add")
             )
+        # Where the platform's own key is kept is not the organization's to know.
+        result.pop("platform_key_source", None)
         result["app_id"] = canonical_app_id
         result["managed_by_platform"] = managed
         result["billing_mode"] = "managed" if managed else "byok"
@@ -1547,14 +1690,24 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
             return err
 
         bundle = _load_catalog_bundle()
-        raw_app, _chain = resolve_app_alias(
-            app_id, {app["id"]: app for app in bundle["apps"]}
-        )
+        apps_by_id = {app["id"]: app for app in bundle["apps"]}
+        raw_app, _chain = resolve_app_alias(app_id, apps_by_id)
         canonical_app_id = str(raw_app["id"]) if raw_app is not None else app_id
+        # A server added under a retired id is listed on this app's card too.
+        retired_ids = [
+            app["id"]
+            for app in bundle["apps"]
+            if is_sunset_app(app)
+            and (resolve_app_alias(app["id"], apps_by_id)[0] or {}).get("id")
+            == canonical_app_id
+        ]
         try:
             try:
                 result = _catalog_service.remove_connector(
-                    org, canonical_app_id, actor=request.user
+                    org,
+                    canonical_app_id,
+                    actor=request.user,
+                    retired_ids=retired_ids,
                 )
             except _catalog_service.ConnectorNotFound:
                 if canonical_app_id == app_id:

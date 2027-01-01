@@ -211,6 +211,22 @@ describe("hooks", () => {
     expect(result.current.data).toEqual({ status: "live" });
   });
 
+  it("forwards request options such as upgradeRefusalHandled", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { status: "live" } },
+    });
+    const { result } = renderHook(
+      () => useTopicsConfig("p1", { upgradeRefusalHandled: true }),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith("/tracer/topics/config/", {
+      params: { project_id: "p1" },
+      signal: expect.anything(),
+      upgradeRefusalHandled: true,
+    });
+  });
+
   it("does not retry a settings read refused with 403", async () => {
     vi.mocked(axios.get).mockRejectedValue({ statusCode: 403 });
     const { result } = renderHook(() => useTopicsConfig("p1"), {

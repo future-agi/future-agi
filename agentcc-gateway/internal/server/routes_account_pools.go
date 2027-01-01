@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -126,7 +127,26 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 	s.accountPoolTestLimiter = newPoolTestRateLimiter()
 	if cpURL, cpTok := s.controlPlaneAccountPoolEndpoint(); cpURL != "" && cpTok != "" {
 		mgr.SetOnCredentialsRefreshed(func(workspaceID, accountID string, mat accountpool.CredentialMaterial) {
-			go pushRefreshedOAuthCredentialsToControlPlane(cpURL, cpTok, workspaceID, accountID, mat)
+			go mirrorAccountWithRetries(cpURL, cpTok, workspaceID, accountID, func(try int) map[string]any {
+				if try > 0 {
+					// The token can have been renewed again since.
+					latest, ok := mgr.LatestCredentials(workspaceID, accountID)
+					if !ok {
+						return nil
+					}
+					mat = latest
+				}
+				return map[string]any{"credentials": mat}
+			})
+		})
+		mgr.SetOnModelsDiscovered(func(workspaceID, accountID string, discovered []string) {
+			go func() {
+				if mirrorAccountWithRetries(cpURL, cpTok, workspaceID, accountID, func(int) map[string]any {
+					return map[string]any{"models": map[string]any{"discovered_models": discovered, "models_verified": true}}
+				}) {
+					mgr.ConfirmModelsMirrored(accountID, discovered)
+				}
+			}()
 		})
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -139,7 +159,29 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 			}
 		}()
 	}
-	mgr.StartModelRefreshTicker(context.Background(), 30*time.Minute)
+	mgr.StartModelRefreshTicker(context.Background(), accountRefreshInterval(os.Getenv("AGENTCC_POOL_MODEL_REFRESH_INTERVAL")))
+}
+
+// minAccountRefreshInterval keeps a mistyped interval from hammering providers.
+const minAccountRefreshInterval = 5 * time.Minute
+
+// accountRefreshInterval reads how often the models and the usage of a connected
+// account are read again, such as "45m". 0 turns that off.
+func accountRefreshInterval(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return accountpool.DefaultModelRefreshInterval
+	}
+	d, err := time.ParseDuration(raw)
+	switch {
+	case err != nil || d < 0:
+		slog.Warn("AGENTCC_POOL_MODEL_REFRESH_INTERVAL is not a duration such as 45m; using the default", "default", accountpool.DefaultModelRefreshInterval)
+		return accountpool.DefaultModelRefreshInterval
+	case d > 0 && d < minAccountRefreshInterval:
+		slog.Warn("AGENTCC_POOL_MODEL_REFRESH_INTERVAL is too short; using the minimum", "minimum", minAccountRefreshInterval)
+		return minAccountRefreshInterval
+	}
+	return d
 }
 
 // AccountPoolManager returns the server's account pool manager.
@@ -172,7 +214,10 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			if prefix == "/-/account-pools" {
 				router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.handleAccountPoolUnavailable)
 				router.Handle("POST", prefix+"/restore", s.handleAccountPoolUnavailable)
+				router.Handle("POST", prefix+"/{id}/limit-reset/consume", s.handleAccountPoolUnavailable)
 			}
+			router.Handle("GET", prefix+"/{id}/limit-reset", s.handleAccountPoolUnavailable)
+			router.Handle("POST", prefix+"/{id}/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/models/refresh", s.handleAccountPoolUnavailable)
@@ -200,7 +245,11 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		if prefix == "/-/account-pools" {
 			router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.accountPoolHandler.DeleteOAuthClientConfig)
 			router.Handle("POST", prefix+"/restore", s.accountPoolHandler.RestoreAccount)
+			// Only here: the control plane checks who asks, and an API key must not use up a reset.
+			router.Handle("POST", prefix+"/{id}/limit-reset/consume", s.accountPoolHandler.ConsumeLimitReset)
 		}
+		router.Handle("GET", prefix+"/{id}/limit-reset", s.accountPoolHandler.GetLimitReset)
+		router.Handle("POST", prefix+"/{id}/refresh", s.accountPoolHandler.RefreshAccount)
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)
 		router.Handle("POST", prefix+"/models/refresh", s.accountPoolHandler.RefreshModels)
@@ -480,13 +529,18 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		return nil, "", false, nil
 	}
 	// Never hijack internal service or managed-only inference calls into BYOK account pools (P1-3).
-	if middleware.IsInternalService(ctx) {
-		return nil, "", false, nil
-	}
 	if rc != nil && rc.Billing.ModeRestriction == models.BillingModeManaged {
 		return nil, "", false, nil
 	}
-	if rc != nil && rc.Metadata != nil && strings.EqualFold(strings.TrimSpace(rc.Metadata["key_type"]), "internal") {
+	// The one exception is a call that the control plane makes for a person: it proves
+	// itself with the admin token and names the person, whose accounts it may use. A
+	// delegated call acts as the person its verified grant names, never as one that a
+	// header names.
+	forPerson := auth.DelegatedPrincipal(ctx) == nil && hasTrustedAccountPoolAdminContext(ctx) &&
+		rc != nil && rc.RequestHeaders != nil && strings.TrimSpace(rc.RequestHeaders.Get("X-Account-Pool-User-Id")) != ""
+	internal := middleware.IsInternalService(ctx) ||
+		rc != nil && rc.Metadata != nil && strings.EqualFold(strings.TrimSpace(rc.Metadata["key_type"]), "internal")
+	if internal && !forPerson {
 		return nil, "", false, nil
 	}
 
@@ -496,13 +550,11 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 	}
 
 	key := h.accountPoolKey(ctx, id.KeyID)
-	if (key == nil && h.keyStore != nil) || (key != nil && !key.IsActive()) {
+	if (key == nil && h.keyStore != nil && !forPerson) || (key != nil && !key.IsActive()) {
 		return nil, "", false, nil
 	}
 
-	// A delegated call acts as the person its verified grant names, never as one
-	// that a header names.
-	trustedProxy := auth.DelegatedPrincipal(ctx) == nil && (hasTrustedAccountPoolAdminContext(ctx) ||
+	trustedProxy := forPerson || auth.DelegatedPrincipal(ctx) == nil && (hasTrustedAccountPoolAdminContext(ctx) ||
 		(key != nil && key.Source == "config" && key.Metadata != nil &&
 			strings.EqualFold(strings.TrimSpace(key.Metadata["internal_service"]), "true")))
 
@@ -516,7 +568,7 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 			workspaceID = strings.TrimSpace(key.Metadata["org_id"])
 		}
 	}
-	if workspaceID == "" {
+	if workspaceID == "" && !forPerson {
 		workspaceID = "ws:" + id.KeyID
 	}
 
@@ -533,6 +585,9 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		if userID == "" {
 			userID = strings.TrimSpace(rc.RequestHeaders.Get("X-Workspace-User-Id"))
 		}
+	}
+	if workspaceID == "" {
+		return nil, "", false, nil // the control plane did not say whose workspace
 	}
 	if userID == "" && rc != nil && rc.Metadata != nil {
 		userID = strings.TrimSpace(rc.Metadata["key_user_id"])
@@ -608,7 +663,7 @@ func accountHoldError(hold accountpool.AccountHold) *models.APIError {
 	case accountpool.HoldResting:
 		message := "All connected accounts for this model are currently rate-limited or cooling down. Retry after the time in the Retry-After header."
 		if hold.Wait <= 0 {
-			message = "The connected accounts for this model have no room right now: calls in flight hold what is left of their caps. Retry shortly."
+			message = "The connected accounts for this model have no room right now. Retry shortly."
 		}
 		return &models.APIError{
 			Status:        http.StatusTooManyRequests,
@@ -634,7 +689,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
 	}
-	selReq.EstimatedTokens, selReq.EstimatedUSD = h.estimateAccountPoolReservation(rc, model)
+	// A cap counts recorded use only: calls in flight do not hold it, so selReq names no estimate.
 	// A failover re-selection replaces the previous account: drop its reservation first.
 	h.releaseAccountPoolReservation(rc)
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
@@ -657,6 +712,11 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 				}
 				// Waiting frees no other hold, so those stay the answer for a model nothing serves.
 				if hold.Reason >= accountpool.HoldCapped {
+					if rc != nil {
+						if restricted := keyModelRestriction(rc, rc.Model); restricted != nil {
+							return nil, "", false, restricted
+						}
+					}
 					return nil, "", false, &accountsRestingError{answer: answer}
 				}
 			}
@@ -715,9 +775,6 @@ func accountUpstreamModel(provider, model string) string {
 	return model
 }
 
-// extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
-// prompt, tool names, opening user messages) so ManagedPromptCaching sticky
-// account affinity operates on real production inference traffic (Truth F3).
 // accountPoolReservationKey holds the request's connected-account quota reservation id.
 const accountPoolReservationKey = "account_pool_reservation_id"
 
@@ -727,14 +784,16 @@ const metaAccountPoolModel = "account_pool_model"
 // metaAccountPoolWait is how many seconds after an account's 429 the caller's next call can be served.
 const metaAccountPoolWait = "account_pool_wait"
 
-// estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
-// caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
-// native GenAI maxOutputTokens), falling back to accountPoolFallbackOutputCap when no output limit
-// is set, and priced with the same model pricing the settle step uses.
-func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
-	if h == nil || rc == nil {
-		return 0, 0
-	}
+// maxUnreportedAccountPoolTokens is the most tokens an answer without usage counts. The estimate
+// takes the output limit its caller asks for, and the account's counter must not overflow.
+const maxUnreportedAccountPoolTokens = int64(1) << 40
+
+// estimateUnreportedAccountPoolUsage is what an answer of a connected account that does not report
+// its usage counts against the account's caps: the counted prompt tokens plus the requested output
+// limit (max_completion_tokens, max_tokens, or native GenAI maxOutputTokens), or
+// accountPoolFallbackOutputCap when no output limit is set, and their price. It is taken once the
+// call has ended, so that calls in flight hold nothing of a cap.
+func (h *Handlers) estimateUnreportedAccountPoolUsage(rc *models.RequestContext) (int64, float64) {
 	req := rc.Request
 	if req == nil && rc.PassThrough != nil {
 		req, _ = rc.PassThrough.ChatRequest(context.Background())
@@ -742,13 +801,17 @@ func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, mod
 	if req == nil {
 		return 0, 0
 	}
-	prompt := billing.EstimateInputTokens(req)
-	if prompt < 0 {
-		prompt = 0
+	model := rc.ResolvedModel
+	if model == "" {
+		model = rc.Model
 	}
+	if model == "" {
+		model = rc.Metadata[metaAccountPoolModel]
+	}
+	prompt := max(billing.EstimateInputTokens(req), 0)
 	output := 0
 	_, noChatAnswer := rc.PassThrough.(interface{ NoChatAnswer() })
-	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_count_tokens" || rc.EndpointType == "genai_embed")
+	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_embed")
 	if !noOutputAction {
 		if m := req.MaxCompletionTokens; m != nil && *m > 0 {
 			output = *m
@@ -758,26 +821,24 @@ func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, mod
 			output = h.accountPoolFallbackOutputCap(rc, model)
 		}
 	}
-	var total int64
-	if int64(prompt) > math.MaxInt64-int64(output) {
-		total = math.MaxInt64
-	} else {
-		total = int64(prompt) + int64(output)
-	}
+	output = int(min(int64(output), maxUnreportedAccountPoolTokens))
 	usd := 0.0
 	if db := h.ModelDB(); db != nil {
-		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
+		calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{})
+		if !ok && rc.Model != "" && rc.Model != model {
+			calc, ok = db.CalculateCost(rc.Model, prompt, output, modeldb.CostOptions{})
+		}
+		if ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
 			usd = calc
 		}
 	}
-	return total, usd
+	return min(int64(prompt)+int64(output), maxUnreportedAccountPoolTokens), usd
 }
 
-// accountPoolFallbackOutputCap returns the output reserved for a request without max_tokens or
+// accountPoolFallbackOutputCap returns the output counted for a request without max_tokens or
 // maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
-// credit holds do (billing.DefaultMaxOut). Reserving the whole model cap (128,000 tokens on some
-// models) would refuse a few parallel calls while the account's caps are almost unused; the
-// tokens really used are recorded when each call ends.
+// credit holds do (billing.DefaultMaxOut). Counting the whole model cap (128,000 tokens on some
+// models) would use up the account's caps with a few short answers.
 func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
 	modelOut := h.modelMaxOutput(rc.Provider, model)
 	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
@@ -798,6 +859,11 @@ func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
 	}
 }
 
+// extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
+// prompt, tool names, the first message after it) so ManagedPromptCaching sticky
+// account affinity operates on real production inference traffic (Truth F3).
+// Only the first message is there from a chat's first turn on: with a later one,
+// the second turn would look like another chat and could change accounts.
 func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemPrompt string, tools []string, opening []string) {
 	if req == nil {
 		return "", nil, nil
@@ -806,12 +872,14 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 	for _, m := range req.Messages {
 		role := strings.ToLower(strings.TrimSpace(m.Role))
 		text := poolTestMessageText(m.Content)
-		if text == "" {
-			continue
-		}
 		if role == "system" || role == "developer" {
-			sysParts = append(sysParts, text)
-		} else if len(opening) < 2 {
+			if text != "" {
+				sysParts = append(sysParts, text)
+			}
+		} else if len(opening) == 0 {
+			if text == "" {
+				text = textlessContentKey(m.Content)
+			}
 			opening = append(opening, role+":"+text)
 		}
 	}
@@ -824,6 +892,21 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 		}
 	}
 	return strings.Join(sysParts, "\n"), tools, opening
+}
+
+// textlessContentKey is the same on every turn for content without text, such as
+// an image alone, and "" for no content. Cache markers are left out: clients move
+// them to the newest message.
+func textlessContentKey(content json.RawMessage) string {
+	var parts []map[string]json.RawMessage
+	if json.Unmarshal(content, &parts) != nil || len(parts) == 0 {
+		return ""
+	}
+	for _, part := range parts {
+		delete(part, "cache_control")
+	}
+	key, _ := json.Marshal(parts)
+	return string(key)
 }
 
 // isRetryableAccountPoolError reports whether err represents a provider 429/529/503
@@ -1226,7 +1309,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
-	// The reservation is settled below by recording the actual usage, or its own estimate when the
+	// The reservation is settled below by recording the actual usage, or an estimate when the
 	// answer has none; it is released on every path (success after the usage is recorded, error,
 	// cache hit, dry run).
 	defer h.releaseAccountPoolReservation(rc)
@@ -1399,12 +1482,13 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	})
 }
 
-// settleAccountPoolEstimate counts what rc reserved against its account's caps as used, for an
-// answer of the account that does not say how many tokens it used. usd is the cost when that is
-// known, else 0 and the reserved cost counts. It reports whether it settled the reservation: not
-// for a status outside 2xx (0 is a success with no status of its own), a request that a plugin
-// answered before any call, a token count, which uses no quota, or an account without caps, which
-// has no reservation.
+// settleAccountPoolEstimate counts an estimate against the account's caps as used, for an answer
+// of the account that does not say how many tokens it used: what rc reserved, or, as selection
+// reserves none, estimateUnreportedAccountPoolUsage. usd is the cost when that is known, else 0
+// and the estimated cost counts. It reports whether it settled the reservation: not for a status
+// outside 2xx (0 is a success with no status of its own), a request that a plugin answered before
+// any call, a token count, which uses no quota, or an account without caps, which has no
+// reservation.
 func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status int, usd float64) bool {
 	if status != 0 && (status < http.StatusOK || status >= http.StatusMultipleChoices) {
 		return false
@@ -1417,6 +1501,9 @@ func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status i
 	tokens, reservedUSD, ok := quota.ReservationEstimate(id)
 	if !ok {
 		return false
+	}
+	if tokens <= 0 && reservedUSD <= 0 {
+		tokens, reservedUSD = h.estimateUnreportedAccountPoolUsage(rc)
 	}
 	if usd <= 0 {
 		usd = reservedUSD
@@ -1574,20 +1661,38 @@ func RehydrateAccountPoolFromControlPlane(
 	return nPolicies, nAccounts, nil
 }
 
-func pushRefreshedOAuthCredentialsToControlPlane(
-	controlPlaneURL string,
-	adminToken string,
-	workspaceID string,
-	accountID string,
-	mat accountpool.CredentialMaterial,
-) {
-	bodyBytes, err := json.Marshal(map[string]any{
-		"workspace_id": workspaceID,
-		"account_id":   accountID,
-		"credentials":  mat,
-	})
+// accountMirrorRetries are the waits before the control plane is sent a part of
+// an account again. It can answer that it has no such account when a connection
+// is so new that it has not saved it yet.
+var accountMirrorRetries = []time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
+
+// oldControlPlaneOnce logs once that the control plane does not take models yet.
+var oldControlPlaneOnce sync.Once
+
+// mirrorAccountWithRetries sends the part of an account that load gives for each
+// try to the control plane, and reports whether it was saved. A nil part ends it.
+func mirrorAccountWithRetries(controlPlaneURL, adminToken, workspaceID, accountID string, load func(try int) map[string]any) bool {
+	for try := 0; ; try++ {
+		part := load(try)
+		if part == nil {
+			return false
+		}
+		part["workspace_id"], part["account_id"] = workspaceID, accountID
+		saved, again := mirrorAccountToControlPlane(controlPlaneURL, adminToken, accountID, part)
+		if saved || !again || try >= len(accountMirrorRetries) {
+			return saved
+		}
+		time.Sleep(accountMirrorRetries[try])
+	}
+}
+
+// mirrorAccountToControlPlane sends one part of an account to the control plane,
+// so that it can restore the account to a gateway that has lost it. again is
+// whether another try can help.
+func mirrorAccountToControlPlane(controlPlaneURL, adminToken, accountID string, part map[string]any) (saved, again bool) {
+	bodyBytes, err := json.Marshal(part)
 	if err != nil {
-		return
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -1598,15 +1703,32 @@ func pushRefreshedOAuthCredentialsToControlPlane(
 		bytes.NewReader(bodyBytes),
 	)
 	if err != nil {
-		return
+		return false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agentcc-Admin-Token", adminToken)
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		slog.Warn("failed to mirror refreshed OAuth credentials to control plane", "account_id", accountID, "error", err)
-		return
+		slog.Warn("failed to mirror a connected account to the control plane", "account_id", accountID, "error", err)
+		return false, true
 	}
-	_ = resp.Body.Close()
+	defer resp.Body.Close()
+	var answer struct {
+		Mirrored *bool  `json:"mirrored"`
+		Code     string `json:"code"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer)
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		saved = answer.Mirrored == nil || *answer.Mirrored
+		return saved, !saved
+	case resp.StatusCode == http.StatusBadRequest && answer.Code == "missing_fields" && part["credentials"] == nil:
+		oldControlPlaneOnce.Do(func() {
+			slog.Warn("the control plane does not take the models of connected accounts yet; update it to keep them")
+		})
+		return false, false
+	}
+	slog.Warn("the control plane did not take a connected account", "account_id", accountID, "status", resp.StatusCode)
+	return false, resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
 }

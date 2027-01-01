@@ -21,6 +21,7 @@ import {
 } from "src/components/observe-tabs";
 import { useTabStore, useTabStoreShallow } from "./LLMTracing/tabStore";
 import { useGetProjectDetails } from "src/api/project/project-detail";
+import { ProjectDetailTracesContext } from "src/api/project/projectDetailTracesContext";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetSavedViews,
@@ -62,8 +63,17 @@ const ObservePage = React.memo(() => {
   const navigate = useNavigate();
   const { observeId } = useParams();
   const isViewer = useIsObserveViewer();
+  const currentRouteSegment = useMemo(() => {
+    const segments = location.pathname.split("/").filter(Boolean);
+    return segments[segments.length - 1] || "llm-tracing";
+  }, [location.pathname]);
+  const isTracingRoute =
+    location.pathname.includes("/llm-tracing") ||
+    (Boolean(observeId) && currentRouteSegment === observeId);
   const { data: projectDetail, error: projectDetailError } =
-    useGetProjectDetails(observeId);
+    useGetProjectDetails(observeId, true, false, {
+      includeHasVoiceCalls: isTracingRoute,
+    });
   const { data: savedViewsData } = useGetSavedViews(observeId);
   const queryClient = useQueryClient();
 
@@ -121,11 +131,6 @@ const ObservePage = React.memo(() => {
     queryClient,
     setActiveViewConfig,
   ]);
-
-  const currentRouteSegment = useMemo(() => {
-    const segments = location.pathname.split("/").filter(Boolean);
-    return segments[segments.length - 1] || "llm-tracing";
-  }, [location.pathname]);
 
   // Derive active tab from URL on initial load / route changes
   useEffect(() => {
@@ -435,18 +440,20 @@ const ObservePage = React.memo(() => {
     <Box sx={containerStyles}>
       {/* Header Section */}
       <Paper sx={headerPaperStyles}>
-        <ObserveHeader
-          text={headerConfig.text}
-          filterTrace={headerConfig.filterTrace}
-          filterSpan={headerConfig.filterSpan}
-          selectedTab={headerConfig.selectedTab}
-          filterSession={headerConfig.filterSession}
-          filterUsers={headerConfig.filterUsers}
-          searchUsers={headerConfig.searchUsers}
-          sortUsers={headerConfig.sortUsers}
-          refreshData={headerConfig.refreshData}
-          resetFilters={headerConfig.resetFilters}
-        />
+        <ProjectDetailTracesContext.Provider value={isTracingRoute}>
+          <ObserveHeader
+            text={headerConfig.text}
+            filterTrace={headerConfig.filterTrace}
+            filterSpan={headerConfig.filterSpan}
+            selectedTab={headerConfig.selectedTab}
+            filterSession={headerConfig.filterSession}
+            filterUsers={headerConfig.filterUsers}
+            searchUsers={headerConfig.searchUsers}
+            sortUsers={headerConfig.sortUsers}
+            refreshData={headerConfig.refreshData}
+            resetFilters={headerConfig.resetFilters}
+          />
+        </ProjectDetailTracesContext.Provider>
       </Paper>
 
       {/* Tabs Section */}
@@ -506,7 +513,9 @@ const ObservePage = React.memo(() => {
           />
         ) : (
           <TabErrorBoundary resetKey={currentRouteSegment}>
-            <Outlet />
+            <ProjectDetailTracesContext.Provider value={isTracingRoute}>
+              <Outlet />
+            </ProjectDetailTracesContext.Provider>
           </TabErrorBoundary>
         )}
       </Box>
@@ -523,6 +532,7 @@ const ObservePage = React.memo(() => {
         mode={editModalView ? "edit" : "create"}
         initialValues={editModalView}
         projectName={projectDetail?.name}
+        isActiveView={activeTab === `view-${editModalView?.id}`}
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {

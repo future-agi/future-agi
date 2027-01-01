@@ -172,10 +172,14 @@ function k2Provider(app, provider) {
   );
 }
 
-function microsoftHold(provider) {
+// The API's one code for a sign-in this release holds: Microsoft's, and a
+// Google app's the gateway does not serve. It never says whose sign-in it is.
+const SIGN_IN_HOLD = "microsoft_coming_soon";
+
+function signInHeld(provider) {
   return (
     provider?.connect?.served === false &&
-    provider.connect.reason === "microsoft_coming_soon"
+    provider.connect.reason === SIGN_IN_HOLD
   );
 }
 
@@ -217,12 +221,20 @@ export function connectableApps(
           return false;
         return true;
       });
+      // A held provider holds the app only when it has no other provider this
+      // page can connect.
       const baseComingSoon =
-        app.status === APP_STATUS.COMING_SOON || visible.some(microsoftHold);
+        app.status === APP_STATUS.COMING_SOON ||
+        (visible.some(signInHeld) &&
+          !visible.some(
+            (provider) =>
+              !signInHeld(provider) &&
+              connectable(provider, ownAppStorable, { managedInstantEnabled }),
+          ));
       const keptProviders = visible
         .filter((provider) =>
           baseComingSoon
-            ? microsoftHold(provider)
+            ? signInHeld(provider)
             : (oauthSetupOnly &&
                 upstreamOAuth &&
                 isSignInCredential(provider.credential) &&
@@ -794,8 +806,8 @@ export function isRestRuntimeUnconfigured(app) {
   return app?.auth_kind === null && REST_RUNTIME_FALLBACK_APPS.has(id);
 }
 
-export function heldReason(app) {
-  const codes = [
+function heldCodes(app) {
+  return [
     app?.unavailable_reason,
     app?.reason,
     ...(app?.providers || []).flatMap((provider) => [
@@ -809,10 +821,26 @@ export function heldReason(app) {
       server?.reason,
     ]),
   ];
-  const code = codes.find((value) => HELD_REASONS[value]);
-  // A Microsoft or Google app is held by that provider's sign-in gate,
-  // whether or not the catalog's card carries the gate's own code.
-  const gated = HELD_GATES[app?.group]?.code || null;
+}
+
+// The account provider whose sign-in holds an app: its catalog group, whether
+// or not its card carries a code. For an app in no such group that reports the
+// shared hold code, its id says whose sign-in it is; the code never does.
+function heldGate(app) {
+  const own = HELD_GATES[app?.group];
+  if (own) return own;
+  if (!heldCodes(app).includes(SIGN_IN_HOLD)) return null;
+  const id = String(app?.id || "").toLowerCase();
+  if (id === "gmail" || id.startsWith("google-")) return HELD_GATES.google;
+  if (id.startsWith("microsoft-")) return HELD_GATES.microsoft;
+  return null;
+}
+
+export function heldReason(app) {
+  const code = heldCodes(app).find(
+    (value) => value !== SIGN_IN_HOLD && HELD_REASONS[value],
+  );
+  const gated = heldGate(app)?.code;
   if (code || gated) return HELD_REASONS[code || gated];
   if (isRestRuntimeUnconfigured(app)) {
     return HELD_REASONS.rest_runtime_not_configured;
@@ -874,7 +902,7 @@ export function heldBadgeLabel(app) {
 export function heldNextStep(app, apps = [], { canManage = true } = {}) {
   if (appStatus(app) !== APP_STATUS.COMING_SOON) return null;
   const known = HELD_APPS[app.id];
-  const gate = HELD_GATES[app.group];
+  const gate = heldGate(app);
   const restRuntimeHeld = isRestRuntimeUnconfigured(app);
   const listed = new Map((apps || []).map((item) => [item.id, item]));
   const instead = (known?.instead || [])
@@ -1160,6 +1188,16 @@ export function hasTriggers(app) {
     (provider) =>
       provider?.has_triggers === true ||
       (Array.isArray(provider?.triggers) && provider.triggers.length > 0),
+  );
+}
+
+// Whether the app sends events to an address that somebody has to register with
+// it. Events the gateway fetches itself (Gmail) need no setup.
+export function declaresWebhooks(provider) {
+  const events = provider?.triggers?.events;
+  return (
+    Array.isArray(events) &&
+    events.some((event) => event?.delivery === "webhook")
   );
 }
 

@@ -227,9 +227,9 @@ def holds_saved_credentials(instance):
 
     A row whose credentials cannot be read counts as holding one, and so does
     one that holds a secret-named value in extra_config (saved before those
-    were refused there).
+    were refused there). The key hint kept there is not a secret.
     """
-    if secret_keys_in(instance.extra_config):
+    if secret_keys_in(strip_key_hint(instance.extra_config)):
         return True
     data = saved_credentials(instance)
     if data is None:
@@ -1264,3 +1264,8 @@ class ProviderConnectionTestResultSerializer(serializers.Serializer):
 class ProviderConnectionTestResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ProviderConnectionTestResultSerializer()
+
+
+class AgentccProviderCredentialListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccProviderCredentialSerializer(many=True)

@@ -41,7 +41,6 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.credential_validation import (
     choice_label,
-    filter_user_environment_names,
     is_reserved_environment_name,
     user_env_choices,
 )
@@ -289,11 +288,11 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
         return []
     held = set(version_credential_names(runtime))
     return sorted(
-        set(
-            filter_user_environment_names(
-                getattr(runtime, "required_variable_names", None) or []
-            )
-        )
+        {
+            name
+            for name in getattr(runtime, "required_variable_names", None) or []
+            if isinstance(name, str) and name and not is_reserved_environment_name(name)
+        }
         - held
     )
 
@@ -347,9 +346,12 @@ def values_to_warn_of(
         return []
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
-        names |= set(
-            filter_user_environment_names(version_credential_names(production))
-        )
+        # Names a person saved a value under, so any of them may be needed.
+        names |= {
+            name
+            for name in version_credential_names(production)
+            if not is_reserved_environment_name(name)
+        }
     missing = sorted(names - set(version_credential_names(runtime))) + [
         choice_label(choice) for choice in missing_required_choices(runtime)
     ]
@@ -2022,6 +2024,8 @@ def store_endpoint_key(version: AgentVersion, name: str, key: str) -> None:
     secret_set = credential_set(runtime)
     if key:
         secret_set.env[name] = key
+    else:
+        secret_set.env.pop(name, None)
     fingerprints = _fingerprints(version.organization_id, secret_set, {})
     runtime.credential_blob = _encode(secret_set)
     runtime.credential_fingerprints = fingerprints
@@ -2936,6 +2940,8 @@ def create_agent_version(
                 version.id,
                 exc.code,
             )
+    if not inherit_preflight and activate and simulation_runner_queue_excluded():
+        version.refresh_from_db()
     logger.info(
         "harness_agent_version_created version=%s definition=%s trigger=%s parent=%s"
         " names=%d",
@@ -3148,6 +3154,94 @@ def change_credentials(
     )
 
 
+SIMULATION_RUNNER_UNAVAILABLE_CODE = "simulation_runner_unavailable"
+SIMULATION_RUNNER_UNAVAILABLE_MESSAGE = (
+    "Preflight check could not run on this install because the "
+    "simulation_runner worker queue is not enabled."
+)
+
+
+def simulation_runner_queue_excluded() -> bool:
+    """Return True only on a Standalone install whose Temporal worker excludes
+    the ``simulation_runner`` queue.
+
+    On Distributed and Helm deployments, the general Temporal worker sets
+    ``TEMPORAL_EXCLUDED_QUEUES=simulation_runner`` because a dedicated
+    ``simulation-runner`` worker deployment serves that queue; seeing that
+    exclusion outside Standalone does not mean no simulation runner exists.
+    """
+    from simulate.temporal.constants import QUEUE_RUNNER
+    from tfc.temporal import embedded
+    from tfc.utils.install_setup import STANDALONE, current_setup
+
+    if current_setup() != STANDALONE:
+        return False
+    return QUEUE_RUNNER in embedded.excluded_queues()
+
+
+def _complete_preflight_without_runner(version_id: Any) -> None:
+    """Settle a non-workflow version cleanly when ``simulation_runner`` is not
+    served on this install, recording why the check was skipped instead of
+    enqueuing work onto an unpolled queue."""
+    version = AgentVersion._base_manager.filter(id=version_id).first()
+    if version is None:
+        return
+    runtime = _side_row(version_id)
+    if runtime is None:
+        return
+    if runtime.preflight_status == Status.PASSED:
+        activate_agent_version(version)
+        return
+    if runtime.preflight_status != Status.PENDING:
+        return
+    now = timezone.now()
+    kept = {
+        name: value
+        for name, value in (runtime.preflight_report or {}).items()
+        if name in _KEPT_REPORT_KEYS
+    }
+    report = {
+        **kept,
+        "checks": [
+            {
+                "id": "simulation_runner",
+                "label": "Simulation runner preflight",
+                "status": "skipped",
+                "missing": [],
+                "reason_code": SIMULATION_RUNNER_UNAVAILABLE_CODE,
+            }
+        ],
+        "missing": [],
+        "invalid": [],
+        "unverified": [],
+        "rejected": [],
+        "error": None,
+        "skipped": True,
+        "reason": SIMULATION_RUNNER_UNAVAILABLE_CODE,
+        "message": SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+    }
+    # A version discarded while waiting stays discarded.
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id, preflight_status=Status.PENDING
+    ).update(
+        preflight_status=Status.PASSED,
+        preflight_report=report,
+        preflighted_at=now,
+        updated_at=now,
+    )
+    if not updated:
+        return
+    logger.info(
+        "harness_agent_version_preflight_skipped_no_runner version=%s",
+        version.id,
+    )
+    schedule_agent_runtime_update(runtime, state=Status.PASSED)
+    from simulate.services.harness_held_builds import release_on_commit
+
+    release_on_commit(version.id)
+    activate_agent_version(version)
+
+
 def _schedule_preflight(version_id: Any) -> None:
     """Start the version's check: a code version of an Agents-page agent goes through
     its workflow (read, then checked); any other is checked at once."""
@@ -3163,6 +3257,17 @@ def _schedule_preflight(version_id: Any) -> None:
 
     started = False
     try:
+        if simulation_runner_queue_excluded():
+            if workflow_applies_to(version_id):
+                fail(
+                    version_id,
+                    code=SIMULATION_RUNNER_UNAVAILABLE_CODE,
+                    message=SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+                    retryable=False,
+                )
+            else:
+                _complete_preflight_without_runner(version_id)
+            return
         if workflow_applies_to(version_id):
             from simulate.temporal.client import start_agent_version_workflow
 

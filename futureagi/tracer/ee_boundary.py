@@ -175,6 +175,27 @@ def price_trace_investigation_usage(
     return TraceInvestigationUsagePricing(True, amount, "")
 
 
+def plan_credit_amount(
+    org_id: object, credits: Decimal, raw_cost_usd: Decimal
+) -> Decimal:
+    """What ``org_id``'s plan is billed for an investigation whose usage event
+    names ``credits``: a plan from before Pricing V2 pays a markup on top."""
+    try:
+        from ee.usage.services.plan_credits import billed_credits
+    except ImportError:
+        return credits
+    return Decimal(
+        str(
+            billed_credits(
+                org_id,
+                float(credits),
+                "trace_error_analysis",
+                {"raw_cost_usd": raw_cost_usd},
+            )
+        )
+    )
+
+
 @dataclass(frozen=True)
 class UsageCheck:
     """Billing's answer to a usage check where nothing is billed: allowed."""
@@ -188,13 +209,16 @@ NOT_BILLED = UsageCheck()
 
 
 def jev_credits_per_answer(org=None) -> float | None:
-    """What Jev charges for one answer, in credits, or None where its
-    answers aren't billed: without ee's billing, or off Cloud. On Cloud a
+    """What one Jev answer costs ``org``'s plan (an organization or its id), in
+    credits, or None where its answers aren't billed: without ee's billing, or
+    off Cloud. A plan from before Pricing V2 pays its markup on top. On Cloud a
     billing config that fails to load raises, so the caller refuses rather
     than run unchecked."""
     try:
         from ee.jev.metering import credits_per_answer
         from ee.usage.deployment import DeploymentMode
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.plan_credits import billed_credits
     except ImportError:
         return None
     if not DeploymentMode.is_cloud():
@@ -206,7 +230,11 @@ def jev_credits_per_answer(org=None) -> float | None:
         amount = credits_per_answer(org)
     except TypeError:
         amount = credits_per_answer()
-    return float(amount)
+    return float(
+        billed_credits(
+            getattr(org, "id", org), amount, BillingEventType.JEV_EVALUATOR.value
+        )
+    )
 
 
 def jev_key_messages() -> frozenset[str]:
@@ -217,6 +245,69 @@ def jev_key_messages() -> frozenset[str]:
     except ImportError:
         return frozenset()
     return key_messages()
+
+
+def resolve_jev_route(model: str, organization_id: object, workspace_id: object = None):
+    """Resolve a native Jev model to BYOK or gateway-managed route.
+
+    On OSS (without ``ee.jev.routing``), falls back directly to the BYOK
+    TypeSafe key lookup.
+    """
+    from types import SimpleNamespace
+
+    try:
+        from ee.jev.routing import resolve_jev_route as _resolve
+    except ImportError:
+        from evaluations.engine.instance import _get_typesafe_api_key
+
+        api_key = _get_typesafe_api_key(
+            str(organization_id) if organization_id is not None else None,
+            str(workspace_id) if workspace_id is not None else None,
+        )
+        return SimpleNamespace(
+            mode="byok",
+            payer="own_provider_key",
+            api_key=api_key,
+            managed_route=None,
+            is_managed=False,
+            is_byok=True,
+        )
+    return _resolve(model, organization_id, workspace_id)
+
+
+def inspect_jev_route(
+    organization_id: object, workspace_id: object = None, *, model: str = "jev-latest"
+) -> dict[str, str | None]:
+    """Non-raising inspection returning ``{"credential_mode", "payer"}``."""
+    try:
+        from ee.jev.routing import inspect_jev_route as _inspect
+    except ImportError:
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+        from evaluations.engine.instance import _get_typesafe_api_key
+
+        if not organization_id:
+            return {"credential_mode": "unavailable", "payer": None}
+        try:
+            _get_typesafe_api_key(
+                str(organization_id),
+                str(workspace_id) if workspace_id is not None else None,
+            )
+            return {"credential_mode": "byok", "payer": "own_provider_key"}
+        except (MissingProviderKeyError, Exception):  # noqa: BLE001
+            return {"credential_mode": "unavailable", "payer": None}
+    route = _inspect(organization_id, workspace_id, model=model)
+    return {"credential_mode": route.mode, "payer": route.payer}
+
+
+def check_managed_jev_wallet(organization_id: object):
+    """Cloud preflight wallet check for managed Jev runs, or None off Cloud/OSS."""
+    try:
+        from ee.jev.routing import check_managed_jev_wallet as _check
+    except ImportError:
+        return None
+    return _check(organization_id)
 
 
 def check_usage(org_id: str, event_type: str, amount: float):

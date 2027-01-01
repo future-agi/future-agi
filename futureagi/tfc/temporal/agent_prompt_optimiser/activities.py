@@ -41,9 +41,13 @@ from simulate.utils.agent_prompt_optimiser import (
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
 from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
-from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
+from tfc.temporal.common.evaluation_denials import (
+    terminal_evaluation_denial,
+    terminal_missing_package,
+)
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_errors import is_missing_prompt_opt
 from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
@@ -352,6 +356,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             # Completed trials are checkpointed, but a partial baseline/trial
             # is not. Retrying would repeat provider calls and successful judges.
             raise terminal_evaluation_denial(denial) from denial
+        except ImportError as exc:
+            if not is_missing_prompt_opt(exc):
+                raise
+            raise terminal_missing_package(exc) from exc
 
 
 @activity.defn

@@ -23,7 +23,7 @@ import {
 } from "src/sections/develop-detail/states";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
-import { Alert, Box, Skeleton } from "@mui/material";
+import { Alert, Box, Checkbox, Skeleton } from "@mui/material";
 import { commentGridKey } from "src/api/develop/comment-grid";
 import "./developDataGrid.css";
 import {
@@ -60,6 +60,12 @@ import {
   toGridColumnDefs,
   onCellValueChangedWrapper,
 } from "./common";
+import {
+  applyPendingCellWrites,
+  getCellWriteDatasetVersion,
+  getCellWriteQueueStatus,
+  subscribeCellWriteQueue,
+} from "./cellWriteQueue";
 import { postProcessDatasetPopup } from "./DataGrid/postProcessDatasetPopup";
 import JsonCellEditor from "./DoubleClickEditCell/JsonCellEditor";
 import usePhone from "src/sections/common/ux/usePhone";
@@ -94,7 +100,11 @@ import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import DataTabStatusBar from "./DataTabStatusBar";
-import { addParamAction, gridViewOnly, resolveDevelopDatasetAccess } from "./dataAccessGate";
+import {
+  addParamAction,
+  gridViewOnly,
+  resolveDevelopDatasetAccess,
+} from "./dataAccessGate";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { useEvalsList } from "src/sections/common/EvaluationDrawer/getEvalsList";
@@ -104,7 +114,6 @@ import CompositeEvalDialog from "src/sections/common/DevelopCellRenderer/Evaluat
 import { MultiImageViewerProvider } from "../Common/MultiImageViewer";
 import DevelopFilterBox from "./DevelopFilters/DevelopFilterBox";
 import TopBanner from "./TopBanner";
-import { transformFilter, validateFilter } from "./DevelopFilters/common";
 import useRowViewUrl from "./DatapointDrawerV2/useRowViewUrl";
 import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
 import AddRowData from "./AddRowData";
@@ -115,7 +124,7 @@ import { APP_CONSTANTS } from "src/utils/constants";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { syncAndCheckRefresh } from "./runningColumnStatus";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { enqueueSnackbar } from "notistack";
 import { useChangeSetStore } from "./Versions/changeSetStore";
 import { pendingRowFromOp, pendingRowsOf } from "./Versions/pendingRows";
@@ -126,15 +135,24 @@ import {
 } from "src/api/develop/dataset-splits";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
-  getDataGridFilters,
+  clearDataGridFilters,
+  clearNonSnapshotFilters,
   getDataGridView,
   useDataGridUrlSync,
   useDataGridView,
+  useDataGridViewStore,
 } from "./DataGrid/useDataGridView";
+import {
+  describeShownRows,
+  gridSort,
+  shownRowsQuery,
+  sortFor,
+} from "./DataGrid/shownRows";
 import { flashRows, takeReveal } from "./DataGrid/newRowsReveal";
 import { addColumnDef } from "./DataGrid/AddColumnHeader";
 import {
   rowHeightFor,
+  showSplitMembership,
   syncGridRowDensity,
 } from "./DataGrid/dataGridView";
 import useDataGridLayout from "./DataGrid/useDataGridLayout";
@@ -174,7 +192,8 @@ import {
   versionCellClassRules,
   versionCellTooltip,
   versionRowClassRules,
-  versionedQueryOptions,
+  useAsOfViewStore,
+  useSavedRowsShown,
 } from "./Versions/versionedSource";
 const PdfPreviewDrawer = lazy(() => import("src/components/PdfPreviewDrawer"));
 const TraceDetailDrawerV2 = lazy(
@@ -214,23 +233,93 @@ const SkeletonHeader = () => {
   return <Skeleton width="60%" />;
 };
 
-const SelectionHeader = (props) => {
-  const onCheckboxClick = (e) => {
+const readSelectionHeaderState = (api) => {
+  const state = api?.getServerSideSelectionState?.() ?? {};
+  const selectAll = Boolean(state.selectAll);
+  const toggledNodes = Array.isArray(state.toggledNodes)
+    ? state.toggledNodes
+    : [];
+  const context = api?.getGridOption?.("context");
+  const totalRowCount =
+    context?.totalRowCount ?? context?.filteredRowCount ?? 0;
+  const allSelected =
+    (selectAll && toggledNodes.length === 0) ||
+    (!selectAll && totalRowCount > 0 && toggledNodes.length >= totalRowCount);
+  const someSelected = !allSelected && toggledNodes.length > 0;
+  return { allSelected, someSelected };
+};
+
+export const SelectionHeader = (props) => {
+  const api = props.api;
+  const [selection, setSelection] = useState(() =>
+    readSelectionHeaderState(api),
+  );
+  const storeSelectAll = useDevelopSelectedRowsStore((s) => s.selectAll);
+  const storeToggledCount = useDevelopSelectedRowsStore(
+    (s) => s.toggledNodes.length,
+  );
+
+  const sync = useCallback(() => {
+    setSelection(readSelectionHeaderState(api));
+  }, [api]);
+
+  useEffect(() => {
+    sync();
+  }, [sync, storeSelectAll, storeToggledCount]);
+
+  useEffect(() => {
+    if (!api?.addEventListener) return undefined;
+    const onChanged = () => sync();
+    api.addEventListener("selectionChanged", onChanged);
+    api.addEventListener("modelUpdated", onChanged);
+    return () => {
+      if (!api.isDestroyed?.()) {
+        api.removeEventListener?.("selectionChanged", onChanged);
+        api.removeEventListener?.("modelUpdated", onChanged);
+      }
+    };
+  }, [api, sync]);
+
+  const onCheckboxChange = (e) => {
     logger.debug("onCheckboxClick", e);
     e.stopPropagation(); // Stop event from reaching the header
-    const api = props.api;
-    const { selectAll } = api.getServerSideSelectionState();
-    if (selectAll) {
+    const { allSelected } = readSelectionHeaderState(api);
+    if (allSelected) {
       api.setServerSideSelectionState({ selectAll: false, toggledNodes: [] });
     } else {
       api.setServerSideSelectionState({ selectAll: true, toggledNodes: [] });
     }
+    sync();
   };
 
   return (
-    <div className="">
-      <div onClick={onCheckboxClick} className=""></div>
-    </div>
+    <Box
+      onClick={(e) => e.stopPropagation()}
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "100%",
+        height: "100%",
+      }}
+    >
+      <Checkbox
+        size="small"
+        checked={selection.allSelected}
+        indeterminate={selection.someSelected}
+        onChange={onCheckboxChange}
+        inputProps={{
+          "aria-label": selection.allSelected
+            ? "Deselect all rows"
+            : "Select all rows",
+        }}
+        sx={{
+          p: 0.5,
+          "& svg": { pointerEvents: "none" },
+          "& input": { zIndex: 2 },
+        }}
+      />
+    </Box>
   );
 };
 
@@ -238,8 +327,16 @@ SelectionHeader.propTypes = {
   api: PropTypes.shape({
     getServerSideSelectionState: PropTypes.func.isRequired,
     setServerSideSelectionState: PropTypes.func.isRequired,
+    getGridOption: PropTypes.func,
+    addEventListener: PropTypes.func,
+    removeEventListener: PropTypes.func,
+    isDestroyed: PropTypes.func,
   }).isRequired,
 };
+
+// SelectionHeader draws this grid's select-all checkbox. Without `false` the
+// Community grid adds its own beside any header a grid brings: two checkboxes.
+const ROW_SELECTION = { mode: "multiRow", headerCheckbox: false };
 
 const selectionColumnDef = {
   pinned: "left",
@@ -327,17 +424,8 @@ CustomRowOverlay.propTypes = {
   failureReason: PropTypes.string,
 };
 
-/**
- * The grid's API filters. The versioned dataset grid adds the toolbar's
- * system filters (Failed only, Splits, Errored cells).
- */
-const gridFiltersFor = (datasetId, versioned) =>
-  versioned
-    ? getDataGridFilters(datasetId)
-    : useDevelopFilterStore
-        .getState()
-        .filters.filter(validateFilter)
-        .map(transformFilter);
+// The URL parameters that narrow the grid.
+const FILTER_PARAMS = ["expr", "filters", "q", "failed", "splits", "fevals"];
 
 /** Pending new rows (change-set `add_row`) as table rows with a `New` chip. */
 const pendingNewRows = (datasetId) =>
@@ -345,6 +433,13 @@ const pendingNewRows = (datasetId) =>
 
 // Reads a cancelled block may repeat before it is left to the next refresh.
 const MAX_CANCELLED_READS = 3;
+// Max immediate re-reads when a cell write commits while a read is in flight.
+const MAX_WRITE_RACE_READS = 2;
+
+// Resolving a saved view's deleted splits can clear `waiting` without
+// changing the request or causing another block read.
+const requestedRowsKey = ({ view, filters, search, sort }) =>
+  JSON.stringify([view, filters, search, sort]);
 
 export const getDataSource = (
   queryClient,
@@ -357,9 +452,81 @@ export const getDataSource = (
   onReadError = () => {},
   setFailureReason = () => {},
   onTotalRows = () => {},
+  isPollingRun = () => false,
 ) => {
   let active = true;
+  let destroyed = false;
   let gridApi;
+  let lastWriteVersion = getCellWriteDatasetVersion(datasetId);
+  let staleReadVersion = null;
+  let staleReadShownKey = null;
+  let lastExhaustedRefreshVersion = null;
+  let deferredDrainRefresh = false;
+  let editingStoppedBoundApi = null;
+
+  const isEditingAnyCell = (api) => (api?.getEditingCells?.()?.length ?? 0) > 0;
+
+  const clearEditingStoppedListener = () => {
+    if (editingStoppedBoundApi && !editingStoppedBoundApi.isDestroyed?.()) {
+      editingStoppedBoundApi.removeEventListener?.(
+        "cellEditingStopped",
+        onEditingStopped,
+      );
+    }
+    editingStoppedBoundApi = null;
+  };
+
+  const triggerDrainRefreshIfReady = () => {
+    if (!active) return;
+    const currentVersion = getCellWriteDatasetVersion(datasetId);
+    if (currentVersion !== lastWriteVersion) {
+      lastWriteVersion = currentVersion;
+      queryClient?.invalidateQueries?.({
+        queryKey: ["dataset-detail", datasetId],
+        refetchType: "none",
+      });
+    }
+    if (staleReadVersion === null) return;
+    const status = getCellWriteQueueStatus(datasetId);
+    if (status.pendingCount > 0) return;
+    if (currentVersion === staleReadVersion) return;
+    const api = gridApi;
+    if (!api || api.isDestroyed?.()) {
+      staleReadVersion = null;
+      staleReadShownKey = null;
+      deferredDrainRefresh = false;
+      clearEditingStoppedListener();
+      return;
+    }
+    if (isEditingAnyCell(api)) {
+      deferredDrainRefresh = true;
+      if (editingStoppedBoundApi !== api && api.addEventListener) {
+        clearEditingStoppedListener();
+        editingStoppedBoundApi = api;
+        api.addEventListener("cellEditingStopped", onEditingStopped);
+      }
+      return;
+    }
+    staleReadVersion = null;
+    staleReadShownKey = null;
+    deferredDrainRefresh = false;
+    clearEditingStoppedListener();
+    api.refreshServerSide?.({ purge: false });
+  };
+
+  function onEditingStopped() {
+    if (!deferredDrainRefresh) {
+      clearEditingStoppedListener();
+      return;
+    }
+    // Wait one microtask so Tab navigation into the next cell's editor is
+    // visible before deciding whether editing has ended.
+    Promise.resolve().then(() => {
+      if (!active || !deferredDrainRefresh) return;
+      triggerDrainRefreshIfReady();
+    });
+  }
+
   const unsubscribe = versioned
     ? queryClient.getQueryCache().subscribe((event) => {
         if (
@@ -371,28 +538,38 @@ export const getDataSource = (
           gridApi?.refreshServerSide({ purge: true });
       })
     : () => {};
-  // Only the dataset page reads past versions; scenario grids stay on latest.
-  const tableQuery = versioned
-    ? versionedQueryOptions
-    : (_queryClient, ...args) => getDatasetQueryOptions(...args);
+  const unsubscribeWrites = subscribeCellWriteQueue(triggerDrainRefreshIfReady);
   const source = {
     destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
       active = false;
+      staleReadVersion = null;
+      staleReadShownKey = null;
+      lastExhaustedRefreshVersion = null;
+      deferredDrainRefresh = false;
+      clearEditingStoppedListener();
       unsubscribe();
+      unsubscribeWrites();
     },
-    getRows: async (params, cancelledReads = 0) => {
+    getRows: async (params, cancelledReads = 0, writeRaceRetries = 0) => {
       gridApi = params.api;
       const { request } = params;
       const pageNumber = Math.max(
         0,
         Math.floor(request.startRow / DATASET_ROWS_LIMIT),
       );
-      const sort = request?.sortModel?.map(({ colId, sort }) => ({
-        column_id: colId,
-        type: sort === "asc" ? "ascending" : "descending",
-      }));
-      const search = useDevelopSearchStore.getState().search;
-      const validFilters = gridFiltersFor(datasetId, versioned);
+      // Only the dataset page reads past versions; scenario grids stay on latest.
+      const shown = describeShownRows(datasetId, {
+        versioned,
+        sort: sortFor(request.sortModel),
+      });
+      const isLiveRead = !shown.view;
+      const pageOptions = {
+        enabled: true,
+        staleTime: 5 * 1000,
+        pageSize: DATASET_ROWS_LIMIT,
+      };
       let tempOrigin;
 
       if (overlayTimeoutRef.current) {
@@ -401,29 +578,88 @@ export const getDataSource = (
       }
 
       try {
-        const queryOptions = tableQuery(
+        const queryOptions = shownRowsQuery(
           queryClient,
-          datasetId,
+          shown,
           pageNumber,
-          validFilters,
-          sort,
-          search,
-          { enabled: true, staleTime: 5 * 1000, pageSize: DATASET_ROWS_LIMIT },
+          pageOptions,
         );
+        const writesBefore = isLiveRead
+          ? getCellWriteQueueStatus(datasetId)
+          : null;
+        const versionBefore = isLiveRead
+          ? getCellWriteDatasetVersion(datasetId)
+          : 0;
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
-          cachedState?.data !== undefined && !cachedState.isInvalidated;
+          writeRaceRetries === 0 &&
+          cachedState?.data !== undefined &&
+          !cachedState.isInvalidated;
         const headerKey = getDatasetQueryKey(datasetId, 0, [], [], "");
         const before = queryClient.getQueryState(headerKey);
         const data = servedFromCache
           ? cachedState.data
           : await queryClient.fetchQuery({
               ...queryOptions,
+              ...(writeRaceRetries > 0 ? { staleTime: 0 } : {}),
               meta: { ...queryOptions.meta, errorHandled: true },
             });
         if (!active) return;
+
+        let hasUnsavedLiveWrites = false;
+        let schedulePostExhaustRefresh = false;
+        if (isLiveRead) {
+          const writesAfter = getCellWriteQueueStatus(datasetId);
+          const versionAfter = getCellWriteDatasetVersion(datasetId);
+          const writeCompletedDuringRead = versionAfter !== versionBefore;
+          hasUnsavedLiveWrites =
+            writesAfter.pendingCount > 0 || writesAfter.failedCount > 0;
+          const racedWithWrites =
+            writeCompletedDuringRead ||
+            writesBefore.pendingCount > 0 ||
+            writesBefore.failedCount > 0 ||
+            hasUnsavedLiveWrites;
+
+          if (racedWithWrites) {
+            queryClient?.invalidateQueries?.({
+              queryKey: queryOptions.queryKey,
+              exact: true,
+              refetchType: "none",
+            });
+          }
+
+          if (writeCompletedDuringRead && writesAfter.pendingCount === 0) {
+            if (writeRaceRetries < MAX_WRITE_RACE_READS) {
+              return source.getRows(
+                params,
+                cancelledReads,
+                writeRaceRetries + 1,
+              );
+            }
+            if (lastExhaustedRefreshVersion !== versionAfter) {
+              lastExhaustedRefreshVersion = versionAfter;
+              staleReadVersion =
+                staleReadShownKey === shown.key && staleReadVersion !== null
+                  ? Math.min(staleReadVersion, versionBefore)
+                  : versionBefore;
+              staleReadShownKey = shown.key;
+              schedulePostExhaustRefresh = true;
+            }
+          } else if (hasUnsavedLiveWrites) {
+            staleReadVersion =
+              staleReadShownKey === shown.key && staleReadVersion !== null
+                ? Math.min(staleReadVersion, versionBefore)
+                : versionBefore;
+            staleReadShownKey = shown.key;
+          } else if (staleReadShownKey !== shown.key) {
+            staleReadVersion = null;
+            staleReadShownKey = null;
+          }
+        }
         const result = data?.data?.result;
         const processingData = getResultIsProcessingData(result);
+        // Capture the old polling mode before this read updates upload state.
+        const wasPollingRun = isLiveRead && isPollingRun();
 
         useProcessingStore.getState().setIsProcessingData(processingData);
 
@@ -488,35 +724,53 @@ export const getDataSource = (
           setFailureReason(null);
         }
 
-        updateRefreshing(
-          !syntheticFailed &&
-            (processingData ||
-              syncAndCheckRefresh(
-                queryClient,
-                headerKey,
-                before,
-                columnConfig,
-                servedFromCache || cachedState?.fetchStatus === "fetching",
-              )),
-          hasRowsToCome(result),
-        );
-
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
         // import) narrows the pending rows too.
         const onlyIds = versioned ? getDataGridView(datasetId).rowIds : [];
         const pendingRows = (
           versioned && !processingData ? pendingNewRows(datasetId) : []
         ).filter((r) => !onlyIds?.length || onlyIds.includes(getRowId(r)));
-        params.api.setGridOption("context", {
-          totalRowCount: (totalRows ?? 0) + pendingRows.length,
-          filteredRowCount: totalRows ?? 0,
-          datasetId,
-        });
-
-        if (
+        const generating =
           isSynthetic &&
-          (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
-        ) {
+          (syntheticFailed || getResultSyntheticPercentage(result) !== 100);
+        // A late answer for an earlier view must not replace this view's
+        // count. `shownKey` says which rows the count is of; placeholder rows
+        // stand for none, so "all rows" actions wait.
+        const now = describeShownRows(datasetId, {
+          versioned,
+          sort: gridSort(params.api),
+        });
+        const sameRequest =
+          now.key === shown.key ||
+          requestedRowsKey(now) === requestedRowsKey(shown);
+        // A saved version cannot start or stop a live run.
+        if (isLiveRead && sameRequest) {
+          updateRefreshing(
+            !syntheticFailed &&
+              (processingData ||
+                syncAndCheckRefresh(
+                  queryClient,
+                  headerKey,
+                  before,
+                  columnConfig,
+                  servedFromCache || cachedState?.fetchStatus === "fetching",
+                  wasPollingRun,
+                )),
+            hasRowsToCome(result),
+            wasPollingRun,
+          );
+        }
+        // When no split survived, this is also the resolved view's count.
+        if (now.key === shown.key || (sameRequest && !now.waiting)) {
+          params.api.setGridOption("context", {
+            totalRowCount: (totalRows ?? 0) + pendingRows.length,
+            filteredRowCount: totalRows ?? 0,
+            datasetId,
+            shownKey: processingData || generating ? null : now.key,
+          });
+        }
+
+        if (generating) {
           params.success({
             rowData: [],
             rowCount: 0,
@@ -533,7 +787,13 @@ export const getDataSource = (
           if (getResultIsSyntheticDataset(result)) {
             updateProcessingSyntheticData(false);
           }
-          const fetchedRows = rows || [];
+          const rawRows = rows || [];
+          const fetchedRows =
+            isLiveRead && !processingData
+              ? applyPendingCellWrites(datasetId, rawRows, {
+                  sinceVersion: versionBefore,
+                })
+              : rawRows;
           const isLastPage = fetchedRows.length < DATASET_ROWS_LIMIT;
 
           // Pending new rows trail the last block, so server blocks keep
@@ -547,6 +807,11 @@ export const getDataSource = (
                 : fetchedRows,
             rowCount: totalRows + pendingRows.length,
           });
+          if (schedulePostExhaustRefresh) {
+            Promise.resolve().then(() => {
+              triggerDrainRefreshIfReady();
+            });
+          }
           // IT-R2 G5 P4: the rows an import just added are scrolled to and
           // flashed once.
           if (versioned && atEnd && pendingRows.length) {
@@ -565,7 +830,7 @@ export const getDataSource = (
           // perf #6: the first page renders alone; the next pages load when
           // the browser is idle (one page ahead on the first load, two
           // while scrolling), never in the first page's critical path.
-          if (!isLastPage) {
+          if (!isLastPage && !hasUnsavedLiveWrites) {
             const totalPages = totalRows
               ? Math.ceil(totalRows / DATASET_ROWS_LIMIT)
               : pageNumber + 1;
@@ -573,27 +838,25 @@ export const getDataSource = (
               pageNumber === 0
                 ? [pageNumber + 1]
                 : [pageNumber + 1, pageNumber + 2];
-            whenIdle(() =>
+            whenIdle(() => {
+              if (!active) return;
+              if (isLiveRead) {
+                const currentWrites = getCellWriteQueueStatus(datasetId);
+                if (
+                  currentWrites.pendingCount > 0 ||
+                  currentWrites.failedCount > 0
+                ) {
+                  return;
+                }
+              }
               ahead
                 .filter((page) => page < totalPages)
                 .forEach((page) => {
                   queryClient.prefetchQuery(
-                    tableQuery(
-                      queryClient,
-                      datasetId,
-                      page,
-                      validFilters,
-                      sort,
-                      search,
-                      {
-                        enabled: true,
-                        staleTime: 5 * 1000,
-                        pageSize: DATASET_ROWS_LIMIT,
-                      },
-                    ),
+                    shownRowsQuery(queryClient, shown, page, pageOptions),
                   );
-                }),
-            );
+                });
+            });
           }
         }
       } catch (e) {
@@ -620,10 +883,18 @@ export const getDataSource = (
           // read. Dropping it leaves the block showing its old rows, so read
           // again, which takes the refetch's fresh page.
           if (cancelledReads < MAX_CANCELLED_READS)
-            return source.getRows(params, cancelledReads + 1);
+            return source.getRows(params, cancelledReads + 1, writeRaceRetries);
           return;
         }
-        onReadError({ datasetId, error: e });
+        // A refusal can arrive after the filter, search, sort or version it was
+        // for is gone: the rows asked for since then stay on the page.
+        const now = describeShownRows(datasetId, {
+          versioned,
+          sort: gridSort(params.api),
+        });
+        if (requestedRowsKey(now) === requestedRowsKey(shown)) {
+          onReadError({ datasetId, error: e });
+        }
         logger.error("[getRows] failed", {
           message: e instanceof Error ? e.message : String(e),
           stack: e instanceof Error ? e.stack : undefined,
@@ -648,7 +919,13 @@ const onRowSelectionChanged = ({ api, context, source }) => {
   const { selectAll, toggledNodes } = api.getServerSideSelectionState();
 
   if (selectAll && totalRowCount - toggledNodes.length === 0) {
+    // Every row is unticked: nothing is selected, not "all but these".
     api.deselectAll();
+    useDevelopSelectedRowsStore.setState({
+      toggledNodes: [],
+      selectAll: false,
+    });
+    return;
   }
 
   useDevelopSelectedRowsStore.setState({
@@ -733,14 +1010,16 @@ SystemHeader.propTypes = { displayName: PropTypes.string };
  * checkbox, `Splits` next to it, the dataset's columns, then `Source` and
  * `Updated`. Wrap density turns on auto height for every data column.
  */
-const withSystemColumns = (
+// eslint-disable-next-line react-refresh/only-export-components
+export const withSystemColumns = (
   columnMap,
   { dataset, hasSplits, wrap, collab = [] },
 ) => {
   const params = { datasetId: dataset };
-  const system = (field, headerName, extra) => ({
-    colId: field,
-    field,
+  // No `field`: these cells draw from the whole row, and AG Grid redraws a cell
+  // with a field only when that field's own value changes.
+  const system = (colId, headerName, extra) => ({
+    colId,
     headerName,
     headerComponent: SystemHeader,
     editable: false,
@@ -773,11 +1052,12 @@ const withSystemColumns = (
       minWidth: 72,
       maxWidth: 72,
       pinned: "left",
-      sortable: true,
+      // Rows already come in this order, and get-row-data refuses it as a
+      // sort, so a sorted Row column would keep the row from opening.
+      sortable: false,
       resizable: false,
       cellRenderer: RowNumberCell,
       headerComponent: undefined,
-      comparator: () => 0,
     }),
     ...(hasSplits
       ? [
@@ -878,7 +1158,9 @@ export const getAverageColumnConfig = (columns, tableRows) => {
                 marginRight: "2px",
               }}
             />
-            {Math.round(eachCol?.metadata?.average_latency)}ms
+            {eachCol?.metadata?.average_latency == null
+              ? "-"
+              : `${Math.round(eachCol.metadata.average_latency)}ms`}
             <SvgColor
               src="/assets/icons/components/ic_coin.svg"
               sx={{
@@ -954,7 +1236,7 @@ const DevelopDataV2 = ({
   versioned: versionedProp,
 }) => {
   const { role } = useAuthContext();
-  const roleViewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const roleViewer = READ_ONLY_ROLES.includes(role);
   const gridApiRef = useRef(null);
   const agTheme = useAgThemeWith(
     versionedProp ?? !datasetId ? VERSIONED_THEME : AG_THEME_OVERRIDES.dataGrid,
@@ -1067,6 +1349,10 @@ const DevelopDataV2 = ({
     EVALS_LIST_WARMUP_OPTIONS,
   );
   const isRefreshingColumns = useRef(false);
+  const polls = useRef({ issued: 0, accepted: 0 });
+  const supersedePolls = useCallback(() => {
+    polls.current.accepted = ++polls.current.issued;
+  }, []);
   const areRowsComing = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
   const setEditCell = useEditCellStoreShallow((s) => s.setEditCell);
@@ -1087,10 +1373,38 @@ const DevelopDataV2 = ({
     [setProcessingComplete],
   );
 
-  const updateRefreshing = useCallback((val, rowsComing) => {
-    isRefreshingColumns.current = val || rowsComing;
-    areRowsComing.current = rowsComing;
-  }, []);
+  const isPollingRun = useCallback(
+    () =>
+      isRefreshingColumns.current &&
+      !areRowsComing.current &&
+      !useProcessingStore.getState().isProcessingData &&
+      !isProcessingSyntheticData.current,
+    [],
+  );
+
+  const updateRefreshing = useCallback(
+    (val, rowsComing, wasPollingRun) => {
+      if (wasPollingRun && !val && !rowsComing) {
+        // A block saw completion before the next poll. Retire pending polls
+        // and refresh the other visible blocks after this one calls success.
+        supersedePolls();
+        const generation = polls.current.accepted;
+        const api = gridApiRef.current?.api;
+        Promise.resolve().then(() => {
+          if (
+            polls.current.accepted === generation &&
+            gridApiRef.current?.api === api &&
+            isGridApiLive(api)
+          ) {
+            api.refreshServerSide({ purge: false });
+          }
+        });
+      }
+      isRefreshingColumns.current = val || rowsComing;
+      areRowsComing.current = rowsComing;
+    },
+    [supersedePolls],
+  );
 
   const cellHeight = useDevelopCellHeight((s) => s.cellHeight);
   const {
@@ -1119,13 +1433,15 @@ const DevelopDataV2 = ({
       cellClassRules: versionCellClassRules,
       tooltipValueGetter: versionCellTooltip,
       // R4 D25 (was G9 / MUST 6 / DG#30, versioned grid only): in every grid
-      // mode, while no cell is being edited every printable key, Enter and
-      // Space are shortcuts (they bubble to useShortcuts; `?` opens the
-      // sheet), never "start typing". Editing: F2, double-click, Edit.
+      // mode, while no cell is being edited every printable key and Enter
+      // are shortcuts (they bubble to useShortcuts; `?` opens the sheet),
+      // never "start typing". Editing: F2, double-click, Edit.
+      // Space stays with the grid: it ticks the row, as the grid announces.
       // Tab at the last editable cell of the last row commits and stays on
       // the cell instead of handing focus to the unsaved-changes bar.
       suppressKeyboardEvent: (params) =>
-        suppressTabAtGridEnd(params) || suppressGridTyping(params), // R4-F frozen line
+        suppressTabAtGridEnd(params) ||
+        (params.event?.key !== " " && suppressGridTyping(params)),
     }),
     [],
   );
@@ -1137,40 +1453,73 @@ const DevelopDataV2 = ({
   useEffect(() => {
     useDevelopSelectedRowsStore.getState().setToggledNodes([]);
     useDevelopSelectedRowsStore.getState().setSelectAll(false);
-    gridApiRef.current?.api?.deselectAll();
+    gridApiRef.current?.api?.setServerSideSelectionState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    gridApiRef.current?.api?.deselectAll?.();
     return () => {
       useDevelopSelectedRowsStore.getState().setToggledNodes([]);
       useDevelopSelectedRowsStore.getState().setSelectAll(false);
     };
   }, [dataset]);
 
+  // Select all covers the rows it was ticked under. When the grid shows others
+  // (a filter, a search, a sort, a version, the rows added since one), the bar
+  // would keep the old count and act on other rows. Watch the stores and the
+  // URL the description reads: not every filter reset tells the grid.
+  const versionParam = searchParams.get("version");
+  const shownKeyRef = useRef(null);
   useEffect(() => {
-    const dataSource = getDataSource(
-      queryClient,
-      dataset,
-      setFailedToGenerateData,
-      updateRefreshing,
-      updateProcessingSyntheticData,
-      overlayTimeoutRef,
-      versioned,
-      setReadFailure,
-      setFailureReason,
-      setDatasetTotalRows,
-    );
-    gridApiRef.current?.api?.setGridOption("serverSideDatasource", dataSource);
-  }, [
-    dataset,
-    datasetId,
-    queryClient,
-    setFailedToGenerateData,
-    setFailureReason,
-    updateRefreshing,
-    updateProcessingSyntheticData,
-    versioned,
-  ]);
+    const clearSelectAll = () => {
+      const next = describeShownRows(dataset, {
+        versioned,
+        sort: sortFor(getDataGridView(dataset).sort),
+      }).key;
+      const previous = shownKeyRef.current;
+      if (next === previous) return;
+      shownKeyRef.current = next;
+      if (previous === null) return;
+      // Even a switch away and back supersedes the previous view's poll.
+      supersedePolls();
+      // A refused read was of the earlier rows: read the ones asked for now.
+      setReadFailure(null);
+      if (!useDevelopSelectedRowsStore.getState().selectAll) return;
+      useDevelopSelectedRowsStore.setState({
+        toggledNodes: [],
+        selectAll: false,
+      });
+      const api = gridApiRef.current?.api;
+      if (isGridApiLive(api)) {
+        api.setServerSideSelectionState?.({
+          selectAll: false,
+          toggledNodes: [],
+        });
+        api.deselectAll();
+      }
+    };
+    clearSelectAll();
+    const stops = [
+      useDevelopFilterStore,
+      useDevelopSearchStore,
+      useDataGridViewStore,
+      useAsOfViewStore,
+    ].map((store) => store.subscribe(clearSelectAll));
+    return () => stops.forEach((stop) => stop());
+  }, [dataset, versioned, versionParam, supersedePolls]);
 
-  const onGridReady = useCallback(
-    (params) => {
+  const activeDataSourceRef = useRef(null);
+
+  const destroyActiveDataSource = useCallback(() => {
+    supersedePolls();
+    activeDataSourceRef.current?.destroy?.();
+    activeDataSourceRef.current = null;
+  }, [supersedePolls]);
+
+  const attachDataSource = useCallback(
+    (api) => {
+      if (!api || api.isDestroyed?.()) return null;
+      destroyActiveDataSource();
       const dataSource = getDataSource(
         queryClient,
         dataset,
@@ -1182,14 +1531,16 @@ const DevelopDataV2 = ({
         setReadFailure,
         setFailureReason,
         setDatasetTotalRows,
+        isPollingRun,
       );
-      params.api.setGridOption("serverSideDatasource", dataSource);
-      params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
-      params.api.setGridOption("onColumnHeaderClicked", onHeaderClicked);
+      activeDataSourceRef.current = dataSource;
+      api.setGridOption("serverSideDatasource", dataSource);
+      return dataSource;
     },
     [
       dataset,
-      datasetId,
+      destroyActiveDataSource,
+      isPollingRun,
       queryClient,
       setFailedToGenerateData,
       setFailureReason,
@@ -1197,6 +1548,20 @@ const DevelopDataV2 = ({
       updateProcessingSyntheticData,
       versioned,
     ],
+  );
+
+  useEffect(() => {
+    attachDataSource(gridApiRef.current?.api);
+    return destroyActiveDataSource;
+  }, [attachDataSource, destroyActiveDataSource]);
+
+  const onGridReady = useCallback(
+    (params) => {
+      attachDataSource(params.api);
+      params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
+      params.api.setGridOption("onColumnHeaderClicked", onHeaderClicked);
+    },
+    [attachDataSource],
   );
 
   const {
@@ -1302,6 +1667,20 @@ const DevelopDataV2 = ({
     averageMetaData?.isProcessingData,
     asOf,
   ]);
+
+  // Every way to a version's saved rows (the chip, a link, Back, "Rows added
+  // after vN") and every way to set a filter over them ends here.
+  const savedRowsShown = useSavedRowsShown(dataset, versionParam) && versioned;
+  const datasetColumns = averageMetaData?.columnConfig;
+  useEffect(() => {
+    if (!savedRowsShown) return undefined;
+    const clear = () => clearNonSnapshotFilters(dataset, datasetColumns);
+    clear();
+    const stops = [useDevelopFilterStore, useDataGridViewStore].map((store) =>
+      store.subscribe(clear),
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [dataset, savedRowsShown, datasetColumns]);
 
   const {
     clearWaveSurferCache,
@@ -1439,7 +1818,8 @@ const DevelopDataV2 = ({
     const locked = asOf.lockColumns(columnMap);
     // HO D7: an Expression column is computed (not edited in place) and
     // its header menu opens its own form.
-    if (!versioned) return toGridColumnDefs(locked.map(withExpressionColumnDef));
+    if (!versioned)
+      return toGridColumnDefs(locked.map(withExpressionColumnDef));
     // One menu per column (A1-10): the column's own actions, then the
     // one-view header items (Sort, Freeze, Move, Hide, Columns…, Reset),
     // then AG's autosize.
@@ -1474,7 +1854,10 @@ const DevelopDataV2 = ({
     return toGridColumnDefs([
       ...withSystemColumns(locked.map(menuFor).map(withExpressionColumnDef), {
         dataset,
-        hasSplits: (splitData?.splits?.length ?? 0) > 0,
+        // The split list can be in the cache from another reader.
+        hasSplits:
+          isSurfaceShown("dataset.splits") &&
+          (splitData?.splits?.length ?? 0) > 0,
         wrap: rowHeightFor(gridView.density) == null,
         collab: collabColumnIds,
       }),
@@ -1515,6 +1898,20 @@ const DevelopDataV2 = ({
   const refreshRowsManual = useCallback(async () => {
     const api = gridApiRef.current?.api;
     if (!isGridApiLive(api)) return;
+    const currentView = () =>
+      describeShownRows(dataset, { versioned, sort: gridSort(api) });
+    const shown = currentView();
+    // This reads the latest table; a version's saved rows never change.
+    if (shown.view) return;
+    // Compare with the newest accepted response. If every read takes
+    // longer than one tick, a newer pending request must not starve the grid.
+    const generation = ++polls.current.issued;
+    const isCurrent = () =>
+      generation >= polls.current.accepted &&
+      gridApiRef.current?.api === api &&
+      isGridApiLive(api) &&
+      currentView().key === shown.key;
+    const pollingRun = isPollingRun();
     const cacheBlockState = api.getCacheBlockState();
 
     // Get only loaded/active blocks
@@ -1539,20 +1936,7 @@ const DevelopDataV2 = ({
       pagesToRefresh = [0];
     }
 
-    const columnState = api.getColumnState();
-
-    const sort = columnState.reduce((acc, { colId, sort }) => {
-      if (sort) {
-        acc.push({
-          column_id: colId,
-          type: sort === "asc" ? "ascending" : "descending",
-        });
-      }
-      return acc;
-    }, []);
-
-    const search = useDevelopSearchStore.getState().search;
-    const validFilters = gridFiltersFor(dataset, versioned);
+    const { search, sort, filters: validFilters } = shown;
 
     const maxActivePage = activePages.length
       ? Math.max(...activePages)
@@ -1571,7 +1955,13 @@ const DevelopDataV2 = ({
         search,
         {},
       );
-      queryClient.invalidateQueries({ queryKey });
+      // A run poll reads the page directly below. A concurrent observer
+      // refetch could overwrite a fresh failed count with a cached one.
+      queryClient.invalidateQueries({
+        queryKey,
+        exact: true,
+        refetchType: pollingRun ? "none" : "active",
+      });
     }
 
     // Process pages in batches of 3 to avoid overwhelming the server
@@ -1594,17 +1984,32 @@ const DevelopDataV2 = ({
             search,
             {},
           );
-          queryClient.invalidateQueries({
-            queryKey: queryOptions.queryKey,
-          });
           const headerKey = getDatasetQueryKey(dataset, 0, [], [], "");
           const before = queryClient.getQueryState(headerKey);
+          // A previous block in this batch may already have ended the run
+          // and started the first-page refetch. Still paint the other blocks.
+          const wasPollingRun = pollingRun && isRefreshingColumns.current;
+          const writeVersionBefore = getCellWriteDatasetVersion(dataset);
+          const startedAt = Date.now();
           const data = await queryOptions.queryFn();
-          // A page belongs only to the grid that requested it.
-          if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
+          // Direct polls bypass Query cancellation. Discard old rows before
+          // changing the timer, headers, synthetic state or grid nodes.
+          if (!isCurrent()) return;
+          if (
+            wasPollingRun &&
+            queryClient.getQueryState(headerKey)?.dataUpdateCount !==
+              before?.dataUpdateCount
+          ) {
+            return;
+          }
+          polls.current.accepted = generation;
           const result = data?.data?.result;
           const processingData = getResultIsProcessingData(result);
-          const rows = processingData ? DUMMY_ROWS : result?.table;
+          const rows = processingData
+            ? DUMMY_ROWS
+            : applyPendingCellWrites(dataset, result?.table, {
+                sinceVersion: writeVersionBefore,
+              });
 
           const columnConfig = processingData
             ? getDefaultColDefs()
@@ -1635,8 +2040,17 @@ const DevelopDataV2 = ({
           const wereComing = areRowsComing.current;
           areRowsComing.current = hasRowsToCome(result);
           isRefreshingColumns.current =
-            syncAndCheckRefresh(queryClient, headerKey, before, columnConfig) ||
-            areRowsComing.current;
+            syncAndCheckRefresh(
+              queryClient,
+              headerKey,
+              before,
+              columnConfig,
+              false,
+              wasPollingRun && !processingData,
+              p === 0 && shown.plain
+                ? { counts: result?.metadata?.counts, startedAt }
+                : null,
+            ) || areRowsComing.current;
 
           if (!isRefreshingColumns.current) {
             refreshAverage();
@@ -1688,10 +2102,11 @@ const DevelopDataV2 = ({
             return;
           }
 
+          if (!isCurrent()) return;
           api.applyServerSideTransaction(transaction);
         }
       } catch (e) {
-        if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
+        if (!isCurrent()) return;
         // Surface enough context to distinguish this error from other
         // AG-Grid spam when `debug` is enabled — tagged so a
         // "refreshRowsManual" console filter finds it.
@@ -1704,6 +2119,7 @@ const DevelopDataV2 = ({
     }
   }, [
     dataset,
+    isPollingRun,
     queryClient,
     refreshAverage,
     setFailedToGenerateData,
@@ -1711,9 +2127,14 @@ const DevelopDataV2 = ({
     versioned,
   ]);
 
+  const savedVersionId =
+    versioned && asOfLink.isAsOf ? asOfLink.version?.id : null;
   useEffect(() => {
+    if (liveRowsHeld || savedVersionId) {
+      supersedePolls();
+      return undefined;
+    }
     const interval = setInterval(() => {
-      if (liveRowsHeld) return;
       if (
         isRefreshingColumns.current ||
         isProcessingSyntheticData.current ||
@@ -1723,7 +2144,13 @@ const DevelopDataV2 = ({
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [averageMetaData?.isProcessingData, liveRowsHeld, refreshRowsManual]);
+  }, [
+    averageMetaData?.isProcessingData,
+    liveRowsHeld,
+    savedVersionId,
+    refreshRowsManual,
+    supersedePolls,
+  ]);
 
   useEffect(() => {
     if (wasProcessingData.current && !averageMetaData?.isProcessingData) {
@@ -2046,15 +2473,18 @@ const DevelopDataV2 = ({
               });
               return;
             }
+            const change = {
+              add: on ? [splitId] : [],
+              remove: on ? [] : [splitId],
+            };
             try {
-              await axios.post(
-                `${splitsUrl}membership/`,
-                {
-                  row_ids: [id],
-                  add: on ? [splitId] : [],
-                  remove: on ? [] : [splitId],
-                },
-              );
+              await axios.post(`${splitsUrl}membership/`, {
+                row_ids: [id],
+                ...change,
+              });
+              // An older version keeps its own splits: only live rows change.
+              if (!asOfLink.isAsOf)
+                showSplitMembership(params.api, [id], change);
               await invalidateDatasetSplits(queryClient, dataset);
               params.api.refreshServerSide({ purge: false });
               enqueueSnackbar("Split membership saved", { variant: "success" });
@@ -2093,14 +2523,32 @@ const DevelopDataV2 = ({
       canAssign,
       roleViewer,
       accessReason,
+      asOfLink.isAsOf,
     ],
   );
 
+  const handleClearFilters = useCallback(() => {
+    clearDataGridFilters(dataset);
+    const next = new URLSearchParams(searchParams);
+    FILTER_PARAMS.forEach((key) => next.delete(key));
+    setSearchParams(next, { replace: true });
+    queryClient.removeQueries({ queryKey: ["dataset-detail", dataset] });
+    setReadFailure(null);
+  }, [dataset, queryClient, searchParams, setSearchParams]);
+
   if (readFailure?.datasetId === dataset) {
+    const shown = describeShownRows(dataset, { versioned });
+    // The URL too: a filter in it that never reached the grid's stores would
+    // come back on the next load.
+    const narrowed =
+      shown.filters.length > 0 ||
+      Boolean(shown.search.trim()) ||
+      FILTER_PARAMS.some((key) => searchParams.get(key));
     return (
       <DatasetReadError
         error={readFailure.error}
         onRetry={() => setReadFailure(null)}
+        onClearFilters={narrowed ? handleClearFilters : undefined}
       />
     );
   }
@@ -2181,11 +2629,7 @@ const DevelopDataV2 = ({
                     }
                     rowHeight={rowHeight}
                     rowSelection={
-                      _viewOptions.showCheckbox
-                        ? {
-                            mode: "multiRow",
-                          }
-                        : undefined
+                      _viewOptions.showCheckbox ? ROW_SELECTION : undefined
                     }
                     selectionColumnDef={selectionColumnDef}
                     ref={gridApiRef}
@@ -2314,7 +2758,7 @@ const DevelopDataV2 = ({
                       if (
                         target?.closest(".audio-control-btn") ||
                         target?.closest(".wrapper") ||
-                        target?.closest(".render-meta")
+                        target?.closest(".render-meta-copy")
                       ) {
                         return;
                       }

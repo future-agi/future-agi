@@ -1,8 +1,5 @@
-// `Run eval task ▾` in the dataset toolbar, beside `Run prompt`. It used to
-// sit alone in a bar of its own under the toolbar; as an ActionBar menu
-// action it shares the toolbar's row, `More ▾` folding and ⌘K. It is the
-// toolbar's one filled (primary) button: evaluating the rows is what this
-// page is for, so Add rows and Run prompt stay quiet text actions.
+// Action builder for `Run eval task ▾` (kept unmounted in
+// DevelopDataRightSection while dataset-source eval task scoring is not wired).
 
 export const EVAL_TASK_INTENT = {
   NEW: "new",

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
@@ -56,31 +57,31 @@ func extractPreviousResponseID(body []byte) (string, *models.APIError) {
 	return previous, nil
 }
 
-// resolveContinuationTarget pins a /v1/responses request carrying
-// previous_response_id to the provider that created that response, so
+// resolveContinuationTarget returns the provider, and its ID, that created the
+// response a /v1/responses request names in previous_response_id, so
 // multi-target load balancing does not pick a different target and fail with
 // 404. Unknown, expired, deleted, or foreign IDs still return 404; if the
-// creating provider is no longer available, a clear 503 error is returned.
+// creating provider is no longer available, a clear 503 error is returned. A
+// response recorded without its provider has none, and no error.
 func (h *Handlers) resolveContinuationTarget(
 	ctx context.Context,
-	rc *models.RequestContext,
 	orgID string,
 	orgCfg *tenant.OrgConfig,
 	ownerOrgID string,
 	previousID string,
-) (providers.Provider, *models.APIError) {
+) (providers.Provider, string, *models.APIError) {
 	if h.responsesStore == nil {
-		return nil, models.ErrNotFound("response_not_found", "Response not found")
+		return nil, "", models.ErrNotFound("response_not_found", "Response not found")
 	}
 	providerID, continuationBinding, found, err := h.responsesStore.ContinuationMetaErr(previousID, ownerOrgID)
 	if err != nil {
-		return nil, storeUnavailableAPIError("responses", err)
+		return nil, "", storeUnavailableAPIError("responses", err)
 	}
 	if !found {
-		return nil, models.ErrNotFound("response_not_found", "Response not found")
+		return nil, "", models.ErrNotFound("response_not_found", "Response not found")
 	}
 	if providerID == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 
 	var candidate providers.Provider
@@ -108,14 +109,110 @@ func (h *Handlers) resolveContinuationTarget(
 		}
 	}
 	if candidate == nil {
-		return nil, models.ErrServiceUnavailable(fmt.Sprintf(
+		return nil, "", models.ErrServiceUnavailable(fmt.Sprintf(
 			"The provider %q that created previous_response_id is no longer available",
 			providerID,
 		))
 	}
+	return candidate, providerID, nil
+}
+
+// createdResponse reports whether p, with the credential it has now, created
+// response id of ownerOrgID, and so can continue it.
+func (h *Handlers) createdResponse(ctx context.Context, p providers.Provider, id, ownerOrgID string) (bool, error) {
+	bound, ok := p.(providers.ResponsesBindingProvider)
+	if !ok || h.responsesStore == nil {
+		return false, nil
+	}
+	return h.responsesStore.CanContinueErr(id, ownerOrgID, bound.ResponsesBinding(ctx))
+}
+
+// resolveResponsesAccount is resolveAccountPoolProviderWithErr for a Responses
+// request that continues previousID ("" for none): the account that created that
+// response goes before the others.
+func (h *Handlers) resolveResponsesAccount(ctx context.Context, rc *models.RequestContext, orgID, model, previousID, ownerOrgID string) (providers.Provider, string, bool, error) {
+	if previousID != "" {
+		var storeErr error
+		p, upstream, ok, _ := h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, nil, func(sel *accountpool.SelectedAccount) bool {
+			if storeErr != nil {
+				return false // the store does not answer: ask it once, not for each account
+			}
+			p, err := buildAccountPoolProviderWithOptions(h.orgProviderCache, h.copilotPoolCache, sel.Account.WorkspaceID, sel, sel.Credentials.ActiveSecret(), h.allowConfigBaseURLForOAuth)
+			if err != nil {
+				return false
+			}
+			var created bool
+			created, storeErr = h.createdResponse(ctx, p, previousID, ownerOrgID)
+			return created
+		})
+		if ok {
+			return p, upstream, true, nil
+		}
+	}
+	return h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model)
+}
+
+// moveToCreator moves a request that was routed to another provider to pinned,
+// the provider providerID that created the response it continues, and returns
+// the model to send there: the id the org registered for its own provider, or
+// the one that the model's routing target names for the gateway's. What the
+// first route wrote on rc goes. ok is false, and rc as it was, when providerID
+// does not serve the model for this key.
+func (h *Handlers) moveToCreator(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, pinned providers.Provider, providerID string) (sent string, ok bool) {
+	own := providers.IsOrgInstance(pinned, orgID)
+	var host, override string
+	listed := false
+	if own {
+		host, listed = orgProviderListing(orgCfg.Providers[providerID], providerID, rc.Model)
+	}
+	if !listed {
+		if override, ok = h.gatewayTargetModel(ctx, rc, providerID); !ok {
+			return "", false
+		}
+	}
+
+	h.releaseAccountPoolReservation(rc)
+	for _, key := range []string{
+		"account_pool_id", "account_pool_scope", "account_pool_workspace_id", metaAccountPoolModel,
+		"billing_mode", "managed_model", "org_provider", "org_provider_model_match", metaOrgUpstreamModel,
+		"routing_strategy", "routing_rule", routing.RouteReasonConditional, "model_map_matched", "model_map_provider",
+	} {
+		rc.DeleteMetadata(key)
+	}
+	rc.RoutedModel, rc.RoutedSent = "", ""
+	rc.Flags.UpstreamOverride = models.UpstreamOverride{}
 	rc.Provider = providerID
-	rc.ProviderLocked = true
-	return candidate, nil
+	if own {
+		rc.Metadata["billing_mode"] = billingBYOK
+	}
+	switch {
+	case listed:
+		rc.Metadata["org_provider_model_match"] = rc.Model
+		noteOrgUpstreamModel(rc, rc.Model, host)
+		return passThroughModel(rc, rc.Model), true
+	case override != "":
+		noteRoutedModel(rc, providerID, rc.Model, override)
+		return override, true
+	}
+	return rc.Model, true
+}
+
+// gatewayTargetModel reports whether the gateway's provider providerID serves
+// rc.Model, as one of its routing targets or because it lists it, for a key
+// that may use the gateway's providers, and returns the target's
+// model_override.
+func (h *Handlers) gatewayTargetModel(ctx context.Context, rc *models.RequestContext, providerID string) (override string, ok bool) {
+	if h.registry == nil || h.orgProvidersOnly(ctx, rc) {
+		return "", false
+	}
+	if router := h.registry.Router(); router != nil {
+		for _, target := range router.Snapshot(rc.Model).Targets() {
+			if target.ProviderID == providerID {
+				return target.ModelOverride, true
+			}
+		}
+	}
+	return "", slices.Contains(h.registry.ProvidersFor(rc.Model), providerID)
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on
@@ -310,6 +407,10 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 		}
 		lastErr = err
 		if errors.Is(err, responses.ErrPayloadTooLarge) {
+			// Without its body the response can still be continued.
+			if _, err := h.responsesStore.PutWithRefreshErr(parsed.ID, ownerOrgID, c.binding, c.providerID, nil, nil); err != nil {
+				slog.Warn("responses: failed to record a large response's id", "response_id", parsed.ID, "error", err)
+			}
 			break
 		}
 		if attempt == responseStoreMaxAttempts {

@@ -63,15 +63,16 @@ func (h *Handlers) effectiveFallbackPlan(rc *models.RequestContext, route models
 }
 
 // onlyPlainFallbackPlan reports whether route's plan is only the chain of the
-// model without its provider. Such a chain serves a request that failed. It is
-// no reason to change or refuse one that its provider answers.
+// model without its provider, or with it in another letter case. Such a chain
+// serves a request that failed. It is no reason to change or refuse one that its
+// provider answers.
 func (h *Handlers) onlyPlainFallbackPlan(rc *models.RequestContext, route models.FallbackRoute) bool {
 	plan, onlyPlain := h.fallbackPlan(rc, route)
 	return len(plan) > 0 && onlyPlain
 }
 
-// fallbackPlan is effectiveFallbackPlan, and whether it is only the chain of the
-// model without its provider.
+// fallbackPlan is effectiveFallbackPlan, and whether it is saved under neither the
+// requested nor the inherited name as they are written (onlyPlainFallbackPlan).
 func (h *Handlers) fallbackPlan(rc *models.RequestContext, route models.FallbackRoute) (plan []string, onlyPlain bool) {
 	// A delegated Console run calls only the models its grant names: no
 	// source gives it a plan, so no hop can carry it to another model
@@ -90,29 +91,29 @@ func (h *Handlers) fallbackPlan(rc *models.RequestContext, route models.Fallback
 	if routing.IsAutoModel(requested) {
 		return nil, false
 	}
-	saved := func(plan []string, name string) ([]string, bool) {
-		if name == requested || name == route.Inherit() {
-			return plan, false
-		}
-		return slices.DeleteFunc(slices.Clone(plan), func(m string) bool { return m == requested }), true
-	}
 	// lookup finds the chain of a name as it is written, else with its provider
-	// in another letter case. withProvider says that the name has one: the first
-	// part of a model's own name is no provider.
+	// in another letter case, else that of the plain name. withProvider says that
+	// a name has a provider: the first part of a model's own name is none.
 	lookup := func(exact, ofProvider func(name string) ([]string, bool)) ([]string, bool) {
-		for _, name := range [3]string{requested, route.Inherit(), route.Plain()} {
-			if name == "" {
-				continue
+		names := [2]string{requested, route.Inherit()}
+		for _, name := range names {
+			if plan, present := exact(name); present && name != "" {
+				return plan, false
 			}
-			plan, present := exact(name)
-			if withProvider := route.Plain() != "" && strings.HasSuffix(name, "/"+route.Plain()); !present && withProvider {
+		}
+		if route.Plain() == "" {
+			return nil, false
+		}
+		plan, present := []string(nil), false
+		for _, name := range names {
+			if withProvider := strings.HasSuffix(name, "/"+route.Plain()); !present && withProvider {
 				plan, present = ofProvider(name)
 			}
-			if present {
-				return saved(plan, name)
-			}
 		}
-		return nil, false
+		if !present {
+			plan, _ = exact(route.Plain())
+		}
+		return slices.DeleteFunc(slices.Clone(plan), func(m string) bool { return m == requested }), true
 	}
 	if chains := rc.OrgModelFallbacks; len(chains) > 0 {
 		return lookup(
@@ -264,9 +265,14 @@ func declaresFallbackPlan(rc *models.RequestContext) bool {
 }
 
 // hasOuterFallbackPlan reports whether rc has any configured or caller-declared
-// model fallback plan before routing fixes rc.FallbackRoute().
+// model fallback plan, using rc.FallbackRoute() once routing has fixed it and
+// otherwise checking the pre-route model identity.
 func (h *Handlers) hasOuterFallbackPlan(rc *models.RequestContext) bool {
-	return len(h.effectiveFallbackPlan(rc, h.fallbackRouteFor(rc, rc.Model, rc.Model))) > 0 || len(rc.CallerFallbacks) > 0
+	route := rc.FallbackRoute()
+	if !route.Routed() {
+		route = h.fallbackRouteFor(rc, rc.Model, rc.Model)
+	}
+	return len(h.effectiveFallbackPlan(rc, route)) > 0 || len(rc.CallerFallbacks) > 0
 }
 
 // fallbackChainModel is the model a chat request's model fallback chain is

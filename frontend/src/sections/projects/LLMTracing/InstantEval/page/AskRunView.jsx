@@ -83,7 +83,9 @@ import {
 import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
+import { CREDENTIAL_MODE } from "src/sections/develop-detail/Common/modelAccess";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
+import { comparable } from "./askChange";
 import { askedFromWords, namedProblem, runBack } from "./askOrigin";
 import {
   agreement,
@@ -103,6 +105,7 @@ import {
 import { InfoTip } from "./viz/vizParts";
 import AskWhyLink from "src/sections/topics/why/AskWhyLink";
 import { problemAnswer as trackProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
+import AskChangeSplit from "./AskChangeSplit";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { answerReason, runScopeWords, runTime } from "./askFormat";
@@ -1105,6 +1108,7 @@ export default function AskRunView({
   onEditAsNew,
   onDeleted,
   onLiveSaved,
+  change,
 }) {
   const navigate = useNavigate();
   const runPlace = useLocation();
@@ -1331,6 +1335,15 @@ export default function AskRunView({
     origin: inHub ? origin : null,
     done: runDone,
   });
+  // As SplitCard decides it: a Yes/No question, answered on both sides.
+  const splitCardShown =
+    comparable(versionSplit) &&
+    Boolean(question) &&
+    question.answerType !== ANSWER_TYPES.CATEGORY &&
+    [versionSplit.with, versionSplit.without].every(
+      (side) =>
+        answeredSplit(question, side.answers?.[question.configId]).answered > 0,
+    );
   const sampled = Boolean(run.sample?.is_sample);
   const topicsRate = useTopicsResolution({
     projectId,
@@ -1689,7 +1702,11 @@ export default function AskRunView({
   const explainAnswer = async () => {
     setActionError(null);
     if (insightsDenied) {
-      navigate(`/dashboard/observe/${projectId}/insights`);
+      navigate(
+        inHub
+          ? hubPath(projectId, HUB_TABS.REPORTS)
+          : `/dashboard/observe/${projectId}/insights`,
+      );
       return;
     }
     setHanding(true);
@@ -1870,8 +1887,15 @@ export default function AskRunView({
     questions.length > 1
       ? `these ${questions.length} questions`
       : "this question";
+  const managedMode = jev.mode === CREDENTIAL_MODE.MANAGED;
   const keepBill =
-    run.creditsUsed != null ? " Every answer is billed as one eval run." : "";
+    run.creditsUsed != null
+      ? managedMode
+        ? " Every answer is billed as one eval run plus model usage from your Future AGI credits."
+        : " Every answer is billed as one eval run."
+      : managedMode
+        ? " Model usage is billed to your Future AGI credits."
+        : "";
   // A session is answered once, the next time it has activity.
   const keepWhat =
     unit === "sessions"
@@ -2337,6 +2361,7 @@ export default function AskRunView({
                     navigate={navigate}
                     unit={unit}
                     billed={run.creditsUsed != null}
+                    managed={managedMode}
                     disabled={!canRun}
                   />
                 )}
@@ -2517,6 +2542,23 @@ export default function AskRunView({
             )}
           </Box>
         )}
+        {/* Only beside a summary: a run that is gone shows none of its answers.
+            In the hub the split card says the same once it has two sides. */}
+        {change &&
+          summary &&
+          question &&
+          !failedBeforeAnswering &&
+          !splitCardShown && (
+            <AskChangeSplit
+              projectId={projectId}
+              taskId={run.taskId}
+              tz={run.tz}
+              unit={unit}
+              question={question}
+              change={change}
+              live={live}
+            />
+          )}
         <StatusLine run={run} unit={unit} creating={creating} />
         {failedBeforeAnswering && (
           <Alert
@@ -2931,4 +2973,6 @@ AskRunView.propTypes = {
   // Insights hub only. Keep answering saved, resumed or stopped a live
   // task: (taskId).
   onLiveSaved: PropTypes.func,
+  // Asked about a change: what to compare its answers by (askChange.js).
+  change: PropTypes.string,
 };

@@ -10,19 +10,35 @@ import (
 )
 
 // decisionCard returns the card a decision call (EndpointType "decision") is
-// priced on, and the cost source it records. A decision call runs on the
-// caller's own provider key, which the vendor bills, so it is priced like a
-// BYOK attempt: the org's own cost_tracking.custom_pricing entry under any
-// name the call goes by wins (org_custom), else the model database's
-// "decision:" price (modeldb.DecisionPricing), else nothing and the call is
-// recorded as unpriced.
+// priced on, and the cost source it records.
+//
+// A BYOK decision call runs on the caller's own provider key, so the org's own
+// cost_tracking.custom_pricing entry under any name the call goes by wins
+// (org_custom), else the model database's "decision:" price
+// (modeldb.DecisionPricing), else unpriced.
+//
+// A managed decision call runs on Future AGI's credentials and bills managed
+// credits: it NEVER reads orgCfg.CostTracking.CustomPricing (anti-tampering),
+// staying pinned to Future AGI's admitted card (endpoint set, reserve card, or
+// modeldb decision price).
 //
 // It never reads a chat price: not the price card or model database entry of
 // a chat model with the same name, not the org's model_database override
 // (a chat override), not the requested-model fallback. A decision model can
 // share a chat model's name (gpt-6-luna is both) at another price.
-func (p *Plugin) decisionCard(rc *models.RequestContext, a *models.Attempt, usage *models.Usage) (models.PriceCard, models.CostSource) {
-	if p.tenantStore != nil {
+func (p *Plugin) decisionCard(rc *models.RequestContext, a *models.Attempt, serving, managed bool, usage *models.Usage) (models.PriceCard, models.CostSource) {
+	if managed {
+		if card, source, ok := endpointSetCard(rc, a, serving); ok {
+			return card, source
+		}
+		if a.Pricing != nil && a.Pricing.ReservePrice != nil {
+			card := a.Pricing.ReservePrice
+			return *card, costSourceOf(card.Source)
+		}
+		if a.Pricing == nil && serving && rc.Billing.ReservePrice != nil {
+			return *rc.Billing.ReservePrice, costSourceOf(rc.Billing.ReservePrice.Source)
+		}
+	} else if p.tenantStore != nil {
 		if orgCfg := p.tenantStore.Get(rc.Metadata[tenant.MetadataKeyOrgID]); orgCfg != nil {
 			for _, m := range orgDecisionNames(rc) {
 				if cp := orgdb.CustomPrice(orgCfg, a.Provider, m); cp != nil {

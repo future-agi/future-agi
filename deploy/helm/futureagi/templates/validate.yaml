@@ -54,8 +54,13 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.objectStorage.backend "minio") (not $v.objectStorage.external.endpoint) -}}
 {{- $errors = append $errors "objectStorage.external.endpoint is required with objectStorage.backend=minio" -}}
 {{- end -}}
-{{- if and (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) -}}
-{{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket; provision a private bucket or set config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET=true only as a temporary break-glass override" -}}
+{{- /* Only a first install is asked for the private bucket. An install that
+runs on one bucket upgrades as it is, and NOTES.txt says what to do. A render
+without cluster access (helm template, as Argo CD runs it) is always marked as
+an install, so the list of the namespace's Secrets tells the two apart, as for
+FI_API_SECRET_PEPPER below. */ -}}
+{{- if and $.Release.IsInstall (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) (lookup "v1" "Secret" $.Release.Namespace "") -}}
+{{- $errors = append $errors "objectStorage.privateBucket is required for a first install with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket; provision a private bucket or set config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET=true only as a temporary break-glass override" -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has $v.config.envType (list "production" "local")) -}}
@@ -312,6 +317,21 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- if and (eq (toString $v.global.airgap) "true") $v.serving.enabled (not $v.serving.persistence.enabled) -}}
 {{- $errors = append $errors "global.airgap with serving.enabled needs serving.persistence.enabled=true and the models pre-seeded on that volume (serving cannot download them offline; see examples/airgap.yaml), or serving.enabled=false" -}}
 {{- end -}}
+{{- /* Up to v1.68 localFallback ran code evals in the worker pods. An upgrade
+would otherwise succeed and leave them failing. The backend and the workers
+both call the sandbox, so both need the address of the operator's own one;
+merged as futureagi.env.python does. */ -}}
+{{- if and $v.codeExecutor.localFallback (not $v.codeExecutor.enabled) -}}
+{{- $shared := $v.config.extraEnv | default dict -}}
+{{- $backendUrl := get (merge (dict) ($v.backend.extraEnv | default dict) $shared) "CODE_EXECUTOR_URL" | toString | trim -}}
+{{- $workerUrl := get (merge (dict) ($v.worker.extraEnv | default dict) $shared) "CODE_EXECUTOR_URL" | toString | trim -}}
+{{- range $v.worker.queues -}}
+{{- $workerUrl = $workerUrl | default (get (.extraEnv | default dict) "CODE_EXECUTOR_URL" | toString | trim) -}}
+{{- end -}}
+{{- if not (and $backendUrl $workerUrl) -}}
+{{- $errors = append $errors "codeExecutor.localFallback=true no longer runs code evals in the worker pods: set codeExecutor.enabled=true (with codeExecutor.confinement=relaxed where you cannot place node files; the cluster must allow NET_ADMIN and unprivileged user namespaces), or name a sandbox of your own as CODE_EXECUTOR_URL in config.extraEnv (or in both backend.extraEnv and worker.extraEnv), or set codeExecutor.localFallback=false and accept that code evals fail, including built-in ones such as is_json, equals and regex" -}}
+{{- end -}}
+{{- end -}}
 {{- range $provider, $_ := include "futureagi.sso.envNames" . | fromYaml -}}
 {{- $p := dig $provider dict ($v.auth | default dict) -}}
 {{- if and (not $p.existingSecret) (ne (empty $p.clientId) (empty $p.clientSecret)) -}}
@@ -356,46 +376,6 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- else if and (eq $poolMode "ReadWriteOnce") (or $gw.autoscaling.enabled (gt (int $gw.replicas) 1)) -}}
 {{- $errors = append $errors "agentccGateway.poolStore.persistence with accessMode ReadWriteOnce allows one gateway replica: set agentccGateway.replicas=1 and agentccGateway.autoscaling.enabled=false, or use ReadWriteMany" -}}
 {{- end -}}
-{{- end -}}
-{{- /* Trajectory store: this release ships it dormant. Its collector stops
-at startup on any dedup mode other than off, so the chart never renders one.
-The rules after this one describe what dedup will need once it can be turned
-on. */ -}}
-{{- $trajMode := include "futureagi.trajectory.mode" . -}}
-{{- $trajRead := include "futureagi.trajectory.readMode" . -}}
-{{- $traj := dig "trajectory" dict ($v.fiCollector | default dict) -}}
-{{- if ne $trajMode "off" -}}
-{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s: this release's collector refuses any dedup mode other than off at startup (the trajectory store ships dormant), so leave it off; dedup arrives with the next release" $trajMode) -}}
-{{- end -}}
-{{- /* Dedup writes rows only readers that hydrate can show in full, so it
-never renders with readers off: readMode false, or empty (unset, which the
-backend reads as off). */ -}}
-{{- if and (ne $trajMode "off") (has $trajRead (list "" "false")) -}}
-{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s needs backend.trajectoryStore.readMode auto or true: with readers off (readMode empty or false), deduplicated spans would show only their previews" $trajMode) -}}
-{{- end -}}
-{{- if and (eq $trajMode "canary") (not (dig "canaryProjects" "" $traj | toString | trim)) -}}
-{{- $errors = append $errors "fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects: the project UUIDs to deduplicate" -}}
-{{- end -}}
-{{- if and (eq $trajMode "off") (eq (dig "billDedupedBytes" "" $traj | toString | lower) "true") -}}
-{{- $errors = append $errors "fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off, and this collector refuses it at startup: leave it empty (false, the billing kill switch, is accepted)" -}}
-{{- end -}}
-{{- /* The collector has no Redis with redis.external.tls today, so it
-neither enforces quotas nor meters usage. Dedup gives it that Redis (for the
-gate key and the seen store), which turns both on: never as a side effect. */ -}}
-{{- if and (ne $trajMode "off") (eq $v.redis.mode "external") $v.redis.external.tls (ne (dig "acceptCollectorRedisMetering" false $traj | toString) "true") -}}
-{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s with redis.external.tls gives the collector a Redis connection, which also turns on its quota enforcement and usage metering (off on this install today): set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that" $trajMode) -}}
-{{- end -}}
-{{- /* The seen store's own Redis password comes only from its Secret: never a
-plain value, whether through fiCollector.extraEnv or as user info in the
-address. */ -}}
-{{- if hasKey ($v.fiCollector.extraEnv | default dict) "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" -}}
-{{- $errors = append $errors "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render the seen store's Redis password as a plain value: put it in a Secret and set fiCollector.trajectory.seenRedis.existingSecret and passwordKey" -}}
-{{- end -}}
-{{- if regexMatch "^([A-Za-z][A-Za-z0-9+.-]*:)?(//)?[^/?#]*@" (dig "seenRedis" "address" "" $traj | toString | trim) -}}
-{{- $errors = append $errors "fiCollector.trajectory.seenRedis.address carries a user or password (an @ before the host), which would render as a plain value: keep only the host, port and database there and put the password in the Secret named by fiCollector.trajectory.seenRedis.existingSecret" -}}
-{{- end -}}
-{{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
-{{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
 {{- end -}}
 {{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
 {{- if and $gwCloudVal (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}

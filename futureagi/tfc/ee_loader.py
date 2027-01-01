@@ -9,6 +9,14 @@ def has_ee(module: str) -> bool:
         return False
 
 
+def is_missing_ee(exc: ImportError) -> bool:
+    """Whether an import failed in ee/ itself, not on a package that ee/ uses.
+
+    An error that names no module counts as ee/.
+    """
+    return (exc.name or "ee").partition(".")[0] == "ee"
+
+
 # Where the Temporal worker loads Future AGI Cloud's usage hooks from, the
 # legacy EE location last (tfc/temporal/common/registry.py). They ship the
 # UsageConsumerWorkflow, the consumer of the usage:events Redis stream.
@@ -58,11 +66,23 @@ def api_schema_public(environ=None) -> bool:
     )
 
 
-def topics_explore_setting(environ=None) -> bool:
-    """``TOPICS_EXPLORE``: the Topics explore reads on a self-hosted install.
-    Off unless set to on, true or 1."""
+def feature_flag_setting(name: str, environ=None, *, default: bool = True) -> bool:
+    """Read an on/off feature-flag environment variable.
+
+    Unset or blank values use ``default``. Any non-empty value is on only when
+    it is ``on``, ``true`` or ``1`` (any case, surrounding whitespace ignored).
+    """
     environ = os.environ if environ is None else environ
-    return environ.get("TOPICS_EXPLORE", "off").strip().lower() in ("on", "true", "1")
+    raw = environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() in ("on", "true", "1")
+
+
+def topics_explore_setting(environ=None) -> bool:
+    """``TOPICS_EXPLORE``: the Topics explore reads. On by default; set to
+    ``off`` (or ``false``, ``0``) to disable."""
+    return feature_flag_setting("TOPICS_EXPLORE", environ, default=True)
 
 
 def _is_oss_mode() -> bool:

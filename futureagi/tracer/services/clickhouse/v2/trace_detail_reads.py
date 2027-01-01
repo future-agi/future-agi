@@ -40,13 +40,6 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import (
     build_saved_tags_query,
     saved_tags_from_rows,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryHydrationUnavailable,
-    TrajectoryReadState,
-    hydrate_span_dicts,
-    items_query_row_cap,
-    trajectory_read_state,
-)
 from tracer.services.simulation_recordings import (
     recording_resource_marks,
     recording_resource_path_sql,
@@ -55,7 +48,12 @@ from tracer.services.simulation_recordings import (
 logger = structlog.get_logger(__name__)
 
 _MAX_ACCESSIBLE_PROJECTS = 4096
+# The most live spans one trace detail serves.
 _MAX_PHYSICAL_SPANS = 1000
+# The most span identities read to find them. Deleted spans, and copies of the
+# trace in other readable projects, are listed too but never served, so they
+# do not count toward the spans served.
+_MAX_IDENTITY_ROWS = 10_000
 _CONTENT_BATCH_SIZE = 200
 _MAX_EVAL_ROWS = 5000
 _MAX_ANNOTATION_ROWS = 5000
@@ -79,19 +77,6 @@ _READ_SETTINGS = {
     "read_overflow_mode": "throw",
     "result_overflow_mode": "throw",
 }
-
-
-# The per-column content projections replaced by the packed tuple when the
-# pointer columns are read (exact text of the flag-off SQL).
-_PACKED_CONTENT_LINES = (
-    """
-                    argMax(input, _version) AS latest_input,""",
-    """
-                    argMax(output, _version) AS latest_output,""",
-    """
-                    argMax(tuple(attributes_extra), _version).1
-                        AS latest_attributes_extra,""",
-)
 
 
 def _read_max_threads() -> int:
@@ -244,7 +229,7 @@ class TraceDetailReadBuilder:
                 GROUP BY project_id, trace_id, id, start_time
             )
             ORDER BY start_time ASC, span_id ASC
-            LIMIT {_MAX_PHYSICAL_SPANS + 1}
+            LIMIT {_MAX_IDENTITY_ROWS + 1}
             """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             {
                 "detail_project_ids": self.project_ids,
@@ -376,10 +361,7 @@ class TraceDetailReadBuilder:
     def build_content_query(
         self,
         identities: list[PhysicalSpanIdentity],
-        *,
-        state: TrajectoryReadState | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        """``state`` is the caller's read-state snapshot (resolved when None)."""
         if not identities:
             return "", {}
         if len(identities) > _CONTENT_BATCH_SIZE:
@@ -406,55 +388,6 @@ class TraceDetailReadBuilder:
             ),
             "detail_content_limit": len(identities) + 1,
         }
-        if state is None:
-            state = trajectory_read_state()
-        include_traj = state.projects_pointers
-        traj_outer = (
-            """,
-                latest_input_item_hashes AS input_item_hashes,
-                latest_output_item_hashes AS output_item_hashes,
-                latest_tool_def_hashes AS tool_def_hashes,
-                latest_item_scope_id AS item_scope_id,
-                latest_payload_encoding AS payload_encoding,
-                latest_payload_envelope AS payload_envelope,
-                latest_created_at AS created_at"""
-            if include_traj
-            else ""
-        )
-        # With pointers, the content columns and pointers come from ONE
-        # argMax over a tuple: two physical rows with an equal _version (an
-        # items_v1 row and its inline copy) can never mix into a preview
-        # labelled inline.
-        traj_inner = (
-            """
-                    argMax(
-                        tuple(
-                            input, output, attributes_extra,
-                            input_item_hashes, output_item_hashes,
-                            tool_def_hashes, item_scope_id,
-                            payload_encoding, payload_envelope, created_at
-                        ),
-                        _version
-                    ) AS latest_content_tuple,
-                    tupleElement(latest_content_tuple, 1) AS latest_input,
-                    tupleElement(latest_content_tuple, 2) AS latest_output,
-                    tupleElement(latest_content_tuple, 3)
-                        AS latest_attributes_extra,
-                    tupleElement(latest_content_tuple, 4)
-                        AS latest_input_item_hashes,
-                    tupleElement(latest_content_tuple, 5)
-                        AS latest_output_item_hashes,
-                    tupleElement(latest_content_tuple, 6)
-                        AS latest_tool_def_hashes,
-                    tupleElement(latest_content_tuple, 7) AS latest_item_scope_id,
-                    tupleElement(latest_content_tuple, 8)
-                        AS latest_payload_encoding,
-                    tupleElement(latest_content_tuple, 9)
-                        AS latest_payload_envelope,
-                    tupleElement(latest_content_tuple, 10) AS latest_created_at,"""
-            if include_traj
-            else ""
-        )
         sql = f"""
             SELECT
                 toString(grouped_project_id) AS project_id,
@@ -487,7 +420,7 @@ class TraceDetailReadBuilder:
                 has_superseded_rows,
                 latest_attrs_string AS attrs_string,
                 latest_attrs_number AS attrs_number,
-                latest_attrs_bool AS attrs_bool{traj_outer}
+                latest_attrs_bool AS attrs_bool
             FROM (
                 SELECT
                     project_id AS grouped_project_id,
@@ -527,7 +460,7 @@ class TraceDetailReadBuilder:
                         AS latest_resource_json,
                     argMax(attrs_string, _version) AS latest_attrs_string,
                     argMax(attrs_number, _version) AS latest_attrs_number,
-                    argMax(attrs_bool, _version) AS latest_attrs_bool,{traj_inner}
+                    argMax(attrs_bool, _version) AS latest_attrs_bool,
                     count() > 1 AS has_superseded_rows,
                     argMax(is_deleted, _version) AS latest_is_deleted
                 FROM {self.TABLE}
@@ -545,11 +478,6 @@ class TraceDetailReadBuilder:
             ORDER BY grouped_start_time ASC, grouped_id ASC
             LIMIT %(detail_content_limit)s
             """  # noqa: S608 - Only internal SQL fragments are interpolated.
-        if include_traj:
-            for packed in _PACKED_CONTENT_LINES:
-                if packed not in sql:
-                    raise RuntimeError("trace detail content projection drifted")
-                sql = sql.replace(packed, "")
         return sql, params
 
     def build_eval_query(
@@ -750,12 +678,6 @@ def read_trace_detail(
     ``truncated_span_count`` says how many it has."""
 
     builder = TraceDetailReadBuilder(project_ids=project_ids, trace_id=trace_id)
-    try:
-        # One snapshot for the whole read: the content SQL and its hydration
-        # agree even if the cached state changes meanwhile.
-        read_state = trajectory_read_state(analytics)
-    except TrajectoryHydrationUnavailable as exc:
-        raise TraceDetailReadUnavailable("trajectory_read_state_unavailable") from exc
     started = monotonic()
     deadline = started + deadline_ms / 1000
     query_count = 0
@@ -793,15 +715,59 @@ def read_trace_detail(
     identity_rows = execute(
         identity_query,
         identity_params,
-        max_result_rows=_MAX_PHYSICAL_SPANS + 1,
+        max_result_rows=_MAX_IDENTITY_ROWS + 1,
     )
+
+    def served_identities() -> tuple[str, list[PhysicalSpanIdentity]]:
+        """The project served and its live spans among ``identity_rows``."""
+        live_rows = [
+            row
+            for row in identity_rows
+            if not row.get("latest_is_deleted")
+            and row.get("project_id")
+            and row.get("trace_id")
+            and row.get("span_id")
+            and isinstance(row.get("start_time"), datetime)
+        ]
+        if not live_rows:
+            raise TraceDetailNotFound
+
+        # A trace id is not unique across projects: a replay, re-import or shared
+        # provider account writes the same trace into several projects. Every
+        # candidate is already inside the authorized scope, so serve the most
+        # recently written copy as one project's coherent tree.
+        project_id = str(
+            max(
+                live_rows,
+                key=lambda row: (
+                    row.get("latest_version") or 0,
+                    str(row["project_id"]),
+                ),
+            )["project_id"]
+        )
+        return project_id, [
+            PhysicalSpanIdentity(
+                project_id=project_id,
+                trace_id=str(row["trace_id"]),
+                span_id=str(row["span_id"]),
+                start_time=row["start_time"],
+            )
+            for row in live_rows
+            if str(row["project_id"]) == project_id
+        ]
+
     truncated_span_count: int | None = None
-    over_limit = len(identity_rows) > _MAX_PHYSICAL_SPANS
+    # Deleted spans and copies in another project do not count toward the spans
+    # served, unless there are too many rows to have read them all.
+    over_limit = len(identity_rows) > _MAX_IDENTITY_ROWS
+    if not over_limit:
+        project_id, identities = served_identities()
+        over_limit = len(identities) > _MAX_PHYSICAL_SPANS
     if over_limit:
         if not allow_truncated:
             raise TraceDetailReadUnavailable("span_limit_exceeded")
-        # The rows over the limit may be deleted spans or copies in another
-        # project, so the live spans of the project served are counted.
+        # The identity read may have stopped before the last row, so the live
+        # spans of the project served are counted.
         large_query, large_params = builder.build_large_trace_query()
         served = execute(large_query, large_params, max_result_rows=1)
         if not served:
@@ -817,39 +783,8 @@ def read_trace_detail(
         live_spans = int(served[0]["live_spans"])
         if live_spans > len(identity_rows):
             truncated_span_count = live_spans
+        project_id, identities = served_identities()
 
-    live_rows = [
-        row
-        for row in identity_rows
-        if not row.get("latest_is_deleted")
-        and row.get("project_id")
-        and row.get("trace_id")
-        and row.get("span_id")
-        and isinstance(row.get("start_time"), datetime)
-    ]
-    if not live_rows:
-        raise TraceDetailNotFound
-
-    # A trace id is not unique across projects: a replay, re-import or shared
-    # provider account writes the same trace into several projects. Every
-    # candidate is already inside the authorized scope, so serve the most
-    # recently written copy as one project's coherent tree.
-    project_id = str(
-        max(
-            live_rows,
-            key=lambda row: (row.get("latest_version") or 0, str(row["project_id"])),
-        )["project_id"]
-    )
-    identities = [
-        PhysicalSpanIdentity(
-            project_id=project_id,
-            trace_id=str(row["trace_id"]),
-            span_id=str(row["span_id"]),
-            start_time=row["start_time"],
-        )
-        for row in live_rows
-        if str(row["project_id"]) == project_id
-    ]
     duplicate_ids = [
         span_id
         for span_id, count in Counter(
@@ -875,7 +810,7 @@ def read_trace_detail(
     resource_json_by_span: dict[str, str] = {}
     for offset in range(0, len(identities), _CONTENT_BATCH_SIZE):
         batch = identities[offset : offset + _CONTENT_BATCH_SIZE]
-        query, params = builder.build_content_query(batch, state=read_state)
+        query, params = builder.build_content_query(batch)
         rows = execute(query, params, max_result_rows=len(batch) + 1)
         if len(rows) != len(batch):
             raise TraceDetailReadUnavailable("incomplete_content_replay")
@@ -893,23 +828,6 @@ def read_trace_detail(
                     marks, separators=(",", ":")
                 )
         content_rows.extend(rows)
-
-    if read_state.projects_pointers:
-        try:
-            hydrate_span_dicts(
-                content_rows,
-                lambda sql, params: execute(
-                    sql, params, max_result_rows=items_query_row_cap(params)
-                ),
-                project_id_fallback=project_id,
-                attr_key="span_attributes",
-                state=read_state,
-                surface="trace_detail",
-            )
-        except TrajectoryHydrationUnavailable as exc:
-            raise TraceDetailReadUnavailable(
-                "trajectory_hydration_unavailable"
-            ) from exc
 
     span_ids = [identity.span_id for identity in identities]
 
@@ -1018,9 +936,9 @@ def read_saved_tags(
     """``{entity_id: tags}`` saved through Observe for the project's span or
     trace ids, each tag a name string or a ``{"name", "color"}`` object as
     stored. An id with no saved row is absent, so the caller keeps its
-    ingested tags. A failed read also returns nothing, like the other optional
-    detail enrichments, and nothing is read while ``FI_SAVED_TAGS_ENABLED`` is
-    off."""
+    ingested tags. A missing table is treated the same way, while other
+    ClickHouse failures propagate so callers can return their normal unavailable
+    response. Nothing is read while ``FI_SAVED_TAGS_ENABLED`` is off."""
 
     if not saved_tags_enabled():
         return {}
@@ -1030,29 +948,44 @@ def read_saved_tags(
     query, params = build_saved_tags_query(
         project_id=project_id, entity_type=entity_type, entity_ids=ids
     )
-    try:
-        # A missing saved_tags table (UNKNOWN_TABLE) reads as no saved rows.
-        result = read_saved_tags_tolerant(
-            lambda: analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=_QUERY_TIMEOUT_MS,
-                settings={**_READ_SETTINGS, "max_result_rows": len(ids) + 1},
-            ),
-            default=None,
-        )
-    except Exception as exc:
-        if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
-            logger.warning(
-                "trace_detail_saved_tags_unavailable", entity_type=entity_type
-            )
-            return {}
-        raise
+    # A missing saved_tags table (UNKNOWN_TABLE) reads as no saved rows.
+    # Other ClickHouse failures propagate so list/detail callers return their
+    # normal 503 instead of serving stale ingested tags.
+    result = read_saved_tags_tolerant(
+        lambda: analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=_QUERY_TIMEOUT_MS,
+            settings={**_READ_SETTINGS, "max_result_rows": len(ids) + 1},
+        ),
+        default=None,
+    )
     if result is None:
         return {}
     return saved_tags_from_rows(
         (row.get("entity_id"), row.get("latest_tags")) for row in result.data or []
     )
+
+
+def read_trace_row_tags(
+    *, analytics: _Analytics, project_id: str, trace_id: str
+) -> list[Any]:
+    """The tags on a collector trace's own ``traces`` row, where a tag edit
+    puts them while ``FI_SAVED_TAGS_ENABLED`` is off and where the trace list
+    reads them. Empty when nobody tagged the trace, and when they cannot be
+    read: the rest of the trace is already loaded and is served without them."""
+    from tracer.services.trace_tags import read_collector_trace_tags
+
+    try:
+        tags = read_collector_trace_tags(
+            analytics, trace_id=trace_id, project_id=project_id
+        )
+    except Exception as exc:  # noqa: BLE001 - tags never cost the trace
+        logger.warning(
+            "trace_detail_trace_tags_unavailable", error_type=type(exc).__name__
+        )
+        return []
+    return tags if isinstance(tags, list) else []
 
 
 def read_span_detail(
@@ -1141,6 +1074,7 @@ __all__ = [
     "TraceDetailReadBuilder",
     "TraceDetailReadUnavailable",
     "read_saved_tags",
+    "read_trace_row_tags",
     "read_span_detail",
     "read_trace_detail",
 ]

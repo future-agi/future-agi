@@ -10,12 +10,16 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
 from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+from tfc.ee_gating import FeatureUnavailable
 
 logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
-    emails: list[str] = Field(description="List of email addresses to invite")
+    emails: list[str] = Field(
+        max_length=50,  # As on the Members page: each address may get a mail.
+        description="List of email addresses to invite, at most 50 per call",
+    )
     role: str = Field(
         default="workspace_member",
         description=(
@@ -201,12 +205,55 @@ def _seat_level(level):
     return workspace_role_and_level(Level.to_ws_role(level))[1]
 
 
+def _mail_offer_to_address(email, organization, inviter, level):
+    """Mail the pending invite to an address with no account here.
+
+    An address with no account anywhere first gets the one a Members page
+    invite makes: inactive, waiting for the accept. The mail's link opens it,
+    the only way in on an install whose sign-up is closed. Its inactive
+    membership row goes with it, or its legacy organization_role, Owner by
+    default, would be read as its level here (``get_membership_level``).
+
+    An account in another organization is not locked or changed. One that was
+    turned off gets no mail, and the caller's answer does not say so.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.services.invite_identity import InviteAddressRefused
+    from accounts.utils import send_invite_email
+    from tfc.constants.levels import Level
+
+    if not User.objects.using("default").filter(email__iexact=email).exists():
+        account = User(
+            email=email,
+            name=email.split("@")[0],
+            invited_by=inviter,
+            is_active=False,
+            organization=organization,
+        )
+        account.set_unusable_password()
+        account.save(force_insert=True, using="default")
+        OrganizationMembership.all_objects.create(
+            user=account,
+            organization=organization,
+            role=Level.to_org_string(level),
+            level=level,
+            invited_by=inviter,
+            is_active=False,
+        )
+    try:
+        send_invite_email(email, organization, inviter)
+    except InviteAddressRefused:
+        logger.info("invite_users: no mail sent, the account cannot be invited")
+
+
 @register_tool
 class InviteUsersTool(BaseTool):
     name = "invite_users"
     description = (
-        "Invites users to the organization and adds them to specified workspaces. "
-        "Writes a pending invite for addresses that are not members of this "
+        "Invites users to the organization and adds them to specified workspaces, "
+        "at most 50 addresses per call. "
+        "Emails a pending invite to addresses that are not members of this "
         "organization, which the person accepts themselves, or updates workspace "
         "access for existing members. Requires admin permissions."
     )
@@ -346,8 +393,8 @@ class InviteUsersTool(BaseTool):
                     # or a membership while waiting on the other.
                     # When no account with a tie here matches (unknown address,
                     # or an account of another organization with no membership
-                    # row here), no foreign account row is locked and no
-                    # User row is created; only the pending invite is written.
+                    # row here), no foreign account row is locked or changed,
+                    # and the answer is the same for both.
                     # A unique-key failure or a deadlock rolls back this
                     # attempt, the invite it wrote included, and the address
                     # is tried once more from the top (below). When the
@@ -549,12 +596,15 @@ class InviteUsersTool(BaseTool):
                         # The inviter may still rerun an unexpired invite of
                         # their own that already offers that level to a row
                         # not marked as removed, as for an Admin they invited.
-                        # It offers no higher level than that invite does: the
-                        # pending invite's own check below refuses a raise.
+                        # An expired one counts too for an account that was
+                        # never activated: it has not accepted yet, so it was
+                        # not removed. It offers no higher level than that
+                        # invite does: the pending invite's own check below
+                        # refuses a raise.
                         reruns_own_offer = (
                             removed is not None
                             and removed.removed_at is None
-                            and waiting
+                            and (waiting or not target_user.is_active)
                             and pending_invite is not None
                             and pending_invite.invited_by_id == inviter.pk
                             and removed.level_or_legacy <= pending_invite.level
@@ -623,9 +673,10 @@ class InviteUsersTool(BaseTool):
                             if seat.is_active and not seat.deleted
                         }
                     else:
-                        # No account this organization may act on: write only a
-                        # pending invite, without creating a user row or probing
-                        # accounts in other organizations.
+                        # No account this organization may act on: a pending
+                        # invite, and its mail (_mail_offer_to_address below).
+                        # The answer does not tell an unknown address from an
+                        # account in another organization.
                         status = "pending"
                         invite_level = org_level
 
@@ -693,6 +744,16 @@ class InviteUsersTool(BaseTool):
                     # records this inviter as the one who sent it, also when
                     # it rewrites an invite someone else sent, so accept()
                     # writes the memberships as invited by this inviter.
+                    from accounts.services.builder_plan_limit import (
+                        enforce_new_builder_seats,
+                        invite_grants_builder,
+                    )
+
+                    if invite_grants_builder(invite_level, workspace_access):
+                        enforce_new_builder_seats(
+                            org, [target_user.pk if target_user is not None else None]
+                        )
+
                     invite = persist_pending_org_invite(
                         organization=org,
                         target_email=held_invite.target_email,
@@ -721,14 +782,17 @@ class InviteUsersTool(BaseTool):
                             # the address as stored, so to this account only.
                             send_invite_email(target_user.email, org, inviter)
                             status = "pending"
+                    else:
+                        _mail_offer_to_address(email, org, inviter, invite_level)
 
                     # What was written: the organization level and each
                     # workspace seat, merged and kept as above.
-                    names = dict(
-                        Workspace.objects.filter(
+                    names = {
+                        ws_id: display_name or name
+                        for ws_id, name, display_name in Workspace.objects.filter(
                             id__in=[entry["workspace_id"] for entry in workspace_access]
-                        ).values_list("id", "name")
-                    )
+                        ).values_list("id", "name", "display_name")
+                    }
                     written = [
                         {
                             "workspace": names.get(
@@ -753,6 +817,8 @@ class InviteUsersTool(BaseTool):
                 # ends, and is retried, leaves no row of its own.
                 results.append(row)
 
+            except FeatureUnavailable as refusal:
+                errors.append({"email": email, "error": str(refusal.detail)})
             except _AddressRefused as refusal:
                 errors.append({"email": email, "error": str(refusal)})
             except (IntegrityError, OperationalError) as failure:

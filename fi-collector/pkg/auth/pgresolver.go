@@ -1439,10 +1439,12 @@ func (r *PGResolver) GetOrCreateProjectWithPIIRedaction(
 
 // PIIRead is what one read of a project's effective PII redaction setting
 // found. Known is false when the project row is deleted or missing, or when
-// its setting could not be evaluated; Enabled is then false. Hidden marks a
-// hidden simulation project.
+// its setting could not be evaluated; Enabled is then false. HideIO is set
+// only with Enabled: the redaction mode is hide_io. Hidden marks a hidden
+// simulation project.
 type PIIRead struct {
 	Enabled bool
+	HideIO  bool
 	Known   bool
 	Hidden  bool
 }
@@ -1465,9 +1467,13 @@ const piiReadChunk = 1000
 //     its observability provider. The name-wide set of a live source
 //     includes the source row, so the source's own flag counts.
 //
+// The redaction mode is hide_io when any of the projects that turn the setting
+// on also has metadata["pii_redaction_mode"] set to "hide_io". The stricter
+// mode wins, as an on setting wins over an off one.
+//
 // The columns are the project id, deleted, name, whether it is a hidden
-// simulation project, and the setting. A deleted row is unknown, as is an id
-// with no row.
+// simulation project, whether the mode is hide_io, and the setting, which
+// stays last. A deleted row is unknown, as is an id with no row.
 //
 // Tables and columns, as the Django models name them (db_table, and FK
 // columns as the field name plus _id; no field sets db_column):
@@ -1500,6 +1506,95 @@ const piiReadChunk = 1000
 // TestPIIEffectiveQueryUsesTheSharedPIIRedactionExpr checks the expression.
 const piiEffectiveQuery = `
 		SELECT p.id, p.deleted, p.name, p.simulation_agent_id IS NOT NULL,
+		EXISTS (
+		  SELECT 1 FROM tracer_project
+		  WHERE organization_id = p.organization_id
+		    AND (
+		      workspace_id IS NOT DISTINCT FROM p.workspace_id
+		      OR (
+		        p.workspace_id IS NULL
+		        AND workspace_id IN (
+		          SELECT w.id FROM accounts_workspace w
+		          WHERE w.organization_id = p.organization_id
+		            AND w.is_default = true
+		            AND w.is_active = true
+		            AND w.deleted = false
+		        )
+		      )
+		    )
+		    AND name = p.name AND deleted = false
+		    AND metadata -> 'pii_redaction_mode' = '"hide_io"'::jsonb
+		    AND (
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END)
+		) OR EXISTS (
+		  SELECT 1
+		  FROM simulate_agent_definition a
+		  CROSS JOIN LATERAL (
+		    SELECT a.production_project_id AS project_id
+		    UNION ALL
+		    SELECT op.project_id FROM tracer_observability_provider op
+		    WHERE op.id = a.observability_provider_id
+		  ) src
+		  JOIN tracer_project s ON s.id = src.project_id AND s.deleted = false
+		  WHERE a.id = p.simulation_agent_id
+		    AND EXISTS (
+		      SELECT 1 FROM tracer_project
+		      WHERE organization_id = s.organization_id
+		        AND (
+		          workspace_id IS NOT DISTINCT FROM s.workspace_id
+		          OR (
+		            s.workspace_id IS NULL
+		            AND workspace_id IN (
+		              SELECT w.id FROM accounts_workspace w
+		              WHERE w.organization_id = s.organization_id
+		                AND w.is_default = true
+		                AND w.is_active = true
+		                AND w.deleted = false
+		            )
+		          )
+		        )
+		        AND name = s.name AND deleted = false
+		        AND metadata -> 'pii_redaction_mode' = '"hide_io"'::jsonb
+		        AND (
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END)
+		    )
+		),
 		EXISTS (
 		  SELECT 1 FROM tracer_project
 		  WHERE organization_id = p.organization_id
@@ -1596,6 +1691,26 @@ const piiEffectiveQuery = `
 // their source settings cannot be checked.
 const piiNameWideQuery = `
 		SELECT p.id, p.deleted, p.name, false,
+		EXISTS (
+		  SELECT 1 FROM tracer_project
+		  WHERE organization_id = p.organization_id
+		    AND (
+		      workspace_id IS NOT DISTINCT FROM p.workspace_id
+		      OR (
+		        p.workspace_id IS NULL
+		        AND workspace_id IN (
+		          SELECT w.id FROM accounts_workspace w
+		          WHERE w.organization_id = p.organization_id
+		            AND w.is_default = true
+		            AND w.is_active = true
+		            AND w.deleted = false
+		        )
+		      )
+		    )
+		    AND name = p.name AND deleted = false
+		    AND metadata -> 'pii_redaction_mode' = '"hide_io"'::jsonb
+		    AND (` + projectPIIRedactionExpr + `)
+		),
 		EXISTS (
 		  SELECT 1 FROM tracer_project
 		  WHERE organization_id = p.organization_id
@@ -1718,14 +1833,18 @@ func scanProjectPIIRedaction(
 	found := make(map[string]PIIRead, len(ids))
 	for rows.Next() {
 		var id, name string
-		var deleted, hidden, enabled bool
-		if err := rows.Scan(&id, &deleted, &name, &hidden, &enabled); err != nil {
+		var deleted, hidden, hideIO, enabled bool
+		if err := rows.Scan(&id, &deleted, &name, &hidden, &hideIO, &enabled); err != nil {
 			return err
 		}
 		if !withSources {
 			hidden = isReservedProjectName(name)
 		}
-		found[id] = piiRowSetting(deleted, hidden, enabled, withSources)
+		read := piiRowSetting(deleted, hidden, enabled, withSources)
+		// A hidden project redacts without source links, but its mode is known
+		// only from its own name then.
+		read.HideIO = read.Enabled && hideIO
+		found[id] = read
 	}
 	if err := rows.Err(); err != nil {
 		return err

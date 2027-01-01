@@ -1,19 +1,19 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview",
-    "sha256": "c1b056c28fb673deeb38fd603ea15e727190be86428fa9b960f68e79e5143c4a"
+    "url": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/8c562525694550601a232cb54014e48c6c7f6da0/openapi/v1.0/openapi.yaml",
+    "sha256": "533f6d86985584327109ba2c52c0e51454ce1ba2153c11f4d841e898b88c5b1b"
   },
   "tools": [
     {
       "name": "list_task_lists",
-      "title": "List Microsoft To Do lists",
-      "description": "List task lists in the user's Microsoft To Do account.",
+      "title": "List task lists",
+      "description": "List the signed-in user's Microsoft To Do lists with their ids.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -25,23 +25,51 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
+          }
+        },
         "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_tasks",
-      "title": "List Microsoft To Do tasks",
-      "description": "List tasks inside a Microsoft To Do task list.",
+      "title": "List tasks",
+      "description": "List the tasks of one To Do list. filter takes OData, for example status ne 'completed'.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -56,28 +84,55 @@
         "properties": {
           "todoTaskListId": {
             "type": "string",
-            "description": "Task list ID"
+            "description": "The list id, from list_task_lists."
+          },
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
           }
         },
-        "additionalProperties": false,
         "required": [
           "todoTaskListId"
         ],
+        "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "create_task",
-      "title": "Create Microsoft To Do task",
-      "description": "Create a new task in a Microsoft To Do list.",
+      "title": "Create a task",
+      "description": "Create a task in a To Do list, for example {\"title\": \"Call the bank\", \"importance\": \"high\"}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
@@ -92,42 +147,72 @@
         "properties": {
           "todoTaskListId": {
             "type": "string",
-            "description": "Task list ID"
+            "description": "The list id, from list_task_lists."
           },
-          "title": {
-            "type": "string",
-            "description": "Task title"
-          },
-          "importance": {
-            "type": "string",
-            "description": "Importance",
-            "enum": [
-              "low",
-              "normal",
-              "high"
-            ]
+          "body": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "A brief description of the task."
+              },
+              "importance": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "normal",
+                  "high"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "notStarted",
+                  "inProgress",
+                  "completed",
+                  "waitingOnOthers",
+                  "deferred"
+                ]
+              },
+              "dueDateTime": {
+                "type": "object",
+                "properties": {
+                  "dateTime": {
+                    "type": "string",
+                    "description": "A single point of time in a combined date and time representation ({date}T{time}; for example, 2017-08-29T04:00:00.0000000)."
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Represents a time zone, for example, 'Pacific Standard Time'. See below for more possible values."
+                  }
+                },
+                "description": "The date and time in the specified time zone that the task is to be finished."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "title"
+            ],
+            "description": "The task to create."
           }
         },
-        "additionalProperties": false,
         "required": [
           "todoTaskListId",
-          "title"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "update_task",
-      "title": "Update Microsoft To Do task",
-      "description": "Mark complete or edit a Microsoft To Do task.",
+      "title": "Change a task",
+      "description": "Change a To Do task: its title, importance, status or due date, for example {\"status\": \"completed\"}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
@@ -142,42 +227,74 @@
         "properties": {
           "todoTaskListId": {
             "type": "string",
-            "description": "Task list ID"
+            "description": "The list id, from list_task_lists."
           },
           "taskId": {
             "type": "string",
-            "description": "Task ID"
+            "description": "The task id, from list_tasks."
           },
-          "status": {
-            "type": "string",
-            "description": "Status",
-            "enum": [
-              "notStarted",
-              "inProgress",
-              "completed"
-            ]
+          "body": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "A brief description of the task."
+              },
+              "importance": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "normal",
+                  "high"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "notStarted",
+                  "inProgress",
+                  "completed",
+                  "waitingOnOthers",
+                  "deferred"
+                ]
+              },
+              "dueDateTime": {
+                "type": "object",
+                "properties": {
+                  "dateTime": {
+                    "type": "string",
+                    "description": "A single point of time in a combined date and time representation ({date}T{time}; for example, 2017-08-29T04:00:00.0000000)."
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Represents a time zone, for example, 'Pacific Standard Time'. See below for more possible values."
+                  }
+                },
+                "description": "The date and time in the specified time zone that the task is to be finished."
+              }
+            },
+            "additionalProperties": false,
+            "description": "The fields to change."
           }
         },
-        "additionalProperties": false,
         "required": [
           "todoTaskListId",
-          "taskId"
+          "taskId",
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "delete_task",
-      "title": "Delete Microsoft To Do task",
-      "description": "Delete a task from a Microsoft To Do list.",
+      "title": "Delete a task",
+      "description": "Permanently delete a task from a To Do list.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "posture": "deny",
       "scopes": [
@@ -192,22 +309,19 @@
         "properties": {
           "todoTaskListId": {
             "type": "string",
-            "description": "Task list ID"
+            "description": "The list id, from list_task_lists."
           },
           "taskId": {
             "type": "string",
-            "description": "Task ID"
+            "description": "The task id, from list_tasks."
           }
         },
-        "additionalProperties": false,
         "required": [
           "todoTaskListId",
           "taskId"
         ],
+        "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

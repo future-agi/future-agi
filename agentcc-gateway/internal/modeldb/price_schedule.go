@@ -194,9 +194,13 @@ func datedPricing(m *ModelInfo, at time.Time) (p PricingInfo, dated bool) {
 }
 
 // pricingOf is m's pricing at at: the stored entry's own for an unscheduled
-// id, a dated copy otherwise.
+// id, a dated copy otherwise. For a prepaid key it is always a copy.
 func (db *ModelDB) pricingOf(m *ModelInfo, at time.Time) *PricingInfo {
 	p, dated := datedPricing(m, at)
+	if db.prepaid {
+		p.tiers = prepaidTiers(p)
+		return &p
+	}
 	if !dated {
 		return &m.Pricing
 	}

@@ -33,10 +33,12 @@ const invoice = {
   status: "paid",
 };
 
-async function renderInvoices(...invoices) {
+const renderInvoices = (...invoices) => renderHistory({ invoices });
+
+async function renderHistory(history) {
   mockGet.mockImplementation((url) =>
     url === "/usage/v2/invoices/"
-      ? Promise.resolve({ data: { result: { invoices } } })
+      ? Promise.resolve({ data: { result: history } })
       : Promise.resolve({ data: { result: { plan: "team", line_items: [] } } }),
   );
   render(<BillingPageV2 />);
@@ -49,9 +51,7 @@ describe("the invoice list", () => {
   it("shows the period and the number that is printed on the invoice", async () => {
     await renderInvoices(invoice);
 
-    expect(
-      await screen.findByText("2027-10-05 — 2027-11-01"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Oct 5 – Nov 1, 2027")).toBeInTheDocument();
     expect(screen.getByText("EXAMPLE-0001")).toBeInTheDocument();
   });
 
@@ -62,7 +62,7 @@ describe("the invoice list", () => {
     fireEvent.click(await screen.findByText("EXAMPLE-0001"));
     expect(mockGet).not.toHaveBeenCalledWith(detail);
 
-    fireEvent.click(screen.getByText("2027-10-05 — 2027-11-01"));
+    fireEvent.click(screen.getByText("Oct 5 – Nov 1, 2027"));
     expect(mockGet).toHaveBeenCalledWith(detail);
   });
 
@@ -71,18 +71,97 @@ describe("the invoice list", () => {
     async (end) => {
       await renderInvoices({ ...invoice, period_end: end });
 
-      expect(await screen.findByText("2027-10-05")).toBeInTheDocument();
-      expect(screen.queryByText(/2027-10-05 —/)).not.toBeInTheDocument();
+      expect(await screen.findByText("Oct 5, 2027")).toBeInTheDocument();
+      expect(screen.queryByText(/Oct 5.* –/)).not.toBeInTheDocument();
     },
   );
 
   it("shows the row of an invoice that has no number yet", async () => {
     await renderInvoices({ ...invoice, invoice_number: null });
 
-    expect(
-      await screen.findByText("2027-10-05 — 2027-11-01"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Oct 5 – Nov 1, 2027")).toBeInTheDocument();
     expect(screen.queryByText("null")).not.toBeInTheDocument();
+  });
+
+  it("says what an invoice below zero keeps, and does not call it paid", async () => {
+    await renderInvoices({
+      ...invoice,
+      total: -0.11,
+      amount_paid_usd: 0,
+      balance_applied_usd: 0,
+      kept_for_next_invoice_usd: 0.11,
+    });
+
+    expect(
+      await screen.findByText("$0.11 kept for your next invoice"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Credit")).toBeInTheDocument();
+    expect(screen.queryByText("Paid")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0.11, 4.94, "$0.11 from your balance, $4.94 paid by card"],
+    [5.05, 0, "$5.05 from your balance"],
+  ])("says that %s came from the balance", async (balance, card, text) => {
+    await renderInvoices({
+      ...invoice,
+      total: 5.05,
+      amount_paid_usd: card,
+      balance_applied_usd: balance,
+      kept_for_next_invoice_usd: 0,
+    });
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getByText("$5.05")).toBeInTheDocument();
+    expect(screen.getByText("Paid")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an older server", {}],
+    [
+      "an invoice only we have",
+      {
+        amount_paid_usd: null,
+        balance_applied_usd: null,
+        kept_for_next_invoice_usd: null,
+      },
+    ],
+    [
+      "one the card paid in full",
+      {
+        amount_paid_usd: 10,
+        balance_applied_usd: 0,
+        kept_for_next_invoice_usd: 0,
+      },
+    ],
+  ])("shows only the total for %s", async (_, figures) => {
+    await renderInvoices({ ...invoice, ...figures });
+
+    expect(await screen.findByText("Paid")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/from your balance|paid by card|kept for your/),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the whole list", { invoices: [invoice] }],
+    ["a part of the list", { invoices: [invoice], incomplete: true }],
+    ["no invoice that could be read", { invoices: [], incomplete: true }],
+  ])("names the credit that is kept now, with %s", async (_, history) => {
+    await renderHistory({ ...history, held_credit_usd: 0.11 });
+
+    expect(
+      await screen.findByText(
+        "$0.11 is kept from earlier invoices and comes off your next one.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([0, null, undefined])("names no kept credit for %s", async (held) => {
+    await renderHistory({ invoices: [invoice], held_credit_usd: held });
+
+    await screen.findByText("EXAMPLE-0001");
+    expect(screen.queryByText(/kept from earlier/)).not.toBeInTheDocument();
   });
 
   it("does not promise the first invoice only for the end of the period", async () => {

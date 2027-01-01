@@ -7,7 +7,7 @@
 schema: "connector-manifest/v1#provider"
 app: railway
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -58,3 +58,54 @@ sources:
     url: https://mcp.railway.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-19
 x-omega: { oss: exclude, ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# x-railway-signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "task.completed"
+      description: "The cloud agent task finishes."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-railway-signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/taskId"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+    - event: "task.failed"
+      description: "The cloud agent task fails or is cancelled."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-railway-signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/taskId"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.railway.com/integrations/api/manage-cloud-agent-tasks.md", fetchedAt: 2026-12-31 }

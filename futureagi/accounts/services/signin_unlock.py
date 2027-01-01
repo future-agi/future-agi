@@ -148,6 +148,11 @@ def is_account_signin_blocked(email: str) -> bool:
         return False
 
 
+def is_signin_unlock_email_enabled() -> bool:
+    """Return False only when sign-in unlock link emails are explicitly disabled."""
+    return bool(getattr(settings, "SIGNIN_UNLOCK_EMAIL_ENABLED", True))
+
+
 def build_signin_unlock_url(raw_token: str) -> str:
     """Build the frontend sign-in unlock URL for a one-time unlock token.
 
@@ -213,9 +218,13 @@ def request_signin_unlock(email: str) -> bool:
     """Send a one-time unlock email if ``email`` belongs to an active account
     that is currently blocked by the account-wide sign-in failure limit.
 
+    Enabled by default whenever an email backend that delivers is configured;
+    set ``SIGNIN_UNLOCK_EMAIL_ENABLED=False`` to suppress unlock emails.
     Callers should return a uniform response regardless of the boolean result
     so unknown, inactive, or unblocked accounts are not distinguishable.
     """
+    if not is_signin_unlock_email_enabled():
+        return False
     if not isinstance(email, str) or not email.strip():
         return False
     normalized = _normalize_email(email)

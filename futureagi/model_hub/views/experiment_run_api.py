@@ -223,6 +223,10 @@ class ExternalRunEvaluationView(APIView):
         parent = get_run(run_id=run_id, datasets=scoped_dataset_queryset(request))
         if parent is None:
             return _gm.not_found("Experiment run not found")
+        # The same rule as creating the run: scoring makes paid evaluator calls.
+        from model_hub.services.dataset_share import access_view, require_permission
+
+        require_permission(access_view(request, parent.dataset_version.dataset), "run")
         try:
             child = admit_external_run_evaluation(
                 parent=parent, actor=request.user, **request.validated_data
@@ -364,7 +368,7 @@ class ExperimentRunItemsView(APIView):
         },
         reject_unknown_fields=True,
         operation_id="experiment_run_items_list",
-        operation_description="List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.",
+        operation_description="List recorded items of one visible run in the dataset's row order, then by trial_number, with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.",
     )
     @primary_required
     def get(self, request: Request, run_id: UUID) -> Any:

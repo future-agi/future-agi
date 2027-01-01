@@ -1,3 +1,4 @@
+import { SAME_WORDS_NEEDS } from "../settings/sameWords";
 // The Providers > Cache card shows what the gateway applies for an org's
 // cache: on or off, default TTL, and whether the same words written another way match.
 // Backend, max entries, and edge settings are never read for an org, so the
@@ -58,17 +59,24 @@ describe("Providers > Cache card (NG-15)", () => {
     expect(screen.queryByText(/enforcement unknown/i)).toBeNull();
   });
 
-  it("shows the same words as Off when cache.semantic is omitted", () => {
+  it.each([
+    [{ enabled: true }, "The gateway's own setting"],
+    [{ enabled: true, semantic: {} }, "The gateway's own setting"],
+    [
+      { enabled: true, semantic: { threshold: 0.9 } },
+      "The gateway's own setting",
+    ],
+    [{ enabled: true, semantic: { enabled: false } }, "Off"],
+    [{ enabled: true, semantic: { enabled: true } }, `On. ${SAME_WORDS_NEEDS}`],
+    [{ enabled: false }, "Off"],
+  ])("shows %s as %s", (cache, text) => {
     render(
       <CacheStatusView
-        config={{
-          cache: { enabled: true, default_ttl: "5m" },
-          org_sections_enforced: ["cache"],
-        }}
+        config={{ cache, org_sections_enforced: ["cache"] }}
         gatewayId="gw-1"
       />,
     );
-    expect(valueOf(SAME_WORDS)).toBe("Off");
+    expect(valueOf(SAME_WORDS)).toBe(text);
     expect(
       screen.getByText("No response was served from cache in the last 7 days."),
     ).toBeInTheDocument();

@@ -3,6 +3,9 @@ from decimal import Decimal, InvalidOperation
 
 from rest_framework import serializers
 
+from agentic_eval.core.utils.reasoning_capabilities import (
+    REASONING_EFFORT_LEVELS,
+)
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
@@ -416,6 +419,10 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
         required=False,
         help_text="Whether a finished sign-in leads back to the app it was for.",
     )
+    client_installs = serializers.BooleanField(
+        required=False,
+        help_text="Whether the console offers setup text for MCP clients.",
+    )
     tool_call_explorer = serializers.BooleanField(
         required=False,
         help_text="Whether this deployment lists MCP tool calls in the Call log.",
@@ -481,16 +488,18 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
         choices=("pass", "blocked", "skipped"), required=False
     )
     error = serializers.CharField(required=False, allow_blank=True)
-    code = serializers.ChoiceField(
-        choices=("mcp_run_unconfirmed", "mcp_result_withheld"),
+    code = serializers.CharField(
         required=False,
+        allow_blank=True,
         help_text=(
-            "Set when the tool's result is not here: the tool may have run "
-            "(mcp_run_unconfirmed), or it ran and the gateway withheld the "
-            "result (mcp_result_withheld)."
+            "Set when the tool's result is not here. mcp_run_unconfirmed: the "
+            "tool may have run. mcp_result_withheld: it ran and the gateway "
+            "withheld the result. Any other code is the gateway's own."
         ),
     )
     server = serializers.CharField(required=False, allow_blank=True)
+    server_id = serializers.CharField(required=False, allow_blank=True)
+    rule = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayMCPToolTestResponseSerializer(serializers.Serializer):
@@ -786,6 +795,11 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     temperature = serializers.FloatField(required=False, min_value=0.0, max_value=2.0)
     max_tokens = serializers.IntegerField(required=False, min_value=1)
     top_p = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
     tools = serializers.ListField(
         child=serializers.DictField(child=JsonValueField()),
         required=False,
@@ -1174,6 +1188,16 @@ class AgentccDecisionModelSerializer(serializers.Serializer):
     pricing = AgentccDecisionModelPricingSerializer(
         required=False,
         help_text="Absent when the gateway has no price for the model.",
+    )
+    credential_mode = serializers.ChoiceField(
+        choices=("byok", "managed", "unavailable"),
+        required=False,
+        allow_null=True,
+    )
+    payer = serializers.ChoiceField(
+        choices=("own_provider_key", "future_agi_credits"),
+        required=False,
+        allow_null=True,
     )
 
 

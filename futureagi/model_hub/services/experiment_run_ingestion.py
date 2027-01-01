@@ -227,6 +227,7 @@ def ingest_external_run_results(
                 receipt_key=result.receipt_key,
                 organization_id=organization_id,
                 workspace_id=workspace_id,
+                planned=expected,
             )
         elif item.status == "running" and not _claim_matches(item, result.receipt_key):
             raise RunWriteError("result receipt does not own the running item")
@@ -247,6 +248,7 @@ def ingest_external_run_results(
             token_usage=result.token_usage,
             cost=result.cost,
             score_refs=result.score_refs,
+            planned=expected,
         )
         written.append(item)
 

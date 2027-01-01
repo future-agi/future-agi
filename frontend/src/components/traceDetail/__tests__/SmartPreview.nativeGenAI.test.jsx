@@ -80,16 +80,22 @@ describe("unit: SmartPreview native GenAI messages", () => {
     },
   );
 
-  it("reads unindexed native attributes when the columns are absent", () => {
-    render(
-      preview({
-        attributes: { "gen_ai.output.messages": nativeJson("Attribute reply") },
-      }),
-    );
-    visibleText("Attribute reply");
-  });
+  it.each([undefined, ""])(
+    "reads unindexed native attributes behind an unset %j output column",
+    (output) => {
+      render(
+        preview({
+          output,
+          attributes: {
+            "gen_ai.output.messages": nativeJson("Attribute reply"),
+          },
+        }),
+      );
+      visibleText("Attribute reply");
+    },
+  );
 
-  it.each([null, "", [], "[redacted]", false, 0])(
+  it.each([null, [], "[redacted]", false, 0])(
     "does not read the native attribute behind a present %j output column",
     (output) => {
       render(

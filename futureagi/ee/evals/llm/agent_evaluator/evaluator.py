@@ -27,7 +27,7 @@ from collections.abc import Callable, Coroutine
 from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any, TypeGuard, TypeVar
+from typing import Any, NamedTuple, TypeGuard, TypeVar
 
 import httpx
 import jinja2
@@ -47,6 +47,10 @@ from agentic_eval.core.utils.jinja_utils import (
     nest_dotted_value,
     render_variables,
     replace_placeholders_literally,
+)
+from agentic_eval.core.utils.judged_examples import (
+    is_judged_example,
+    judged_example_text,
 )
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
@@ -396,6 +400,9 @@ def _format_static_few_shot_examples(
     for example in examples:
         if not isinstance(example, dict):
             continue
+        if is_judged_example(example):
+            blocks.append(judged_example_text(example, len(blocks) + 1))
+            continue
         inp = example.get("input")
         out = example.get("output")
         score = example.get("score")
@@ -633,8 +640,8 @@ def _build_openai_media_blocks(
                     header if header is not None else "application/octet-stream"
                 )
             else:
-                # A URL into the platform's own bucket is read by key for this
-                # organization; any other URL goes through the URL guard.
+                # Our own bucket's keys that name an owner are read for this
+                # organization only; read_media_url says how others are read.
                 body, content_type = read_media_url(
                     url,
                     organization_id,
@@ -681,7 +688,6 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
 
     from agentic_eval.core.utils import functions as _media_functions
     from tfc.utils.ssrf_guard import SsrfBlocked
-    from tfc.utils.storage_client import storage_endpoint_address
 
     try:
         response = _media_functions.safe_fetch(
@@ -691,7 +697,7 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
             total_timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
             max_bytes=_KEPT_MEDIA_MAX_BYTES + 1,
             truncate_at_max_bytes=True,
-            refuse_address=storage_endpoint_address,
+            refuse_address=_media_functions.media_refuse_address(url),
         )
     except SsrfBlocked as exc:
         logger.warning("sniff_and_keep_url_blocked", url=url[:120])
@@ -793,13 +799,49 @@ _RENDER_PDF_URL_RE = re.compile(
 # Where the direct-provider fallback sends an organization's saved OpenAI or
 # Anthropic key: the provider's public API. The Django setting
 # AGENT_EVAL_DIRECT_PROVIDER_URLS ({"openai": "<base url>"}) can point a
-# provider elsewhere; no environment variable is read, so FALCON_AI_LLM_URL
-# and the *_API_KEY variables stay ignored on this path. Only the E2E image
-# sets it, to reach its mock model.
+# provider elsewhere; only the E2E image sets it, to reach its mock model. No
+# environment variable is read when a saved key is used: FALCON_AI_LLM_URL and
+# the *_API_KEY variables count only when none is saved
+# (_server_has_provider_key).
 _DIRECT_PROVIDER_URLS = {
     "anthropic": "https://api.anthropic.com",
     "openai": "https://api.openai.com",
 }
+
+# Other providers a saved key can call directly: their API takes OpenAI chat
+# requests, including the JSON schema an evaluation asks its verdict in.
+_OPENAI_COMPATIBLE_PROVIDER_URLS = {
+    "fireworks_ai": "https://api.fireworks.ai/inference/v1",
+    "groq": "https://api.groq.com/openai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "together_ai": "https://api.together.xyz/v1",
+    "xai": "https://api.x.ai/v1",
+}
+
+# The client provider that calls a model directly, by the provider its
+# credentials were saved for. Any other provider has no direct client here.
+_DIRECT_CLIENT_PROVIDERS = {
+    "openai": "openai",
+    "text-completion-openai": "openai",
+    "anthropic": "anthropic",
+    "bedrock": "bedrock",
+    "gemini": "vertex_ai",
+    "vertex_ai": "vertex_ai",
+    **{provider: provider for provider in _OPENAI_COMPATIBLE_PROVIDER_URLS},
+}
+
+
+class _DirectModel(NamedTuple):
+    """How a run calls the user's own model without the managed gateway."""
+
+    provider: str
+    model: str
+    client_kwargs: dict[str, Any]
+    # The catalog name its tokens are priced by; None keeps the selected one.
+    priced_model: str | None = None
+    # A custom model's own token rates, used instead of the catalog's.
+    pricing: dict[str, float] | None = None
 
 
 def _direct_provider_url(provider: str) -> str:
@@ -810,7 +852,173 @@ def _direct_provider_url(provider: str) -> str:
         url = str(configured.get(provider) or "").strip().rstrip("/")
         if url:
             return url
+    if provider in _OPENAI_COMPATIBLE_PROVIDER_URLS:
+        return _OPENAI_COMPATIBLE_PROVIDER_URLS[provider]
     return _DIRECT_PROVIDER_URLS.get(provider, _DIRECT_PROVIDER_URLS["openai"])
+
+
+def _without_provider_prefix(model: str, provider: str) -> str:
+    """``model`` as ``provider``'s own API names it."""
+    prefix = f"{provider}/"
+    return model[len(prefix) :] if model.lower().startswith(prefix) else model
+
+
+def _custom_provider_url(
+    provider: str,
+    api_base: str,
+    invalid_key: Callable[[str, str], Exception] | None = None,
+) -> str:
+    """The ``api_url`` of a key saved for a custom base URL, checked against the
+    deployment's address policy before the key is sent to it. ``invalid_key``
+    builds the error for a refused address (default: a provider key's)."""
+    from model_hub.utils.custom_model_credentials import api_base_url_error
+
+    base = api_base.strip().rstrip("/")
+    error = api_base_url_error(base, allow_unresolvable=False)
+    if error:
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+        )
+
+        raise (invalid_key or InvalidProviderKeyError)(provider, error)
+    if provider == "anthropic":
+        return base
+    if provider == "gemini":
+        return f"{base}/openai"
+    # The base already holds its version segment.
+    return f"{base}/chat/completions"
+
+
+def _direct_client_kwargs(
+    provider: str,
+    native_model: str,
+    creds: object,
+    *,
+    key_provider: str,
+    invalid_key: Callable[[str, str], Exception],
+) -> tuple[str, dict[str, Any]]:
+    """The model name and ``FalconLLMClient`` arguments that call ``provider``
+    with exactly the saved ``creds``. ``key_provider`` is the provider they
+    were saved for: a Gemini key also serves the ``vertex_ai`` client.
+    ``invalid_key`` builds the error for credentials that are not usable."""
+    from model_hub.utils.custom_model_credentials import (
+        API_KEY_REQUIRED,
+        AWS_CREDENTIALS_REQUIRED,
+        VERTEX_CREDENTIALS_REQUIRED,
+        has_aws_credentials,
+        is_filled_secret,
+        service_account_info,
+        vertex_location,
+    )
+
+    if provider == "bedrock":
+        if not isinstance(creds, dict) or not has_aws_credentials(creds):
+            raise invalid_key("bedrock", AWS_CREDENTIALS_REQUIRED)
+        return native_model, {
+            "bedrock_region": str(creds["aws_region_name"]).strip(),
+            "aws_access_key_id": str(creds["aws_access_key_id"]).strip(),
+            "aws_secret_access_key": str(creds["aws_secret_access_key"]).strip(),
+            "aws_session_token": (
+                str(creds["aws_session_token"]).strip()
+                if is_filled_secret(creds.get("aws_session_token"))
+                else None
+            ),
+            "require_explicit_credentials": True,
+        }
+
+    if provider == "vertex_ai":
+        if key_provider == "gemini":
+            if isinstance(creds, str):
+                api_key = creds.strip()
+            elif isinstance(creds, dict):
+                api_key = str(creds.get("api_key") or "").strip()
+            else:
+                api_key = ""
+            if not api_key:
+                raise invalid_key("gemini", API_KEY_REQUIRED)
+            gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+            if isinstance(creds, dict) and is_filled_secret(creds.get("api_base")):
+                gemini_url = _custom_provider_url(
+                    "gemini", creds["api_base"], invalid_key
+                )
+            return native_model, {
+                "api_key": api_key,
+                "api_url": gemini_url,
+                "require_explicit_credentials": True,
+            }
+        sa_info = service_account_info(creds)
+        if sa_info is None:
+            raise invalid_key("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
+        loc = vertex_location(creds)
+        loc_str = str(loc).strip() if loc else "us-central1"
+        from ee.falcon_ai.llm_client import _vertex_openai_base_url
+
+        try:
+            vertex_url = _vertex_openai_base_url(str(sa_info["project_id"]), loc_str)
+        except ValueError:
+            raise invalid_key("vertex_ai", VERTEX_CREDENTIALS_REQUIRED) from None
+        vertex_model = native_model if "/" in native_model else f"google/{native_model}"
+        return vertex_model, {
+            "api_url": vertex_url,
+            "vertex_credentials": sa_info,
+            "vertex_location": loc_str,
+            "require_explicit_credentials": True,
+        }
+
+    api_url = _direct_provider_url(provider)
+    if isinstance(creds, dict) and is_filled_secret(creds.get("api_base")):
+        # A key saved for a custom base URL is only sent there.
+        api_url = _custom_provider_url(provider, creds["api_base"], invalid_key)
+    if isinstance(creds, str):
+        api_key = creds.strip()
+    elif isinstance(creds, dict):
+        api_key = str(creds.get("api_key") or "").strip()
+    else:
+        api_key = ""
+    if not api_key:
+        raise invalid_key(provider, API_KEY_REQUIRED)
+    return native_model, {
+        "api_key": api_key,
+        "api_url": api_url,
+        "require_explicit_credentials": True,
+    }
+
+
+_SERVER_KEY_NAMES = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
+
+
+def _server_has_provider_key(provider: str) -> bool:
+    """Whether a self-hosted install's operator set a server-wide key for
+    ``provider`` (.env or Helm), read as ``FalconLLMClient`` reads it. Never on
+    a managed cloud deployment, whose keys are the platform's own.
+
+    Gemini and Vertex AI models go to the install's own gateway, so for them
+    this is the gateway's internal key. For Claude models the operator's own
+    address, FALCON_AI_LLM_URL, is enough: a proxy there can add the key."""
+    from tfc.utils.api_call_policy import is_managed_cloud_deployment
+
+    if is_managed_cloud_deployment():
+        return False
+    if provider == "vertex_ai":
+        return bool(os.environ.get("AGENTCC_INTERNAL_API_KEY", "").strip())
+    if provider == "bedrock":
+        # A Bedrock API key: the AWS SDK sends it as a bearer token and does
+        # not report it as credentials.
+        if os.environ.get("AWS_BEARER_TOKEN_BEDROCK", "").strip():
+            return True
+        import boto3
+
+        return boto3.Session().get_credentials() is not None
+    if provider == "anthropic" and os.environ.get("FALCON_AI_LLM_URL", "").strip():
+        return True
+    name = _SERVER_KEY_NAMES.get(provider)
+    if name is None:
+        return False
+    key = os.environ.get("FALCON_AI_API_KEY", os.environ.get(name, ""))
+    return bool(key.strip())
 
 
 _SAFE_OBS_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
@@ -1116,6 +1324,9 @@ class AgentEvaluator:
         data_injection: dict | None = None,
         summary: dict | None = None,
         few_shot_examples: list[dict] | None = None,
+        # Judge generation parameters (temperature, max_tokens, reasoning_effort)
+        model_params: dict | None = None,
+        reasoning_effort: str | None = None,
         # Context (set by eval_runner)
         organization_id: str | None = None,
         workspace_id: str | None = None,
@@ -1159,6 +1370,22 @@ class AgentEvaluator:
         self.workspace_id = workspace_id
         self.user_id = user_id
         self.template_format = kwargs.get("template_format", "mustache")
+        if self._is_turing or self._is_protect:
+            self._model_params: dict[str, Any] = {}
+        else:
+            from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
+                judge_model_params,
+            )
+
+            merged_raw_params: dict[str, Any] | None = model_params
+            if reasoning_effort is not None:
+                merged_dict: dict[str, Any] = (
+                    dict(model_params) if isinstance(model_params, dict) else {}
+                )
+                merged_dict["reasoning_effort"] = reasoning_effort
+                merged_raw_params = merged_dict
+            self._model_params = judge_model_params(merged_raw_params)
+        self.reasoning_effort: str | None = self._model_params.get("reasoning_effort")
 
         # Token tracking (compatible with BaseEvaluator interface)
         self.token_usage = {
@@ -1461,6 +1688,21 @@ class AgentEvaluator:
                 for k in truly_required
                 if k not in kwargs or kwargs.get(k) in (None, "", [], {})
             ]
+            call = kwargs.get("call_context")
+            if (
+                isinstance(call, dict)
+                and call.get("transcript")
+                and (
+                    self.data_injection.get("call_context")
+                    or self.data_injection.get("callContext")
+                )
+            ):
+                # The call came with what was said in it, so an input nobody
+                # mapped is read from it. An ordinary simulation hands over the
+                # call without its transcript: there the input must be mapped.
+                # A mapped input that came back empty (a recording that is not
+                # kept, say) still ends the run.
+                missing = [k for k in missing if k in kwargs]
             if missing:
                 # Name what the mapping did supply (keys only, never values),
                 # so a mapping saved against other variable names reads as a
@@ -2506,26 +2748,20 @@ class AgentEvaluator:
         """Resolve saved workspace/org provider credentials for direct evals.
 
         Workspace credentials take precedence over organization-level fallback
-        via ``LiteLLMModelManager.get_provider_api_key``. Never uses process
-        environment keys or ambient AWS identities; raises
-        ``MissingProviderKeyError`` or ``InvalidProviderKeyError`` before
-        constructing the LLM client when no usable credential is saved.
+        via ``LiteLLMModelManager.get_provider_api_key``. With no key saved for
+        either, a self-hosted install's server-wide OpenAI, Anthropic or
+        Bedrock key is used, and its own gateway for Gemini and Vertex AI
+        models (``_server_has_provider_key``): the client is then built with no
+        credentials and reads the server's settings itself. Raises
+        ``MissingProviderKeyError``, or ``InvalidProviderKeyError`` for a saved
+        key that is not usable, before constructing the LLM client.
         """
         from agentic_eval.core_evals.run_prompt.litellm_models import (
             InvalidProviderKeyError,
             LiteLLMModelManager,
             MissingProviderKeyError,
         )
-        from model_hub.utils.custom_model_credentials import (
-            API_KEY_REQUIRED,
-            AWS_CREDENTIALS_REQUIRED,
-            VERTEX_CREDENTIALS_REQUIRED,
-            has_aws_credentials,
-            is_filled_secret,
-            normalize_saved_key_config,
-            service_account_info,
-            vertex_location,
-        )
+        from model_hub.utils.custom_model_credentials import normalize_saved_key_config
 
         if not self.organization_id:
             raise MissingProviderKeyError(provider)
@@ -2538,8 +2774,11 @@ class AgentEvaluator:
                     self.organization_id, "vertex_ai", self.workspace_id
                 )
             except MissingProviderKeyError as exc:
-                is_explicit_vertex = model.lower().startswith("vertex_ai/")
-                if isinstance(exc, InvalidProviderKeyError) or is_explicit_vertex:
+                if isinstance(exc, InvalidProviderKeyError):
+                    raise
+                if model.lower().startswith("vertex_ai/"):
+                    if _server_has_provider_key(provider):
+                        return model, {}
                     raise
                 try:
                     raw_creds = manager.get_provider_api_key(
@@ -2549,11 +2788,20 @@ class AgentEvaluator:
                 except MissingProviderKeyError as gemini_exc:
                     if isinstance(gemini_exc, InvalidProviderKeyError):
                         raise
+                    if _server_has_provider_key(provider):
+                        return model, {}
                     raise exc from None
         else:
-            raw_creds = manager.get_provider_api_key(
-                self.organization_id, provider, self.workspace_id
-            )
+            try:
+                raw_creds = manager.get_provider_api_key(
+                    self.organization_id, provider, self.workspace_id
+                )
+            except MissingProviderKeyError as exc:
+                if isinstance(
+                    exc, InvalidProviderKeyError
+                ) or not _server_has_provider_key(provider):
+                    raise
+                return model, {}
 
         creds = normalize_saved_key_config(raw_creds)
         native_model = model
@@ -2562,76 +2810,150 @@ class AgentEvaluator:
                 native_model = native_model[len(prefix) :]
                 break
 
-        if provider == "bedrock":
-            if not isinstance(creds, dict) or not has_aws_credentials(creds):
-                raise InvalidProviderKeyError("bedrock", AWS_CREDENTIALS_REQUIRED)
-            return native_model, {
-                "bedrock_region": str(creds["aws_region_name"]).strip(),
-                "aws_access_key_id": str(creds["aws_access_key_id"]).strip(),
-                "aws_secret_access_key": str(creds["aws_secret_access_key"]).strip(),
-                "aws_session_token": (
-                    str(creds["aws_session_token"]).strip()
-                    if is_filled_secret(creds.get("aws_session_token"))
-                    else None
-                ),
-                "require_explicit_credentials": True,
-            }
+        return _direct_client_kwargs(
+            provider,
+            native_model,
+            creds,
+            key_provider=lookup_provider,
+            invalid_key=InvalidProviderKeyError,
+        )
 
-        if provider == "vertex_ai":
-            if lookup_provider == "gemini":
-                if isinstance(creds, str):
-                    api_key = creds.strip()
-                elif isinstance(creds, dict):
-                    api_key = str(creds.get("api_key") or "").strip()
-                else:
-                    api_key = ""
-                if not api_key:
-                    raise InvalidProviderKeyError("gemini", API_KEY_REQUIRED)
-                gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
-                return native_model, {
-                    "api_key": api_key,
-                    "api_url": gemini_url,
-                    "require_explicit_credentials": True,
-                }
-            sa_info = service_account_info(creds)
-            if sa_info is None:
-                raise InvalidProviderKeyError("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
-            loc = vertex_location(creds)
-            loc_str = str(loc).strip() if loc else "us-central1"
-            from ee.falcon_ai.llm_client import _vertex_openai_base_url
+    def _own_model_not_supported(self, model: str, provider: str) -> EvalConfigError:
+        """Log and build the error for a model this evaluator cannot call
+        without the managed gateway."""
+        logger.warning(
+            "agent_eval_own_model_provider_not_supported",
+            provider=provider,
+            eval_id=self._current_eval_id,
+        )
+        return EvalConfigError(
+            f"Agent evaluations can't call '{model}' directly, because its "
+            "provider is not supported for them without a FutureAGI license. "
+            "Select an OpenAI-compatible, Anthropic, Gemini, Vertex AI or "
+            "Bedrock model, or add a license."
+        )
 
-            try:
-                vertex_url = _vertex_openai_base_url(
-                    str(sa_info["project_id"]), loc_str
-                )
-            except ValueError:
-                raise InvalidProviderKeyError(
-                    "vertex_ai", VERTEX_CREDENTIALS_REQUIRED
-                ) from None
-            vertex_model = (
-                native_model if "/" in native_model else f"google/{native_model}"
+    def _resolve_own_model(
+        self, model: str, named_provider: str | None
+    ) -> _DirectModel | None:
+        """How to call the organization's own ``model`` directly, or None to
+        keep the caller's choice from its name.
+
+        A custom model (Settings > AI Providers) comes first, whatever it is
+        named: it runs at its own address with its own credentials. Otherwise
+        ``named_provider`` stands, unless the name gives another provider or
+        none; then the model catalog says whose saved key to use.
+        """
+        if not self.organization_id or not model:
+            return None
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            resolve_scoped_custom_model,
+        )
+
+        saved = resolve_scoped_custom_model(
+            self.organization_id, model, workspace_id=self.workspace_id
+        )
+        if saved is not None:
+            return self._custom_model_client(saved)
+        prefix = model.split("/", 1)[0].lower()
+        if (
+            named_provider is not None
+            and prefix not in _OPENAI_COMPATIBLE_PROVIDER_URLS
+        ):
+            return None
+        return self._catalog_model_client(model)
+
+    def _custom_model_client(self, saved: Any) -> _DirectModel:
+        """Call a custom model with the credentials saved with it, never with
+        a provider key or the server's environment."""
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidCustomModelKeyError,
+        )
+        from model_hub.utils.custom_model_credentials import (
+            custom_model_credential_error,
+            is_filled_secret,
+            normalize_saved_key_config,
+        )
+
+        model = saved.user_model_id
+        saved_provider = str(saved.provider or "").strip().lower()
+        provider = _DIRECT_CLIENT_PROVIDERS.get(saved_provider)
+        if provider is None:
+            raise self._own_model_not_supported(model, saved_provider)
+        error = custom_model_credential_error(saved_provider, saved.actual_json)
+        if error:
+            raise InvalidCustomModelKeyError(saved.provider, error)
+        creds = normalize_saved_key_config(saved.actual_json)
+        name = model
+        # An OpenAI-compatible server gets the name exactly as saved: a slash
+        # is part of its own model ids.
+        if not (
+            provider == "openai"
+            and isinstance(creds, dict)
+            and is_filled_secret(creds.get("api_base"))
+        ):
+            name = _without_provider_prefix(model, saved_provider)
+        name, client_kwargs = _direct_client_kwargs(
+            provider,
+            name,
+            creds,
+            key_provider=saved_provider,
+            invalid_key=InvalidCustomModelKeyError,
+        )
+        return _DirectModel(
+            provider,
+            name,
+            client_kwargs,
+            pricing={
+                "input_per_1M_tokens": saved.input_token_cost,
+                "output_per_1M_tokens": saved.output_token_cost,
+            },
+        )
+
+    def _catalog_model_client(self, model: str) -> _DirectModel:
+        """Call a catalog model with the key saved for its provider."""
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+            LiteLLMModelManager,
+            unavailable_model_message,
+        )
+        from model_hub.utils.custom_model_credentials import normalize_saved_key_config
+
+        manager = LiteLLMModelManager(
+            model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+        )
+        resolved = manager.resolve_model_alias(
+            model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+        )
+        if resolved is None:
+            raise EvalConfigError(unavailable_model_message(model))
+        catalog_provider, catalog_name = resolved
+        catalog_provider = catalog_provider.strip().lower()
+        provider = _DIRECT_CLIENT_PROVIDERS.get(catalog_provider)
+        if provider is None:
+            raise self._own_model_not_supported(model, catalog_provider)
+        if provider not in _OPENAI_COMPATIBLE_PROVIDER_URLS:
+            name, client_kwargs = self._resolve_direct_provider_client_kwargs(
+                provider, catalog_name
             )
-            return vertex_model, {
-                "api_url": vertex_url,
-                "vertex_credentials": sa_info,
-                "vertex_location": loc_str,
-                "require_explicit_credentials": True,
-            }
-
-        default_url = _direct_provider_url(provider)
-        if isinstance(creds, str):
-            api_key = creds.strip()
-        elif isinstance(creds, dict):
-            api_key = str(creds.get("api_key") or "").strip()
-        else:
-            api_key = ""
-        if not api_key:
-            raise InvalidProviderKeyError(provider, API_KEY_REQUIRED)
-        return native_model, {
-            "api_key": api_key,
-            "api_url": default_url,
-            "require_explicit_credentials": True,
-        }
+            return _DirectModel(provider, name, client_kwargs, catalog_name)
+        creds = normalize_saved_key_config(
+            manager.get_provider_api_key(
+                self.organization_id, provider, self.workspace_id
+            )
+        )
+        name, client_kwargs = _direct_client_kwargs(
+            provider,
+            _without_provider_prefix(catalog_name, provider),
+            creds,
+            key_provider=provider,
+            invalid_key=InvalidProviderKeyError,
+        )
+        return _DirectModel(provider, name, client_kwargs, catalog_name)
 
     def _resolve_multimodal_override(self, media_type: str) -> dict:
         """Resolve the LLM override for audio/PDF inputs.
@@ -2992,9 +3314,14 @@ class AgentEvaluator:
         else:  # "agent" (default)
             agent = AgentLoop(tool_context, conversation)
             agent.MAX_ITERATIONS = 15
+        # A chat ends at its token budget. A verdict must rest on all the
+        # evidence, so an evaluation ends at its iteration limit instead.
+        agent.STOP_AT_TURN_BUDGET = False
 
-        # The name the token prices are looked up by.
+        # The name the token prices are looked up by, and a custom model's own
+        # rates.
         priced_model = self._model
+        own_rates: dict[str, Any] = {}
         # Override the default LLM when inputs require a more capable model.
         if llm_override:
             agent.llm_client = EvalLLMClient(**llm_override)
@@ -3011,17 +3338,28 @@ class AgentEvaluator:
                 # Self-hosted without cloud/license can't reach the managed
                 # gateway (activation would fail). Route the eval's own
                 # model through its native provider with the org/workspace's
-                # saved provider credentials.
-                derived = self._provider_for_user_model(
-                    self._effective_model or self._model
-                )
-                if derived is not None:
-                    raw_model = str(self._effective_model or self._model or "")
-                    _provider = derived
-                    resolved = self._resolve_direct_provider_client_kwargs(
-                        derived, raw_model
+                # saved provider credentials, else the server-wide key. A
+                # custom model runs with the credentials saved with it.
+                raw_model = str(self._effective_model or self._model or "")
+                derived = self._provider_for_user_model(raw_model)
+                own_model = self._resolve_own_model(raw_model, derived)
+                if own_model is None and derived is not None:
+                    own_model = _DirectModel(
+                        derived,
+                        *self._resolve_direct_provider_client_kwargs(
+                            derived, raw_model
+                        ),
                     )
-                    _model, _client_kwargs = resolved
+                if own_model is not None:
+                    _provider = own_model.provider
+                    _model = own_model.model
+                    _client_kwargs = own_model.client_kwargs
+                    priced_model = own_model.priced_model or priced_model
+                    if own_model.pricing is not None:
+                        own_rates = {
+                            "fallback_pricing": own_model.pricing,
+                            "custom_endpoint": True,
+                        }
                     if "vertex_credentials" in _client_kwargs:
                         # Vertex AI runs it, and a bare name's price is the
                         # Gemini API's.
@@ -3035,8 +3373,9 @@ class AgentEvaluator:
             agent.llm_client = EvalLLMClient(
                 provider=_provider,
                 model=_model,
-                max_tokens=_default.max_tokens,
-                temperature=_default.temperature,
+                max_tokens=self._model_params.get("max_tokens", _default.max_tokens),
+                temperature=self._model_params.get("temperature", _default.temperature),
+                reasoning_effort=self.reasoning_effort,
                 **_client_kwargs,
             )
             # Preserve any response_format set externally before this point
@@ -3135,10 +3474,12 @@ class AgentEvaluator:
                                 organization=org,
                                 workspace=ws,
                                 user=caller,
+                                shared_run=True,
                             ),
                         ]
                     )
                     requested_ids = {str(cid) for cid in connector_ids}
+                    offered_ids: set[str] = set()
                     for mcp_tool in mcp_tools:
                         connector = mcp_tool._connector
                         candidate_ids = {str(connector.id)}
@@ -3151,6 +3492,12 @@ class AgentEvaluator:
                             and mcp_tool not in eval_tools
                         ):
                             eval_tools.append(mcp_tool)
+                            offered_ids |= candidate_ids
+                    if requested_ids - offered_ids:
+                        logger.warning(
+                            "agent_eval_connectors_not_available",
+                            connector_ids=sorted(requested_ids - offered_ids),
+                        )
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
             elif connector_ids:
@@ -3584,14 +3931,11 @@ class AgentEvaluator:
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
-            from agentic_eval.core_evals.run_prompt.model_pricing import (
-                platform_price_instant,
-            )
 
             # Cost lookup keyed on the configured alias only — never on
             # a gateway-resolved underlying name.
             _calculated = calculate_total_cost(
-                priced_model, self.token_usage, at=platform_price_instant()
+                priced_model, self.token_usage, platform=True, **own_rates
             )
 
             # Gateway cost (accumulated across iterations, already factored by

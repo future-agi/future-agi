@@ -57,6 +57,7 @@ from simulate.services.types.chat import (
 )
 from simulate.tasks.chat_sim import (
     CHAT_STORE_ATTEMPT_START_KEY,
+    EMPTY_CHAT_RUN_GRACE,
     _attempt_start_from_metrics,
     chat_store_metrics,
     monitor_chat_test_executions,
@@ -1144,6 +1145,11 @@ class TestMonitorTestExecutionForChat:
     ):
         """Test execution should be marked completed when no call executions
         exist; its summary is marked not current and no summary is queued."""
+        # A run this old gets no more chats
+        TestExecution.objects.filter(id=test_execution.id).update(
+            created_at=timezone.now() - EMPTY_CHAT_RUN_GRACE - timedelta(minutes=1)
+        )
+
         # Execute
         monitor_test_execution_for_chat(str(test_execution.id))
 
@@ -2451,7 +2457,9 @@ class TestDeductCallCost:
         )
 
         # Execute
-        TestExecutor._deduct_call_cost(voice_call_execution)
+        emitted = []
+        with patch("ee.usage.services.emitter.emit", side_effect=emitted.append):
+            TestExecutor._deduct_call_cost(voice_call_execution)
 
         # Assert
         mock_deduct_cost.assert_called_once()
@@ -2468,6 +2476,11 @@ class TestDeductCallCost:
         assert "duration_minutes" in config
         assert config["service_provider_call_id"] == "vapi-123"
         assert config["source"] == "voice_call"
+        voice_events = [e for e in emitted if e.event_type == "voice_call"]
+        assert len(voice_events) == 1
+        assert voice_events[0].properties["workspace_id"] == str(
+            voice_call_execution.test_execution.run_test.workspace_id
+        )
 
     @patch("simulate.services.test_executor.deduct_cost_for_request")
     def test_deduct_cost_config_is_json_serializable(

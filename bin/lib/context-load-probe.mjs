@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, realpath } from 'node:fs/promises';
@@ -11,6 +12,39 @@ const execute = promisify(execFile);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const SHA256 = /^[a-f0-9]{64}$/;
+
+// Retry only OS refusals to start the process. Once it starts, neither a
+// failed turn nor a missing capture can be replaced by a second attempt.
+export async function runProbeCommand(binary, args, options, run = execute) {
+  const { signal } = options;
+  const phase = args[0] === '--version' ? 'version' : 'exec';
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      const pending = run(binary, args, options);
+      // The host appends piped stdin to the prompt. A failed spawn can have
+      // no pipe at all, so always await the original execFile rejection.
+      pending.child?.stdin?.end();
+      return await pending;
+    } catch (error) {
+      signal?.throwIfAborted();
+      const spawn = error.syscall === 'spawn' || error.syscall?.startsWith('spawn ');
+      if (spawn && ['EAGAIN', 'EMFILE', 'ENFILE', 'ETXTBSY'].includes(error.code) && attempt < 2) {
+        await delay(100 * (attempt + 1), undefined, { signal });
+        continue;
+      }
+      // execFile messages include argv, paths and stderr. Keep those out of
+      // the receipt while distinguishing startup, timeout and host failures.
+      let reason = 'failed';
+      if (spawn && /^E[A-Z0-9]{1,15}$/.test(error.code)) reason = `spawn_${error.code.toLowerCase()}`;
+      else if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') reason = 'output_limit';
+      else if (error.killed && error.signal === 'SIGTERM') reason = 'timeout';
+      else if (Number.isInteger(error.code)) reason = `exit_${error.code}`;
+      else if (/^SIG[A-Z]{1,10}$/.test(error.signal)) reason = error.signal.toLowerCase();
+      throw new Error(`native_${phase}_${reason}`, { cause: error });
+    }
+  }
+}
 
 /** Text the host actually sent to the model, from captured Responses API requests. */
 export function boundaryText(requests) {
@@ -79,20 +113,21 @@ export async function probeCodexLoad({ executable, executableSha256, expectedVer
     const origin = `http://127.0.0.1:${server.address().port}/v1`;
     const env = { PATH: process.env.PATH, HOME: isolated, CODEX_HOME: join(isolated, 'codex'),
       CONTEXT_PROBE_API_KEY: 'loopback-probe-only', OTEL_SDK_DISABLED: 'true', DO_NOT_TRACK: '1' };
-    const { stdout: version } = await execute(binary, ['--version'], { env, signal, timeout: 15_000 });
+    const { stdout: version } = await runProbeCommand(binary, ['--version'], { env, signal, timeout: 15_000 });
     need(expectedVersion === null || version.trim() === expectedVersion, 'unqualified_native_version');
-    const processResult = execute(binary, ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-C', project,
+    const { stdout } = await runProbeCommand(binary, ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-C', project,
       '-c', 'model="gpt-5.1-codex-mini"', '-c', 'model_provider="probe"',
       '-c', 'model_providers.probe.name="Loopback load probe"', '-c', `model_providers.probe.base_url="${origin}"`,
       '-c', 'model_providers.probe.wire_api="responses"', '-c', 'model_providers.probe.env_key="CONTEXT_PROBE_API_KEY"',
       '-c', 'model_providers.probe.requires_openai_auth=false', '-c', 'analytics.enabled=false',
       'Reply with a short acknowledgement. Do not invoke tools or change files.'],
     { env, signal, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
-    // Codex appends piped stdin to its prompt; execFile opens that pipe but does
-    // not close it automatically. An empty closed stream is not an extra input.
-    processResult.child.stdin.end();
-    const { stdout } = await processResult;
-    const events = stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    let events;
+    try {
+      events = stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    } catch (error) {
+      throw new Error('native_events_invalid', { cause: error });
+    }
     need(await readFile(join(project, 'AGENTS.md'), 'utf8') === installed, 'native_probe_modified_instructions');
     const completed = events.some((event) => event.type === 'turn.completed')
       && !events.some((event) => event.type === 'turn.failed' || event.type === 'error');
@@ -102,6 +137,12 @@ export async function probeCodexLoad({ executable, executableSha256, expectedVer
       installed_sha256: hash(installed), requests, responses, process_events: events };
   } finally {
     server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
-    await rm(isolated, { recursive: true, force: true });
+    // A late write in the isolated home can race recursive removal. Retry
+    // transient filesystem errors in place, never the captured turn.
+    try {
+      await rm(isolated, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (error) {
+      throw new Error('native_cleanup_failed', { cause: error });
+    }
   }
 }

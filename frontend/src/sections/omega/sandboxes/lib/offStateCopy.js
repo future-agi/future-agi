@@ -212,15 +212,6 @@ export function checkFailureCause(error, { inSettings = false } = {}) {
     );
   }
 
-  if (state === OMEGA_STATE.REAUTH) {
-    return {
-      attempt: "Tried to start an Omega session",
-      cause:
-        "Future AGI needs a recent check that it’s you, so the sandbox check couldn’t start.",
-      next: "Confirm it’s you or sign in again, then try again.",
-    };
-  }
-
   // These errors come from the assertion minter, before the sandbox read.
   switch (code) {
     case "session_exchange_unavailable":

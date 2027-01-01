@@ -36,6 +36,7 @@ import {
   useVersionRows,
 } from "src/api/develop/dataset-versions";
 import { useDataGridView } from "../DataGrid/useDataGridView";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useAuthContext } from "src/auth/hooks";
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import { ROW_STATUS_LABEL } from "./changeSetStore";
@@ -378,23 +379,25 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
             data-testid="save-schema-violations"
             action={
               <Stack direction="row" gap={0.5}>
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => {
-                    gridView.setRowIds(
-                      [
-                        ...new Set(
-                          violations.map((v) => v.row_id ?? v.temp_id),
-                        ),
-                      ],
-                      "Schema",
-                    );
-                    onClose?.();
-                  }}
-                >
-                  Show
-                </Button>
+                {isSurfaceShown("dataset.filtersSystem.pills") && (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => {
+                      gridView.setRowIds(
+                        [
+                          ...new Set(
+                            violations.map((v) => v.row_id ?? v.temp_id),
+                          ),
+                        ],
+                        "Schema",
+                      );
+                      onClose?.();
+                    }}
+                  >
+                    Show
+                  </Button>
+                )}
                 <Button
                   color="inherit"
                   size="small"

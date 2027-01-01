@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: google-tasks
 id: futureagi-rest
-version: 1.1.0
+version: 1.2.0
 kind: rest
 hostKind: vendor_saas
 publisher: futureagi
@@ -17,7 +17,7 @@ accountModes:
 - user
 auth:
   kind: oauth2
-  help: Supply a Google access token granted tasks.readonly. This native adapter forwards it; it does not obtain or refresh tokens.
+  help: Sign in with a Google account. The tools read task lists and tasks; they change nothing.
   oauth2:
     authorizeUrl: https://accounts.google.com/o/oauth2/v2/auth
     tokenUrl: https://oauth2.googleapis.com/token
@@ -245,3 +245,8 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

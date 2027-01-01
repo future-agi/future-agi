@@ -11,7 +11,8 @@ same order, so every install path prepares the datastores the same way:
      logged, not fatal, as in entrypoint.sh)
   3. migrate, then seed_system_evals, then seed_system_personas, then seed_ready_environments (the ready
      environments simulate/ready_environments.json pins, downloaded and
-     registered once each; a failure is logged, not fatal)
+     registered once each; a failure is logged, not fatal), then, only on the
+     chart's bundled Postgres, the database's limit on idle transactions
   4. ClickHouse native schema (``oss_cdc_install --phase native --apply``)
   5. the Metrics ClickHouse schema (``schema_install --apply``: packaged files
      009, 011 and 028-038), only while METRICS_ENABLED is on
@@ -63,6 +64,10 @@ CATALOG_READER_DEFAULT = "oss-observed-reader-local-only"
 HOSTED_ENV_TYPES = ("prod", "production", "staging")
 ALLOW_UNKNOWN_MIGRATIONS = "FI_ALLOW_UNKNOWN_MIGRATIONS"
 TRUE_ENV_VALUES = frozenset({"1", "true", "yes"})
+# The bundled Postgres ends a session that sits idle in a transaction this long,
+# so a stuck client cannot hold its locks and old row versions for ever.
+IDLE_TRANSACTION_SETTING = "idle_in_transaction_session_timeout"
+IDLE_TRANSACTION_LIMIT = "60s"
 # Historical migration renames whose old name may still exist in django_migrations.
 KNOWN_RENAMES: dict[tuple[str, str], tuple[str, str]] = {
     ("model_hub", "0113_backfill_eval_version_is_default"): (
@@ -369,6 +374,52 @@ def ready_environments(log: Callable[[str], None]) -> bool:
     return True
 
 
+def bundled_postgres_idle_limit(log: Callable[[str], None], env=None) -> None:
+    """Limit idle transactions on the chart's bundled Postgres.
+
+    A setting of the database applies to new connections, so unlike a server
+    argument it needs no restart. The chart sets FI_BUNDLED_POSTGRES_IDLE_LIMIT
+    on its bootstrap job, and only for the Postgres it runs itself:
+
+    - ``database``: set the limit, unless the database already has one.
+    - ``server``: postgres.bundled.parameters names the setting. A database's
+      setting wins over the server's, so remove the one written here before.
+
+    Unset (a Postgres of your own, Standalone): nothing. A failure is logged:
+    the limit is a safeguard, and the next run tries again."""
+    env = os.environ if env is None else env
+    mode = env.get("FI_BUNDLED_POSTGRES_IDLE_LIMIT")
+    if mode not in ("database", "server"):
+        return
+    from django.db import DatabaseError, InterfaceError, connection
+    from psycopg import sql
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT d.datname, (SELECT split_part(item, '=', 2)"
+                " FROM pg_db_role_setting s, unnest(s.setconfig) AS item"
+                " WHERE s.setdatabase = d.oid AND s.setrole = 0"
+                " AND split_part(item, '=', 1) = %s)"
+                " FROM pg_database d WHERE d.datname = current_database()",
+                [IDLE_TRANSACTION_SETTING],
+            )
+            database, current = cursor.fetchone()
+            names = sql.Identifier(database), sql.Identifier(IDLE_TRANSACTION_SETTING)
+            if mode == "database" and current is None:
+                cursor.execute(
+                    sql.SQL("ALTER DATABASE {} SET {} = {}").format(
+                        *names, sql.Literal(IDLE_TRANSACTION_LIMIT)
+                    )
+                )
+                log(f"Postgres {IDLE_TRANSACTION_SETTING}: {IDLE_TRANSACTION_LIMIT}")
+            elif mode == "server" and current == IDLE_TRANSACTION_LIMIT:
+                cursor.execute(sql.SQL("ALTER DATABASE {} RESET {}").format(*names))
+                log(f"Postgres {IDLE_TRANSACTION_SETTING}: the server's own")
+    except (DatabaseError, InterfaceError) as exc:
+        log(f"Postgres {IDLE_TRANSACTION_SETTING} not changed (continuing): {exc}")
+
+
 def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
     from tracer.services.clickhouse import oss_cdc_install
 
@@ -649,6 +700,7 @@ class Command(BaseCommand):
 
         attempts = max(1, options["temporal_attempts"])
         migrate_and_seed(self.log)
+        bundled_postgres_idle_limit(self.log)
         clickhouse_native_schema(self.log, options["clickhouse_timeout"])
         metrics_schema(self.log)
         if options["skip_property_catalog"]:

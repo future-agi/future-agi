@@ -592,14 +592,12 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
             else None
         )
         # The conversation's text is no longer stored (or was never kept):
-        # the drawer reads what its reading recorded instead of nothing. A
-        # text that is stored but whose full content can't be read is said
-        # so (``content_unavailable``): it can't be shown, it isn't gone.
+        # the drawer reads what its reading recorded instead of nothing.
         # Without ``words`` nobody looked: only a unit with no trace left has
         # none.
+        text = text or {}
         words = data["words"]
         missing = not (text.get("content") if words else text)
-        unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if words and not missing:
             broke_turn = transcript.broke_turn_of(fact) if fact else None
@@ -649,7 +647,6 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                     project.id, unit, unit_id, text.get("trace_ids")
                 ),
                 "text_missing": missing,
-                "content_unavailable": unavailable,
                 "reading": reading,
                 "diagnosis": found,
                 "verdicts": said,
@@ -805,7 +802,13 @@ class TopicRootCauseView(TopicsLicenseRequired, APIView):
                 code="topics_unavailable",
             )
         finally:
-            charge(organization, spend, BILLING_SOURCE, f"root_cause:{topic.id}")
+            charge(
+                organization,
+                spend,
+                BILLING_SOURCE,
+                f"root_cause:{topic.id}",
+                workspace_id=project.workspace_id,
+            )
         result = result or {}
         return self._gm.success_response(
             {

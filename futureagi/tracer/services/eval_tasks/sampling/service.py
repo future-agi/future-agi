@@ -702,7 +702,6 @@ def reconcile_policy(
         materialize_pending,
         tallying_materialize,
     )
-    from tracer.services.eval_tasks.gates import spend_gate
     from tracer.services.eval_tasks.reconciler import (
         ReconcileResult,
         _continuous_requires_full_reclassification,
@@ -710,9 +709,10 @@ def reconcile_policy(
         _stamp_reclassified_revision,
         log_continuous_pass,
         removed_eval_pending,
+        skip_reasons_to_ask_again,
     )
     from tracer.services.eval_tasks.sampling.pending import (
-        requeue_spend_skipped,
+        requeue_unevaluated,
         revalidate_pending,
     )
 
@@ -810,9 +810,15 @@ def reconcile_policy(
             removed_eval_pending(task),
             write=fence.write,
         )
-        if spend_gate(task) is None:
-            result.requeued += requeue_spend_skipped(
-                task, policy, version, cohort, sampling_clock(), page_write=fence.write
+        if reasons := skip_reasons_to_ask_again(task):
+            result.requeued += requeue_unevaluated(
+                task,
+                policy,
+                version,
+                cohort,
+                sampling_clock(),
+                reasons=reasons,
+                page_write=fence.write,
             )
         result.dropped += revalidate_pending(
             task, policy, version, cohort, sampling_clock(), page_write=fence.write

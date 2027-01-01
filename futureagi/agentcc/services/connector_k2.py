@@ -53,6 +53,7 @@ class Pilot:
     revocation_url: str
     scopes: tuple[str, ...]
     authorize_params: tuple[tuple[str, str], ...]
+    pkce: bool = True
 
 
 def _allow_insecure_runtime_url() -> bool:
@@ -87,8 +88,8 @@ def rest_runtime_url() -> str | None:
     """Return the configured REST connectors runtime base URL if valid, else None.
 
     Plain http is the operator's own runtime inside the deployment, so its
-    ``host:port`` meets the gateway's rule for that address. ``runtime_url``,
-    where people sign in, stays strict."""
+    ``host:port`` meets the gateway's rule for that address, or its host is
+    loopback. ``runtime_url``, where people sign in, stays strict."""
     raw = next(
         (
             value
@@ -98,10 +99,10 @@ def rest_runtime_url() -> str | None:
         "",
     )
     base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
-    if not base.startswith("http://"):
-        return _normalize_base_url(raw)
     address = base.removeprefix("http://")
-    return base if mcp_safe_fetch.is_operator_address(address) else None
+    if address != base and mcp_safe_fetch.is_operator_address(address):
+        return base
+    return _normalize_base_url(raw)
 
 
 def _normalize_base_url(raw: object) -> str | None:
@@ -213,6 +214,17 @@ def authorize_params(
     return tuple(params)
 
 
+def oauth_authorize_params(
+    app_id: str,
+    params: tuple[tuple[str, str], ...],
+    scopes: tuple[str, ...] | list[str],
+) -> tuple[tuple[str, str], ...]:
+    """Apply vendor-specific scope encoding to a validated authorize query."""
+    if app_id in {"zoho-crm", "zoho-desk"} and len(scopes) > 1:
+        return (*params, ("scope", ",".join(scopes)))
+    return params
+
+
 def pilot(
     entry: Mapping[str, object], *, provider: Mapping[str, object] | None = None
 ) -> Pilot | None:
@@ -252,11 +264,15 @@ def pilot(
     scopes_list = raw_scopes if isinstance(raw_scopes, list) else []
     if params is None or not all(isinstance(s, str) and s for s in scopes_list):
         return None
+    params = oauth_authorize_params(app_id, params, scopes_list)
     assert authorize is not None and token is not None
     parts = urlsplit(authorize)
     group = oauth2.get("clientGroup")
     client_group = group if isinstance(group, str) and group else app_id
     if clients.is_excluded_oauth_name(client_group):
+        return None
+    pkce = oauth2.get("pkce", True)
+    if type(pkce) is not bool:
         return None
     return Pilot(
         app_id=app_id,
@@ -267,6 +283,7 @@ def pilot(
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes_list),
         authorize_params=params,
+        pkce=pkce,
     )
 
 
@@ -314,6 +331,13 @@ PILOT_GROUPS = {
     "google-analytics": "google",
     "google_tasks": "google",
     "google-tasks": "google",
+    "google-admin": "google",
+    "google-chat": "google",
+    "google-contacts": "google",
+    "google-forms": "google",
+    "gcp-gcs": "google",
+    "gcp-pubsub": "google",
+    "youtube": "google",
     "microsoft_teams": "microsoft",
     "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
@@ -328,9 +352,28 @@ PILOT_GROUPS = {
     "microsoft-entra": "microsoft",
     "microsoft_entra_id": "microsoft",
     "microsoft-entra-id": "microsoft",
+    "microsoft-onenote": "microsoft",
+    "microsoft-planner": "microsoft",
+    "microsoft-todo": "microsoft",
+    "azure-devops": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
+# FutureAGI's own providers outside the Google and Microsoft groups that sign
+# each person in with the OAuth their record declares: app id to provider id.
+# The gateway pins the same pairs (declaredOAuthPilots in
+# internal/mcp/vendors/served_set.go) and refuses any other.
+DECLARED_PILOTS = {
+    "discord": "oauth",
+    "linkedin": "futureagi-rest",
+    "outreach": "futureagi-rest",
+    "quickbooks": "futureagi-rest",
+    "reddit": "futureagi-rest",
+    "salesloft": "futureagi-rest",
+    "spotify": "futureagi-rest",
+    "zoho-crm": "futureagi-rest",
+    "zoho-desk": "futureagi-rest",
+}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"
@@ -351,17 +394,20 @@ def pilot_provider(entry) -> bool:
     if not isinstance(entry, Mapping):
         return False
     record = connector_catalog.provider_record(entry)
-    return (
-        isinstance(record, Mapping)
-        and record.get("id") == PROVIDER_ID
-        and record.get("app") in PILOT_GROUPS
-    )
+    if not isinstance(record, Mapping):
+        return False
+    app, provider = record.get("app"), record.get("id")
+    if not isinstance(app, str):
+        return False
+    if provider == PROVIDER_ID and app in PILOT_GROUPS:
+        return True
+    return provider is not None and DECLARED_PILOTS.get(app) == provider
 
 
 # The pilot apps that may be served with FutureAGI's platform client.
 PLATFORM_CLIENT_APPS = frozenset(
     app for app, group in PILOT_GROUPS.items() if group in ("google", "microsoft")
-)
+) | frozenset(DECLARED_PILOTS)
 
 
 def _client_sources(record):
@@ -380,9 +426,8 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client. Google pilots require ``platform`` in ``clientSources``; Microsoft
-    pilots require the Microsoft connect gate + lifted platform client policy
-    and must not declare an org-only ``clientSources`` list."""
+    client: its ``clientSources`` names ``platform``, and for a Microsoft pilot
+    the Microsoft connect gate is open too."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
@@ -429,6 +474,17 @@ def gateway_serves(entry) -> bool:
     if not isinstance(entry, Mapping):
         return False
     return gateway_admits(connector_catalog.provider_record(entry))
+
+
+def sign_in_refused(record) -> bool:
+    """Whether a provider ``record`` declares a sign-in the gateway refuses, so
+    its card reads ``COMING_SOON`` whatever clients are installed."""
+    return (
+        isinstance(record, Mapping)
+        and not connector_catalog._mcp_oauth(record)
+        and pilot({}, provider=record) is not None
+        and not gateway_admits(record)
+    )
 
 
 def held_back(entry) -> bool:
@@ -567,5 +623,6 @@ def sign_in(org, server_id: str, entry):
         resource="",
         scopes=declared.scopes,
         authorize_params=declared.authorize_params,
+        pkce=getattr(declared, "pkce", True),
     )
     return found, chosen

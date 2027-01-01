@@ -57,6 +57,7 @@ import { BUILT_IN_CHECKS } from "../guardrails/catalog/builtin-checks";
 import {
   listEntryAsCheck,
   ruleAsCheck,
+  sectionHasChecks,
 } from "../guardrails/catalog/rule-model";
 import {
   startingConfig,
@@ -464,7 +465,18 @@ const GuardrailConfigTab = ({
   const handleResetCheck = (checkName) => {
     const updated = { ...checks };
     delete updated[checkName];
-    onChange({ ...config, checks: updated });
+    const next = { ...config, checks: updated };
+    // Of a section stored as rules, a draft without checks is read from its
+    // `rules` again: without its last rule it needs an empty list there.
+    const stored = saved ?? guardrails;
+    if (
+      Object.keys(updated).length === 0 &&
+      stored?.rules?.length > 0 &&
+      !sectionHasChecks(stored)
+    ) {
+      next.rules = [];
+    }
+    onChange(next);
   };
 
   // Turns a stored-only check off in the draft and changes nothing else it is
@@ -855,8 +867,9 @@ const GuardrailConfigTab = ({
           </Typography>
         )}
         <Typography typography="s2" color="text.secondary" sx={{ mt: 1 }}>
-          Fail open never applies to a check that rewrites the request: if one
-          does not finish, the request is refused.
+          Fail open never applies to a check that rewrites the request, or to a
+          blocking check whose key or settings are wrong: the request is
+          refused.
         </Typography>
       </Section>
 

@@ -9,20 +9,25 @@ import {
   FormControlLabel,
   IconButton,
   Stack,
-  Switch,
   TextField,
   Typography,
 } from "@mui/material";
 import Section from "src/components/section";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
-import { useUpdateMCPGuardrails } from "./hooks/useMCPConfig";
+import {
+  isMCPGuardrailsChanged,
+  useUpdateMCPGuardrails,
+} from "./hooks/useMCPConfig";
 import { getMCPServerId } from "./utils";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
+import { AdminButton, AdminSwitch } from "../components/GatewayWriteControls";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import SectionTitle from "./components/SectionTitle";
 
-const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
+const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
+  const { canEdit } = useGatewayAdmin();
   const updateMutation = useUpdateMCPGuardrails();
 
   const mcpConfig = config?.mcp || {};
@@ -105,6 +110,11 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
     setIsDirty(true);
   };
 
+  const locked = !canEdit || !form.enabled;
+  // A limit typed but not added is not in the form yet: saving would drop it.
+  const pendingLimit =
+    !locked && Boolean(newRateTool.trim() || newRateLimit.trim());
+
   const handleSave = () => {
     const guardrailConfig = {
       enabled: form.enabled,
@@ -115,15 +125,18 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
       tool_rate_limits: form.toolRateLimits,
     };
 
+    // The form follows the stored settings (the effect above), so what is stored
+    // now is what this edit was made on: the server refuses it if that changed.
     updateMutation.mutate(
-      { gatewayId, config: guardrailConfig },
+      { gatewayId, config: guardrailConfig, base: mcpConfig.guardrails },
       {
         onSuccess: () => {
           enqueueSnackbar("MCP guardrails updated", { variant: "success" });
           setIsDirty(false);
         },
-        onError: () => {
-          enqueueSnackbar("Failed to update guardrails", { variant: "error" });
+        // The alert above the form gives the reason.
+        onError: (error) => {
+          if (isMCPGuardrailsChanged(error)) onReload?.();
         },
       },
     );
@@ -139,7 +152,9 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
 
       {updateMutation.isError && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          {updateMutation.error?.message || "Failed to update guardrails"}
+          {isMCPGuardrailsChanged(updateMutation.error)
+            ? "Someone changed these settings after you opened them, so nothing was saved. The saved version is shown now: make your change again."
+            : updateMutation.error?.message || "Failed to update guardrails"}
         </Alert>
       )}
 
@@ -160,7 +175,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           <Stack spacing={1}>
             <FormControlLabel
               control={
-                <Switch
+                <AdminSwitch
                   checked={form.enabled}
                   onChange={handleToggle("enabled")}
                 />
@@ -169,20 +184,20 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
             />
             <FormControlLabel
               control={
-                <Switch
+                <AdminSwitch
                   checked={form.validateInputs}
                   onChange={handleToggle("validateInputs")}
-                  disabled={!form.enabled}
+                  disabled={locked}
                 />
               }
               label="Validate tool inputs (check for injection patterns)"
             />
             <FormControlLabel
               control={
-                <Switch
+                <AdminSwitch
                   checked={form.validateOutputs}
                   onChange={handleToggle("validateOutputs")}
-                  disabled={!form.enabled}
+                  disabled={locked}
                 />
               }
               label="Validate tool outputs"
@@ -196,7 +211,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           </Box>
           <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
             Tools listed here are blocked. Use the namespaced format, like
-            &quot;server_toolname&quot;.
+            &quot;server__toolname&quot;.
           </Typography>
           <Autocomplete
             multiple
@@ -207,7 +222,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               setForm((prev) => ({ ...prev, blockedTools: newValue }));
               setIsDirty(true);
             }}
-            disabled={!form.enabled}
+            disabled={locked}
             renderTags={(value, getTagProps) =>
               value.map((option, index) => (
                 <Chip
@@ -248,7 +263,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
               setIsDirty(true);
             }}
-            disabled={!form.enabled}
+            disabled={locked}
             renderTags={(value, getTagProps) =>
               value.map((option, index) => (
                 <Chip
@@ -309,7 +324,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                     size="small"
                     aria-label={`Remove rate limit for ${tool}`}
                     onClick={() => handleRemoveRateLimit(tool)}
-                    disabled={!form.enabled}
+                    disabled={locked}
                   >
                     <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
@@ -329,8 +344,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               label="Tool name"
               value={newRateTool}
               onChange={(e) => setNewRateTool(e.target.value)}
-              disabled={!form.enabled}
-              placeholder="server_toolname"
+              disabled={locked}
+              placeholder="server__toolname"
               sx={{ flex: 2 }}
             />
             <TextField
@@ -338,7 +353,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               label="Max/min"
               value={newRateLimit}
               onChange={(e) => setNewRateLimit(e.target.value)}
-              disabled={!form.enabled}
+              disabled={locked}
               placeholder="10"
               type="number"
               sx={{ flex: 1 }}
@@ -347,26 +362,34 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               variant="outlined"
               size="small"
               onClick={handleAddRateLimit}
-              disabled={
-                !form.enabled || !newRateTool.trim() || !newRateLimit.trim()
-              }
+              disabled={locked || !newRateTool.trim() || !newRateLimit.trim()}
             >
               Add
             </Button>
           </Stack>
+          {pendingLimit && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ mt: 1 }}
+              role="status"
+            >
+              Add this limit, or clear it, before saving.
+            </Typography>
+          )}
         </Section>
       </Stack>
 
       <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
-        <Button
+        <AdminButton
           variant="contained"
           color="primary"
           startIcon={<Iconify icon="solar:diskette-linear" width={18} />}
           onClick={handleSave}
-          disabled={!isDirty || updateMutation.isPending}
+          disabled={!isDirty || pendingLimit || updateMutation.isPending}
         >
           {updateMutation.isPending ? "Saving…" : "Save guardrails"}
-        </Button>
+        </AdminButton>
       </Box>
     </Box>
   );

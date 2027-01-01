@@ -12,11 +12,12 @@ import {
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useApiKeysStatus } from "src/api/model/api-keys";
+import AddCustomModal from "src/pages/dashboard/settings/AddCustomModal";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import Iconify from "../iconify";
 import { useDebounce } from "src/hooks/use-debounce";
 import SvgColor from "../svg-color";
-import axios, { endpoints } from "src/utils/axios";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { useQuery } from "@tanstack/react-query";
 import CloudProviderCard from "./CloudProviderCard";
 import CustomModalKeyCard from "./CustomModalKeyCard";
@@ -55,17 +56,10 @@ const KeyConfigDrawerChild = ({
   const [selectedFilter, setSelectedFilter] = useState("all");
   const isMountedRef = useRef(true);
 
-  const { data: customModalsData } = useQuery({
-    queryKey: ["customModals"],
-    queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.settings.customModal.getCustomModal,
-      );
-      return data;
-    },
-  });
+  const { data: customModalsData } = useQuery(customModelsQuery);
 
   const {
+    deleteNoun,
     openDeleteModal,
     setOpenDeleteModal,
     handleDeleteApiKey,
@@ -386,7 +380,7 @@ const KeyConfigDrawerChild = ({
         </ShowComponent>
       </Box>
       <ConfirmDialog
-        content="Are you sure you want to delete this API key?"
+        content={`Are you sure you want to delete this ${deleteNoun}?`}
         action={
           <LoadingButton
             loading={isDeleting}
@@ -409,7 +403,7 @@ const KeyConfigDrawerChild = ({
         }
         open={!!openDeleteModal}
         onClose={() => setOpenDeleteModal(null)}
-        title="Delete API key"
+        title={`Delete ${deleteNoun}`}
       />
     </>
   );
@@ -424,6 +418,16 @@ KeyConfigDrawerChild.propTypes = {
   onKeySaved: PropTypes.func,
 };
 
+// True when a dialog, menu or drawer opened after `root` is still on screen.
+// MUI adds each overlay to the end of the body, so a later one is on top.
+const hasOverlayAbove = (root) =>
+  Array.from(
+    document.querySelectorAll(".MuiModal-root:not(.MuiModal-hidden)"),
+  ).some(
+    (overlay) =>
+      root.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+
 const KeysDrawer = ({
   open,
   onClose,
@@ -432,18 +436,50 @@ const KeysDrawer = ({
   onKeySaved,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  // Only for a caller that does not open the form itself (onAddCustomModel).
+  const [addCustomModelOpen, setAddCustomModelOpen] = useState(false);
   const covered = useDrawerCovered(open);
+  const rootRef = useRef(null);
 
   const closeModal = () => {
     onClose();
     setSearchQuery("");
   };
+  const closeModalRef = useRef(closeModal);
+  closeModalRef.current = closeModal;
 
-  return (
+  useEffect(() => {
+    if (!open) setAddCustomModelOpen(false);
+  }, [open]);
+
+  // The page behind stays usable, so the focus can be outside the drawer,
+  // where the drawer itself never hears Escape.
+  useEffect(() => {
+    if (!open || covered) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.isComposing) return;
+      if (!rootRef.current || hasOverlayAbove(rootRef.current)) return;
+      event.preventDefault();
+      closeModalRef.current();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, covered]);
+
+  // Escape with the focus inside the drawer. A key field being edited uses it
+  // to cancel the edit, and MUI calls this all the same.
+  const handleDrawerClose = (event) => {
+    if (event?.defaultPrevented) return;
+    closeModal();
+  };
+
+  const drawer = (
     <Drawer
+      ref={rootRef}
       anchor="right"
       open={open}
-      onClose={closeModal}
+      onClose={handleDrawerClose}
       variant="temporary"
       PaperProps={{
         sx: {
@@ -461,7 +497,7 @@ const KeysDrawer = ({
           style: { backgroundColor: "transparent" },
         },
         hideBackdrop: true, // disables backdrop (which blocks clicks)
-        disableEscapeKeyDown: true, // disables ESC key close
+        disableEscapeKeyDown: covered, // Escape belongs to the drawer on top
         sx: {
           pointerEvents: "none", // allow background interaction
           ...(covered && COVERED_DRAWER_SX),
@@ -473,10 +509,28 @@ const KeysDrawer = ({
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         selectedModel={selectedModel}
-        onAddCustomModel={onAddCustomModel}
+        onAddCustomModel={
+          onAddCustomModel ?? (() => setAddCustomModelOpen(true))
+        }
         onKeySaved={onKeySaved}
       />
     </Drawer>
+  );
+
+  return (
+    <>
+      {drawer}
+      {/* Beside the drawer, not inside it: React would pass the form's Escape
+          on to the drawer. Unmounted with it, so no half-filled form stays. */}
+      {open && !onAddCustomModel && (
+        <AddCustomModal
+          open={addCustomModelOpen}
+          onClose={() => setAddCustomModelOpen(false)}
+          data={null}
+          edit={false}
+        />
+      )}
+    </>
   );
 };
 

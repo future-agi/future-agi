@@ -52,6 +52,7 @@ import {
   alertChanges,
   describedBody,
   environmentChoices,
+  isVoiceUnitConfig,
   lensesBody,
   lensesChanged,
   needsWebhook,
@@ -59,6 +60,7 @@ import {
   readLabel,
   savedText,
   switchable,
+  unitChoicesFor,
   weekCredits,
   weekUnits,
 } from "./settingsModel";
@@ -143,7 +145,13 @@ export default function TopicsSettingsDrawer({
   const units = unitWords(config);
   const paused = config.status === "paused_credits";
   const savedRate = config.coverage_rate ?? 1;
-  const [mode, setMode] = useState(config.reading_mode ?? "basic");
+  const savedMode =
+    config.basic_only == null
+      ? config.reading_mode ?? "basic"
+      : config.basic_only
+        ? "basic"
+        : "model";
+  const [mode, setMode] = useState(savedMode);
   const [model, setModel] = useState(config.reading_model || "fast");
   const [about, setAbout] = useState(config.agent_description ?? "");
   const [all, setAll] = useState(savedRate >= 1);
@@ -219,13 +227,13 @@ export default function TopicsSettingsDrawer({
   const atSaved =
     rate === savedRate &&
     model === (config.reading_model || "fast") &&
-    mode === (config.reading_mode ?? "basic");
+    mode === savedMode;
   const serverWeek = pricing.data?.week_estimate?.credits;
   let week = basic ? 0 : credits(model);
   if (!basic && atSaved && Number.isFinite(serverWeek))
     week = Math.round(serverWeek);
   const onCount = Object.values(enabled).filter(Boolean).length;
-  const needsConsent = !basic && config.reading_mode !== "model";
+  const needsConsent = !basic && savedMode !== "model";
   // An alert switched on with nowhere to send it is caught here, before
   // any request: the webhook field says what it needs.
   const noDestination = Boolean(alerts) && needsWebhook(saved, alerts);
@@ -326,8 +334,8 @@ export default function TopicsSettingsDrawer({
     label: m.label,
     value: credits(m.id) ?? 0,
   }));
-  const unitChoices =
-    config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
+  const isVoice = isVoiceUnitConfig(config);
+  const unitChoices = unitChoicesFor(config);
   let weekText = "–";
   if (basic) weekText = creditsAsUsd(0);
   else if (billed && Number.isFinite(week)) weekText = creditsAsUsd(week);
@@ -518,7 +526,11 @@ export default function TopicsSettingsDrawer({
         <Section id="read" title="What to read">
           <Row
             label="Read"
-            help={`Locked while Topics is on: turn it off to read ${config.unit === "traces" ? "sessions" : "traces"} instead.`}
+            help={
+              isVoice
+                ? "Voice projects always read calls."
+                : `Locked while Topics is on: turn it off to read ${config.unit === "traces" ? "sessions" : "traces"} instead.`
+            }
           >
             <ToggleButtonGroup
               size="small"

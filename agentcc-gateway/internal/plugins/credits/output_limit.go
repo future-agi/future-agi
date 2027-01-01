@@ -27,8 +27,9 @@ const (
 	// call's larger default may hold, so calls that run at the same time are
 	// not refused for it.
 	balanceShare = 4
-	// inputMargin widens the prompt estimate where the context must fit the
-	// prompt and the limit: a provider refuses a limit that does not fit.
+	// inputMargin widens the prompt estimate (billing.EstimateDenseInputTokens)
+	// where the context must fit the prompt and the limit: a provider refuses a
+	// limit that does not fit.
 	// Counted in December 2026 for 28 message texts with the tokenizers of
 	// GPT-4, GPT-4o, Llama 3, Qwen, DeepSeek, Gemma 3 and Mistral: at most 1.06
 	// times the estimate for prose, 1.45 times for numbers, JSON, hex and emoji.
@@ -65,7 +66,7 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 	// other call, and the ceiling lowers it. One limit is always sent: without it
 	// the answer has no end that the maximum could pay for.
 	ceiling := rc.Billing.OutputCeiling
-	if ceiling > 0 && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
+	if ceiling > 0 && rc.Request != nil && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
 		limits = slices.DeleteFunc(limits, func(n int) bool { return n == 0 || n > room })
 		if len(limits) == 0 {
 			limits = []int{min(ceiling, max(room, leastOutputTokens))} // beside a long prompt
@@ -244,7 +245,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 		window = p.contextLength(providerID, model)
 	}
 	if window > 0 {
-		room = window - int(inputMargin*float64(billing.EstimateInputTokens(req)))
+		room = window - int(inputMargin*float64(billing.EstimateDenseInputTokens(req)))
 	}
 	full = min(p.settings.DefaultMaxOutputTokens, most, room)
 	want := []int{p.settings.DefaultMaxOutputTokens, middleOutputTokens, p.settings.ReserveDefaultOutputTokens}

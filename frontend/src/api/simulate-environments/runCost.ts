@@ -30,6 +30,15 @@ export const SIMULATION_CREDIT_RATE_LABEL = `$${SIMULATION_CREDIT_USD.toLocaleSt
   { maximumFractionDigits: 2 },
 )}/credit`;
 
+/**
+ * Credits for an amount the API counts in US cents: what AI model use is
+ * metered in on every plan (a build's `consumption.ai_credits`, and the
+ * estimates of an analysis, a question or a report). Shown as sent, $0.24
+ * would read as 24 credits beside a run's $1 credits.
+ */
+export const creditsFromCents = (cents: number): number =>
+  cents / (100 * SIMULATION_CREDIT_USD);
+
 /** A credit amount as the API sends it: a number, or a decimal string ("130.00"). */
 export type CreditAmount = number | string | null | undefined;
 
@@ -121,13 +130,25 @@ export const runCostDetailKey = (executionId: string | null | undefined) =>
   ["simulate-run-cost-detail", executionId] as const;
 
 /**
+ * A credit total to the cent ("18.5", "1,200.25"). Below a cent it keeps two
+ * significant digits ("0.0069"), so a small charge never reads as 0.
+ */
+export function formatCreditTotal(value: number): string {
+  return value !== 0 && Math.abs(value) < 0.01
+    ? value.toLocaleString("en-US", { maximumSignificantDigits: 2 })
+    : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+/**
  * Format a credit value for display: integers and numbers >= 10 show whole
  * credits with grouping ("1,200"); smaller fractional figures keep up to 2
- * decimals without trailing zeros ("4.5", "0.25").
+ * decimals without trailing zeros ("4.5", "0.25"), and an amount under a cent
+ * two significant digits ("0.0025").
  */
 export function formatRunCredits(amount: CreditAmount): string {
   const value = parseCredits(amount);
   if (value == null) return "0";
+  if (Math.abs(value) < 0.01) return formatCreditTotal(value);
   const rounded =
     Math.abs(value) >= 10 || Number.isInteger(value)
       ? Math.round(value)
@@ -142,9 +163,24 @@ export function formatRunCreditsWithUnit(value: CreditAmount): string {
   return `${formatted} ${formatted === "1" ? "credit" : "credits"}`;
 }
 
+// Sandbox compute is billed by the hour. The generated contract does not name
+// these units yet, so a unit nobody named here is written as it was sent.
+const HOURLY_UNITS: Record<string, string> = {
+  vcpu_hour: "vCPU-hour",
+  vcpu_hours: "vCPU-hour",
+  gib_hour: "GiB-hour",
+  gib_hours: "GiB-hour",
+};
+
+const costUnit = (unit: string, isOne: boolean): string => {
+  const hourly = HOURLY_UNITS[unit];
+  if (!hourly) return unit.replace(/_/g, " ");
+  return isOne ? hourly : `${hourly}s`;
+};
+
 export function formatCostQuantity(
   quantity: number | null | undefined,
-  unit: "tokens" | "minutes" | null | undefined,
+  unit: string | null | undefined,
 ): string {
   if (quantity == null || !Number.isFinite(quantity) || !unit) return "—";
   if (unit === "tokens") {
@@ -156,13 +192,17 @@ export function formatCostQuantity(
     }
     return `${Math.round(quantity).toLocaleString("en-US")} tokens`;
   }
+  if (unit !== "minutes") {
+    const formatted = formatCreditTotal(quantity);
+    return `${formatted} ${costUnit(unit, formatted === "1")}`;
+  }
   const rounded = Math.round(quantity * 100) / 100;
   return `${rounded.toLocaleString("en-US", { maximumFractionDigits: 2 })} min`;
 }
 
 export function formatCostRate(
   rateCredits: number | null | undefined,
-  unit: "tokens" | "minutes" | null | undefined,
+  unit: string | null | undefined,
 ): string {
   if (rateCredits == null || !Number.isFinite(rateCredits) || !unit) {
     return "—";
@@ -170,6 +210,13 @@ export function formatCostRate(
   if (unit === "tokens") {
     const perMillion = rateCredits * 1_000_000;
     return `${formatRunCredits(perMillion)} / 1M tokens`;
+  }
+  if (unit !== "minutes") {
+    // An hour costs a few cents: 0.048 must not read as 0.05.
+    const rate = rateCredits.toLocaleString("en-US", {
+      maximumSignificantDigits: 4,
+    });
+    return `${rate} / ${costUnit(unit, true)}`;
   }
   return `${formatRunCredits(rateCredits)} / min`;
 }
@@ -241,7 +288,7 @@ export function useRunCostDetail(
 
   const queryClient = useQueryClient();
   const isEnabled = Boolean(executionId) && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -277,6 +324,9 @@ export function useRunCostDetail(
       const state = query.state.data?.state;
       const active =
         enabled && (live || state === "running" || state === "provisional");
+      // With the socket up too: usage reported during a run sends no event, nor
+      // does the final cost of an Epoch's check run.
+      if (connected && active) return COST_POLL_MS;
       return fallbackRefetchInterval(query, {
         active,
         baseMs: COST_POLL_MS,

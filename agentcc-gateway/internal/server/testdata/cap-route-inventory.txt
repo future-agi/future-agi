@@ -51,6 +51,11 @@ admin GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}
 admin GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries
 admin POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive
 admin GET /-/orgs/{orgId}/connectors/{connectorId}/trigger-events
+admin GET /-/orgs/{orgId}/connectors/{connectorId}/webhook-setup
+admin POST /-/orgs/{orgId}/connectors/{connectorId}/webhook-setup/reveal
+admin POST /-/orgs/{orgId}/connectors/{connectorId}/webhook-setup/rotate
+admin PUT /-/orgs/{orgId}/connectors/{connectorId}/webhook-setup/vendor-secret
+admin POST /-/orgs/{orgId}/connectors/{connectorId}/webhook-setup/vendor-secret/clear
 admin GET /-/orgs/{org_id}/budgets/tags
 admin GET /-/orgs/{org_id}/caps/daily
 admin GET /-/orgs/{org_id}/catalog/access
@@ -263,3 +268,10 @@ unsupported POST /agentcc/account-pools/{id}/usage/refresh
 unsupported PUT /v1/account-pools/policy
 unsupported GET /v1/account-pools/{id}/usage
 unsupported POST /v1/account-pools/{id}/usage/refresh
+admin GET /-/account-pools/{id}/limit-reset
+admin POST /-/account-pools/{id}/refresh
+unsupported GET /agentcc/account-pools/{id}/limit-reset
+unsupported POST /agentcc/account-pools/{id}/refresh
+unsupported GET /v1/account-pools/{id}/limit-reset
+unsupported POST /v1/account-pools/{id}/refresh
+admin POST /-/account-pools/{id}/limit-reset/consume

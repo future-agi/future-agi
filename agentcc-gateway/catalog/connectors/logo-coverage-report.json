@@ -1,7 +1,7 @@
 {
   "schema": "connector-logo-coverage-report/v2",
-  "catalog_version": "2026.12.30.2",
-  "catalog_sha256": "8f860725331ef666c1fc2a5ba42a4c9fcbc1c51005e8408c86a0d62f551c2c4f",
+  "catalog_version": "2027.01.01.0",
+  "catalog_sha256": "830611b00ed73c5c39cb13895302526bcc0e108c8cd6deb1d7808d8534b0d610",
   "bundled_registry_entries": 808,
   "svg_asset_files": 858,
   "broken_svg_count": 0,
@@ -1478,14 +1478,14 @@
     }
   ],
   "active_catalog": {
-    "total": 2900,
-    "product_mark": 402,
+    "total": 2917,
+    "product_mark": 416,
     "catalog_icon": 5,
     "suite_parent": 4,
-    "initials": 2489,
+    "initials": 2492,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 85.83,
-    "covered_product_specific": 407
+    "initials_share_pct": 85.43,
+    "covered_product_specific": 421
   },
   "full_catalog": {
     "total": 4148,
@@ -2804,6 +2804,7 @@
     "goodbarber-public-mcp",
     "goodeye",
     "loopthink-google-ads",
+    "gcp-pubsub",
     "gemini",
     "gorgias",
     "gospelchannel-church-finder",
@@ -3463,6 +3464,7 @@
     "outbound",
     "out-box",
     "outlit",
+    "outreach",
     "outreachgenie-workspace",
     "overchat",
     "together",
@@ -3722,6 +3724,7 @@
     "uzbekistan-law",
     "safeslice",
     "saleor",
+    "salesloft",
     "company-context",
     "sancera",
     "sapling",

@@ -34,7 +34,11 @@ from model_hub.tests.recorded_experiments import (
     make_experiment,
     run_code_evals_locally,
 )
-from model_hub.tests.test_experiment_additional_eval_catalog import add_eval, score
+from model_hub.tests.test_experiment_additional_eval_catalog import (
+    add_eval,
+    added_run,
+    score,
+)
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.experiments import _create_eval_metrics_inline
@@ -649,9 +653,11 @@ USED = {
         "knowledge_base_id",
         "knowledge_bases",
         "model",
+        "model_params",
         "multi_choice",
         "output_type",
         "pass_threshold",
+        "reasoning_effort",
         "reverse_output",
         "rule_prompt",
         "summary",
@@ -672,6 +678,7 @@ USED = {
         "output_type",
         "pass_threshold",
         "provider",
+        "reasoning_effort",
         "rule_prompt",
         "system_prompt",
         "template_format",
@@ -1020,15 +1027,14 @@ def test_every_endpoint_gives_an_unedited_evaluator_one_key(
     added = []
     for name, build in (("api", plain), ("drawer", drawer)):
         world = make_experiment(dataset, user, prompt_version, name=name)
-        run = world.record_run(["a1", "a2"])
+        world.record_run(["a1", "a2"])
         payload = entry_for(template, build(template, params=params), dataset)
-        with patch("tfc.temporal.experiments.start_experiment_v2_workflow"):
-            metric = add_eval(auth_client, world, template, **payload)
+        metric, start = add_eval(auth_client, world, template, **payload)
         assert metric.model == (
             template.config.get("model") or template.model or TURING_LARGE
         )
-        run.refresh_from_db()
-        added.append(run)
+        # The run that scores it is pinned at once, as a new experiment's is.
+        added.append(added_run(start))
 
     keys = [list(comparison_keys(run).values()) for run in (*created, *added)]
     identities = [
@@ -1085,7 +1091,11 @@ LIVE_DRAWER = {
 def live(
     auth_client, organization, workspace, user, prompt_version, monkeypatch, settings
 ):
-    """One evaluator, unedited: at creation, over the API, and from the drawer."""
+    """One evaluator, unedited: at creation, from the drawer, and over the API.
+
+    Gives the runs that hold its scores: the first experiment's own run, and the
+    run that each later addition recorded for the outputs of an ``unscored`` one.
+    """
     run_code_evals_locally(monkeypatch, settings)
     template = EvalTemplate.no_workspace_objects.create(
         name=f"w8p2-{uuid.uuid4().hex[:6]}",
@@ -1127,37 +1137,37 @@ def live(
     )
     worlds[0].experiment.user_eval_template_ids.add(at_creation)
     outputs = (["a1", "a1"], ["a1", "wrong"], ["no", "wrong"])
+    wizard_run = worlds[0].record_run(outputs[0], scores=[0.9, 0.9])
+    unscored = [
+        world.record_run(out)
+        for world, out in zip(worlds[1:], outputs[1:], strict=True)
+    ]
+    later = [
+        add_eval(
+            auth_client,
+            world,
+            template,
+            name="w8p2-out-eval",
+            config=config,
+            **model,
+        )
+        for world, config, model in (
+            (worlds[1], LIVE_DRAWER, {"model": ""}),
+            (worlds[2], {"mapping": {"output": "output"}}, {}),
+        )
+    ]
     runs = [
-        worlds[0].record_run(outputs[0], scores=[0.9, 0.9]),
+        wizard_run,
         *(
-            world.record_run(out)
-            for world, out in zip(worlds[1:], outputs[1:], strict=True)
+            score(world, start)
+            for world, (_, start) in zip(worlds[1:], later, strict=True)
         ),
     ]
-    with patch("tfc.temporal.experiments.start_experiment_v2_workflow"):
-        later = [
-            add_eval(
-                auth_client,
-                world,
-                template,
-                name="w8p2-out-eval",
-                config=config,
-                **model,
-            )
-            for world, config, model in (
-                (worlds[1], LIVE_DRAWER, {"model": ""}),
-                (worlds[2], {"mapping": {"output": "output"}}, {}),
-            )
-        ]
-    for metric in later:
-        score(metric)
-    for run in runs:
-        run.refresh_from_db()
-    return worlds, runs, [at_creation, *later]
+    return worlds, unscored, runs, [at_creation, *(metric for metric, _ in later)]
 
 
 def test_the_live_wizard_and_drawer_rows_are_ranked_as_one(auth_client, live):
-    worlds, runs, metrics = live
+    worlds, unscored, runs, metrics = live
     assert "run_config" in metrics[1].config and "run_config" not in metrics[0].config
     key = str(metrics[0].id)
     assert [list(comparison_keys(run).values()) for run in runs] == [[key]] * 3
@@ -1183,11 +1193,14 @@ def test_the_live_wizard_and_drawer_rows_are_ranked_as_one(auth_client, live):
         (str(run.id), pytest.approx(value))
         for run, value in zip(runs, (0.9, 0.55, 0.2), strict=True)
     ]
-    assert board["unranked"] == []
+    # Only the runs that made the outputs, which have no scores, are not ranked.
+    assert {row["run_id"] for row in board["unranked"]} == {
+        str(run.id) for run in unscored
+    }
 
 
 def test_the_live_wizard_and_drawer_rows_are_compared(auth_client, live):
-    worlds, runs, metrics = live
+    worlds, _, runs, metrics = live
     pair = ",".join(str(run.id) for run in runs[:2])
     base = f"/model-hub/datasets/{worlds[0].dataset.id}/results/"
 
@@ -1207,22 +1220,23 @@ def test_the_live_wizard_and_drawer_rows_are_compared(auth_client, live):
 
 
 def test_an_edit_in_the_drawer_is_still_ranked_apart(auth_client, live, prompt_version):
-    worlds, runs, metrics = live
+    worlds, _, runs, metrics = live
     edited = copy.deepcopy(LIVE_DRAWER)
     edited["run_config"]["pass_threshold"] = 0.8
     world = make_experiment(
         worlds[0].dataset, worlds[0].user, prompt_version, name="edited"
     )
-    run = world.record_run(["a1", "a2"])
-    with patch("tfc.temporal.experiments.start_experiment_v2_workflow"):
-        metric = add_eval(
-            auth_client,
-            world,
-            metrics[0].template,
-            name="w8p2-out-eval",
-            config=edited,
-            model="",
-        )
-    run.refresh_from_db()
+    world.record_run(["a1", "a2"])
+    metric, start = add_eval(
+        auth_client,
+        world,
+        metrics[0].template,
+        name="w8p2-out-eval",
+        config=edited,
+        model="",
+    )
 
-    assert list(comparison_keys(run).values()) == [str(metric.id)]
+    # Its key is its own, not the one that the unedited rows share.
+    shared = str(metrics[0].id)
+    assert [list(comparison_keys(run).values()) for run in runs] == [[shared]] * 3
+    assert list(comparison_keys(added_run(start)).values()) == [str(metric.id)]

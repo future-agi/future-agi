@@ -2,6 +2,7 @@ import uuid
 
 import structlog
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -13,9 +14,11 @@ from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from integrations.permissions import INTEGRATION_ADMIN_MESSAGE, can_manage_integrations
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.serializers.export_schedule import (
     ExportConnectionResultSerializer,
@@ -33,7 +36,6 @@ from tracer.services.bulk_export_topic import (
     effective_window,
     resolve_topic_filter,
 )
-from tracer.services.export_schedule import last_run_statuses
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
@@ -42,8 +44,15 @@ ERROR_RESPONSES = dict.fromkeys((400, 401, 403, 404), ApiErrorResponseSerializer
 
 
 def _scoped_schedules(request):
+    """The schedules the caller may read, each with its newest attempt."""
+    attempts = BulkExportJob.objects.filter(schedule=OuterRef("pk")).order_by(
+        "-created_at"
+    )
     return ExportSchedule.objects.filter(
         project__in=project_queryset_for_request(request)
+    ).annotate(
+        last_status=Subquery(attempts.values("status")[:1]),
+        last_error=Subquery(attempts.values("error")[:1]),
     )
 
 
@@ -150,7 +159,7 @@ def _validate_schedule_topic(request, project_id, row_type, filters) -> None:
         ) from exc
 
 
-class ExportScheduleListView(APIView):
+class ExportScheduleListView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated, CanManageExportSchedules]
 
     @validated_request(
@@ -162,14 +171,9 @@ class ExportScheduleListView(APIView):
             project_queryset_for_request(request),
             pk=request.validated_query_data["project_id"],
         )
-        schedules = list(_scoped_schedules(request).filter(project=project))
-        statuses = last_run_statuses([schedule.id for schedule in schedules])
+        schedules = _scoped_schedules(request).filter(project=project)
         return Response(
-            {
-                "results": ExportScheduleReadSerializer(
-                    schedules, many=True, context={"last_statuses": statuses}
-                ).data
-            }
+            {"results": ExportScheduleReadSerializer(schedules, many=True).data}
         )
 
     @validated_request(
@@ -194,7 +198,7 @@ class ExportScheduleListView(APIView):
         return Response(ExportScheduleReadSerializer(schedule).data, status=201)
 
 
-class ExportScheduleDetailView(APIView):
+class ExportScheduleDetailView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated, CanManageExportSchedules]
 
     @validated_request(responses={200: ExportScheduleReadSerializer, **ERROR_RESPONSES})
@@ -221,14 +225,21 @@ class ExportScheduleDetailView(APIView):
             schedule = get_object_or_404(
                 _scoped_schedules(request).select_for_update(), pk=schedule_id
             )
-            serializer = ExportScheduleWriteSerializer(
-                schedule, data=request.validated_data, partial=True
-            )
-            serializer.is_valid(raise_exception=True)
             previous_principal_id = schedule.created_by_id
             # The admin who saves a change runs the schedule from now on, so it
             # keeps running after its creator leaves.
-            serializer.save(created_by=request.user)
+            if dict(request.validated_data) == {"enabled": False}:
+                # Switching off checks no stored setting: a schedule whose view
+                # or columns changed since must still be possible to stop.
+                schedule.enabled = False
+                schedule.created_by = request.user
+                schedule.save(update_fields=["enabled", "created_by", "updated_at"])
+            else:
+                serializer = ExportScheduleWriteSerializer(
+                    schedule, data=request.validated_data, partial=True
+                )
+                serializer.is_valid(raise_exception=True)
+                serializer.save(created_by=request.user)
             changed_fields = list(request.validated_data.keys())
             if previous_principal_id != request.user.id:
                 changed_fields.append("created_by")
@@ -254,7 +265,7 @@ class ExportConnectionTestThrottle(UserRateThrottle):
     rate = "20/min"
 
 
-class ExportScheduleConnectionTestView(APIView):
+class ExportScheduleConnectionTestView(RefusesSupportWritesMixin, APIView):
     """Check warehouse credentials before saving; returns only safe messages."""
 
     permission_classes = [IsAuthenticated, CanManageExportSchedules]

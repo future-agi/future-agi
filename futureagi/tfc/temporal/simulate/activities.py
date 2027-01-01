@@ -37,6 +37,8 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
 from simulate.models import AgentVersion, Scenarios
 from simulate.services.scenario_failure import (
     apply_failure_reason,
+    end_failed_generation,
+    end_unfilled_cells,
     record_failure_reason,
 )
 from tfc.temporal.simulate.usage_precheck import (
@@ -1182,57 +1184,64 @@ def _copy_rows_and_cells(
     """
     import uuid as uuid_module
 
+    from model_hub.services.dataset_row_state import shown_rows
+
     source_dataset_id = str(source_dataset.id)
-    source_rows = Row.objects.filter(dataset=source_dataset, deleted=False).order_by(
-        "order", "id"
+    # The rows the grid shows: the copy holds no row status, so an archived row
+    # would come back in it as a live one.
+    source_rows = list(
+        shown_rows(Row.objects.filter(dataset=source_dataset, deleted=False))
+        .order_by("order", "id")
+        .only("id", "order", "metadata")
     )
-    new_rows = []
-    row_id_mapping = {}
-    all_new_row_ids = []
+    all_new_row_ids: list[uuid_module.UUID] = []
 
     batch_size = 1000
-    total_rows = source_rows.count()
 
-    for i in range(0, total_rows, batch_size):
-        batch_rows = list(source_rows[i : i + batch_size])
+    for i in range(0, len(source_rows), batch_size):
+        batch_rows = source_rows[i : i + batch_size]
+        new_row_ids = {row.id: uuid_module.uuid4() for row in batch_rows}
+        all_new_row_ids.extend(new_row_ids.values())
 
-        for row in batch_rows:
-            new_row_id = uuid_module.uuid4()
-            row_id_mapping[str(row.id)] = str(new_row_id)
-            all_new_row_ids.append(new_row_id)
-
-            new_rows.append(
+        Row.objects.bulk_create(
+            [
                 Row(
-                    id=new_row_id,
+                    id=new_row_ids[row.id],
                     dataset=new_dataset,
                     order=row.order,
                     metadata=_copied_row_metadata(source_dataset_id, row),
                     deleted=False,
                 )
-            )
-
-        Row.objects.bulk_create(new_rows[-len(batch_rows) :])
+                for row in batch_rows
+            ]
+        )
 
         # Copy cells for this batch
-        source_cells = Cell.objects.filter(row__in=batch_rows, deleted=False)
-        new_cells = []
-        for cell in source_cells:
-            if (
-                str(cell.column.id) in column_id_mapping
-                and str(cell.row.id) in row_id_mapping
-            ):
-                new_cells.append(
-                    Cell(
-                        id=uuid_module.uuid4(),
-                        row_id=row_id_mapping[str(cell.row.id)],
-                        column_id=column_id_mapping[str(cell.column.id)],
-                        value=cell.value,
-                        dataset=new_dataset,
-                        deleted=False,
-                    )
+        source_cells = Cell.objects.filter(
+            row_id__in=list(new_row_ids),
+            column_id__in=list(column_id_mapping),
+            deleted=False,
+        ).values_list("row_id", "column_id", "value", "status")
+        Cell.objects.bulk_create(
+            [
+                Cell(
+                    id=uuid_module.uuid4(),
+                    row_id=new_row_ids[row_id],
+                    column_id=column_id_mapping[str(column_id)],
+                    value=value,
+                    # A failed cell holds an error, not data.
+                    status=(
+                        CellStatus.ERROR.value
+                        if status == CellStatus.ERROR.value
+                        else CellStatus.PASS.value
+                    ),
+                    dataset=new_dataset,
+                    deleted=False,
                 )
-
-        Cell.objects.bulk_create(new_cells[-len(list(source_cells)) :])
+                for row_id, column_id, value, status in source_cells
+            ],
+            batch_size=batch_size,
+        )
 
     return all_new_row_ids
 
@@ -1464,6 +1473,7 @@ def _create_dataset_scenario_sync(
     from django.db import close_old_connections, transaction
     from django.shortcuts import get_object_or_404
 
+    new_dataset = None
     try:
         close_old_connections()
 
@@ -2042,6 +2052,9 @@ def _create_dataset_scenario_sync(
                     cells_to_update, ["value", "status"], batch_size=500
                 )
 
+        # A branch that failed left its rows unfilled
+        end_unfilled_cells([col.id for col in scenario_columns])
+
         # Update column statuses to COMPLETED
         Column.objects.filter(
             dataset=new_dataset,
@@ -2116,6 +2129,9 @@ def _create_dataset_scenario_sync(
                         properties={
                             "source": "simulate_dataset_scenario_creation",
                             "source_id": str(scenario_id),
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(_token_usage),
@@ -2145,6 +2161,8 @@ def _create_dataset_scenario_sync(
             scenario.save()
         except Exception:
             pass
+        if new_dataset is not None:
+            end_failed_generation(new_dataset.id)
         return {
             "scenario_id": scenario_id,
             "status": "FAILED",
@@ -2338,6 +2356,9 @@ def _create_script_scenario_sync(
                         properties={
                             "source": "simulate_dataset_scenario",
                             "source_id": scenario_id,
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_cost),
                             **_cost_flag,
                             **token_usage_properties(_token_usage),
@@ -2901,6 +2922,9 @@ def _create_graph_scenario_sync(
                         properties={
                             "source": "simulate_script_scenario",
                             "source_id": scenario_id,
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_cost),
                             **_cost_flag,
                             **token_usage_properties(enhanced_agent.llm.token_usage),
@@ -3274,6 +3298,14 @@ def _setup_graph_scenario_sync(
         configuration_snapshot = (
             agent_version.configuration_snapshot if agent_version else None
         )
+        if isinstance(configuration_snapshot, dict):
+            # Workflow history keeps this copy. It goes without the
+            # endpoint URL, which no later step reads from here.
+            configuration_snapshot = {
+                key: value
+                for key, value in configuration_snapshot.items()
+                if key != "websocket_url"
+            }
 
         # Usage emit (graph generation LLM cost)
         try:
@@ -3310,6 +3342,9 @@ def _setup_graph_scenario_sync(
                         properties={
                             "source": "simulate_graph_scenario_setup",
                             "source_id": str(scenario_id),
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(
@@ -3437,7 +3472,11 @@ def _extract_intents_sync(
         # Usage pre-check
         from simulate.models.scenario_graph import ScenarioGraph
 
-        _ei_org_id = str(ScenarioGraph.objects.get(id=graph_id).organization.id)
+        _ei_graph = ScenarioGraph.objects.get(id=graph_id)
+        _ei_org_id = str(_ei_graph.organization.id)
+        _ei_workspace_id = getattr(
+            getattr(_ei_graph, "scenario", None), "workspace_id", None
+        )
         usage_check = check_synthetic_data_usage("_extract_intents_sync", _ei_org_id)
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
@@ -3609,6 +3648,7 @@ def _extract_intents_sync(
                                     properties={
                                         "source": "simulate_extract_intents",
                                         "source_id": str(graph_id),
+                                        "workspace_id": str(_ei_workspace_id or ""),
                                         "raw_cost_usd": str(_total_cost),
                                         **_cost_flag,
                                         **token_usage_properties(llm.token_usage),
@@ -3723,7 +3763,11 @@ def _process_branches_sync(
         # Usage pre-check
         from simulate.models.scenario_graph import ScenarioGraph
 
-        _pb_org_id = str(ScenarioGraph.objects.get(id=graph_id).organization.id)
+        _pb_graph = ScenarioGraph.objects.get(id=graph_id)
+        _pb_org_id = str(_pb_graph.organization.id)
+        _pb_workspace_id = getattr(
+            getattr(_pb_graph, "scenario", None), "workspace_id", None
+        )
         usage_check = check_synthetic_data_usage("_process_branches_sync", _pb_org_id)
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
@@ -3776,6 +3820,7 @@ def _process_branches_sync(
                         properties={
                             "source": "simulate_process_branches",
                             "source_id": str(graph_id),
+                            "workspace_id": str(_pb_workspace_id or ""),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(agent.llm.token_usage),
@@ -3945,6 +3990,15 @@ def _generate_cases_for_intent_sync(
                 else None
             )
         )
+        _gc_workspace_id = (
+            agent_context.get("workspace_id")
+            if agent_context
+            else (
+                agent_definition_data.get("workspace_id")
+                if isinstance(agent_definition_data, dict)
+                else None
+            )
+        )
         usage_check = check_synthetic_data_usage(
             "_generate_cases_for_intent_sync", _gc_org_id
         )
@@ -4053,6 +4107,7 @@ def _generate_cases_for_intent_sync(
                             properties={
                                 "source": "simulate_generate_cases_intent",
                                 "source_id": str(intent_id),
+                                "workspace_id": str(_gc_workspace_id or ""),
                                 "raw_cost_usd": str(_cost),
                                 **_cost_flag,
                                 **token_usage_properties(agent.llm.token_usage),
@@ -4976,6 +5031,9 @@ def _process_single_branch_sync(
                         properties={
                             "source": "simulate_process_single_branch",
                             "source_id": str(graph_id),
+                            "workspace_id": str(
+                                (agent_context or {}).get("workspace_id") or ""
+                            ),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(

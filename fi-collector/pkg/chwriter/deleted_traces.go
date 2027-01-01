@@ -10,68 +10,40 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
+// DeletedTraceWindow is how long a span can be on its way. OTLP exporters give
+// a batch up within minutes, so a span of a deleted trace that arrives later
+// than this after the deletion, or that ended earlier than this before it, was
+// sent on purpose and is stored.
+const DeletedTraceWindow = 10 * time.Minute
+
 const (
-	deletedTraceCacheTTL       = 30 * time.Second
-	deletedTraceCacheMaxSize   = 4096
 	deletedTraceMaxRespBytes   = 1 << 20
 	deletedTraceQueryChunkSize = 100
 )
 
-type deletedTraceKey struct {
-	projectID string
-	traceID   string
-}
+// tombstonedTracesSQL finds the traces with a recent tombstone. It is asked
+// for every drain: is_deleted and _version have minmax indexes, so it reads
+// only parts that hold recent tombstones.
+const tombstonedTracesSQL = "SELECT trace_id, toString(max(_version)) AS version FROM %s" +
+	" WHERE project_id = {project:UUID} AND trace_id IN {traces:Array(String)}" +
+	" AND is_deleted = 1 AND _version >= {since:UInt64}" +
+	" GROUP BY trace_id FORMAT JSONEachRow"
 
-// deletedTraceCache caches confirmed deleted (projectID, traceID) pairs for a
-// short TTL so repeated retries of an already-deleted trace do not re-query
-// ClickHouse. Negative results are not cached so newly deleted traces are
-// caught on the next ingest.
-type deletedTraceCache struct {
-	mu      sync.Mutex
-	entries map[deletedTraceKey]time.Time
-}
-
-func (c *deletedTraceCache) get(projectID, traceID string, now time.Time) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		return false
-	}
-	k := deletedTraceKey{projectID: projectID, traceID: traceID}
-	exp, ok := c.entries[k]
-	if !ok {
-		return false
-	}
-	if !now.Before(exp) {
-		delete(c.entries, k)
-		return false
-	}
-	return true
-}
-
-func (c *deletedTraceCache) put(projectID, traceID string, now time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = make(map[deletedTraceKey]time.Time)
-	}
-	if len(c.entries) >= deletedTraceCacheMaxSize {
-		for k, exp := range c.entries {
-			if !now.Before(exp) {
-				delete(c.entries, k)
-			}
-		}
-		if len(c.entries) >= deletedTraceCacheMaxSize {
-			clear(c.entries)
-		}
-	}
-	c.entries[deletedTraceKey{projectID: projectID, traceID: traceID}] = now.Add(deletedTraceCacheTTL)
-}
+// goneTracesSQL keeps the traces without a live span. A span that moved (its
+// type, service or start time changed) leaves a tombstone at its old position
+// while the trace lives on, and a deleted trace that was sent again is live,
+// so the newest version of every span identity decides, as in
+// deleted_trace_ids (tracer/services/clickhouse/v2/collector_tombstones.py).
+const goneTracesSQL = "SELECT trace_id, toString(max(newest)) AS version FROM (" +
+	"SELECT trace_id, max(_version) AS newest, argMax(is_deleted, _version) AS gone FROM %s" +
+	" WHERE project_id = {project:UUID} AND trace_id IN {traces:Array(String)}" +
+	" GROUP BY project_id, observation_type, service_name, start_time, trace_id, id" +
+	") GROUP BY trace_id HAVING min(gone) = 1 FORMAT JSONEachRow"
 
 func isSafeQueryToken(s string) bool {
 	if s == "" || len(s) > 128 {
@@ -87,15 +59,15 @@ func isSafeQueryToken(s string) bool {
 	return true
 }
 
-// DeletedTraces returns the subset of traceIDs in projectID that already have
-// at least one tombstoned span (is_deleted = 1) in ClickHouse.
-func (w *Writer) DeletedTraces(ctx context.Context, projectID string, traceIDs []string) (map[string]bool, error) {
+// DeletedTraces returns, for each of traceIDs that was deleted in projectID
+// within DeletedTraceWindow and has no live span, the time of the deletion.
+// The answer is not cached: a deleted trace that is sent again is live as
+// soon as its first new span is stored, by this collector or another.
+func (w *Writer) DeletedTraces(ctx context.Context, projectID string, traceIDs []string) (map[string]time.Time, error) {
 	if !isSafeQueryToken(projectID) || len(traceIDs) == 0 {
 		return nil, nil
 	}
-	now := w.clock()
-	out := make(map[string]bool)
-	missing := make([]string, 0, len(traceIDs))
+	ids := make([]string, 0, len(traceIDs))
 	seen := make(map[string]struct{}, len(traceIDs))
 	for _, tid := range traceIDs {
 		if !isSafeQueryToken(tid) {
@@ -105,45 +77,53 @@ func (w *Writer) DeletedTraces(ctx context.Context, projectID string, traceIDs [
 			continue
 		}
 		seen[tid] = struct{}{}
-		if w.deletedCache.get(projectID, tid, now) {
-			out[tid] = true
-			continue
-		}
-		missing = append(missing, tid)
-	}
-	if len(missing) == 0 {
-		return out, nil
+		ids = append(ids, tid)
 	}
 
 	table := w.cfg.Table
 	if table == "" {
 		table = "spans"
 	}
-	sql := fmt.Sprintf(
-		"SELECT DISTINCT trace_id FROM %s WHERE project_id = {project:UUID}"+
-			" AND trace_id IN {traces:Array(String)} AND is_deleted = 1 FORMAT JSONEachRow",
-		table,
-	)
-	for start := 0; start < len(missing); start += deletedTraceQueryChunkSize {
-		end := min(start+deletedTraceQueryChunkSize, len(missing))
-		if err := w.queryDeletedTraceChunk(ctx, sql, projectID, missing[start:end], now, out); err != nil {
+	since := w.clock().Add(-DeletedTraceWindow).UnixNano()
+	out := make(map[string]time.Time)
+	for start := 0; start < len(ids); start += deletedTraceQueryChunkSize {
+		end := min(start+deletedTraceQueryChunkSize, len(ids))
+		tombstoned, err := w.queryTraceVersions(ctx, fmt.Sprintf(tombstonedTracesSQL, table), projectID, ids[start:end], since)
+		if err != nil {
 			return nil, err
+		}
+		if len(tombstoned) == 0 {
+			continue
+		}
+		candidates := make([]string, 0, len(tombstoned))
+		for tid := range tombstoned {
+			if isSafeQueryToken(tid) {
+				candidates = append(candidates, tid)
+			}
+		}
+		gone, err := w.queryTraceVersions(ctx, fmt.Sprintf(goneTracesSQL, table), projectID, candidates, 0)
+		if err != nil {
+			return nil, err
+		}
+		for tid, version := range gone {
+			out[tid] = time.Unix(0, version).UTC()
 		}
 	}
 	return out, nil
 }
 
-func (w *Writer) queryDeletedTraceChunk(
+// queryTraceVersions runs a read-only query of (trace_id, version) rows. A
+// tombstone's version is the time it was written, in Unix nanoseconds.
+func (w *Writer) queryTraceVersions(
 	ctx context.Context,
 	sql string,
 	projectID string,
-	chunk []string,
-	now time.Time,
-	out map[string]bool,
-) error {
+	traceIDs []string,
+	since int64,
+) (map[string]int64, error) {
 	u, err := url.Parse(w.cfg.URL)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	q := u.Query()
 	q.Set("database", w.cfg.Database)
@@ -153,32 +133,36 @@ func (w *Writer) queryDeletedTraceChunk(
 	q.Set("result_overflow_mode", "throw")
 	q.Set("wait_end_of_query", "1")
 	q.Set("param_project", projectID)
-	q.Set("param_traces", "['"+strings.Join(chunk, "','")+"']")
+	q.Set("param_traces", "['"+strings.Join(traceIDs, "','")+"']")
+	if since > 0 {
+		q.Set("param_since", strconv.FormatInt(since, 10))
+	}
 	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(sql))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := w.applyAuth(req); err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, deletedTraceMaxRespBytes+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(body) > deletedTraceMaxRespBytes {
-		return errors.New("chwriter: deleted-traces response exceeded limit")
+		return nil, errors.New("chwriter: deleted-traces response exceeded limit")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("chwriter: deleted-traces query status %d", resp.StatusCode)
+		return nil, fmt.Errorf("chwriter: deleted-traces query status %d", resp.StatusCode)
 	}
 
+	out := make(map[string]int64)
 	sc := bufio.NewScanner(bytes.NewReader(body))
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
@@ -187,14 +171,18 @@ func (w *Writer) queryDeletedTraceChunk(
 		}
 		var row struct {
 			TraceID string `json:"trace_id"`
+			Version string `json:"version"`
 		}
 		if err := json.Unmarshal(line, &row); err != nil {
-			return err
+			return nil, err
+		}
+		version, err := strconv.ParseInt(row.Version, 10, 64)
+		if err != nil {
+			return nil, errors.New("chwriter: deleted-traces version is not a number")
 		}
 		if row.TraceID != "" {
-			out[row.TraceID] = true
-			w.deletedCache.put(projectID, row.TraceID, now)
+			out[row.TraceID] = version
 		}
 	}
-	return sc.Err()
+	return out, sc.Err()
 }

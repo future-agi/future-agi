@@ -1,14 +1,14 @@
 schema: "connector-manifest/v1#provider"
 app: "synq-data"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.synq.io/v1"
+  url: "https://mcp.synq.io/mcp"
   era: "auto"
 hosted: true
 trusted: false
@@ -36,8 +36,8 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.synq.io"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.synq.io/scout/mcp"
+    fetchedAt: "2026-12-30"
 x-omega:
   ee: "exclude"
   oss: "exclude"

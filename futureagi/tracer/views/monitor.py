@@ -31,6 +31,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from common.utils.page_limits import clamp_page_size
 from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -45,11 +46,10 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
     MONITOR_DELIVERY_CREDENTIAL_FIELDS,
-    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
-    UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.project import Project
 from tracer.permissions.metrics import MonitorWritePermission
@@ -75,12 +75,10 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
     UserAlertMonitorThresholdPreviewResponseSerializer,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.feedback_score_alerts import alert_labels, label_options
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import (
+    TOPIC_METRIC_TYPES,
     MonitorConfigError,
     check_monitor_limit,
     uses_choice_threshold,
@@ -98,6 +96,27 @@ from tracer.validators import validate_slack_webhook_url
 logger = structlog.get_logger(__name__)
 
 _ALERT_LOG_SORT_FIELDS = frozenset({"created_at", "message"})
+_ALERT_LOG_LIST_MAX_PAGE_SIZE = 1_000
+
+
+def _alert_log_list_bounds(query_params) -> tuple[int, int]:
+    """Return bounded ``limit`` and non-negative ``offset`` for bare lists."""
+    raw_limit = query_params.get("limit", _ALERT_LOG_LIST_MAX_PAGE_SIZE)
+    try:
+        requested_limit = int(raw_limit)
+    except (TypeError, ValueError):
+        requested_limit = _ALERT_LOG_LIST_MAX_PAGE_SIZE
+    limit = clamp_page_size(
+        max(requested_limit, 1),
+        default=_ALERT_LOG_LIST_MAX_PAGE_SIZE,
+        max_page_size=_ALERT_LOG_LIST_MAX_PAGE_SIZE,
+    )
+
+    try:
+        offset = max(int(query_params.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        offset = 0
+    return limit, offset
 
 
 def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
@@ -177,7 +196,26 @@ def _monitor_list_status(monitor) -> str:
     return "triggered" if monitor.has_unresolved_logs else "healthy"
 
 
-class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+def _unchanged_destinations(definition, original) -> dict[str, str]:
+    """The stored destination secrets a copy keeps: those ``definition`` leaves
+    out or repeats masked. An empty value means the copy does not send there.
+    The Dynatrace token only goes along to the address it was saved for."""
+    kept = {}
+    for field in MONITOR_DELIVERY_CREDENTIAL_FIELDS:
+        stored = getattr(original, field)
+        sent = definition.get(field)
+        if stored and (sent is None or sent == mask_delivery_credential(stored)):
+            kept[field] = stored
+    address = str(definition.get("dynatrace_environment_url") or "").strip()
+    stored_address = original.dynatrace_environment_url or ""
+    if address.rstrip("/") != stored_address.rstrip("/"):
+        kept.pop("dynatrace_api_token", None)
+    return kept
+
+
+class UserAlertMonitorView(
+    RefusesSupportWritesMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorSerializer
@@ -329,7 +367,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # Get and filter logs
             log_types = request.query_params.getlist("type")
             logs_queryset = (
-                user_alert_object.useralertmonitorlog_set.select_related("resolved_by")
+                user_alert_object.useralertmonitorlog_set.select_related(
+                    "resolved_by", "resolved_by__organization"
+                )
                 .all()
                 .order_by("-created_at")
             )
@@ -846,6 +886,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
+        # A copy is one more alert, so the plan's number of alerts counts here
+        # as it does for a new one.
         check_monitor_limit(org)
         try:
             monitor = self._base_monitor_queryset().get(
@@ -853,11 +895,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
-
-        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
-            return self._gm.bad_request(
-                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
-            )
 
         new_name = data["name"]
         if (
@@ -950,15 +987,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         new_name: str,
         duplicate_log: dict,
     ):
-        """Save an edited copy; masked or blank secrets resolve from ``source``."""
-        check_monitor_limit(org)
+        """Save an edited copy; a secret that is masked, blank or left out
+        resolves from ``source``."""
         payload = {
+            # The form shows no field for these two.
+            "anomaly_std_multiplier": source.anomaly_std_multiplier,
+            "anomaly_history_periods": source.anomaly_history_periods,
             **definition,
+            **_unchanged_destinations(definition, source),
             "name": new_name,
             "project": source.project_id,
             "organization": org.id,
             "workspace": source.workspace_id,
             "created_by": request.user.id,
+            "is_mute": False,
         }
         try:
             serializer = self.get_serializer(data=payload)
@@ -1011,8 +1053,22 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
-                    *UNSUPPORTED_ALERT_METRIC_TYPES,
+                    MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    # Added on a topic page, never from this list.
+                    *TOPIC_METRIC_TYPES,
                 }
+            ]
+            # A feedback score alert watches one label, so each label is an
+            # option of its own: its id is the alert's ``metric``.
+            label_choices = [
+                {
+                    "id": str(label.id),
+                    "name": label.name,
+                    "metric_type": MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    "output_type": label.type,
+                    "choices": label_options(label),
+                }
+                for label in alert_labels(project, org)
             ]
 
             eval_options = [
@@ -1034,7 +1090,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             ]
 
-            return self._gm.success_response(system_options + eval_options)
+            return self._gm.success_response(
+                system_options + eval_options + label_choices
+            )
         except Exception as e:
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
@@ -1092,8 +1150,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor preview is temporarily unavailable. Please retry.",
                 code="monitor_preview_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            raise
         except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
             logger.exception("monitor_threshold_preview_failed")
             return self._gm.internal_server_error_response("Failed to preview monitor")
@@ -1213,11 +1269,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A monitor filter over trace content that cannot be answered
-            # exactly: the global handler answers the typed 503 (with
-            # Retry-After only when retrying can help), never a 500.
-            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
@@ -1303,9 +1354,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The same typed 503 as the preview graph.
-            raise
         except Exception as e:
             # CH/query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)
@@ -1390,7 +1438,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         queryset = (
             super()
             .get_queryset()
-            .select_related("resolved_by", "alert")
+            .select_related("resolved_by", "resolved_by__organization", "alert")
             .filter(
                 self._workspace_scope_q(),
                 alert__organization=organization,
@@ -1450,7 +1498,8 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="all")
     def list_all(self, request, *args, **kwargs):
         try:
-            queryset = self.get_queryset()
+            limit, offset = _alert_log_list_bounds(request.query_params)
+            queryset = self.get_queryset()[offset : offset + limit]
             serializer = self.get_serializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
         except Exception as e:
@@ -1459,7 +1508,8 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=True, methods=["get"], url_path="list")
     def list_for_alert(self, request, pk=None):
         try:
-            queryset = self.get_queryset().filter(alert_id=pk)
+            limit, offset = _alert_log_list_bounds(request.query_params)
+            queryset = self.get_queryset().filter(alert_id=pk)[offset : offset + limit]
             serializer = self.get_serializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
         except Exception as e:

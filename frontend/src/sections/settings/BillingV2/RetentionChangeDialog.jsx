@@ -48,6 +48,7 @@ import {
   offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { formatUtcDate } from "./contractDates";
 import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
@@ -144,6 +145,13 @@ export default function RetentionChangeDialog({
   const allowCustomDays = Boolean(row?.allow_custom_days);
   const pendingChange =
     row?.pending_change?.days != null ? row.pending_change : null;
+  // Cancelling keeps the window in force. The server refuses that once the plan
+  // no longer offers it (365 days after a move from Business to Team).
+  const canCancelShortening = (
+    row?.options ??
+    row?.allowed_windows ??
+    []
+  ).includes(currentDays);
 
   const [selectedDays, setSelectedDays] = useState(currentDays);
   const [selectedLogMode, setSelectedLogMode] = useState(currentLogMode);
@@ -152,6 +160,8 @@ export default function RetentionChangeDialog({
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
+  const [previewedDays, setPreviewedDays] = useState(null);
+  const [previewRetryNonce, setPreviewRetryNonce] = useState(0);
   const previewSeqRef = useRef(0);
 
   const windowOptions = buildWindowOptions(
@@ -166,10 +176,20 @@ export default function RetentionChangeDialog({
   const logModeChanged =
     isGatewayLogs && effectiveSelectedLogMode !== currentLogMode;
   const hasChanges = daysChanged || logModeChanged;
-  const isShortening = effectiveSelectedDays < currentDays;
-  const isExtending = effectiveSelectedDays > currentDays;
+  // The first window an organization chooses can expire data that is kept today,
+  // even when it is longer than the plan's days shown here. The server knows.
+  const serverAsksToConfirm =
+    daysChanged &&
+    preview?.retention?.requires_confirmation === true &&
+    finiteNumber(preview.retention.days) === effectiveSelectedDays;
+  const isShortening =
+    effectiveSelectedDays < currentDays || serverAsksToConfirm;
+  const isExtending = effectiveSelectedDays > currentDays && !isShortening;
   const confirmRequired = isShortening;
   const confirmValid = !confirmRequired || confirmText.trim() === "CONFIRM";
+  const waitingForDayPreview =
+    daysChanged &&
+    (previewLoading || previewError || previewedDays !== effectiveSelectedDays);
   const selectedLogOption = logStorageOptions.find(
     (opt) => opt.key === effectiveSelectedLogMode,
   );
@@ -182,6 +202,7 @@ export default function RetentionChangeDialog({
     setPreview(null);
     setPreviewLoading(false);
     setPreviewError(false);
+    setPreviewedDays(null);
   };
 
   useEffect(() => {
@@ -196,6 +217,7 @@ export default function RetentionChangeDialog({
     setPreview(null);
     setPreviewLoading(false);
     setPreviewError(false);
+    setPreviewedDays(null);
   }, [open, row, currentDays, currentLogMode]);
 
   useEffect(() => {
@@ -203,6 +225,7 @@ export default function RetentionChangeDialog({
       setPreview(null);
       setPreviewLoading(false);
       setPreviewError(false);
+      setPreviewedDays(null);
       return;
     }
     if (daysChanged && !allowCustomDays) {
@@ -217,6 +240,7 @@ export default function RetentionChangeDialog({
         setPreview(null);
         setPreviewLoading(false);
         setPreviewError(false);
+        setPreviewedDays(null);
         return;
       }
     }
@@ -224,6 +248,9 @@ export default function RetentionChangeDialog({
     const seq = ++previewSeqRef.current;
     setPreviewLoading(true);
     setPreviewError(false);
+    if (daysChanged) {
+      setPreviewedDays(null);
+    }
 
     const previewUrl = getBillingV2Endpoint("retentionPreview");
     const now = new Date();
@@ -247,11 +274,17 @@ export default function RetentionChangeDialog({
         if (previewSeqRef.current !== seq) return;
         const result = res?.data?.result ?? res?.data ?? null;
         setPreview(result && typeof result === "object" ? result : null);
+        if (daysChanged) {
+          setPreviewedDays(effectiveSelectedDays);
+        }
       })
       .catch(() => {
         if (previewSeqRef.current !== seq) return;
         setPreview(null);
         setPreviewError(true);
+        if (daysChanged) {
+          setPreviewedDays(null);
+        }
       })
       .finally(() => {
         if (previewSeqRef.current === seq) setPreviewLoading(false);
@@ -267,6 +300,7 @@ export default function RetentionChangeDialog({
     logModeChanged,
     effectiveSelectedDays,
     effectiveSelectedLogMode,
+    previewRetryNonce,
   ]);
 
   // The gateway pages show the mode from the config they keep.
@@ -299,13 +333,21 @@ export default function RetentionChangeDialog({
           : {}),
       });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       readAgain();
       readGatewayAgain();
-      const message =
-        logModeChanged && !daysChanged
-          ? `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`
-          : `${row?.label || "Retention"} updated to ${selectedDays} days`;
+      const saved = res?.data?.result?.changes?.retention;
+      // A shorter window starts after the grace period, so it is not "updated".
+      const isScheduled = saved?.action
+        ? saved.action === "shortening_scheduled"
+        : daysChanged && isShortening;
+      let message = `${row?.label || "Retention"} updated to ${selectedDays} days`;
+      if (logModeChanged && !daysChanged) {
+        message = `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`;
+      } else if (isScheduled) {
+        const startsOn = formatUtcDate(saved?.effective_on) ?? deletionDate;
+        message = `${row?.label || "Retention"} will change to ${selectedDays} days on ${startsOn}`;
+      }
       enqueueSnackbar(message, { variant: "success" });
       onSaved?.();
       onClose();
@@ -402,7 +444,7 @@ export default function RetentionChangeDialog({
     retentionPreview?.hard_cap_usd ?? preview?.hard_cap_usd ?? null;
   const previewCountsTowardMinimum =
     retentionPreview?.counts_toward_minimum ?? preview?.counts_toward_minimum;
-  const estimatedGb30d = finiteNumber(row?.stored_gb ?? row?.estimated_gb_30d);
+  const estimatedGb30d = finiteNumber(row?.estimated_gb_30d);
   const deletionDate = formatGraceDeletionDate(
     retentionPreview?.deletes_on ??
       retentionPreview?.deletion_date ??
@@ -435,15 +477,17 @@ export default function RetentionChangeDialog({
               severity="warning"
               data-testid="retention-pending-shortening-notice"
               action={
-                <Button
-                  size="small"
-                  color="inherit"
-                  disabled={busy}
-                  onClick={() => cancelShorteningMutation.mutate()}
-                  data-testid="retention-cancel-shortening-btn"
-                >
-                  Cancel scheduled shortening
-                </Button>
+                canCancelShortening && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    disabled={busy}
+                    onClick={() => cancelShorteningMutation.mutate()}
+                    data-testid="retention-cancel-shortening-btn"
+                  >
+                    Cancel scheduled shortening
+                  </Button>
+                )
               }
             >
               <Typography typography="s2" fontWeight={600}>
@@ -451,7 +495,9 @@ export default function RetentionChangeDialog({
                 {pendingDeletionDate}
               </Typography>
               <Typography typography="s3" color="text.secondary">
-                Cancel during the grace window to keep {currentDays} days.
+                {canCancelShortening
+                  ? `Cancel during the grace window to keep ${currentDays} days.`
+                  : `Your plan does not offer ${currentDays} days, so this cannot be cancelled here.`}
               </Typography>
             </Alert>
           )}
@@ -507,30 +553,27 @@ export default function RetentionChangeDialog({
                     return (
                       <Box
                         key={opt.key}
-                        data-testid={`gateway-log-option-${opt.key}`}
-                        onClick={() => {
-                          if (!busy) setSelectedLogMode(opt.key);
-                        }}
                         sx={{
-                          px: 1.5,
-                          py: 1.25,
                           borderRadius: 1.25,
                           border: "1px solid",
                           borderColor: selected ? "primary.main" : "divider",
                           bgcolor: selected
                             ? "action.selected"
                             : "background.paper",
-                          cursor: busy ? "default" : "pointer",
                           transition: "border-color 120ms ease",
                         }}
                       >
                         <FormControlLabel
+                          data-testid={`gateway-log-option-${opt.key}`}
                           value={opt.key}
                           disabled={busy}
                           sx={{
                             m: 0,
+                            px: 1.5,
+                            py: 1.25,
                             width: "100%",
                             alignItems: "flex-start",
+                            cursor: busy ? "default" : "pointer",
                             "& .MuiFormControlLabel-label": { width: "100%" },
                           }}
                           control={
@@ -591,7 +634,8 @@ export default function RetentionChangeDialog({
             </Typography>
             {isDeveloper ? (
               <Typography typography="s2" color="text.secondary">
-                14 days (fixed on Developer). Upgrade to Team for 30–90 days.
+                {includedDays} days (fixed on Developer). Upgrade to Team for
+                30–90 days.
               </Typography>
             ) : (
               <>
@@ -687,9 +731,25 @@ export default function RetentionChangeDialog({
                   sx={{ minHeight: 48 }}
                 />
               ) : previewError ? (
-                <Typography typography="s3" color="text.secondary">
-                  Live cost preview is unavailable right now.
-                </Typography>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
+                >
+                  <Typography typography="s3" color="text.secondary">
+                    Live cost preview is unavailable right now.
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => setPreviewRetryNonce((n) => n + 1)}
+                    disabled={busy}
+                    data-testid="retention-preview-retry-btn"
+                  >
+                    Retry
+                  </Button>
+                </Stack>
               ) : preview ? (
                 <Stack spacing={0.5}>
                   {daysChanged && (
@@ -805,13 +865,17 @@ export default function RetentionChangeDialog({
                 <Typography typography="s2" mt={0.25}>
                   {row?.label || "Data"} older than {selectedDays} days will no
                   longer be available after {deletionDate}. You can cancel
-                  during the 7-day grace window; after that, this cannot be
-                  undone.
+                  during the 7-day grace window; after that, you cannot restore
+                  it here.
                 </Typography>
               </Alert>
               <TextField
                 size="small"
-                label="Type CONFIRM to shorten retention"
+                label={
+                  selectedDays < currentDays
+                    ? "Type CONFIRM to shorten retention"
+                    : "Type CONFIRM to set this window"
+                }
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}
                 disabled={busy}
@@ -834,7 +898,10 @@ export default function RetentionChangeDialog({
           onClick={() => updateMutation.mutate()}
           loading={busy}
           disabled={
-            !hasChanges || !confirmValid || (isDeveloper && !isGatewayLogs)
+            !hasChanges ||
+            !confirmValid ||
+            waitingForDayPreview ||
+            (isDeveloper && !isGatewayLogs)
           }
           data-testid="retention-save-btn"
         >

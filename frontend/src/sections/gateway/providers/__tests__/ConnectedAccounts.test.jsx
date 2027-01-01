@@ -5,6 +5,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import ConnectedAccountsPage from "../ConnectedAccountsPage";
 import { faTestTheme } from "../../__tests__/faTheme";
@@ -59,9 +60,9 @@ describe("ConnectedAccountsPage", () => {
     axios.get.mockImplementation((url) => {
       const normalized = String(url || "").replace(/\/+$/, "");
       if (normalized.endsWith("/agentcc/account-pools/analytics")) {
+        // As futureagi/agentcc/views/account_pool_analytics.py answers.
         return Promise.resolve({
           data: {
-            source: "live",
             range: "7d",
             scope: "all",
             summary: {
@@ -72,7 +73,7 @@ describe("ConnectedAccountsPage", () => {
               error_count: 0,
               error_rate_pct: 0,
               avg_latency_ms: 210,
-              unique_users: 2,
+              unique_users: 1,
               unique_api_keys: 1,
               active_accounts: 1,
             },
@@ -81,27 +82,45 @@ describe("ConnectedAccountsPage", () => {
                 account_pool_id: "acc_codex_1",
                 label: "Team Codex",
                 provider: "openai-codex",
+                scope: "workspace_pool",
                 requests: 12,
                 tokens: 4500,
+                cached_tokens: 1200,
                 cost_usd: 0.042,
+                error_count: 0,
+                error_rate_pct: 0,
+                last_used_at: "2026-10-20T09:32:45Z",
+                top_model: "gpt-5.3-codex",
               },
             ],
             by_user: [
               {
                 user_id: "u1",
                 email: "alice@example.com",
+                name: "Alice",
                 requests: 12,
                 tokens: 4500,
+                cached_tokens: 1200,
                 cost_usd: 0.042,
+                error_count: 0,
+                error_rate_pct: 0,
+                last_used_at: "2026-10-20T09:32:45Z",
+                account_count: 1,
               },
             ],
             by_api_key: [
               {
                 api_key_id: "gw_key_1",
                 name: "Prod Key",
+                key_prefix: "fai_live_cd",
                 requests: 12,
                 tokens: 4500,
+                cached_tokens: 1200,
                 cost_usd: 0.042,
+                error_count: 0,
+                error_rate_pct: 0,
+                last_used_at: "2026-10-20T09:32:45Z",
+                account_count: 1,
               },
             ],
             recent_logs: [],
@@ -109,7 +128,9 @@ describe("ConnectedAccountsPage", () => {
         });
       }
       if (normalized.endsWith("/agentcc/account-pools/models")) {
-        return Promise.resolve({ data: { models: [] } });
+        return Promise.resolve({
+          data: { object: "list", models: [], data: [] },
+        });
       }
       if (normalized.endsWith("/agentcc/account-pools/policy")) {
         return Promise.resolve({
@@ -229,12 +250,8 @@ describe("ConnectedAccountsPage", () => {
       const { container } = renderPage();
       expect(await screen.findByText("Ann Admin")).toBeTruthy();
       expect(container.textContent).not.toContain(uuid);
-      expect(
-        screen.getByText(/^0 \/ 5\.0K tokens\/day · Reset/),
-      ).toBeTruthy();
-      expect(
-        screen.getByText(/^\$0\.00 \/ \$20\/month · Reset/),
-      ).toBeTruthy();
+      expect(screen.getByText(/^0 \/ 5\.0K tokens\/day · Reset/)).toBeTruthy();
+      expect(screen.getByText(/^\$0\.00 \/ \$20\/month · Reset/)).toBeTruthy();
       expect(screen.getByText("80/100 RPM")).toBeTruthy();
     });
 
@@ -270,6 +287,41 @@ describe("ConnectedAccountsPage", () => {
       );
     });
 
+    it("refreshes one account and tells how each part went", async () => {
+      accountsResponse([
+        {
+          id: "acc_1",
+          label: "Mine",
+          provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          status: "active",
+        },
+      ]);
+      axios.post.mockResolvedValue({
+        data: {
+          credentials: "ok",
+          models: { status: "ok", count: 16 },
+          usage: { status: "ok" },
+        },
+      });
+      renderPage();
+      fireEvent.click(
+        await screen.findByTestId("pool-refresh-oauth-btn-acc_1"),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Refreshed: 16 models, limits up to date",
+          { variant: "success" },
+        ),
+      );
+      expect(axios.post).toHaveBeenCalledWith(
+        "/agentcc/account-pools/acc_1/refresh/",
+        {},
+        expect.any(Object),
+      );
+    });
+
     it("offers Reconnect instead of Refresh for accounts that lost their sign-in", async () => {
       accountsResponse([
         {
@@ -288,6 +340,84 @@ describe("ConnectedAccountsPage", () => {
         screen.getByTestId("pool-refresh-oauth-btn-acc_lost"),
       ).toHaveTextContent("Reconnect");
       expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    });
+
+    it("keeps Refresh for an account whose access token only ran out, and offers Reconnect once a refresh fails", async () => {
+      const account = {
+        id: "acc_idle",
+        label: "Idle",
+        provider: "google",
+        auth_type: "oauth",
+        scope: "personal",
+        status: "expired",
+        token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      accountsResponse([account]);
+      renderPage();
+
+      // The gateway still uses this account and renews its token itself.
+      const button = await screen.findByTestId(
+        "pool-refresh-oauth-btn-acc_idle",
+      );
+      expect(button).toHaveTextContent("Refresh");
+      expect(
+        screen.getByTestId("pool-health-badge-acc_idle"),
+      ).toHaveTextContent("Token expired");
+      expect(screen.queryByText("Re-auth needed")).toBeNull();
+
+      axios.post.mockRejectedValue({
+        response: {
+          status: 502,
+          data: {
+            error: {
+              code: "oauth_exchange_failed",
+              message: "OAuth token exchange failed",
+            },
+          },
+        },
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toHaveTextContent("Reconnect"));
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/agentcc/account-pools/acc_idle/refresh/"),
+        {},
+        expect.any(Object),
+      );
+    });
+
+    it("shows Reconnect when a 200 refresh reports failed credentials", async () => {
+      const account = {
+        id: "acc_partial",
+        label: "Partial",
+        provider: "google",
+        auth_type: "oauth",
+        scope: "personal",
+        status: "expired",
+        token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      accountsResponse([account]);
+      renderPage();
+
+      const button = await screen.findByTestId(
+        "pool-refresh-oauth-btn-acc_partial",
+      );
+      expect(button).toHaveTextContent("Refresh");
+
+      axios.post.mockResolvedValue({
+        data: {
+          credentials: "failed",
+          models: { status: "ok", count: 1 },
+          usage: { status: "ok" },
+        },
+      });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(button).toHaveTextContent("Reconnect"));
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/agentcc/account-pools/acc_partial/refresh/"),
+        {},
+        expect.any(Object),
+      );
     });
 
     it("preserves scope and label when an admin reconnects a personal account", async () => {
@@ -356,6 +486,25 @@ describe("ConnectedAccountsPage", () => {
       ).toBeTruthy();
     });
 
+    it("saves the BYOK & Credits fallback, also before the first account is connected", async () => {
+      accountsResponse([]);
+      axios.put.mockResolvedValue({
+        data: { strategy: "cache_sticky_balanced", fallback_to_byok: false },
+      });
+      renderPage();
+      const checkbox = await screen.findByTestId("byok-fallback-toggle");
+      await waitFor(() => expect(checkbox).toBeEnabled());
+      expect(screen.getByTestId("pool-strategy-select")).toBeEnabled();
+      fireEvent.click(checkbox);
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith(
+          "/agentcc/account-pools/policy",
+          { fallback_to_byok: false },
+          expect.any(Object),
+        ),
+      );
+    });
+
     it("shows the reloaded policy after a fallback change is saved", async () => {
       const policy = {
         strategy: "cache_sticky_balanced",
@@ -373,8 +522,9 @@ describe("ConnectedAccountsPage", () => {
       });
       renderPage();
       const checkbox = await screen.findByTestId("byok-fallback-toggle");
+      // The controls stay disabled until the gateway's policy is loaded.
+      await waitFor(() => expect(checkbox).not.toBeDisabled());
       expect(checkbox).toBeChecked();
-      expect(checkbox).not.toBeDisabled();
       expect(screen.getByTestId("pool-strategy-select")).not.toBeDisabled();
       fireEvent.click(checkbox);
       await waitFor(() =>
@@ -395,6 +545,7 @@ describe("ConnectedAccountsPage", () => {
           provider: "anthropic",
           auth_type: "oauth",
           scope: "personal",
+          status: "active",
           daily_token_cap: 5000,
           monthly_usd_cap: 20,
         },
@@ -431,7 +582,9 @@ describe("ConnectedAccountsPage", () => {
         accountsResponse([]);
         renderPage();
         fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
-        expect(await screen.findByText(/Browser sign-in needs HTTPS/)).toBeTruthy();
+        expect(
+          await screen.findByText(/Browser sign-in needs HTTPS/),
+        ).toBeTruthy();
         expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
       } finally {
         Object.defineProperty(window, "location", {
@@ -518,11 +671,14 @@ describe("ConnectedAccountsPage", () => {
       expect(wsScopePill).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(wsScopePill);
       expect(axios.patch).not.toHaveBeenCalled();
-      expect(screen.getByTestId("pool-pause-toggle-acc_ws").disabled).toBe(
-        true,
+      const secondary = [
+        "pool-pause-toggle",
+        "pool-limits-btn",
+        "pool-remove-btn",
+      ];
+      secondary.forEach((id) =>
+        expect(screen.getByTestId(`${id}-acc_ws`)).toBeDisabled(),
       );
-      expect(screen.getByTestId("pool-limits-btn-acc_ws").disabled).toBe(true);
-      expect(screen.getByTestId("pool-remove-btn-acc_ws").disabled).toBe(true);
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_ws").disabled).toBe(
         true,
       );
@@ -532,15 +688,12 @@ describe("ConnectedAccountsPage", () => {
         "aria-disabled",
         "true",
       );
-      expect(screen.getByTestId("pool-pause-toggle-acc_me").disabled).toBe(
-        false,
-      );
-      expect(screen.getByTestId("pool-limits-btn-acc_me").disabled).toBe(false);
-      expect(screen.getByTestId("pool-remove-btn-acc_me").disabled).toBe(false);
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_me").disabled).toBe(
         false,
       );
-
+      secondary.forEach((id) =>
+        expect(screen.getByTestId(`${id}-acc_me`)).toBeEnabled(),
+      );
       fireEvent.click(screen.getByTestId("pool-pause-toggle-acc_me"));
       await waitFor(() =>
         expect(axios.patch).toHaveBeenCalledWith(

@@ -109,6 +109,80 @@ func TestProviderLockOrgDenyProvidersTakesPrecedence(t *testing.T) {
 	}
 }
 
+// Organization entries are patterns: "*" matches any run of characters, case
+// is ignored and every other character stands for itself.
+func TestProviderLockOrgListsMatchPatterns(t *testing.T) {
+	r := NewProviderLockResolver(config.ProviderLockConfig{Enabled: true})
+	for _, tc := range []struct {
+		name          string
+		allowed, deny []string
+		target        string
+		ok            bool
+	}{
+		{"allow wildcard", []string{"open*"}, nil, "openai", true},
+		{"allow wildcard leaves out another", []string{"open*"}, nil, "anthropic", false},
+		{"allow other case", []string{"OpenAI"}, nil, "openai", true},
+		{"allow any entry", []string{"gemini", "open*"}, nil, "openai", true},
+		{"allow everything", []string{"*"}, nil, "openai", true},
+		{"allow is the whole name", []string{"open"}, nil, "openai", false},
+		{"allow wildcard in front", []string{"*-eu"}, nil, "openai-eu", true},
+		{"allow several wildcards", []string{"a*b*c"}, nil, "aXbYc", true},
+		{"allow several wildcards in order", []string{"a*b*c"}, nil, "aXcYb", false},
+		{"allow does not reuse characters", []string{"ab*ba"}, nil, "aba", false},
+		{"allow with an empty entry only", []string{""}, nil, "openai", false},
+		{"deny wildcard in other case", nil, []string{"ANTH*"}, "anthropic", false},
+		{"deny wildcard leaves another", nil, []string{"ANTH*"}, "openai", true},
+		{"deny wins over the same allow", []string{"open*"}, []string{"open*"}, "openai", false},
+		{"deny wins over an exact allow", []string{"openai"}, []string{"*AI"}, "openai", false},
+		{"question mark is no wildcard", []string{"opena?"}, nil, "openai", false},
+		{"question mark matches itself", []string{"opena?"}, nil, "opena?", true},
+		{"bracket is no wildcard", []string{"[o]penai"}, nil, "openai", false},
+		{"bracket matches itself", []string{"[o]pen*"}, nil, "[o]penai", true},
+		{"open bracket matches itself", []string{"open[*"}, nil, "open[ai", true},
+		{"denied question mark is no wildcard", nil, []string{"opena?"}, "openai", true},
+		{"denied bracket is no wildcard", nil, []string{"[o]penai"}, "openai", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := r.ValidateForOrg(tc.target, tc.allowed, tc.deny); (err == nil) != tc.ok {
+				t.Fatalf("ValidateForOrg(%q, allow %q, deny %q) = %v, want allowed %t", tc.target, tc.allowed, tc.deny, err, tc.ok)
+			}
+		})
+	}
+}
+
+// The gateway-wide lists match exactly, and an organization pattern cannot
+// widen them.
+func TestProviderLockGatewayListsStayExact(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		allowed, deny []string
+		orgAllowed    []string
+		target        string
+		ok            bool
+	}{
+		{"allow wildcard", []string{"open*"}, nil, nil, "openai", false},
+		{"allow wildcard with an org wildcard", []string{"open*"}, nil, []string{"open*"}, "openai", false},
+		{"allow wildcard is a literal name", []string{"open*"}, nil, nil, "open*", true},
+		{"allow other case", []string{"OpenAI"}, nil, nil, "openai", false},
+		{"allow exact with an org wildcard", []string{"openai"}, nil, []string{"*"}, "openai", true},
+		{"org wildcard does not widen", []string{"openai"}, nil, []string{"*"}, "anthropic", false},
+		{"deny wildcard", nil, []string{"open*"}, nil, "openai", true},
+		{"deny other case", nil, []string{"OpenAI"}, nil, "openai", true},
+		{"deny exact beats an org wildcard", nil, []string{"openai"}, []string{"*"}, "openai", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewProviderLockResolver(config.ProviderLockConfig{
+				Enabled:          true,
+				AllowedProviders: tc.allowed,
+				DenyProviders:    tc.deny,
+			})
+			if err := r.ValidateForOrg(tc.target, tc.orgAllowed, nil); (err == nil) != tc.ok {
+				t.Fatalf("ValidateForOrg(%q, org allow %q) = %v, want allowed %t", tc.target, tc.orgAllowed, err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestProviderLockExtractLockTrimsAndHonorsEmptyHeader(t *testing.T) {
 	r := NewProviderLockResolver(config.ProviderLockConfig{Enabled: true})
 	rc := &models.RequestContext{Metadata: map[string]string{"provider_lock": "  openai  "}}

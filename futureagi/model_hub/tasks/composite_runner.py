@@ -53,6 +53,7 @@ from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.utils.composite_execution import (
     CompositeRunOutcome,
     execute_composite_children_sync,
+    incomplete_composite_reason,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from tfc.utils.safe_traceback import sanitized_exception_traceback
@@ -80,6 +81,8 @@ class CompositeEvaluationRunner:
         source: str | None = None,
         source_id: str | None = None,
         source_configs: dict | None = None,
+        metric: UserEvalMetric | None = None,
+        workspace=None,
         **_ignored,
     ):
         self.user_eval_metric_id = user_eval_metric_id
@@ -89,13 +92,16 @@ class CompositeEvaluationRunner:
         self.source = source
         self.source_id = str(source_id) if source_id else None
         self.source_configs = source_configs or {}
+        # Set by the experiment's base evaluation, as on EvaluationRunner.
+        self.base_column: Column | None = None
+        self.run_prompter: Any = None
 
         self.user_eval_metric: UserEvalMetric | None = None
         self.template: EvalTemplate | None = None
         self.dataset: Dataset | None = None
         self.children: list[CompositeEvalChild] = []
         self.organization = None
-        self.workspace = None
+        self.workspace: Any = None
         self.jury_version: Any = None
         self.jury_run: Any = None
         try:
@@ -108,14 +114,16 @@ class CompositeEvaluationRunner:
             log_unreadable_step()
             self._usage_run = None
 
-        self._load()
+        self._load(metric, workspace)
 
     # ------------------------------------------------------------------
     # Loading
     # ------------------------------------------------------------------
 
-    def _load(self) -> None:
-        self.user_eval_metric = UserEvalMetric.objects.select_related(
+    def _load(self, metric: UserEvalMetric | None = None, workspace=None) -> None:
+        # A native experiment row hands over the metric it runs: the pinned
+        # definition, or a preview's unsaved one.
+        self.user_eval_metric = metric or UserEvalMetric.objects.select_related(
             "template", "dataset"
         ).get(id=self.user_eval_metric_id)
         self.template = self.user_eval_metric.template
@@ -130,7 +138,7 @@ class CompositeEvaluationRunner:
         self.organization = (
             self.dataset.organization if self.dataset else self.template.organization
         )
-        self.workspace = self.dataset.workspace if self.dataset else None
+        self.workspace = workspace or (self.dataset.workspace if self.dataset else None)
 
         from evaluations.engine.version_switch import build_from_version_enabled
         from model_hub.services.jury_versions import resolve_jury_runtime
@@ -281,13 +289,17 @@ class CompositeEvaluationRunner:
             replace_column_id=replace_column_id,
             column_id=active_column_id,
             run_prompt_column=False,
-            runner=None,
+            # An experiment maps "output" (the answer of the variant it scores)
+            # and "prompt_chain": both resolve on this run's own column.
+            runner=self,
             eval_template_name=self.template.name,
         )
 
-        mapping: dict[str, Any] = dict(
-            zip(required_field, mapping_values, strict=False)
+        return self._decode_mapping(
+            dict(zip(required_field, mapping_values, strict=False))
         )
+
+    def _decode_mapping(self, mapping: dict[str, Any]) -> dict[str, Any]:
         template = self.template
         if template is not None and (template.config or {}).get("jury"):
             # A jury reads its steps and checks columns as JSON arrays.
@@ -296,6 +308,69 @@ class CompositeEvaluationRunner:
             decoded: dict[str, Any] = decode_jury_mapping(mapping)
             return decoded
         return mapping
+
+    # ------------------------------------------------------------------
+    # Scoring
+    # ------------------------------------------------------------------
+
+    def score_mapping(
+        self,
+        mapping: dict[str, Any],
+        weight_overrides: dict[str, float] | None,
+        *,
+        usage_step: UsageStep | None = None,
+    ) -> CompositeRunOutcome:
+        """Run the children on resolved input values and aggregate them."""
+        assert self.user_eval_metric is not None
+        assert self.template is not None
+        # `run_eval_func` expects `config` in its nested form:
+        # `{"config": {...}, "mapping": {...}, ...}`. Composite parent
+        # bindings don't carry per-child runtime params — each child
+        # template has its own config — so forward the binding's
+        # top-level runtime overrides untouched and let the helper
+        # thread them through.
+        parent_config = self.user_eval_metric.config or {}
+        return execute_composite_children_sync(
+            parent=self.template,
+            child_links=self.children,
+            mapping=mapping,
+            config={k: v for k, v in parent_config.items() if k != "mapping"},
+            org=self.organization,
+            workspace=self.workspace,
+            model=self.user_eval_metric.model or ModelChoices.TURING_LARGE.value,
+            source="composite_eval_dataset",
+            weight_overrides=weight_overrides,
+            usage_step=usage_step,
+        )
+
+    def value_infos(self, outcome: CompositeRunOutcome) -> dict[str, Any]:
+        """What the result cell stores beside its value."""
+        assert self.template is not None
+        return {
+            "composite_id": str(self.template.id),
+            "aggregation_enabled": self.template.aggregation_enabled,
+            "aggregate_score": outcome.aggregate_score,
+            "aggregate_pass": outcome.aggregate_pass,
+            "aggregation_function": self.template.aggregation_function,
+            "summary": outcome.summary,
+            "children": [cr.model_dump() for cr in outcome.child_results],
+        }
+
+    @staticmethod
+    def all_children_failed(outcome: CompositeRunOutcome) -> bool:
+        return bool(outcome.child_results) and all(
+            cr.status != "completed" for cr in outcome.child_results
+        )
+
+    @classmethod
+    def reason_text(cls, outcome: CompositeRunOutcome) -> str:
+        """What the paired reason cell says; never blank."""
+        if outcome.summary:
+            return outcome.summary
+        if cls.all_children_failed(outcome):
+            # Surface a concise rollup instead of a blank cell.
+            return "All child evaluations failed. See child evals for details."
+        return "No reasoning available."
 
     # ------------------------------------------------------------------
     # Persistence
@@ -329,26 +404,24 @@ class CompositeEvaluationRunner:
         reason cell in lockstep prevents the UI from leaving a loading
         skeleton next to a finished composite.
         """
-        if self.template.aggregation_enabled and outcome.aggregate_score is not None:
-            cell_value: str = f"{outcome.aggregate_score:.4f}"
+        assert self.template is not None
+        value_infos = self.value_infos(outcome)
+        incomplete = incomplete_composite_reason(self.template, outcome)
+        if incomplete is not None:
+            # A child failed: the score of the others is not this row's result.
+            cell_value: str = CellStatus.ERROR.value
+            cell_status = CellStatus.ERROR.value
+            value_infos["reason"] = incomplete
+        elif self.template.aggregation_enabled and outcome.aggregate_score is not None:
+            cell_value = f"{outcome.aggregate_score:.4f}"
             cell_status = CellStatus.PASS.value
         else:
-            # Aggregation off (or all children failed) — store the summary
+            # Aggregation off (or no child was scored) — store the summary
             # string. Pass/fail is surfaced in value_infos for the UI; the
             # Cell model only has pass/running/error, so the cell itself
             # is marked PASS once the run finishes cleanly.
             cell_value = outcome.summary or ""
             cell_status = CellStatus.PASS.value
-
-        value_infos = {
-            "composite_id": str(self.template.id),
-            "aggregation_enabled": self.template.aggregation_enabled,
-            "aggregate_score": outcome.aggregate_score,
-            "aggregate_pass": outcome.aggregate_pass,
-            "aggregation_function": self.template.aggregation_function,
-            "summary": outcome.summary,
-            "children": [cr.model_dump() for cr in outcome.child_results],
-        }
 
         Cell.objects.update_or_create(
             dataset=self.dataset,
@@ -380,27 +453,16 @@ class CompositeEvaluationRunner:
         if reason_column is None:
             return
 
-        reason_text = outcome.summary or ""
-        if not reason_text:
-            failed = [cr for cr in outcome.child_results if cr.status != "completed"]
-            if failed and len(failed) == len(outcome.child_results):
-                # Every child failed — surface a concise rollup instead of a
-                # blank cell.
-                reason_text = (
-                    "All child evaluations failed. See child evals for details."
-                )
-        if not reason_text:
-            reason_text = "No reasoning available."
+        reason_text = self.reason_text(outcome)
 
-        # If every child errored, mark the reason cell ERROR so the UI can
-        # style it consistently with the children's error cells. Otherwise
+        # If every child errored, or one did and the row has no result, mark the
+        # reason cell ERROR so the UI can style it consistently. Otherwise
         # the composite produced usable output (even if NaN aggregate), so
         # PASS is the right terminal state.
-        all_children_failed = bool(outcome.child_results) and all(
-            cr.status != "completed" for cr in outcome.child_results
-        )
         reason_status = (
-            CellStatus.ERROR.value if all_children_failed else CellStatus.PASS.value
+            CellStatus.ERROR.value
+            if incomplete is not None or self.all_children_failed(outcome)
+            else CellStatus.PASS.value
         )
 
         Cell.objects.update_or_create(
@@ -426,13 +488,18 @@ class CompositeEvaluationRunner:
         linkage for drill-down.
         """
         user = self.user_eval_metric.user
+        assert self.template is not None
+        incomplete = incomplete_composite_reason(self.template, outcome)
 
         parent_row = Evaluation.objects.create(
             user=user,
             organization=self.organization,
             workspace=self.workspace,
             eval_template=self.template,
-            status=StatusChoices.COMPLETED,
+            status=(
+                StatusChoices.COMPLETED if incomplete is None else StatusChoices.FAILED
+            ),
+            error_message=incomplete,
             input_data={"row_id": str(row.id)},
             eval_config={
                 # The dataset jury report finds a run's rows by this key.
@@ -596,13 +663,23 @@ class CompositeEvaluationRunner:
             except Exception:
                 logger.exception("bulk_update_or_create_cells failed — continuing")
 
-            weight_overrides = self.user_eval_metric.composite_weight_overrides or None
+            if self.experiment_dataset is not None or self.source == "experiment":
+                from model_hub.services.composite_weights import (
+                    metric_weight_overrides,
+                )
+
+                weight_overrides = metric_weight_overrides(self.user_eval_metric)
+            else:
+                weight_overrides = (
+                    self.user_eval_metric.composite_weight_overrides or None
+                )
 
             from model_hub.services.jury_dataset_reports import begin_run
 
             self.jury_run = begin_run(self, rows)
             self.usage_scope = scheduled_activity()
 
+            # Stopped or deleted on the way: no more rows are sent or charged.
             for row in rows:
                 if self._is_stopped():
                     self._finish_stopped_run()
@@ -621,6 +698,7 @@ class CompositeEvaluationRunner:
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
+            # Only a run still going completes: a Stop that came last stays.
             updated = UserEvalMetric.objects.filter(
                 id=self.user_eval_metric_id, status=StatusType.RUNNING.value
             ).update(status=StatusType.COMPLETED.value)
@@ -679,29 +757,9 @@ class CompositeEvaluationRunner:
         weight_overrides: dict[str, float] | None,
     ) -> None:
         try:
-            mapping = self._resolve_row_mapping(row)
-
-            # `run_eval_func` expects `config` in its nested form:
-            # `{"config": {...}, "mapping": {...}, ...}`. Composite parent
-            # bindings don't carry per-child runtime params — each child
-            # template has its own config — so forward the binding's
-            # top-level runtime overrides untouched and let the helper
-            # thread them through.
-            parent_config = self.user_eval_metric.config or {}
-            runtime_config = {k: v for k, v in parent_config.items() if k != "mapping"}
-
-            model = self.user_eval_metric.model or ModelChoices.TURING_LARGE.value
-
-            outcome = execute_composite_children_sync(
-                parent=self.template,
-                child_links=self.children,
-                mapping=mapping,
-                config=runtime_config,
-                org=self.organization,
-                workspace=self.workspace,
-                model=model,
-                source="composite_eval_dataset",
-                weight_overrides=weight_overrides,
+            outcome = self.score_mapping(
+                self._resolve_row_mapping(row),
+                weight_overrides,
                 usage_step=self._row_usage_step(row, column),
             )
 

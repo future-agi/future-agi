@@ -209,6 +209,7 @@ def _usage_refusal(context: ToolContext) -> ToolResult | None:
         from ee.usage.services.budgets import with_pause_budgets
         from ee.usage.services.config import BillingConfig
         from ee.usage.services.metering import check_usage
+        from ee.usage.services.plan_credits import billed_credits
     except ImportError:
         logger.warning(
             "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="check"
@@ -216,7 +217,14 @@ def _usage_refusal(context: ToolContext) -> ToolResult | None:
         return None
 
     try:
-        amount = BillingConfig.get().calculate_ai_credits(_estimated_run_cost_usd())
+        cost_usd = _estimated_run_cost_usd()
+        # What the organization's plan is billed for that cost.
+        amount = billed_credits(
+            org_id,
+            BillingConfig.get().calculate_ai_credits(cost_usd),
+            BillingEventType.FALCON_AI_CHAT.value,
+            {"raw_cost_usd": cost_usd},
+        )
         check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT, amount=amount)
         check = with_pause_budgets(org_id, check, amount)
     except Exception:  # noqa: BLE001 - billing's Redis or config; fail closed
@@ -318,6 +326,9 @@ def _charge_ai_credits(
                 properties={
                     "source": "evaluate_with_agent",
                     "source_id": params.source_id,
+                    "workspace_id": str(
+                        getattr(getattr(context, "workspace", None), "id", None) or ""
+                    ),
                     "input_scope": params.input_scope,
                     "model_used": ",".join(models),
                     "input_tokens": prompt_tokens,

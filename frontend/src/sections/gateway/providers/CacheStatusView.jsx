@@ -272,7 +272,9 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
             value={
               cache?.semantic?.enabled === true
                 ? `On. ${SAME_WORDS_NEEDS}`
-                : "Off"
+                : cache?.enabled && cache?.semantic?.enabled == null
+                  ? "The gateway's own setting"
+                  : "Off"
             }
           />
           {enforcementText && (

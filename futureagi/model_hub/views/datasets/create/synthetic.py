@@ -65,6 +65,12 @@ SYNTHETIC_CONFIG_VERSION = 1
 SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL = "total"
 SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH = "batch"
 
+_EXPERIMENT_SOURCES = (
+    SourceChoices.EXPERIMENT.value,
+    SourceChoices.EXPERIMENT_EVALUATION.value,
+    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+)
+
 
 def _coerce_non_negative_int(value):
     """Return a non-negative integer for valid numeric values, else None."""
@@ -180,6 +186,20 @@ def stamp_synthetic_dataset_config(
     stamped["config_version"] = SYNTHETIC_CONFIG_VERSION
     stamped["num_rows_semantics"] = semantics
     return stamped
+
+
+def _synthetic_config_column_names(raw_config) -> set[str]:
+    """Return column names previously managed by ``synthetic_dataset_config``."""
+    if not isinstance(raw_config, dict):
+        return set()
+    columns = raw_config.get("columns")
+    if not isinstance(columns, list):
+        return set()
+    return {
+        col["name"]
+        for col in columns
+        if isinstance(col, dict) and isinstance(col.get("name"), str)
+    }
 
 
 def _request_organization(request):
@@ -642,17 +662,34 @@ class UpdateSyntheticDatasetConfigView(APIView):
                         dataset.dataset_config.pop("synthetic_generation_status", None)
                     dataset.save()
 
-                request_uuid = task_manager.start_task(str(dataset.id))
-                # Clear again after registering request_uuid so a replaced run
-                # that failed before start_task cannot leave a stale error behind.
-                clear_synthetic_generation_error(dataset.id, request_uuid)
-                create_synthetic_dataset.delay(
-                    validated_data=validated_data,
-                    dataset_id=dataset.id,
-                    organization_id=organization.id,
-                    creating_synthetic_dataset=True,
-                    request_uuid=request_uuid,
-                )
+                    # One unit: a job that cannot be started leaves the dataset as
+                    # it was. A job that starts before the commit waits for it, as
+                    # it locks the dataset first.
+                    request_uuid = task_manager.start_task(str(dataset.id))
+                    try:
+                        # Clear again after registering request_uuid so a replaced
+                        # run that failed before start_task cannot leave a stale
+                        # error behind.
+                        clear_synthetic_generation_error(dataset.id, request_uuid)
+                        # The dataset stays locked until the job is accepted, so
+                        # the wait for a slow job queue has an end.
+                        create_synthetic_dataset.apply_async(
+                            kwargs={
+                                "validated_data": validated_data,
+                                "dataset_id": dataset.id,
+                                "organization_id": organization.id,
+                                "creating_synthetic_dataset": True,
+                                "request_uuid": request_uuid,
+                            },
+                            dispatch_timeout_seconds=10,
+                        )
+                    except Exception:
+                        # The page must not wait for a run that never started, and
+                        # one that did start after all must not replace the rows.
+                        task_manager.stop_task(str(dataset.id), request_uuid)
+                        task_manager.clear_task_data(str(dataset.id))
+                        task_manager.operation_regenerate_key(str(dataset.id), "remove")
+                        raise
                 return self._gm.success_response(
                     {
                         "message": "Synthetic dataset configuration updated successfully. Data generation started.",
@@ -708,9 +745,15 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 dataset.name = new_dataset_name
                 dataset.save()
 
-            # Handle column changes
+            # Handle column changes. Only remove columns previously managed by
+            # synthetic_dataset_config so hand-added user columns and
+            # non-synthetic columns (evaluations, dynamic ops, experiments)
+            # are preserved with their cells intact.
             existing_columns = Column.objects.filter(dataset=dataset, deleted=False)
             existing_column_names = {col.name for col in existing_columns}
+            previous_synthetic_column_names = _synthetic_config_column_names(
+                dataset.synthetic_dataset_config
+            )
             new_columns_spec = validated_data["columns"]
             new_column_names = {col["name"] for col in new_columns_spec}
 
@@ -720,7 +763,11 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 if col["name"] not in existing_column_names
             ]
             columns_to_remove = [
-                col for col in existing_columns if col.name not in new_column_names
+                col
+                for col in existing_columns
+                if col.name not in new_column_names
+                and col.name in previous_synthetic_column_names
+                and col.source == SourceChoices.OTHERS.value
             ]
 
             if columns_to_remove:
@@ -805,26 +852,37 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 new_rows_id = [str(r.id) for r in new_rows]
                 Row.objects.bulk_create(new_rows)
 
-                all_columns = Column.objects.filter(dataset=dataset, deleted=False)
+                gen_cols_data = [
+                    c for c in new_columns_spec if not c.get("skip", False)
+                ]
+                generated_column_names = {c["name"] for c in gen_cols_data}
+                all_columns = list(
+                    Column.objects.filter(dataset=dataset, deleted=False).exclude(
+                        source__in=_EXPERIMENT_SOURCES
+                    )
+                )
                 cells_to_create = []
                 for row_id in new_rows_id:
                     for col in all_columns:
+                        is_generated = (
+                            col.name in generated_column_names
+                            and col.source == SourceChoices.OTHERS.value
+                        )
                         cells_to_create.append(
                             Cell(
                                 id=uuid.uuid4(),
                                 dataset=dataset,
                                 column=col,
                                 row_id=row_id,
-                                value=None,
-                                status=CellStatus.RUNNING.value,
+                                value=None if is_generated else "",
+                                status=CellStatus.RUNNING.value
+                                if is_generated
+                                else CellStatus.PASS.value,
                             )
                         )
                 Cell.objects.bulk_create(cells_to_create)
 
                 # Generate data for new rows
-                gen_cols_data = [
-                    c for c in new_columns_spec if not c.get("skip", False)
-                ]
                 payload_validated_data = {
                     "dataset": {
                         "description": validated_data["dataset"].get("description", ""),

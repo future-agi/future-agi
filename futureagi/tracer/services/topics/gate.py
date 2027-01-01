@@ -1,18 +1,14 @@
-"""Whether Topics is on for an organization, decided on the server so its APIs
-agree with the frontend flag.
+"""Whether live Topics is on for an organization, decided on the server so its
+APIs agree with the frontend flag.
 
-- Self-hosted: on only when the ``TOPICS_LIVE`` setting is on.
-- Future AGI Cloud (the deployment location the capability service resolved
-  at startup): on only when the ``topicsLive`` PostHog flag is on for the
-  organization's group.
-
-Anything that cannot be decided reads as off: no organization, PostHog not
-configured, or a flag call that fails.
+On by default everywhere (Cloud and self-hosted), independent of PostHog.
+Set ``TOPICS_LIVE=off`` (which sets ``TOPICS_TAB``) to disable live Topics.
+Requests without an organization still read as off, and every Topics view
+still requires the Insights/Topics entitlement.
 """
 
 from functools import wraps
 
-import structlog
 from django.conf import settings
 
 from tfc.utils.general_methods import GeneralMethods
@@ -20,8 +16,6 @@ from tracer.utils.workspace_scope import get_request_organization
 
 FLAG = "topicsLive"
 ORGANIZATION_GROUP = "organization"
-
-logger = structlog.get_logger(__name__)
 
 
 def hosted() -> bool:
@@ -35,25 +29,7 @@ def hosted() -> bool:
 def enabled_for(organization, user=None) -> bool:
     if organization is None:
         return False
-    if not hosted():
-        return bool(getattr(settings, "TOPICS_TAB", False))
-    try:
-        from analytics.posthog_util import posthog_tracker
-
-        distinct_id = getattr(user, "pk", None) or organization.pk
-        return bool(
-            posthog_tracker.is_feature_enabled(
-                FLAG,
-                distinct_id,
-                groups={ORGANIZATION_GROUP: str(organization.pk)},
-            )
-        )
-    except Exception:
-        # A call into PostHog: log it and fail closed.
-        logger.exception(
-            "topics_flag_unavailable", organization_id=str(organization.pk)
-        )
-        return False
+    return bool(getattr(settings, "TOPICS_TAB", True))
 
 
 def topics_enabled(request) -> bool:

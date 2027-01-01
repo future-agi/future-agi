@@ -26,12 +26,14 @@ from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
+    TRACE_ERROR_STATUS_PREDICATE,
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
     canonicalize_native_trace_tag_filter,
     normalize_filter_op,
     parse_boolean_meta_filter,
+    trace_status_filter_matches_error,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
@@ -699,31 +701,6 @@ def _compile_native_trace_tags_filter(
     return f"{outer_identity} IN {subquery}", not negate_membership, params
 
 
-def _refuse_logical_content_predicate(predicate: str) -> None:
-    """Refuse a text filter over compacted trace content with a typed error.
-
-    While the trajectory store is readable, an Input/Output text filter in a
-    project scope with compacted rows compiles to the logical-content
-    predicate, which rebuilds each compacted side from its own ``spans``
-    read. That read cannot join this single-scan plan, and the request keeps
-    failing the same way until the data or the code changes. The refusal is
-    therefore a non-retryable ``TrajectoryHydrationUnavailable``, which the
-    global handler answers with 503 and no Retry-After, not an invalid
-    filter configuration. ``predicate`` is one that needs a second ``spans``
-    read; of those only the logical-content predicate carries the marker, so
-    any other one returns and keeps the caller's invalid-filter error.
-    """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-    from tracer.services.clickhouse.v2.trajectory_sql import (
-        LOGICAL_CONTENT_UNAVAILABLE,
-    )
-
-    if LOGICAL_CONTENT_UNAVAILABLE in predicate:
-        raise TrajectoryHydrationUnavailable("logical_graph_filter_unsupported")
-
-
 def compile_exact_graph_row_predicates(
     filters: list[dict[str, Any]],
     *,
@@ -982,7 +959,6 @@ def compile_exact_graph_row_predicates(
         if _OUTER_SOURCE_SENTINEL in predicate or _SPANS_SOURCE_PATTERN.search(
             predicate
         ):
-            _refuse_logical_content_predicate(predicate)
             raise UnsupportedFilterShapeError(
                 f"graph filter {column_id!r} requires another spans read"
             )
@@ -996,6 +972,12 @@ def compile_exact_graph_row_predicates(
 
         # The private conversation-root invariant (voice calls) is a root leaf
         # exactly like the root-only system metrics.
+        is_effective_trace_status = (
+            normalized_observe_type == "trace"
+            and builder is not None
+            and normalized_col_type in {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
+            and column_id == "status"
+        )
         if (
             normalized_observe_type == "trace"
             and builder is not None
@@ -1021,6 +1003,21 @@ def compile_exact_graph_row_predicates(
         if duplicate_params:  # pragma: no cover - namespace invariant
             raise AssertionError(f"duplicate graph bind params: {duplicate_params}")
         bound_params.update(predicate_params)
+        if is_effective_trace_status:
+            root_index = len(predicates)
+            error_index = root_index + 1
+            raw_op = config.get("filter_op") or config.get("filterOp")
+            filter_op = str(raw_op) if raw_op is not None else None
+            matches_error = trace_status_filter_matches_error(filter_op, raw_value)
+            predicates.extend((predicate, TRACE_ERROR_STATUS_PREDICATE))
+            output_window_only.extend((structured_attribute, False))
+            required_matches.extend((True, matches_error))
+            if matches_error:
+                match_condition_groups.append(((root_index, True), (error_index, True)))
+            else:
+                match_condition_groups.append(((root_index, True),))
+                match_condition_groups.append(((error_index, False),))
+            continue
         if normalized_observe_type == "trace" and is_internal_trace_root_filter(
             original_item
         ):

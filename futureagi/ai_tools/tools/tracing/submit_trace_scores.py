@@ -8,7 +8,12 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import format_number, key_value_block, section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
+from ai_tools.tools.tracing._scope import (
+    find_trace_project,
+    project_scope_q,
+    trace_is_in_another_project,
+    write_refusal,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -97,10 +102,10 @@ class SubmitTraceScoresTool(BaseTool):
             )
 
         # Verify trace access. The trace lives only in CH post-cutover; resolve
-        # its project from the CH root span and check organization and
-        # workspace access via the PG Project (kept). A project outside them
-        # answers like an unknown trace id. Trace ids are client-set, so the
-        # root is read only from the caller's in-scope projects.
+        # its project from its CH spans and check organization and workspace
+        # access via the PG Project (kept). A project outside them answers
+        # like an unknown trace id. Trace ids are client-set, so the spans are
+        # read only from the caller's in-scope projects.
         trace_id = str(params.trace_id)
         scoped_projects = Project.no_workspace_objects.filter(
             project_scope_q(context, project_prefix="")
@@ -112,7 +117,7 @@ class SubmitTraceScoresTool(BaseTool):
             return ToolResult.not_found("Trace", trace_id)
         # A named analysis in scope decides the project when that project
         # holds the trace; otherwise the trace must resolve to a single
-        # in-scope project root.
+        # in-scope project.
         analysis = None
         if params.analysis_id:
             analysis = TraceErrorAnalysis.objects.filter(
@@ -121,19 +126,17 @@ class SubmitTraceScoresTool(BaseTool):
                 project_id__in=scoped_project_ids,
             ).first()
         with get_reader() as reader:
-            root = None
+            project_id: str | None = None
+            rooted = False
             if analysis is not None:
-                roots = reader.root_ids_by_trace_ids(
-                    [trace_id], project_ids=[str(analysis.project_id)]
+                project_id, rooted = find_trace_project(
+                    reader, trace_id, [str(analysis.project_id)]
                 )
-                root = roots.get(trace_id)
-            if root is None:
+            if project_id is None:
                 analysis = None
-                roots = reader.root_ids_by_trace_ids(
-                    [trace_id], project_ids=scoped_project_ids
+                project_id, rooted = find_trace_project(
+                    reader, trace_id, scoped_project_ids
                 )
-                root = roots.get(trace_id)
-            project_id = root[1] if root else None
             project = (
                 Project.objects.filter(
                     project_scope_q(context, project_prefix=""), id=project_id
@@ -150,26 +153,17 @@ class SubmitTraceScoresTool(BaseTool):
             if refusal is not None:
                 return refusal
 
-            # Without a named analysis pinning the project, a root in a second
+            # Without a named analysis pinning the project, a copy in a second
             # in-scope project leaves the trace's project ambiguous; refuse
             # instead of picking one arbitrarily.
-            if analysis is None:
-                resolved_project_id = str(project.id)
-                other_project_ids = [
-                    pid for pid in scoped_project_ids if pid != resolved_project_id
-                ]
-                if other_project_ids:
-                    extra_roots = reader.root_ids_by_trace_ids(
-                        [trace_id], project_ids=other_project_ids
-                    )
-                    extra_root = extra_roots.get(trace_id)
-                    extra_project_id = extra_root[1] if extra_root else None
-                    if extra_project_id and extra_project_id in other_project_ids:
-                        return ToolResult.validation_error(
-                            f"Trace `{trace_id}` exists in more than one project "
-                            "in this workspace, so its project cannot be resolved. "
-                            "Pass `analysis_id` to identify the analysis to score."
-                        )
+            if analysis is None and trace_is_in_another_project(
+                reader, trace_id, str(project.id), scoped_project_ids, rooted=rooted
+            ):
+                return ToolResult.validation_error(
+                    f"Trace `{trace_id}` exists in more than one project "
+                    "in this workspace, so its project cannot be resolved. "
+                    "Pass `analysis_id` to identify the analysis to score."
+                )
 
         if analysis is not None and analysis.project_id != project.id:
             analysis = None

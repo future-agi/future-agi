@@ -7,6 +7,7 @@ Orchestrates:
 Queries live in tracer/queries/trace_scanner.py and tracer/queries/scan_clustering.py.
 """
 
+from enum import StrEnum
 from typing import List
 
 import structlog
@@ -45,7 +46,6 @@ from tracer.queries.scan_clustering import (
 )
 from tracer.queries.trace_scanner import (
     apply_sampling,
-    content_refusal_is_terminal,
     fetch_trace_data,
     filter_already_scanned,
     get_scan_config,
@@ -60,17 +60,117 @@ logger = structlog.get_logger(__name__)
 # activity timeout (the scanner makes one LLM call per trace, serially).
 _SCAN_WRITE_CHUNK = 5
 
-# The terminal reason for a trace whose span content could not be read.
-CONTENT_UNAVAILABLE_REASON = "scan: content_unavailable"
+
+def _resolve_scanner_org_id(project_id: str) -> str | None:
+    """Look up the organization id for a project without workspace scoping."""
+    from tracer.models.project import Project
+
+    row = (
+        Project.no_workspace_objects.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return str(row) if row else None
 
 
-def _content_refusal_is_terminal() -> bool:
-    """Whether a trace refused for unreadable content may get a terminal row.
+class ScannerAdmission(StrEnum):
+    """Whether an org may run Error Feed scans. Compare with ``is``: every member
+    is truthy."""
 
-    Same rule the sweep's max-lag abandon uses in ``mark_traces_failed``: not
-    while the trajectory store is KILLED, nor when the read state is unknown.
+    ALLOWED = "allowed"
+    # The platform answered no: feature not included, pause, unpaid invoice, quota.
+    DENIED = "denied"
+    # Nobody answered (Redis, database or entitlement service away). Says nothing
+    # about the org, so its traces must stay due for a later sweep.
+    ERROR = "error"
+
+
+# ``check_usage`` refuses with these when it could not read a pause.
+_UNANSWERED_USAGE_CODES = frozenset(
+    {"BUDGET_CHECK_UNAVAILABLE", "PAUSE_CHECK_UNAVAILABLE"}
+)
+
+
+def check_scanner_admission(org_id: str, *, project_id: str) -> ScannerAdmission:
+    """Say whether the org may run Error Feed trace scans.
+
+    Verifies both the ``ERROR_FEED`` feature entitlement and
+    ``TRACE_ERROR_ANALYSIS`` usage admission (budget pause, unpaid invoice,
+    exhausted balance/allowance). Only ALLOWED may scan. A check that failed is
+    ERROR, never DENIED, and does not raise.
     """
-    return content_refusal_is_terminal()
+    from tfc.ee_gating import (
+        EEFeature,
+        FeatureUnavailable,
+        check_ee_feature,
+        entitlements_unavailable,
+    )
+
+    try:
+        check_ee_feature(EEFeature.ERROR_FEED, org_id=org_id)
+    except FeatureUnavailable as exc:
+        if entitlements_unavailable(exc):
+            logger.warning(
+                "trace_scanner_admission_unavailable",
+                project_id=project_id,
+                org_id=org_id,
+                check="feature",
+                reason=str(getattr(exc, "detail", exc)),
+            )
+            return ScannerAdmission.ERROR
+        logger.info(
+            "trace_scanner_feature_denied",
+            project_id=project_id,
+            org_id=org_id,
+            reason=str(getattr(exc, "detail", exc)),
+        )
+        return ScannerAdmission.DENIED
+    except Exception:  # noqa: BLE001 - a failed check is an outcome of its own
+        logger.exception(
+            "trace_scanner_admission_unavailable",
+            project_id=project_id,
+            org_id=org_id,
+            check="feature",
+        )
+        return ScannerAdmission.ERROR
+
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return ScannerAdmission.ALLOWED
+
+    try:
+        usage_check = check_usage(org_id, BillingEventType.TRACE_ERROR_ANALYSIS.value)
+    except Exception:  # noqa: BLE001 - a failed check is an outcome of its own
+        logger.exception(
+            "trace_scanner_admission_unavailable",
+            project_id=project_id,
+            org_id=org_id,
+            check="usage",
+        )
+        return ScannerAdmission.ERROR
+    if not usage_check.allowed:
+        if usage_check.error_code in _UNANSWERED_USAGE_CODES:
+            logger.warning(
+                "trace_scanner_admission_unavailable",
+                project_id=project_id,
+                org_id=org_id,
+                check="usage",
+                error_code=usage_check.error_code,
+                reason=usage_check.reason,
+            )
+            return ScannerAdmission.ERROR
+        logger.info(
+            "trace_scanner_usage_denied",
+            project_id=project_id,
+            org_id=org_id,
+            error_code=getattr(usage_check, "error_code", None),
+            reason=getattr(usage_check, "reason", None),
+        )
+        return ScannerAdmission.DENIED
+
+    return ScannerAdmission.ALLOWED
 
 
 def scan_and_write(
@@ -107,27 +207,24 @@ def scan_and_write(
         logger.info("all_traces_already_scanned", project_id=project_id)
         return []
 
+    # Admission: verify ERROR_FEED entitlement and usage allowance before fetching
+    # spans or invoking the scanner model.
+    org_id = getattr(config, "org_id", None) or _resolve_scanner_org_id(project_id)
+    if (
+        org_id is None
+        or check_scanner_admission(org_id, project_id=project_id)
+        is not ScannerAdmission.ALLOWED
+    ):
+        return []
+
     # Fetch
-    refused: list[str] = []
-    traces_data = fetch_trace_data(trace_ids, project_id, refused=refused)
+    traces_data = fetch_trace_data(trace_ids, project_id)
 
     if mark_unresolved:
         resolved = {td.trace_id for td in traces_data}
-        held = set(refused)
-        unresolved = [
-            t for t in map(str, trace_ids) if t not in resolved and t not in held
-        ]
+        unresolved = [t for t in map(str, trace_ids) if t not in resolved]
         if unresolved:
             mark_traces_failed(unresolved, project_id, "scan: no span data resolved")
-        # A trace refused because a span's full content could not be read gets
-        # a terminal row with that reason, unless the refusal is temporary: under
-        # the kill switch every compacted side reads as unavailable, and a FAILED
-        # row written then would retire the trace for good once the switch is
-        # released. Those traces are left for a later sweep.
-        if refused and _content_refusal_is_terminal():
-            mark_traces_failed(
-                list(dict.fromkeys(refused)), project_id, CONTENT_UNAVAILABLE_REASON
-            )
 
     if not traces_data:
         logger.warning("no_trace_data_found", trace_ids=trace_ids)
@@ -144,6 +241,19 @@ def scan_and_write(
     results: List[ScanResult] = []
     written = 0
     for i in range(0, len(traces_data), _SCAN_WRITE_CHUNK):
+        if (
+            i > 0
+            and check_scanner_admission(org_id, project_id=project_id)
+            is not ScannerAdmission.ALLOWED
+        ):
+            logger.info(
+                "trace_scanner_stopped_mid_batch",
+                project_id=project_id,
+                org_id=org_id,
+                scanned_so_far=len(results),
+                remaining=len(traces_data) - i,
+            )
+            break
         chunk = traces_data[i : i + _SCAN_WRITE_CHUNK]
         scanner = TraceScanner()
         chunk_results = scanner.scan_batch([t.to_dict() for t in chunk])
@@ -227,6 +337,7 @@ def _emit_scanner_billing(
                 properties={
                     "source": "trace_scanner",
                     "source_id": str(project_id),
+                    "workspace_id": str(getattr(project, "workspace_id", None) or ""),
                     "traces_scanned": len(stored),
                     "issues_found": sum(len(r.issues) for r in results),
                     "raw_cost_usd": str(cost_usd),

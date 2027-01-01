@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -46,7 +47,7 @@ def session_response(experiment, run):
     )
 
 
-class IterateSessionView(APIView):
+class IterateSessionView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -90,7 +91,7 @@ class IterateSessionView(APIView):
         return session_response(experiment, run)
 
 
-class IterateRunsView(APIView):
+class IterateRunsView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(

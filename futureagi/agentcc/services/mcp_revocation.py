@@ -12,10 +12,12 @@ nothing is sent and the revocation stays pending (Disconnect and the schedule
 retry it). Removing a server takes the organization's own client away with it:
 while the server is absent, its grants are still revoked as the client that
 issued them.
-A grant from a vendor MCP server that signs in only with the organization's
-own OAuth app (``connector_org_app_oauth``) is revoked the same way, at the
-endpoint its provider declares. While that declared server cannot be read,
-nothing is discovered or sent and the revocation stays pending.
+A grant from a vendor MCP server that signs in only with a client registered
+in advance (``connector_org_app_oauth``) is revoked the same way when that is
+the organization's own app, at the endpoint its provider declares. While that
+declared server cannot be read, nothing is discovered or sent and the revocation
+stays pending. The platform client's grant is revoked where its issuer says, else,
+for an issuer that says nothing, at the declared endpoint.
 When the server id now belongs to a catalogue app that signs in elsewhere, or
 to one at another address, the organization's and the platform's client of that
 app are not used for the old grant: it stays pending, unless the old issuer
@@ -88,15 +90,27 @@ def revoke(
             # The issuer knows this client without us; the app that has the
             # server id now has no part in it.
             entry = None
-        if org_only and org_app.is_org_app_server(entry):
-            declared = org_app.declared(entry)
-            if declared is None:
-                return Revocation("pending", DECLARED_SERVER_UNREADABLE)
+        own_app = org_only and org_app.is_org_app_server(entry)
+        declared = (
+            org_app.declared(entry)
+            if org_app.signed_in_as_declared(
+                entry, issuer, client_id, org_only=org_only
+            )
+            else None
+        )
+        if own_app and declared is None:
+            return Revocation("pending", DECLARED_SERVER_UNREADABLE)
+        endpoint, auth_methods = None, None
+        if not own_app:
+            try:
+                meta = connect.authorization_server_metadata(issuer)
+                endpoint = connect.endpoint_of(meta, "revocation_endpoint", issuer)
+                auth_methods = meta.get("revocation_endpoint_auth_methods_supported")
+            except connect.ConnectRefused:
+                if declared is None:
+                    raise
+        if not endpoint and declared is not None:
             endpoint, auth_methods = declared.revocation_url, None
-        else:
-            meta = connect.authorization_server_metadata(issuer)
-            endpoint = connect.endpoint_of(meta, "revocation_endpoint", issuer)
-            auth_methods = meta.get("revocation_endpoint_auth_methods_supported")
         if not endpoint:
             return Revocation("unconfirmed", "unsupported")
         client, ref = clients.issuing(

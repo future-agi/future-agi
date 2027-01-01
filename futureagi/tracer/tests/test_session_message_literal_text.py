@@ -11,10 +11,6 @@ from tracer.services.clickhouse.query_builders.session_list import (
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 
 _NEEDLES = ("100%", "a_b", r"a\b", "Equipe_50%")
 _OPS = (
@@ -40,12 +36,11 @@ def test_session_list_message_filters_compile_literal_needles(
     ]
     b1 = SessionListQueryBuilder(project_id="proj-1", filters=filters)
     b2 = SessionListQueryBuilderV2(project_id="proj-1", filters=filters)
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        queries = [
-            b1.build(),
-            b1.build_count_query(),
-            b2.build_candidate_page_query(),
-        ]
+    queries = [
+        b1.build(),
+        b1.build_count_query(),
+        b2.build_candidate_page_query(),
+    ]
     for sql, params in queries:
         assert "ILIKE" not in sql
         assert "LIKE" not in sql
@@ -69,8 +64,7 @@ def test_session_graph_having_message_filters_compile_literal_needles(
         "filter_config": {"filter_op": filter_op, "filter_value": needle},
     }
     params: dict = {"project_id": "proj-1"}
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        clause = _session_having_clause([item], params)
+    clause = _session_having_clause([item], params)
     assert "ILIKE" not in clause
     assert "LIKE" not in clause
     assert needle not in clause

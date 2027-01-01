@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -23,7 +24,8 @@ const (
 )
 
 // SetDefaultHold gives the plugin budgets.default_hold_usd, what a call with a
-// price but no estimate holds; set it before the gateway serves.
+// price but no estimate holds, at most on a route other than chat (levelHold); set
+// it before the gateway serves.
 func (p *Plugin) SetDefaultHold(usd float64) { p.defaultHold = usd }
 
 // SetMaxCallTime gives the plugin server.max_request_timeout, the longest a
@@ -309,9 +311,30 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	}
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
+	bc.unpricedBooked = false
 	bc.doubts = budgetpkg.Doubts{}
 	bc.warnedThresholds = nil
 	bc.periodStart = start
+}
+
+func (bc *orgBudgetCounter) markUnpricedBooked(period string, now time.Time) {
+	if bc == nil {
+		return
+	}
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	bc.roll(period, now)
+	bc.unpricedBooked = true
+}
+
+func (bc *orgBudgetCounter) hasUnpricedBooked(period string, now time.Time) bool {
+	if bc == nil {
+		return false
+	}
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	bc.roll(period, now)
+	return bc.unpricedBooked
 }
 
 func (bc *orgBudgetCounter) currentHeld(period string, now time.Time) (int64, map[string]int64) {
@@ -359,6 +382,31 @@ func (p *Plugin) holdAmount(e CallEstimate) int64 {
 		return 0
 	}
 	return models.SpendMicros(p.defaultHold)
+}
+
+// shortCallTokens is the prompt and the answer of a short call (levelHold).
+const shortCallTokens = 32
+
+// levelHold is what a call for model holds at the level of bc, of amount, the most
+// that it holds anywhere. A chat call holds all of it, and so does every call under
+// budgets.admission_estimate (admit). A call on another route, such as Responses or
+// Messages, holds what the dearest call of the level has cost since the gateway began
+// to count, or a short call at the budget's own price for the model when that is more:
+// parallel calls then share a small budget. When neither is known it holds amount.
+func (p *Plugin) levelHold(rc *models.RequestContext, bc *orgBudgetCounter, model string, amount int64, admit bool) int64 {
+	if admit || isChat(rc) {
+		return amount
+	}
+	bc.mu.Lock()
+	usual := bc.largest
+	bc.mu.Unlock()
+	if price, ok := p.pricing.lookupModelPricing(cmp.Or(model, rc.SpendModel())); ok {
+		usual = max(usual, models.SpendMicros(shortCallTokens*(price.inputPerMTok+price.outputPerMTok)/1e6))
+	}
+	if usual <= 0 {
+		return amount
+	}
+	return min(amount, usual)
 }
 
 // holdVerdict is a blocking limit's answer to a call.
@@ -416,7 +464,7 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 	}
 	res.durable, _ = p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend)
 	for _, h := range holds {
-		amount := uniform
+		amount := p.levelHold(rc, h.counter, e.Model, uniform, admit)
 		if unpriced {
 			amount = unpricedHold(h.counter, h.limit, 0)
 		}
@@ -516,7 +564,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	if same {
 		return nil
 	}
-	a := Attempt{Kind: kind, Provider: provider, Model: model, FullOutput: res.admit}
+	a := Attempt{Kind: kind, Provider: provider, Model: model, FullOutput: res.admit, DenseText: res.admit}
 	e := p.callEstimate(ctx, rc, a)
 	if res.admit {
 		if err := requireEstimate(rc, e); err != nil {
@@ -539,7 +587,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		uniform, e.LongPrompt = res.amount, res.estimate.LongPrompt
 	}
 	now := p.clock()
-	moves := p.holdMoves(rc, res, uniform, unpriced)
+	moves := p.holdMoves(rc, res, model, uniform, unpriced)
 	p.readMoves(moves)
 	if err := p.moveLocally(rc, res, moves, e, now); err != nil {
 		return err
@@ -554,12 +602,13 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	return nil
 }
 
-// holdMoves lists the holds of res that change when rc's next attempt is held at
-// uniform. Caller must hold res.mu.
-func (p *Plugin) holdMoves(rc *models.RequestContext, res *orgBudgetReservation, uniform int64, unpriced bool) []*holdMove {
+// holdMoves lists the holds of res that change when rc's next attempt, at model, is
+// held at uniform or the level's part of it (levelHold). Caller must hold res.mu.
+func (p *Plugin) holdMoves(rc *models.RequestContext, res *orgBudgetReservation, model string, uniform int64, unpriced bool) []*holdMove {
 	var moves []*holdMove
 	for _, h := range res.holds {
-		m := &holdMove{orgHold: h, to: heldAs{uniform, h.bookedModel(rc)}, limit: h.limit}
+		amount := p.levelHold(rc, h.counter, model, uniform, res.admit)
+		m := &holdMove{orgHold: h, to: heldAs{amount, h.bookedModel(rc)}, limit: h.limit}
 		modelLimit, _ := perModelLimit(h.perModel, m.to.model, h.isProvider)
 		m.modelLimit = max(modelLimit, 0)
 		if unpriced {
@@ -678,7 +727,9 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 		case holdFits:
 			return nil
 		case limitSpent:
-			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), nil, now)
+			msg := spentMessage(h.level, h.key, named, spent, limit, h.period) +
+				unpricedSpentNote(unpricedOnOwnKey(rc, e), h.counter.hasUnpricedBooked(h.period, now))
+			return blockedMove(rc, h, msg, nil, now)
 		case overWorstCase:
 			msg := worstCaseMessage(h.level, h.key, float64(amount)/1e6, limit-spent)
 			if named != "" {
@@ -748,4 +799,20 @@ func spentMessage(level, key, named string, spent, limit float64, period string)
 		return fmt.Sprintf("%s '%s' budget exceeded: %s", level, key, of)
 	}
 	return "org budget exceeded: " + of
+}
+
+// unpricedSpentNote appends an explanation when a spent blocking limit refuses
+// a call for a model with no price, or when unpriced calls booked conservative
+// spend into that counter in the current period.
+func unpricedSpentNote(callUnpriced, counterHasUnpriced bool) string {
+	switch {
+	case callUnpriced && counterHasUnpriced:
+		return "; this model has no price, and unpriced calls were counted conservatively against this budget (at the highest prior call or the full limit). Set a price for the model in Org config > Budgets > Custom pricing to count future calls at actual cost"
+	case callUnpriced:
+		return "; this model has no price, so blocking budgets count each call conservatively (at the highest prior call or the full limit). Set a price for the model in Org config > Budgets > Custom pricing to count future calls at actual cost"
+	case counterHasUnpriced:
+		return "; this total includes conservative spend counted for calls to models without a price. Set prices for unpriced models in Org config > Budgets > Custom pricing to count future calls at actual cost"
+	default:
+		return ""
+	}
 }

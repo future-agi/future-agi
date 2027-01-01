@@ -188,7 +188,7 @@ describe("run_experiment.py and run_experiment.ts stay short", () => {
     });
     expect(shortScript({ lang: "typescript", ...IDS })).toMatchObject({
       fileName: "run_experiment.ts",
-      install: "npm i @future-agi/sdk",
+      install: "npm i @future-agi/sdk@latest",
       runCommand: "npx tsx run_experiment.ts",
       needs: "Needs @future-agi/sdk newer than 0.4.0.",
     });

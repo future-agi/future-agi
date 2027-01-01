@@ -137,21 +137,50 @@ class RootSupervisorConfig(unittest.TestCase):
 class StartAsRoot(unittest.TestCase):
     """bin/start started as root drops to 10001 before anything else runs."""
 
-    def run_start(self, uid: str, *args: str, env: dict[str, str] | None = None, stderr=subprocess.PIPE):
+    def run_start(
+        self, uid: str, *args: str, env: dict[str, str] | None = None, stderr=subprocess.PIPE, setpcap: bool = True
+    ):
+        # Without CAP_SETPCAP setpriv cannot change the bounding set and exits.
+        refuse = "" if setpcap else 'case "$*" in *--bounding-set*) exit 127 ;; esac\n'
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
             stub(bin_dir, "id", f'if [ "${{1:-}}" = "-u" ]; then echo {uid}; else exec /usr/bin/id "$@"; fi\n')
-            stub(bin_dir, "setpriv", 'printf "setpriv %s\\n" "$*"; printf "HOME=%s\\n" "$HOME"\n')
+            stub(bin_dir, "setpriv", refuse + 'printf "setpriv %s\\n" "$*"; printf "HOME=%s\\n" "$HOME"\n')
             stub(bin_dir, "chown", 'printf "chown %s\\n" "$*"\n')
             path = f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"
-            return subprocess.run(
+            # /app exists only in the image, so the log folder is one here.
+            self.logs = bin_dir / "tfc" / "logs"
+            result = subprocess.run(
                 ["bash", str(START), *args],
-                env={"PATH": path, "LC_ALL": "C", **(env or {})},
+                env={
+                    "PATH": path,
+                    "LC_ALL": "C",
+                    "FI_STANDALONE_LOG_DIR": str(self.logs),
+                    **(env or {}),
+                },
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=stderr,
                 check=False,
             )
+            self.log_created = (self.logs / "wsgi.log").is_file()
+            return result
+
+    def stdio_chowns(self, result) -> list[str]:
+        """The chown calls after those for the log folder, which are exactly
+        two: the folder and the log file created in it, never followed (-h)."""
+        chowned = [
+            line for line in result.stdout.splitlines() if line.startswith("chown ")
+        ]
+        self.assertTrue(self.log_created)
+        self.assertEqual(
+            chowned[:2],
+            [
+                f"chown -h 10001:10001 {self.logs}",
+                f"chown -h 10001:10001 {self.logs}/wsgi.log",
+            ],
+        )
+        return chowned[2:]
 
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "the image is Linux: bin/start reads /proc")
     def test_root_drops_to_the_service_user_with_nothing_left(self):
@@ -161,7 +190,7 @@ class StartAsRoot(unittest.TestCase):
         # Docker's stdout/stderr pipes go to 10001 first: supervisord re-opens
         # /dev/stdout and /dev/stderr. The shell's own fds, never chown's
         # (whose stderr is redirected).
-        chowned = [line for line in lines if line.startswith("chown ")]
+        chowned = self.stdio_chowns(result)
         self.assertEqual(len(chowned), 2, lines)
         self.assertRegex(chowned[0], r"^chown 10001:10001 /proc/(\d+)/fd/1$")
         self.assertRegex(chowned[1], r"^chown 10001:10001 /proc/(\d+)/fd/2$")
@@ -172,13 +201,100 @@ class StartAsRoot(unittest.TestCase):
         )
         self.assertIn("HOME=/home/futureagi", lines)
         self.assertNotIn("one-off", lines)
+        self.assertNotIn("SETPCAP", result.stderr)
+
+    @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "the image is Linux: bin/start reads /proc")
+    def test_a_compose_file_without_setpcap_still_starts_the_app_without_root(self):
+        # The capabilities docker-compose.yml granted before SETPCAP was added.
+        result = self.run_start("0", "echo", "one-off", setpcap=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"setpriv --reuid=10001 --regid=10001 --init-groups --inh-caps=-all -- {START} echo one-off",
+            result.stdout.splitlines(),
+        )
+        self.assertIn("docker-compose.yml is older than this image", result.stderr)
+        self.assertEqual(len(self.stdio_chowns(result)), 2, result.stdout)
+
+    def test_the_log_folder_is_the_backends_unless_a_test_sets_another(self):
+        start = START.read_text(encoding="utf-8")
+        self.assertIn(
+            "\n    prepare_backend_logs "
+            '"${FI_STANDALONE_LOG_DIR:-/app/backend/tfc/logs}"\n',
+            start,
+        )
+        self.assertEqual(start.count("FI_STANDALONE_LOG_DIR"), 1)
+
+    def test_blank_or_whitespace_log_dir_defaults_to_backend_logs(self):
+        for raw in ("", "   ", "\t \n "):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
+                bin_dir = Path(tmp) / "bin"
+                work_dir = Path(tmp) / "work"
+                bin_dir.mkdir()
+                work_dir.mkdir()
+                stub(
+                    bin_dir,
+                    "id",
+                    'if [ "${1:-}" = "-u" ]; then echo 0; '
+                    'else exec /usr/bin/id "$@"; fi\n',
+                )
+                stub(bin_dir, "setpriv", "exit 0\n")
+                stub(bin_dir, "mkdir", 'printf "mkdir %s\\n" "$*"\nexit 42\n')
+                path = f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+                result = subprocess.run(
+                    ["bash", str(START), "echo", "one-off"],
+                    cwd=work_dir,
+                    env={
+                        "PATH": path,
+                        "LC_ALL": "C",
+                        "FI_STANDALONE_LOG_DIR": raw,
+                    },
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(
+                    result.stdout.splitlines(),
+                    ["mkdir -p /app/backend/tfc/logs"],
+                )
+                self.assertIn("cannot create /app/backend/tfc/logs", result.stderr)
+                self.assertEqual(list(work_dir.iterdir()), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            logs_dir = Path(tmp) / "tfc" / "logs"
+            bin_dir.mkdir()
+            stub(bin_dir, "chown", 'printf "chown %s\\n" "$*"\n')
+            path = f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+            result = run_bash(
+                'source "$1"; prepare_backend_logs "$2"',
+                f"  {logs_dir}  ",
+                path=path,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((logs_dir / "wsgi.log").is_file())
+            self.assertEqual(
+                result.stdout.splitlines(),
+                [
+                    f"chown -h 10001:10001 {logs_dir}",
+                    f"chown -h 10001:10001 {logs_dir}/wsgi.log",
+                ],
+            )
+
+    def test_every_drop_from_root_uses_the_resolved_flags(self):
+        start = START.read_text(encoding="utf-8")
+        self.assertEqual(start.count('"${DROP_CAPS[@]}" -- '), 2)
+        main = start.split('if [ "${BASH_SOURCE[0]}" != "$0" ]; then', 1)[1]
+        self.assertLess(
+            main.index("\n    resolve_drop_caps\n"), main.index("\n        start_isolated_objects\n")
+        )
 
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "the image is Linux: bin/start reads /proc")
     def test_only_pipes_and_ttys_change_owner(self):
         # stderr on /dev/null (a device): left alone, stdout (a pipe) handed over.
         result = self.run_start("0", "echo", "one-off", stderr=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0)
-        chowned = [line for line in result.stdout.splitlines() if line.startswith("chown ")]
+        chowned = self.stdio_chowns(result)
         self.assertEqual(len(chowned), 1, result.stdout)
         self.assertTrue(chowned[0].endswith("/fd/1"), chowned)
 
@@ -197,6 +313,7 @@ class StartAsRoot(unittest.TestCase):
                 result = self.run_start(uid, "echo", "one-off", env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), ["one-off"])
+                self.assertFalse(self.log_created)
 
 
 class StartHelpers(unittest.TestCase):
@@ -383,7 +500,7 @@ class ComposePosture(unittest.TestCase):
             with self.subTest(file=name):
                 services = self.load(name)["services"]
                 self.assertIn(
-                    "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080",
+                    "${FI_UI_BIND-}:${FRONTEND_PORT:-3000}:8080",
                     services["frontend"]["ports"],
                 )
 

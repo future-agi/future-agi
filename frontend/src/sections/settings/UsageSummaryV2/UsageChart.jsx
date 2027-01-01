@@ -1,6 +1,7 @@
 /**
- * Usage time-series chart — usage for a selected dimension, by day, or by month
- * over a range. Free allowances are monthly, so no line is drawn for them.
+ * Usage time-series chart — one bar of usage for a selected dimension per day,
+ * or per month over a range. Free allowances are monthly, so no line is drawn
+ * for them.
  */
 
 import { useMemo } from "react";
@@ -11,8 +12,10 @@ import { Box, Typography, Skeleton, Stack } from "@mui/material";
 import ApexChart from "react-apexcharts";
 
 import LoadFailedState from "src/components/load-failed-state";
+import { chartAxisColors, seriesColor } from "src/theme/data-colors";
 import axios, { endpoints } from "src/utils/axios";
-import { formatUsageUnit } from "src/utils/format-number";
+import { usageBars } from "./usage-chart-bars";
+import { formatUsageUnit } from "./usage-units";
 
 UsageChart.propTypes = {
   dimension: PropTypes.string.isRequired,
@@ -50,16 +53,11 @@ export default function UsageChart({
     meta: { errorHandled: true },
   });
 
-  const maxUsage = useMemo(
-    () =>
-      Math.max(
-        0,
-        ...(seriesData || []).map(
-          (/** @type {{ usage: number }} */ d) => d.usage,
-        ),
-      ),
-    [seriesData],
+  const bars = useMemo(
+    () => usageBars(seriesData, { period, periodEnd }),
+    [seriesData, period, periodEnd],
   );
+  const maxUsage = Math.max(0, ...bars.map((bar) => bar.usage));
 
   const yAxisFormatter = useMemo(() => {
     let divisor = 1;
@@ -83,68 +81,61 @@ export default function UsageChart({
     };
   }, [maxUsage]);
 
-  const chartOptions = useMemo(
-    () => ({
+  const barColor = seriesColor(theme, 0);
+  const chartOptions = useMemo(() => {
+    const axis = chartAxisColors(theme);
+    return {
       chart: {
-        type: "area",
+        type: "bar",
         toolbar: { show: false },
         zoom: { enabled: false },
         background: "transparent",
         fontFamily: theme.typography.fontFamily,
+        foreColor: axis.foreColor,
       },
-      colors: [theme.palette.primary.main],
-      fill: {
-        type: "gradient",
-        gradient: {
-          shadeIntensity: 1,
-          opacityFrom: 0.4,
-          opacityTo: 0.05,
-          stops: [0, 100],
+      colors: [barColor],
+      plotOptions: {
+        bar: {
+          columnWidth: "64%",
+          borderRadius: 2,
+          borderRadiusApplication: "end",
         },
       },
-      stroke: { curve: "smooth", width: 2.5 },
+      states: { hover: { filter: { type: "none" } } },
+      stroke: { width: 0 },
       dataLabels: { enabled: false },
       xaxis: {
-        type: "datetime",
-        labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        },
+        type: "category",
+        categories: bars.map((bar) => bar.label),
+        // A month of days has no room for a label under each bar.
+        tickAmount: 10,
+        labels: { rotate: 0, style: { fontSize: "11px" } },
         axisBorder: { show: false },
         axisTicks: { show: false },
+        tooltip: { enabled: false },
       },
       yaxis: {
-        labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-          formatter: yAxisFormatter,
-        },
+        min: 0,
+        forceNiceScale: true,
+        labels: { style: { fontSize: "11px" }, formatter: yAxisFormatter },
       },
       grid: {
-        borderColor: theme.palette.divider,
+        borderColor: axis.gridColor,
         strokeDashArray: 3,
         xaxis: { lines: { show: false } },
       },
       tooltip: {
         theme: theme.palette.mode,
-        x: { format: "MMM dd" },
         y: {
           formatter: (val) =>
             `${val?.toLocaleString()} ${formatUsageUnit(displayUnit, val)}`,
         },
       },
-    }),
-    [theme, displayUnit, yAxisFormatter],
-  );
+    };
+  }, [theme, barColor, bars, displayUnit, yAxisFormatter]);
   const chartSeries = useMemo(
-    () => [
-      {
-        name: "Usage",
-        data: (seriesData || []).map((d) => ({
-          x: new Date(d.date).getTime(),
-          y: d.usage,
-        })),
-      },
-    ],
-    [seriesData],
+    () => [{ name: "Usage", data: bars.map((bar) => bar.usage) }],
+    [bars],
   );
 
   if (isLoading) {
@@ -161,7 +152,7 @@ export default function UsageChart({
     );
   }
 
-  if (!seriesData || seriesData.length === 0) {
+  if (maxUsage === 0) {
     return (
       <Box
         sx={{
@@ -188,7 +179,7 @@ export default function UsageChart({
     <Box>
       <ApexChart
         key={`${dimension}-${displayUnit}`}
-        type="area"
+        type="bar"
         series={chartSeries}
         options={apexOptions}
         height={250}
@@ -202,14 +193,16 @@ export default function UsageChart({
         <Stack direction="row" spacing={0.75} alignItems="center">
           <Box
             sx={{
-              width: 18,
-              height: 2,
-              borderRadius: 1,
-              bgcolor: theme.palette.primary.main,
+              width: 10,
+              height: 10,
+              borderRadius: 0.25,
+              bgcolor: barColor,
             }}
           />
           <Typography variant="caption" color="text.secondary">
-            {periodEnd ? "Usage" : "Daily usage"}
+            {periodEnd && periodEnd !== period
+              ? "Usage by month"
+              : "Daily usage"}
           </Typography>
         </Stack>
       </Stack>

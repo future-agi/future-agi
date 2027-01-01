@@ -16,7 +16,6 @@ import {
   FeedbackBanners,
   SettingsCard,
 } from "src/sections/omega/deployments/detail/settings/SettingsPrimitives";
-import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
 import OmegaNotEnabledPage from "src/sections/omega/shell/OmegaNotEnabledPage";
 import ProductGate from "src/sections/omega/shell/ProductGate";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
@@ -157,7 +156,7 @@ function SlackBody() {
     };
   }, [read]);
 
-  const change = async (send, done, onceConfirmed = "") => {
+  const change = async (send, done) => {
     reading.current += 1;
     setPending(true);
     setError("");
@@ -171,12 +170,7 @@ function SlackBody() {
           `${slackProblem(err)} The change may be made all the same: look at what is connected now before you try again.`,
         );
         await read();
-      } else
-        setError(
-          isReauthNeeded(err) && onceConfirmed
-            ? `${slackProblem(err)} ${onceConfirmed}`
-            : slackProblem(err),
-        );
+      } else setError(slackProblem(err));
     } finally {
       setPending(false);
     }
@@ -195,7 +189,6 @@ function SlackBody() {
     change(
       () => api.connectNoticeSlack({ botToken }),
       "Slack is connected. The token was sent once and is not shown again.",
-      "Paste the token again: it was not kept on this page.",
     );
   };
 

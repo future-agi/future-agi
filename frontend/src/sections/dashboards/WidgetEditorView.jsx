@@ -134,7 +134,7 @@ import {
   DISTRIBUTION_CHART_TYPE,
   buildDistributionQueryConfig,
   escapeHtml,
-  formatUtcBucketTimestamp,
+  formatBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
@@ -144,6 +144,8 @@ import {
   getExactDashboardResult,
   getDashboardMetricSeriesState,
   isDistributionQuery,
+  isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   getPlottedChartSeries,
   getChartTimeWindow,
   getTableBucketPlan,
@@ -4598,6 +4600,11 @@ function WidgetEditorBody() {
         formatValueWithConfig(val, cfg, { fallbackDecimals, includeUnit });
     const formatVal = makeFormatter(leftAxisFormatConfig);
     const isDenseSeries = isDenseChartSeries(plottedChartSeries);
+    const effectiveGranularity = previewResult?.granularity || granularity;
+    const useLocalTime = isSubDayGranularity(effectiveGranularity, chartSeries);
+    const tooltipDateFmt = getBucketDateFormat(effectiveGranularity, {
+      series: chartSeries,
+    });
     return {
       chart: {
         type: apexType,
@@ -4610,6 +4617,7 @@ function WidgetEditorBody() {
           speed: 400,
         },
         events: {
+          beforeMount: patchApexTimeScaleMidnightTick,
           mouseMove: (event, chartContext, config) => {
             const el = chartContext?.el;
             if (!el || !config) return;
@@ -4752,7 +4760,7 @@ function WidgetEditorBody() {
             labels: {
               show: axisConfig.xAxis.visible,
               style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-              datetimeUTC: true,
+              datetimeUTC: !useLocalTime,
               datetimeFormatter: {
                 year: "MMMM",
                 month: "MMMM",
@@ -4906,9 +4914,11 @@ function WidgetEditorBody() {
             style: { fontSize: "11px" },
             x: {
               formatter: (val) =>
-                formatUtcBucketTimestamp(
+                formatBucketTimestamp(
                   val,
-                  getBucketDateFormat(previewResult?.granularity),
+                  tooltipDateFmt,
+                  effectiveGranularity,
+                  chartSeries,
                 ),
             },
             y: {
@@ -4917,7 +4927,10 @@ function WidgetEditorBody() {
                   ? "-"
                   : escapeHtml(String(formatVal(val) ?? "")),
               title: {
-                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+                formatter: (seriesName) =>
+                  seriesName != null && String(seriesName) !== ""
+                    ? `${escapeHtml(String(seriesName))}: `
+                    : "",
               },
             },
           }
@@ -4938,9 +4951,11 @@ function WidgetEditorBody() {
                   : null;
               const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
               const dateStr = ts
-                ? formatUtcBucketTimestamp(
+                ? formatBucketTimestamp(
                     ts,
-                    getBucketDateFormat(previewResult?.granularity),
+                    tooltipDateFmt,
+                    effectiveGranularity,
+                    chartSeries,
                   )
                 : "";
               const fmtVal = formatVal(val);
@@ -4989,6 +5004,7 @@ function WidgetEditorBody() {
     isDark,
     leftAxisFormatConfig,
     previewResult?.granularity,
+    granularity,
   ]);
 
   // Horizontal bar / stacked bar: shared row builder
@@ -5531,13 +5547,19 @@ function WidgetEditorBody() {
                 previewSeries,
                 aggColumnLabel,
                 isDistributionChart,
-                formatBucket: (x) =>
-                  formatUtcBucketTimestamp(
+                formatBucket: (x) => {
+                  const exportGranularity =
+                    previewResult?.granularity || granularity;
+                  return formatBucketTimestamp(
                     x,
-                    getBucketDateFormat(previewResult?.granularity, {
+                    getBucketDateFormat(exportGranularity, {
                       variant: "export",
+                      series: previewSeries,
                     }),
-                  ),
+                    exportGranularity,
+                    previewSeries,
+                  );
+                },
                 getSeriesScalar,
               });
               const csv = buildWidgetExportCsv(header, rows);
@@ -5563,13 +5585,19 @@ function WidgetEditorBody() {
                 previewSeries,
                 aggColumnLabel,
                 isDistributionChart,
-                formatBucket: (x) =>
-                  formatUtcBucketTimestamp(
+                formatBucket: (x) => {
+                  const exportGranularity =
+                    previewResult?.granularity || granularity;
+                  return formatBucketTimestamp(
                     x,
-                    getBucketDateFormat(previewResult?.granularity, {
+                    getBucketDateFormat(exportGranularity, {
                       variant: "export",
+                      series: previewSeries,
                     }),
-                  ),
+                    exportGranularity,
+                    previewSeries,
+                  );
+                },
                 getSeriesScalar,
               });
               const csv = buildWidgetCopyTsv(header, rows);
@@ -5915,7 +5943,7 @@ function WidgetEditorBody() {
             !previewPreparing &&
             !previewFailureBlocksRendering
               ? (() => {
-                  const maxVal = barData.maxVal || 1;
+                  const { maxVal } = barData;
                   const allIndicesBar = previewSeries.map((_, idx) => idx);
                   const toggleBarSeries = (si) => {
                     const current = visibleSeries || new Set(allIndicesBar);
@@ -6099,15 +6127,10 @@ function WidgetEditorBody() {
                                           seriesColorMap,
                                           palette,
                                         );
-                                        const pct =
-                                          maxVal > 0
-                                            ? (Math.abs(seg.numericValue) /
-                                                maxVal) *
-                                              100
-                                            : 0;
-                                        const segWidth = isStacked
-                                          ? pct
-                                          : Math.max(pct, 1);
+                                        const segWidth =
+                                          (Math.abs(seg.numericValue) /
+                                            maxVal) *
+                                          100;
                                         return (
                                           <Box
                                             key={seg.key}
@@ -6378,10 +6401,12 @@ function WidgetEditorBody() {
                         // minute granularity, so empty buckets are dropped and
                         // the remainder capped (TH-7757).
                         const bucketPlan = getTableBucketPlan(chartSeries);
-                        const dateFmt = getBucketDateFormat(
-                          previewResult?.granularity || granularity,
-                          { variant: "compact" },
-                        );
+                        const tableGranularity =
+                          previewResult?.granularity || granularity;
+                        const dateFmt = getBucketDateFormat(tableGranularity, {
+                          variant: "compact",
+                          series: chartSeries,
+                        });
                         return (
                           <Box
                             sx={{
@@ -6514,9 +6539,11 @@ function WidgetEditorBody() {
                                           whiteSpace: "nowrap",
                                         }}
                                       >
-                                        {formatUtcBucketTimestamp(
+                                        {formatBucketTimestamp(
                                           pt.x,
                                           dateFmt,
+                                          tableGranularity,
+                                          chartSeries,
                                         )}
                                       </td>
                                       {chartSeries.map((s, si) => {
@@ -7020,13 +7047,18 @@ function WidgetEditorBody() {
                               >
                                 {isDistributionChart
                                   ? pt.x
-                                  : formatUtcBucketTimestamp(
+                                  : formatBucketTimestamp(
                                       pt.x,
                                       getBucketDateFormat(
                                         previewResult?.granularity ||
                                           granularity,
-                                        { variant: "compact" },
+                                        {
+                                          variant: "compact",
+                                          series: previewSeries,
+                                        },
                                       ),
+                                      previewResult?.granularity || granularity,
+                                      previewSeries,
                                     )}
                               </th>
                             ))}

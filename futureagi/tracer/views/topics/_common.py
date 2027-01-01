@@ -207,13 +207,47 @@ def credits_refused(gm, organization, project, *, sample_size: int):
     )
 
 
-def charge(organization, spend, source: str, source_id) -> None:
+def sample_refused(gm, organization, project, n_units: int):
+    """A refusal when the credits left, the project's own cap among them,
+    don't cover ``n_units`` sessions read with its reading model
+    (``credits_refused`` prices a few), else None. Nothing is refused where
+    nothing is billed."""
+    from tracer.views.insights import CREDIT_CHECK_UNAVAILABLE
+
+    try:
+        from ee.agenthub.topics import billing
+    except ImportError:
+        return None
+    try:
+        if not billing.cap_reached(organization, project, n_units=n_units):
+            return None
+    except billing.CreditCheckUnavailable:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            CREDIT_CHECK_UNAVAILABLE,
+            code="credit_check_unavailable",
+        )
+    return gm.custom_error_response(
+        status.HTTP_402_PAYMENT_REQUIRED,
+        "The AI credits left don't cover this sample. Raise the limit or use Basic.",
+        code="credits_exhausted",
+    )
+
+
+def charge(organization, spend, source: str, source_id, *, workspace_id=None) -> None:
     """Charges a step's model spend as AI credits the way Insights charges
     its preview (nothing off Cloud). The step ran on this deployment's
     models."""
     from tracer.views import insights as insight_views
 
-    insight_views._charge(organization, spend.cost_usd, source, source_id, spend=spend)
+    insight_views._charge(
+        organization,
+        spend.cost_usd,
+        source,
+        source_id,
+        spend=spend,
+        workspace_id=workspace_id,
+    )
 
 
 def current_version(project, lens: str) -> int:

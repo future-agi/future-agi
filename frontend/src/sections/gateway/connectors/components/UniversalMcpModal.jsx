@@ -33,6 +33,7 @@ import {
   buildUniversalClientSnippet,
   omegaOAuthEndpoints,
   resolveEffectiveMcpEndpoint,
+  snippetFile,
   validOmegaClientId,
 } from "./universalMcpExposure";
 
@@ -45,7 +46,8 @@ const CLIENT_TABS = [
   { id: "codex", label: "Codex" },
   { id: "chatgpt", label: "ChatGPT" },
   { id: "omega-cli", label: "Omega CLI" },
-  { id: "sdk", label: "Python / TS SDK" },
+  { id: "sdk", label: "Python SDK" },
+  { id: "sdk-ts", label: "TypeScript SDK" },
 ];
 
 export default function UniversalMcpModal({
@@ -591,7 +593,7 @@ export default function UniversalMcpModal({
                     virtual server.
                     <InfoHint
                       label="Why /mcp shows 0 tools"
-                      title="Catalog connectors are not served on the default /mcp compatibility view unless the key is bound to a virtual server or an organization default virtual server is set."
+                      title="Tools reach the default /mcp endpoint when the key is bound to a virtual server or an organization default virtual server is set. A named endpoint keeps key access explicit."
                     />
                   </>
                 )}
@@ -833,6 +835,19 @@ export default function UniversalMcpModal({
                 inputProps={{ "data-testid": "universal-mcp-omega-client-id" }}
               />
             </Box>
+          )}
+          {snippetFile(clientTab) && (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="universal-mcp-snippet-file"
+              sx={{ px: 1.75, pt: 1.25 }}
+            >
+              Save in{" "}
+              <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+                {snippetFile(clientTab)}
+              </Box>
+            </Typography>
           )}
           <Box
             component="pre"

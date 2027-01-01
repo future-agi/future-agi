@@ -102,12 +102,15 @@ func TestShippedCatalogRESTProvidersSatisfyHostKindSpecAndLivenessGates(t *testi
 
 	for _, mustBeActive := range []string{
 		"activecampaign", "adyen", "auth0", "azure-devops", "brave-search",
-		"clockify", "confluence", "discord", "elasticsearch", "ghost-cms",
-		"gmail", "google-calendar", "google-docs", "google-drive",
-		"google-meet", "google-sheets", "google-slides", "google-tasks",
+		"clockify", "confluence", "discord", "elasticsearch", "gcp-gcs",
+		"gcp-pubsub", "ghost-cms", "gmail", "google-admin", "google-calendar",
+		"google-chat", "google-contacts", "google-docs", "google-drive",
+		"google-forms", "google-meet", "google-sheets", "google-slides",
+		"google-tasks",
 		"jira", "line", "mailgun", "mailjet", "metabase",
-		"microsoft-excel", "microsoft-onedrive", "microsoft-outlook",
-		"microsoft-sharepoint", "microsoft-teams",
+		"microsoft-excel", "microsoft-onedrive", "microsoft-onenote",
+		"microsoft-outlook", "microsoft-planner", "microsoft-sharepoint",
+		"microsoft-teams", "microsoft-todo",
 		"okta", "openai", "printify", "sendgrid", "serper",
 		"shipengine", "shopify", "spotify", "woocommerce",
 	} {

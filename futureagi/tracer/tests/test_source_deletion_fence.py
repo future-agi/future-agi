@@ -16,6 +16,7 @@ from django.db import close_old_connections, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from mcp_server.api_executor import load_urlconf_outside_workspace
 from tfc.temporal.eval_tasks.activities import _requeue_lost_entry_sync
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
@@ -44,6 +45,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture(autouse=True)
 def external_edges(monkeypatch):
     assert connection.vendor == "postgresql"
+    # A collector delete imports the task modules before it takes a lock. Made
+    # first by the second connection, that could take longer than
+    # ``blocked_query`` waits for it; the routes import them.
+    load_urlconf_outside_workspace()
     monkeypatch.setattr("tfc.ee_gates.forget_analysis_evidence", lambda run_id: None)
     monkeypatch.setattr(
         "tracer.services.project_deletion._pause_eval_task_workflows", lambda ids: None
@@ -149,6 +154,9 @@ def worker(operation, ready, pid):
 
 
 def blocked_query(pid):
+    # Postgres reads the query before it looks at the locks, so one look can
+    # name the statement before the one that waits: two looks have to agree.
+    seen = None
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         with connection.cursor() as cursor:
@@ -159,8 +167,9 @@ def blocked_query(pid):
                 [pid],
             )
             row = cursor.fetchone()
-        if row:
+        if row and row == seen:
             return row[0]
+        seen = row
         time.sleep(0.02)
     pytest.fail("second connection did not block on the expected fence")
 

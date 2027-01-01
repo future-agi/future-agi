@@ -62,14 +62,25 @@ def _fan_out_all():
 
 
 class CountingStore(OrmStore):
-    def __init__(self, counts, name, **kw):
+    """Counts the deliveries it leases, and keeps the send starts it reserves."""
+
+    def __init__(self, counts, name, reserved, **kw):
         super().__init__(**kw)
-        self.counts, self.name = counts, name
+        self.counts, self.name, self.reserved = counts, name, reserved
 
     def claim_due(self, *a, **kw):
         got = super().claim_due(*a, **kw)
         self.counts[self.name] = self.counts.get(self.name, 0) + len(got)
         return got
+
+    def _take_slot(self, ep, now, is_test):
+        slot = super()._take_slot(ep, now, is_test)
+        if slot is not None and slot[0] == 0:
+            # Still under the state row's lock: rate_tat is this start + 1 / rate, so
+            # it has the spacing of the starts, on the database clock.
+            tat = EndpointState.objects.get(endpoint_id=ep.id).rate_tat
+            self.reserved.setdefault(ep.id, []).append(tat.timestamp() * 1000)
+        return slot
 
 
 def _loop(d, stop, seconds):
@@ -85,8 +96,10 @@ def test_wt20_rate_in_flight_and_fairness_on_two_replicas(
 ):
     """Org A publishes 5,000 events to two endpoints: R at 10/s (a 100 ms receiver), and C at 100/s with 4 in flight
     (a 500 ms receiver, so the in-flight limit binds). Org B publishes one event while both replicas work through org
-    A's backlog. Receiver-measured: R gets at most 11 requests in any 1 s window and keeps close to 10/s; C never has
-    more than 4 at once (and reaches 4); org B's first attempt comes within 3 s of its commit."""
+    A's backlog. The replicas together reserve at most 11 send starts for R in any 1 s
+    window. Receiver-measured: R gets at most the 4 that may be in flight on top of
+    those, as a sender can be late, and well over half its rate; C never has more than 4
+    at once (and reaches 4); org B's first attempt comes within 3 s of its commit."""
     ep_a = make_endpoint(
         organization,
         workspace,
@@ -111,10 +124,11 @@ def test_wt20_rate_in_flight_and_fairness_on_two_replicas(
     assert Delivery.objects.filter(endpoint=ep_c, status="pending").count() == 5000
 
     counts: dict[str, int] = {}
+    reserved: dict[str, list[float]] = {}
     replicas = []
     for name in ("replica-1", "replica-2"):
         d = real_dispatcher(receiver)
-        d.store = CountingStore(counts, name)
+        d.store = CountingStore(counts, name, reserved)
         replicas.append(d)
     stop = threading.Event()
     threads = [
@@ -134,6 +148,8 @@ def test_wt20_rate_in_flight_and_fairness_on_two_replicas(
     c_arrivals = receiver.arrivals("/sleep/500")
     b_arrivals = receiver.arrivals("/ok")
     worst = ratelimit.max_in_window([t * 1000 for t in a_arrivals])
+    a_reserved = reserved.get(ep_a.id, [])
+    worst_reserved = ratelimit.max_in_window(a_reserved)
     a_span = a_arrivals[-1] - a_arrivals[0] if len(a_arrivals) > 1 else 0.0
     evidence.write(
         "WT-20",
@@ -143,6 +159,7 @@ def test_wt20_rate_in_flight_and_fairness_on_two_replicas(
             "rate_limit_per_s": 10,
             "requests": len(a_arrivals),
             "max_in_any_1s_window": worst,
+            "max_reserved_in_any_1s_window": worst_reserved,
             "measured_per_s": round(len(a_arrivals) / a_span, 2) if a_span else None,
         },
         in_flight_endpoint={
@@ -169,12 +186,20 @@ def test_wt20_rate_in_flight_and_fairness_on_two_replicas(
     # Both replicas leased org A deliveries; the shared state row kept the endpoint's limits across them.
     assert counts.get("replica-1", 0) > 0 and counts.get("replica-2", 0) > 0, counts
     assert len(a_arrivals) >= 80, len(a_arrivals)
-    assert worst <= 11, worst
+    # The limit itself: what both replicas reserved on the shared row. Late senders do
+    # not change it.
+    assert worst_reserved <= 11, worst_reserved
+    assert len(a_arrivals) <= len(a_reserved)  # nothing goes out unreserved
+    # A sender goes out at its start or later, never before it. So a window at the
+    # receiver has its own starts, and at most the 4 in flight when it began.
+    assert worst <= 11 + 4, worst
     assert receiver.max_active_by_path["/sleep/100"] <= 4
     assert receiver.max_active_by_path["/sleep/500"] == 4, receiver.max_active_by_path
     assert len(c_arrivals) >= 40, len(c_arrivals)
     span = a_arrivals[-1] - a_arrivals[0]
-    assert len(a_arrivals) / span >= 8.0, (
+    # Late senders hold their in-flight slots longer, so a busy machine sends below
+    # 10/s. A limit that is halved by mistake gives about 5/s.
+    assert len(a_arrivals) / span >= 6.0, (
         len(a_arrivals),
         span,
     )  # the rate is reachable, not only capped

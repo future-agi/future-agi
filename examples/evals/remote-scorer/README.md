@@ -1,6 +1,6 @@
 # Remote scorer · Future AGI eval example
 
-`server.py` is a stdlib scorer for a **Remote scorer** eval. Future AGI sends it each row and the output, signed, and stores its answer as the eval's score. It checks the signature, rejects a timestamp older than 5 minutes, accepts either signature while a secret rotates, and scores by one documented rule: an order id like `A-1234` in the output gives `0.7`, anything else `0.2`.
+`server.py` is a stdlib scorer for a **Remote scorer** eval. Future AGI sends it each row and the output, signed, and stores its answer as the eval's score. It verifies the `X-FutureAGI-Signature` HMAC-SHA256 signature over the raw request body, accepts either signature while a secret rotates, and scores by one documented rule: an order id like `A-1234` in the output gives `0.7`, anything else `0.2`.
 
 ## Run it
 
@@ -11,30 +11,27 @@ python3 -I server.py --secret <secret> --fail-first 2             # two 503s, th
 python3 -I server.py --secret <secret> --answer 1.4               # an answer Future AGI rejects
 ```
 
-Then Evals › your remote scorer › **Test on one row** with `http://127.0.0.1:8787/score` (called from your browser). Runs need an https URL Future AGI can reach.
+Runs and **Test on one row** need a public `https://` URL Future AGI can reach (private and local addresses are blocked). Expose `server.py` behind HTTPS to call it from **Evals › your remote scorer › Test on one row**, or run `python3 -I server.py --self-test` locally.
 
 ## The request
 
 `POST <your URL>` with:
 
-| Header                  | Value                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `Content-Type`          | `application/json`                                                                               |
-| `X-FutureAGI-Event`     | `eval.score`                                                                                     |
-| `X-FutureAGI-Delivery`  | one id per (scorer version, run, row, the run's try), the same on every HTTP retry: dedupe on it |
-| `X-FutureAGI-Signature` | `t=<unix>,v1=<hex>`: HMAC-SHA256 of `"<t>.<raw body>"` with your signing secret                  |
-| `Authorization`         | `Bearer …` instead of the signature, for a bearer or OAuth scorer                                |
+| Header                  | Value                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| `Content-Type`          | `application/json`                                                                                   |
+| `X-FutureAGI-Signature` | `sha256=<hex>`: hex HMAC-SHA256 of the raw request body with your signing secret (default HMAC auth) |
+| `Authorization`         | `Bearer …` instead of the signature, for a bearer or OAuth scorer (or your configured custom header) |
 
-`t` is taken on each try, so a retry carries a fresh one. A call that failed (an error status, no answer in time, an answer that is not valid) is never kept as your answer: the next Score a run asks again under the same delivery id, so dedupe on the id only once you have answered it. Each **Test on one row** is its own delivery. After **Rotate secret**, Future AGI signs with the new and the old secret for 24 hours: the header carries two `v1` values, and either one matching is enough.
+After **Rotate secret**, Future AGI signs with both the new and the previous secret for 24 hours: `X-FutureAGI-Signature` carries two comma-separated values (`sha256=<new>,sha256=<old>`), and either one matching your secret is enough. Compare digests in constant time (`hmac.compare_digest`).
 
 The body (`sample_request.json`):
 
 ```json
-{"scorer": {"id", "name", "version"}, "run": {"id", "label"} | null, "row": {"id", "label"},
- "inputs": {"<name>": "<column value>"}, "output": "<text>", "trace_id": "<id>" | null}
+{"inputs": {"<name>": "<column value>"}, "output": "<text>"}
 ```
 
-With **Send: the row, the output and the trace steps**, the body also has `steps: {span_type: [...], name: [...], input: [...], output: [...]}`, index-aligned with `null` kept.
+With **Send: the row, the output and the trace steps**, the body also includes `"trace": [...]`.
 
 ## The answer
 
@@ -53,16 +50,16 @@ A non-2xx answer reads `HTTP 503 from <host>` on the cell, no answer in the time
 
 | Part                                                                                        | Status                                                                           |
 | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Signature check, 5-minute window, either `v1` during a rotation                             | Runs as written                                                                  |
+| Signature check (`sha256=<hex>` over raw body, comma-separated rotation list)               | Runs as written                                                                  |
 | The scoring rule (`A-\d{4}` → 0.7, else 0.2)                                                | Runs as written                                                                  |
 | `--answer 1.4` (shows a score error), `--fail-first 2` (two 503s, so the third try answers) | Runs as written                                                                  |
-| CORS for `Test on one row` from your browser on localhost                                   | Runs as written                                                                  |
+| CORS headers (`OPTIONS` preflight and `Access-Control-Allow-Origin`)                        | Runs as written                                                                  |
 | Runs on Future AGI                                                                          | Needs an https URL Future AGI can reach: private and local addresses are blocked |
 
 ## Self-test (stdlib only)
 
 ```bash
-python3 -I server.py --self-test   # good signature, rotation, tampered body, stale t
+python3 -I server.py --self-test   # good signature, rotation, tampered body, missing and legacy signatures
 ```
 
 ## Time budget

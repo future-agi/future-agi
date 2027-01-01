@@ -19,11 +19,6 @@ from tracer.services.clickhouse.v2.span_reader import (
     ConflictingSpanOwnerError,
     UnscopedSpanReadError,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-    content_unavailable_sides,
-)
 from tracer.utils.skill_files_read import (
     nonspan_attributes,
     stored_events,
@@ -37,6 +32,13 @@ _NIL_UUID = "00000000-0000-0000-0000-000000000000"
 
 class SpansUnavailableForExport(RuntimeError):
     """Raised when one or more requested spans cannot be read for export."""
+
+
+class RowsRefusedBySchema(ValueError):
+    """A dataset set to reject does not accept these spans' rows.
+
+    Its text is safe to show: a column and a reason, never a span's content.
+    """
 
 
 CHUNK_SIZE = 500  # Process 500 spans at a time
@@ -345,9 +347,8 @@ def _export_span_rows(
             project_id=str(project_id) if project_id else None,
             org_id=str(org_id) if org_id else None,
         )
-    except (UnscopedSpanReadError, TrajectoryHydrationUnavailable):
-        # A missing scope fails every half too, and a hydration failure is
-        # retried as a whole: never bisect either.
+    except UnscopedSpanReadError:
+        # A missing scope fails every half too: never bisect it.
         raise
     except Exception:
         if len(span_ids) == 1:
@@ -386,8 +387,6 @@ def _child_tree_spans_by_trace_ids(
         )
     except (UnscopedSpanReadError, ConflictingSpanOwnerError):
         raise  # a missing scope or another owner's span fails every half too
-    except TrajectoryHydrationUnavailable:
-        raise  # never bisect a retryable hydration failure: retry it whole
     except Exception:
         if len(trace_ids) == 1:
             raise
@@ -442,10 +441,6 @@ def _serialize_span_trees_batch(
     for an org-wide export: the same trace id can exist in another tenant.
     With ``org_id``, a span of those traces tagged with another organization
     fails the read (``ConflictingSpanOwnerError``); a NULL tag is accepted.
-
-    A subtree holding a child span whose full content is unavailable raises
-    ``TrajectoryContentUnavailable``; with ``rejected`` given, that span id
-    is added to it instead and left out of the result.
     """
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -496,12 +491,7 @@ def _serialize_span_trees_batch(
             continue
 
         children_map = trace_children_maps.get(trace_id, {})
-        try:
-            result[str_span_id] = _build_subtree_from_dicts(children_map, str_span_id)
-        except TrajectoryContentUnavailable:
-            if rejected is None:
-                raise
-            rejected.add(str_span_id)
+        result[str_span_id] = _build_subtree_from_dicts(children_map, str_span_id)
 
     return result
 
@@ -512,14 +502,6 @@ def _build_subtree_from_dicts(children_map, parent_id, depth=0) -> list[dict]:
     children = children_map.get(parent_id, [])
     result = []
     for child in children:
-        if content_unavailable_sides(child):
-            # A child span whose full content is gone would land in the
-            # dataset as its preview: the row is refused instead.
-            raise TrajectoryContentUnavailable(
-                "child span content unavailable",
-                span_ids=(str(child.get("id", "")),),
-                surface="dataset_child_spans",
-            )
         child_data = {}
         for field_name in _CHILD_SPAN_FIELDS:
             value = _export_span_field_value(child, field_name)
@@ -559,13 +541,20 @@ def _json_text(value) -> str:
     return text
 
 
-def _serialize_cell_value(value, *, data_type=None, field_name=None):
-    """Serialize a value for storage in a Cell's TextField."""
+def _serialize_cell_value(value, *, data_type=None, field_name=None, json_text=False):
+    """Serialize a value for storage in a Cell's TextField.
+
+    Text is stored as it is, in a json column too: prompts and evaluators read
+    the cell's text. ``json_text`` stores a json column's text as a JSON string
+    instead, for a dataset that refuses a json cell which does not parse.
+    """
     from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
 
     if value is None:
         return None
-    if data_type == "json":
+    if data_type != "json":
+        value = unwrap_single_key_text_envelope(value)
+    elif json_text:
         if value == "":
             return None
         if (
@@ -575,7 +564,6 @@ def _serialize_cell_value(value, *, data_type=None, field_name=None):
         ):
             return value
         return _json_text(value)
-    value = unwrap_single_key_text_envelope(value)
     if isinstance(value, (dict, list)):
         return _json_text(value)
     return str(value)
@@ -883,6 +871,56 @@ def _replay_import_chunk(receipt, dataset_id):
     }
 
 
+def _rejecting_dataset(dataset_id):
+    """The dataset when it is set to reject rows that don't match its schema."""
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.services.dataset_schema import rejecting_schema
+
+    dataset = (
+        Dataset.no_workspace_objects.filter(id=dataset_id)
+        .only("id", "dataset_config")
+        .first()
+    )
+    if dataset is None or rejecting_schema(dataset) is None:
+        return None
+    return dataset
+
+
+def _schema_mismatches(dataset_id, column_mappings, rows):
+    """``{row index: reason}`` of the rows a dataset set to reject refuses.
+
+    Raises ``RowsRefusedBySchema`` when the dataset can take no row at all.
+    """
+    from model_hub.models.develop_dataset import Column
+    from model_hub.services.dataset_schema import SchemaMismatch, added_row_mismatches
+
+    dataset = _rejecting_dataset(dataset_id)
+    if dataset is None:
+        return {}
+    ids = [str(mapping["column_id"]) for mapping in column_mappings]
+    names = {
+        str(column_id): name
+        for column_id, name in Column.no_workspace_objects.filter(
+            id__in=ids
+        ).values_list("id", "name")
+    }
+    try:
+        return added_row_mismatches(
+            dataset,
+            (
+                {
+                    names[key]: value
+                    for key, value in zip(ids, row, strict=True)
+                    if key in names
+                }
+                for row in rows
+            ),
+        )
+    except SchemaMismatch as error:
+        reason = str(error.detail[0])  # type: ignore[index]
+        raise RowsRefusedBySchema(reason) from None
+
+
 def _next_row_order(dataset_id) -> int:
     """The number after the dataset's last row, a deleted one too. Locks the
     dataset row until the caller's transaction ends, and reads the primary."""
@@ -907,15 +945,7 @@ def _write_span_rows_and_cells(
     rejected: set[str] | None = None,
     import_chunk_identity=None,
 ):
-    """Read ``span_ids`` and write one dataset row (and its cells) per span.
-
-    A span whose full input/output, or a mapped child span's, is unavailable
-    would be written as its preview, which is never done. With ``rejected``
-    given, that row is refused and logged, its id is added to ``rejected``
-    and the other rows are still created. Without it (a caller that pairs
-    every span with a row), ``TrajectoryContentUnavailable`` is raised before
-    anything is written.
-    """
+    """Read ``span_ids`` and write one dataset row (and its cells) per span."""
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.topics.loop import TOPIC_FIELDS
@@ -955,13 +985,6 @@ def _write_span_rows_and_cells(
             topic_values = _topic_values(
                 reader, observation_spans, dataset_id, project_id
             )
-    # A span whose full input/output is unavailable would be written as
-    # its preview: that row is refused (never a silent preview), and the
-    # chunk's other rows are still created. The condition is permanent,
-    # so it is not raised for a retry.
-    rejected_ids: set[str] = {
-        str(span["id"]) for span in observation_spans if content_unavailable_sides(span)
-    }
 
     if len(observation_spans) != len(span_ids):
         missing = [str(s) for s in span_ids if str(s) not in by_id]
@@ -980,12 +1003,6 @@ def _write_span_rows_and_cells(
             f"Action: let Celery retry, OR re-run after rebackfill if "
             f"misses are sustained beyond the dual-write window."
         )
-    if rejected_ids and rejected is None:
-        raise TrajectoryContentUnavailable(
-            "span content unavailable",
-            span_ids=tuple(sorted(rejected_ids)[:10]),
-            surface="dataset",
-        )
 
     rows_to_create = []
     cells_to_create = []
@@ -999,22 +1016,7 @@ def _write_span_rows_and_cells(
             span_ids,
             project_id=project_id,
             org_id=org_id,
-            # Without ``rejected`` an unavailable child span raises.
-            rejected=rejected_ids if rejected is not None else None,
         )
-    if rejected_ids:
-        logger.error(
-            "dataset_chunk_span_content_unavailable",
-            dataset_id=str(dataset_id),
-            span_ids=sorted(rejected_ids)[:10],
-            count=len(rejected_ids),
-            surface="dataset",
-        )
-        observation_spans = [
-            span for span in observation_spans if str(span["id"]) not in rejected_ids
-        ]
-    if rejected is not None:
-        rejected.update(rejected_ids)
 
     row_pairs: dict = {}
     if needs_metrics:
@@ -1030,6 +1032,66 @@ def _write_span_rows_and_cells(
         )
 
     column_types = _column_data_types(column_span_mapping_data)
+    json_text = (
+        "json" in column_types.values() and _rejecting_dataset(dataset_id) is not None
+    )
+
+    def stored_values(observation_span):
+        """One span's cell texts, in the order of the column mapping."""
+        values = []
+        for column_mapping in column_span_mapping_data:
+            field_name = _mapping_field_name(column_mapping)
+            observation_span_id = str(observation_span["id"])
+            source_trace_id = observation_span.get("trace_id")
+            metric_pair = row_pairs.get(observation_span_id)
+            value: Any
+            if not field_name:
+                value = None
+            elif field_name == "child_spans":
+                value = child_spans_cache.get(observation_span_id, [])
+            elif field_name == "eval_metrics":
+                value = dict(eval_metrics_cache.get(metric_pair, {}))
+            elif field_name == "annotation_metrics":
+                value = dict(annotation_metrics_cache.get(metric_pair, {}))
+            elif field_name in _TRACE_FIELDS:
+                used = whole_traces.get(str(source_trace_id), {})
+                value = used.get(field_name)
+            elif field_name in TOPIC_FIELDS:
+                value = topic_values.get(observation_span_id, {}).get(field_name)
+            else:
+                value = _export_span_field_value(observation_span, field_name)
+            values.append(
+                _serialize_cell_value(
+                    value,
+                    data_type=column_types.get(str(column_mapping["column_id"])),
+                    field_name=field_name,
+                    json_text=json_text,
+                )
+            )
+        return values
+
+    span_values = [stored_values(span) for span in observation_spans]
+    mismatches = _schema_mismatches(dataset_id, column_span_mapping_data, span_values)
+    if mismatches:
+        if rejected is None:
+            # Every span is paired with a row here, so none can be left out. The
+            # row number counts only this call's spans, so the ids are named too.
+            index, reason = next(iter(mismatches.items()))
+            span = observation_spans[index]
+            raise RowsRefusedBySchema(
+                f"{reason} (trace {span.get('trace_id')}, span {span['id']})"
+            )
+        logger.warning(
+            "dataset_chunk_rows_out_of_schema",
+            dataset_id=str(dataset_id),
+            count=len(mismatches),
+            reasons=list(mismatches.values())[:3],
+        )
+        rejected.update(str(observation_spans[index]["id"]) for index in mismatches)
+        kept = [i for i in range(len(observation_spans)) if i not in mismatches]
+        observation_spans = [observation_spans[index] for index in kept]
+        span_values = [span_values[index] for index in kept]
+
     base_metadata: dict[str, Any] = (
         {"source_context": dict(source_context)}
         if isinstance(source_context, dict)
@@ -1086,41 +1148,16 @@ def _write_span_rows_and_cells(
 
         created_rows = Row.objects.bulk_create(rows_to_create)
 
-        for observation_span, row in zip(observation_spans, created_rows, strict=True):
-            for column_mapping in column_span_mapping_data:
-                column_id = column_mapping["column_id"]
-                field_name = _mapping_field_name(column_mapping)
-
-                observation_span_id = str(observation_span["id"])
-                source_trace_id = observation_span.get("trace_id")
-                metric_pair = row_pairs.get(observation_span_id)
-                value: Any
-                if not field_name:
-                    value = None
-                elif field_name == "child_spans":
-                    value = child_spans_cache.get(observation_span_id, [])
-                elif field_name == "eval_metrics":
-                    value = dict(eval_metrics_cache.get(metric_pair, {}))
-                elif field_name == "annotation_metrics":
-                    value = dict(annotation_metrics_cache.get(metric_pair, {}))
-                elif field_name in _TRACE_FIELDS:
-                    used = whole_traces.get(str(source_trace_id), {})
-                    value = used.get(field_name)
-                elif field_name in TOPIC_FIELDS:
-                    value = topic_values.get(observation_span_id, {}).get(field_name)
-                else:
-                    value = _export_span_field_value(observation_span, field_name)
-
+        for values, row in zip(span_values, created_rows, strict=True):
+            for column_mapping, value in zip(
+                column_span_mapping_data, values, strict=True
+            ):
                 cell = Cell(
                     id=uuid.uuid4(),
                     dataset_id=dataset_id,
-                    column_id=column_id,
+                    column_id=column_mapping["column_id"],
                     row=row,
-                    value=_serialize_cell_value(
-                        value,
-                        data_type=column_types.get(str(column_id)),
-                        field_name=field_name,
-                    ),
+                    value=value,
                 )
                 cells_to_create.append(cell)
 
@@ -1151,14 +1188,7 @@ def write_spans_to_dataset(
     import_chunk=None,
     rejected: set[str] | None = None,
 ):
-    """Synchronously write ClickHouse spans into dataset rows and cells.
-
-    Without ``rejected``, every span gets a row (callers pair ``row_ids`` with
-    ``span_ids``), so a span whose full content is unavailable raises
-    ``TrajectoryContentUnavailable`` before anything is written. With
-    ``rejected`` given, unavailable spans are recorded in ``rejected`` and
-    skipped while the remaining spans are written.
-    """
+    """Synchronously write ClickHouse spans into dataset rows and cells."""
     identity = _parse_import_chunk(import_chunk)
     if identity is not None:
         operation_id, chunk_index = identity

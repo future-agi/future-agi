@@ -180,11 +180,27 @@ export function toCommunityColDef(colDef, options = {}) {
     // autoHeight is client-side and server-side only (AG Grid warns on the
     // infinite model); rows keep the grid's row height.
     delete next.autoHeight;
-    if (next.cellRenderer != null || next.cellRendererSelector != null) {
+    const isLeafColumn = !Array.isArray(colDef.children);
+    const isSelectionColumn =
+      Boolean(next.checkboxSelection) ||
+      String(next.colId ?? "").startsWith("ag-Grid-SelectionColumn");
+    const attachSelector =
+      next.cellRenderer != null ||
+      next.cellRendererSelector != null ||
+      (isLeafColumn &&
+        !isSelectionColumn &&
+        Boolean(options.failedCell) &&
+        Boolean(options.applyFailedToPlainCells));
+    if (attachSelector) {
       const selector = next.cellRendererSelector;
       const loadingCell = options.loadingCell;
+      const failedCell = options.failedCell;
+      const isFailedRow = options.isFailedRow;
       next.cellRendererSelector = (params) => {
         if (isUnloadedRow(params)) {
+          if (failedCell && isFailedRow?.(params.node)) {
+            return { component: failedCell };
+          }
           return loadingCell ? { component: loadingCell } : undefined;
         }
         return selector ? selector(params) : undefined;
@@ -226,6 +242,9 @@ export function toCommunityColumnDefs(columnDefs, options) {
  * @param {object} [hooks]
  * @param {Function} [hooks.beforeLoad]  called with the grid API first
  * @param {Function} [hooks.afterLoad]  called with the grid API after rows load
+ * @param {Function} [hooks.onLoadStart]  called with (api, startRow, endRow)
+ * @param {Function} [hooks.onLoadSuccess]  called with (api, startRow, endRow)
+ * @param {Function} [hooks.onFail]  called with (api, startRow, endRow) on fail
  */
 export function toInfiniteDatasource(serverSideDatasource, hooks = {}) {
   if (
@@ -255,6 +274,7 @@ export function toInfiniteDatasource(serverSideDatasource, hooks = {}) {
         return;
       }
       hooks.beforeLoad?.(api);
+      const loadToken = hooks.onLoadStart?.(api, startRow, endRow);
       serverSideDatasource.getRows({
         api,
         context,
@@ -270,6 +290,7 @@ export function toInfiniteDatasource(serverSideDatasource, hooks = {}) {
           groupKeys: [],
         },
         success: ({ rowData, rowCount } = {}) => {
+          hooks.onLoadSuccess?.(api, startRow, endRow, loadToken);
           const rows = Array.isArray(rowData) ? rowData : [];
           // The server-side model knows the end once a block comes back
           // short; the infinite model needs it as lastRow.
@@ -282,7 +303,10 @@ export function toInfiniteDatasource(serverSideDatasource, hooks = {}) {
           successCallback(rows, lastRow);
           hooks.afterLoad?.(api);
         },
-        fail: () => failCallback(),
+        fail: () => {
+          failCallback();
+          hooks.onFail?.(api, startRow, endRow, loadToken);
+        },
       });
     },
   };
@@ -379,6 +403,7 @@ export function installCommunityApi(api, state) {
       if (key === "serverSideDatasource") {
         if (!state.serverSide) continue;
         state.serverSideDatasource = value;
+        state.clearFailedRanges?.();
         next.datasource = state.toDatasource(value);
       } else if (key === "columnDefs") {
         next.columnDefs = state.toColumnDefs(value);
@@ -545,17 +570,31 @@ export function installServerSideApi(api, state) {
     }
   };
 
+  const displayedRowAt = api.getDisplayedRowAtIndex?.bind(api);
+
   Object.assign(api, {
+    // No row, like the server-side model. The infinite model has no lower
+    // limit: for index -1 it makes a row and loads the page before the first.
+    getDisplayedRowAtIndex: (index) =>
+      index < 0 ? undefined : displayedRowAt?.(index),
     setServerSideDatasource(datasource) {
       api.setGridOption("serverSideDatasource", datasource);
     },
     // refreshServerSide() keeps the rows on screen while it reloads, like
-    // refreshInfiniteCache(); {purge: true} empties the cache first.
+    // refreshInfiniteCache(); {purge: true} empties the cache first. Failed
+    // blocks in the infinite cache must be purged so AG Grid re-requests them.
     refreshServerSide(params) {
-      if (params?.purge) api.purgeInfiniteCache();
+      const hadFailed = (state.failedRanges?.length ?? 0) > 0;
+      state.clearFailedRanges?.();
+      if (params?.purge || hadFailed) api.purgeInfiniteCache();
       else api.refreshInfiniteCache();
     },
-    retryServerSideLoads: () => api.refreshInfiniteCache(),
+    retryServerSideLoads: () => {
+      const hadFailed = (state.failedRanges?.length ?? 0) > 0;
+      state.clearFailedRanges?.();
+      if (hadFailed) api.purgeInfiniteCache();
+      else api.refreshInfiniteCache();
+    },
     applyServerSideTransaction: applyTransaction,
     applyServerSideTransactionAsync(transaction, callback) {
       const result = applyTransaction(transaction);
@@ -575,14 +614,43 @@ export function installServerSideApi(api, state) {
   return api;
 }
 
-export const createGridState = ({ serverSide = false } = {}) => ({
-  serverSide,
-  selectAll: false,
-  toggled: new Set(),
-  serverSideDatasource: undefined,
-  syncLoadedRows: () => {},
-  collapseDetail: () => {},
-  toDatasource: (datasource) => datasource,
-  toColumnDefs: (columnDefs) => columnDefs,
-  toColDef: (colDef) => colDef,
-});
+export const createGridState = ({ serverSide = false } = {}) => {
+  const state = {
+    serverSide,
+    selectAll: false,
+    toggled: new Set(),
+    loadEpoch: 0,
+    failedRanges: [],
+    serverSideDatasource: undefined,
+    syncLoadedRows: () => {},
+    collapseDetail: () => {},
+    toDatasource: (datasource) => datasource,
+    toColumnDefs: (columnDefs) => columnDefs,
+    toColDef: (colDef) => colDef,
+    isFailedRow(node) {
+      if (!node || node.data !== undefined) return false;
+      if (node.failedLoad) return true;
+      const rowIndex = node.rowIndex;
+      if (typeof rowIndex !== "number") return false;
+      return state.failedRanges.some(
+        ([start, end]) => rowIndex >= start && rowIndex < end,
+      );
+    },
+    markFailedRange(startRow, endRow) {
+      if (typeof startRow !== "number" || typeof endRow !== "number") return;
+      state.clearFailedRange(startRow, endRow);
+      state.failedRanges.push([startRow, endRow]);
+    },
+    clearFailedRange(startRow, endRow) {
+      if (typeof startRow !== "number" || typeof endRow !== "number") return;
+      state.failedRanges = state.failedRanges.filter(
+        ([start, end]) => end <= startRow || start >= endRow,
+      );
+    },
+    clearFailedRanges() {
+      state.loadEpoch += 1;
+      state.failedRanges = [];
+    },
+  };
+  return state;
+};

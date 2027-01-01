@@ -231,7 +231,11 @@ def test_removed_member_key_refused_for_every_workspace_role_mapping(
             ("fi:auth:revoke", _digest(key_a)),
         }
 
-    with pytest.raises(PermissionDenied):
+    key_a.refresh_from_db()
+    key_b.refresh_from_db()
+    assert key_a.enabled is False
+    assert key_b.enabled is True
+    with pytest.raises(AuthenticationFailed, match="^API key is disabled$"):
         _auth(key_a)
     assert _auth(key_b)[0].pk == member.pk
 
@@ -620,12 +624,12 @@ def test_rolled_back_workspace_removal_keeps_the_key_and_publishes_nothing(
     assert _auth(key_1)[0].pk == member.pk
 
 
-def test_org_reactivate_after_removal_restores_membership_and_key_auth(
+def test_org_reactivate_after_removal_restores_membership_not_old_key_auth(
     django_capture_on_commit_callbacks,
 ):
-    """Removing a member from an organization refuses their personal API key
-    while removed; organization Reactivate restores both the organization
-    membership and key authentication without requiring a new key."""
+    """Removing a member from an organization permanently disables their
+    personal API key; organization Reactivate restores the membership while
+    keeping pre-removal keys disabled until a new key is created."""
     org, ws = _make_org_and_ws("SingleReact")
     owner = _make_owner(org, ws)
     member, key = _make_single_org_member(org, ws)
@@ -644,7 +648,9 @@ def test_org_reactivate_after_removal_restores_membership_and_key_auth(
             )
             assert remove_resp.status_code == 200, remove_resp.data
 
-    with pytest.raises(PermissionDenied):
+    key.refresh_from_db()
+    assert key.enabled is False
+    with pytest.raises(AuthenticationFailed, match="^API key is disabled$"):
         _auth(key)
 
     reactivate_resp = client.post(
@@ -657,7 +663,19 @@ def test_org_reactivate_after_removal_restores_membership_and_key_auth(
     assert OrganizationMembership.no_workspace_objects.filter(
         user=member, organization=org, is_active=True
     ).exists()
-    assert _auth(key)[0].pk == member.pk
+    key.refresh_from_db()
+    assert key.enabled is False
+    with pytest.raises(AuthenticationFailed, match="^API key is disabled$"):
+        _auth(key)
+
+    replacement_key = OrgApiKey.no_workspace_objects.create(
+        name="personal-replacement",
+        organization=org,
+        workspace=ws,
+        user=member,
+        type="user",
+    )
+    assert _auth(replacement_key)[0].pk == member.pk
 
 
 @pytest.mark.parametrize(
@@ -706,6 +724,10 @@ def test_every_multi_org_removal_path_refuses_removed_org_keys_only(
                 resp = client.delete(f"/accounts/team/users/{member.id}/")
             assert resp.status_code == 200, resp.data
 
+    key_a.refresh_from_db()
+    key_b.refresh_from_db()
+    assert key_a.enabled is False
+    assert key_b.enabled is True
     with pytest.raises((AuthenticationFailed, PermissionDenied)):
         _auth(key_a)
     assert _auth(key_b)[0].pk == member.pk

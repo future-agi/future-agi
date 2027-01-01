@@ -53,7 +53,7 @@ config-file server.
 
 An organization's servers are served while MCP is on for that
 organization (`mcp.enabled` in its config, which an Owner or Admin turns
-on from the MCP tools page). A server saved with `enabled: false` is not
+on in Connectors & MCP). A server saved with `enabled: false` is not
 connected.
 
 Two organizations can each add a server with the same id, such as
@@ -124,10 +124,15 @@ runtime policy.
    replaces that list: it is comma-separated, current key first, with
    surrounding whitespace and empty entries removed.
 3. **Enable the self-hosted runtime and restart the gateway.** Set
-   `mcp.enabled: true` in the gateway runtime configuration shown below,
-   including if it was explicitly `false`, and restart the gateway with the
+   mcp.enabled: true in the gateway runtime configuration shown below,
+   including if it was explicitly false, and restart the gateway with the
    persisted keys available. Saving organization settings alone does not
-   apply this runtime change.
+   apply this runtime change. In the production Helm chart, set
+   agentccConnectors.enabled: true; Helm generates and persists
+   AGENTCC_MCP_STATE_KEYS, enables the in-cluster /mcp wiring, and passes
+   the gateway MCP feature flags. If secrets.existingSecret is used, add
+   AGENTCC_MCP_STATE_KEYS to that Secret.
+
 4. **Enable the organization separately if needed.** Once the gateway serves
    MCP, an Owner or Admin can use **Turn on MCP** if the organization is off.
    That action changes the organization's saved MCP switch; it neither

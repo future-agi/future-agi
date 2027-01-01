@@ -3,11 +3,12 @@ the one picked, and confirm what its first reading found."""
 
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from accounts.permissions import RefusesSupportSession
 from simulate.credential_validation import (
     filter_user_environment_names,
     user_agent_env_names,
@@ -58,6 +59,12 @@ from tfc.utils.base_viewset import reads_every_workspace, withholds_workspace_ro
 
 class _ConnectView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):

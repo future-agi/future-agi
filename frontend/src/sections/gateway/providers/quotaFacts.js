@@ -59,6 +59,16 @@ export function upstreamRateFacts(quota = {}) {
   return facts;
 }
 
+/** Every countdown an account shows, as one text that changes when one does. */
+export function accountCountdowns(account) {
+  const quota = account?.quota || {};
+  return [
+    formatCooldown(quota.cooldown_until, quota.cooldown_reason),
+    ...upstreamRateFacts(quota).map((fact) => fact.text),
+    ...accountCapFacts(account).map((fact) => fact.text),
+  ].join("|");
+}
+
 /** The caps set on the account in the console: used, cap and reset. */
 export function accountCapFacts(account) {
   const quota = account?.quota || {};

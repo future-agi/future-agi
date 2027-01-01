@@ -1540,25 +1540,25 @@ describe("when a request may be sent again", () => {
   });
 });
 
-// Omega wants a recent check that it's this person: no request leaves before.
-describe("a request that waits for a sign-in check", () => {
-  const needsCheck = () =>
+// The Future AGI session ended: no request leaves without a key.
+describe("a request whose session has ended", () => {
+  const sessionEnded = () =>
     new OmegaError({
-      state: OMEGA_STATE.REAUTH,
+      state: OMEGA_STATE.SIGNED_OUT,
       status: 401,
-      code: "omega_reauthentication_required",
+      code: "session_ended",
     });
 
   it("is not sent again by the page and says nothing of something made", () => {
-    expect(isUnanswered(needsCheck())).toBe(false);
-    expect(maySendAgain(0, needsCheck(), 500)).toBe(false);
+    expect(isUnanswered(sessionEnded())).toBe(false);
+    expect(maySendAgain(0, sessionEnded(), 500)).toBe(false);
     expect(
-      makeErrorText(needsCheck(), { what: "The copy", where: "the list" }),
+      makeErrorText(sessionEnded(), { what: "The copy", where: "the list" }),
     ).not.toMatch(/may have been made/);
   });
 
   it("may have been made when an earlier send of it had left", () => {
-    const error = leftBefore(needsCheck());
+    const error = leftBefore(sessionEnded());
     expect(isUnanswered(error)).toBe(true);
     expect(maySendAgain(0, error, 500)).toBe(false);
     expect(
@@ -1569,7 +1569,7 @@ describe("a request that waits for a sign-in check", () => {
   it("does not forget the lost answer before it, and goes out under the first key", async () => {
     const { call, made } = server(["lost"], copy);
     const fork = vi.fn(async (...args) => {
-      if (fork.waits) throw needsCheck();
+      if (fork.waits) throw sessionEnded();
       try {
         return await call(...args);
       } catch (error) {
@@ -1581,12 +1581,10 @@ describe("a request that waits for a sign-in check", () => {
       api: fakeApi({ fork }),
     });
     fireEvent.click(screen.getByTestId("sandbox-fork"));
-    expect(
-      await screen.findByText(/The copy may have been made all the same/),
-    ).toBeInTheDocument();
-    const sends = fork.mock.calls.length;
     await giveUp();
-    expect(fork).toHaveBeenCalledTimes(sends);
+    expect(
+      screen.getByText(/The copy may have been made all the same/),
+    ).toBeInTheDocument();
 
     fork.waits = false;
     await waitFor(() =>

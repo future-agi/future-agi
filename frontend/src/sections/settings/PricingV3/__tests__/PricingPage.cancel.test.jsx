@@ -182,7 +182,7 @@ describe("leaving a paid plan", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "Your plan stays active until 2027-11-01 and does not renew. You then move to Developer.",
+        "Your plan stays active until Nov 1, 2027 and does not renew. You then move to Developer.",
         { variant: "info" },
       ),
     );
@@ -203,17 +203,26 @@ describe("leaving a paid plan", () => {
     expect(writes()).toEqual([[OLD_DOWNGRADE_URL, {}]]);
   });
 
-  it.each(["boost", "scale", "enterprise"])(
-    "still removes the older %s add-on first",
-    async (addon) => {
-      await renderPlans(oldReply(addon));
-      await switchToDeveloper();
+  it.each([
+    ["boost", "Boost"],
+    ["scale", "Scale"],
+    ["enterprise", "Enterprise"],
+  ])("still removes the older %s add-on first", async (addon, name) => {
+    await renderPlans(oldReply(addon));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to Developer" }),
+    );
+    expect(await screen.findByText(`Remove ${name}?`)).toBeInTheDocument();
+    expect(
+      screen.getByTestId("addon-remove-timing-notice"),
+    ).toHaveTextContent(/You then move to Pay-as-you-go/);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 
-      await waitFor(() =>
-        expect(writes()).toEqual([[REMOVE_ADDON_URL, { plan: addon }]]),
-      );
-    },
-  );
+    await waitFor(() =>
+      expect(writes()).toEqual([[REMOVE_ADDON_URL, { plan: addon }]]),
+    );
+    expect(mockPost).not.toHaveBeenCalledWith(PREVIEW_URL, expect.anything());
+  });
 
   it("gives the server's reason once when it refuses", async () => {
     const reason = "Plan changes are managed under your contract.";
@@ -275,7 +284,7 @@ describe("leaving a paid plan", () => {
     expect(enqueueSnackbar.mock.calls).toEqual([
       ["Nothing is scheduled to be cancelled.", { variant: "error" }],
     ]);
-    expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
+    expect(screen.getByText(/Renews Nov 1, 2027/)).toBeInTheDocument();
   });
 
   it("reads the plan again when the answer to a cancellation gets lost", async () => {
@@ -330,7 +339,7 @@ describe("leaving a paid plan", () => {
 
   it("shows the renewal, and no end, while the plan is not cancelled", async () => {
     await renderPlans(v2Reply("team"));
-    expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
+    expect(screen.getByText(/Renews Nov 1, 2027/)).toBeInTheDocument();
     expect(
       screen.queryByTestId("pending-cancel-notice"),
     ).not.toBeInTheDocument();

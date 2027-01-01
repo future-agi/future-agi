@@ -77,6 +77,11 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    is_builder_level,
+    is_builder_role_string,
+)
 from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.member_role_service import (
@@ -810,6 +815,14 @@ class WorkspaceInviteAPIView(APIView):
                         return self._gm.bad_request(
                             get_error_message("CANNOT_INVITE_ADDRESS")
                         )
+                if is_builder_role_string(role):
+                    enforce_new_builder_seats(
+                        organization,
+                        [
+                            target.pk if target is not None else None
+                            for _, target in resolved_batch
+                        ],
+                    )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
                         org_mem = locked_org_mems.get(target_user.pk)
@@ -976,7 +989,8 @@ class WorkspaceInviteAPIView(APIView):
                                     {
                                         "org_name": organization.display_name
                                         or organization.name,
-                                        "workspace_name": first_workspace.name,
+                                        "workspace_name": first_workspace.display_name
+                                        or first_workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
                                         "app_url": settings.APP_URL,
@@ -1046,6 +1060,9 @@ class WorkspaceInviteAPIView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except FeatureUnavailable:
+            # Plan / contract limit refusal: surface the 402 with its upgrade CTA.
+            raise
         except Exception as e:
             logger.exception(f"Error in inviting users to workspace: {str(e)}")
             return self._gm.bad_request("Error in inviting users to workspace")
@@ -1568,6 +1585,8 @@ class UserRoleUpdateAPIView(APIView):
                         )
                     raise
 
+        except FeatureUnavailable:
+            raise
         except Exception as e:
             traceback.print_exc()
             logger.exception(f"Error in updating user role: {str(e)}")
@@ -1702,6 +1721,9 @@ class UserRoleUpdateAPIView(APIView):
                     target_user, organization
                 ):
                     return self._gm.bad_request("Cannot demote the last owner")
+
+                if is_builder_level(new_level) or is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
 
                 if target_user.organization_id == organization.pk:
                     target_user.organization_role = new_role
@@ -1897,15 +1919,22 @@ class UserRoleUpdateAPIView(APIView):
                     existing_membership is not None
                     and not existing_membership.deleted
                     and existing_membership.is_active
+                    and existing_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+                    and new_role != OrganizationRoles.WORKSPACE_ADMIN
+                    and not has_org_permission
                 ):
-                    if (
-                        existing_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-                        and new_role != OrganizationRoles.WORKSPACE_ADMIN
-                        and not has_org_permission
-                    ):
-                        return self._gm.forbidden_response(
-                            "Only organization owners/admins can change workspace admin roles"
-                        )
+                    return self._gm.forbidden_response(
+                        "Only organization owners/admins can change workspace admin roles"
+                    )
+
+                if is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
+
+                if (
+                    existing_membership is not None
+                    and not existing_membership.deleted
+                    and existing_membership.is_active
+                ):
                     existing_membership.role = new_role
                     existing_membership.level = workspace_level
                     existing_membership.save()
@@ -2154,9 +2183,12 @@ class ResendInviteAPIView(APIView):
 
                 # Add workspace information if available
                 if current_workspace:
-                    email_context["workspace_name"] = current_workspace.name
+                    shown_name = (
+                        current_workspace.display_name or current_workspace.name
+                    )
+                    email_context["workspace_name"] = shown_name
                     email_context["subject"] = (
-                        f"You are invited to join {organization.display_name or organization.name} - {current_workspace.name} - Future AGI"
+                        f"You are invited to join {organization.display_name or organization.name} - {shown_name} - Future AGI"
                     )
                 else:
                     email_context["subject"] = (
@@ -2256,7 +2288,9 @@ def _org_delete_refusal_response(gm, refusal):
     return gm.bad_request(message)
 
 
-def _retire_user_gateway_keys_in_atomic(target) -> None:
+def _retire_user_gateway_keys_in_atomic(
+    target, *, report_organization=None, actor=None
+) -> None:
     """Lock and mark REVOKED every active AgentccAPIKey (and any live
     deployment grants tied to those keys) belonging to ``target`` across all
     organizations before account deletion, scheduling gateway revocations on
@@ -2265,7 +2299,12 @@ def _retire_user_gateway_keys_in_atomic(target) -> None:
         revoke_member_gateway_keys_in_atomic,
     )
 
-    revoke_member_gateway_keys_in_atomic(None, target.pk)
+    kwargs = {"revoke_ordinary": True}
+    if report_organization is not None:
+        kwargs["report_organization"] = report_organization
+    if actor is not None:
+        kwargs["actor"] = actor
+    revoke_member_gateway_keys_in_atomic(None, target.pk, **kwargs)
 
 
 def _publish_key_revocations_on_commit(target) -> None:
@@ -2410,7 +2449,7 @@ class DeleteUserAPIView(APIView):
 
                     return self._gm.success_response(
                         {
-                            "message": f"User removed from workspace '{current_workspace.name}' successfully",
+                            "message": f"User removed from workspace '{current_workspace.display_name or current_workspace.name}' successfully",
                             "user_id": str(target_user_id),
                             "workspace": current_workspace.name,
                             "level": "workspace",
@@ -2449,7 +2488,11 @@ class DeleteUserAPIView(APIView):
                         )
 
                     _publish_key_revocations_on_commit(target_user)
-                    _retire_user_gateway_keys_in_atomic(target_user)
+                    _retire_user_gateway_keys_in_atomic(
+                        target_user,
+                        report_organization=organization,
+                        actor=request.user,
+                    )
 
                     # Delete user
                     target_user.delete()
@@ -2598,7 +2641,12 @@ class DeactivateUserAPIView(APIView):
                     revoke_member_gateway_keys_in_atomic(
                         organization if has_other_orgs else None,
                         target_user.id,
+                        report_organization=organization,
+                        actor=request.user,
                     )
+                    from accounts.key_cache import disable_member_org_keys_on_commit
+
+                    disable_member_org_keys_on_commit(target_user.id, organization)
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
                         # turn the account back on.
@@ -3012,16 +3060,25 @@ class ManageTeamView(APIView):
                 workspace_description = workspace_data.get("description", "")
 
                 if workspace_name:
-                    # Check if workspace already exists
-                    try:
-                        workspace = Workspace.objects.get(
-                            name=workspace_name, organization=organization
-                        )
-                        # Update existing workspace
-                        workspace.display_name = workspace_display_name
-                        workspace.description = workspace_description
+                    # Check if workspace already exists, by the name it was
+                    # created with or else by the one a rename gave it, which
+                    # is the one people see.
+                    rows = Workspace.objects.filter(organization=organization)
+                    workspace = (
+                        rows.filter(name=workspace_name).first()
+                        or rows.filter(is_active=True, display_name=workspace_name)
+                        .order_by("created_at")
+                        .first()
+                    )
+                    if workspace:
+                        # Update existing workspace. Looking it up by its old
+                        # name does not take back a rename.
+                        if workspace_data.get("display_name"):
+                            workspace.display_name = workspace_display_name
+                        if "description" in workspace_data:
+                            workspace.description = workspace_description
                         workspace.save()
-                    except Workspace.DoesNotExist:
+                    else:
                         with transaction.atomic():
                             # Refuse past the plan / contract workspace
                             # limit (Cloud only); holds the org row lock.
@@ -3191,6 +3248,17 @@ class ManageTeamView(APIView):
                 seen_emails.add(member_data["email"])
                 eligible_members.append((index, member_data, org_role, workspace_role))
 
+            # Refuse the whole batch before metering, accounts and emails, so
+            # the owner hears about the limit instead of the invited people.
+            enforce_new_builder_seats(
+                organization,
+                [
+                    None
+                    for _, _, _, workspace_role in eligible_members
+                    if is_builder_role_string(workspace_role)
+                ],
+            )
+
             if eligible_members:
                 org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                     organization=organization, is_active=True
@@ -3246,6 +3314,10 @@ class ManageTeamView(APIView):
                     # Keep the member, membership and accept-invite record
                     # together. Email failure must not roll back these records.
                     with transaction.atomic():
+                        # Checked again under the organization lock: another
+                        # request may have taken the seat since the batch check.
+                        if is_builder_role_string(workspace_role):
+                            enforce_new_builder_seats(organization, [None])
                         new_member = User.objects.create(
                             email=member_data["email"],
                             name=member_data["name"],
@@ -3286,7 +3358,8 @@ class ManageTeamView(APIView):
                                 "email": member_data["email"],
                                 "uid": str(uidb64),
                                 "token": token,
-                                "workspace_name": workspace.name,
+                                "workspace_name": workspace.display_name
+                                or workspace.name,
                                 "app_url": settings.APP_URL,
                                 "ssl": ssl,
                             },
@@ -3305,6 +3378,14 @@ class ManageTeamView(APIView):
                         )
                     created_members.append(member_response)
 
+                except FeatureUnavailable as refusal:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": str(refusal.detail),
+                        }
+                    )
                 except IntegrityError:
                     errors.append(
                         {
@@ -3492,7 +3573,7 @@ class ManageTeamView(APIView):
                     )
                     if workspace_membership is None:
                         return self._gm.bad_request(
-                            f"Member is not part of workspace '{workspace.name}'"
+                            f"Member is not part of workspace '{workspace.display_name or workspace.name}'"
                         )
                     target_rank = _effective_org_rank_level(member, organization)
                     if target_rank < Level.ADMIN and len(active_rows) <= 1:
@@ -3512,7 +3593,7 @@ class ManageTeamView(APIView):
                     )
                 return self._gm.success_response(
                     {
-                        "message": f"Member removed from workspace '{workspace.name}' successfully.",
+                        "message": f"Member removed from workspace '{workspace.display_name or workspace.name}' successfully.",
                         "removed_from": "workspace_only",
                     }
                 )
@@ -3547,7 +3628,11 @@ class ManageTeamView(APIView):
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         _publish_key_revocations_on_commit(member)
-                        _retire_user_gateway_keys_in_atomic(member)
+                        _retire_user_gateway_keys_in_atomic(
+                            member,
+                            report_organization=organization,
+                            actor=request.user,
+                        )
                         member.delete()
                 except (ProtectedError, RestrictedError):
                     return self._gm.bad_request(
@@ -3603,7 +3688,7 @@ class ManageTeamView(APIView):
                     )
                     if workspace_membership is None:
                         return self._gm.bad_request(
-                            f"Invited member is not part of workspace '{workspace.name}'"
+                            f"Invited member is not part of workspace '{workspace.display_name or workspace.name}'"
                         )
                     if (
                         locked_membership.level_or_legacy < Level.ADMIN
@@ -3625,7 +3710,7 @@ class ManageTeamView(APIView):
                     )
                 return self._gm.success_response(
                     {
-                        "message": f"Invited member removed from workspace '{workspace.name}' successfully.",
+                        "message": f"Invited member removed from workspace '{workspace.display_name or workspace.name}' successfully.",
                         "removed_from": "workspace_only",
                     }
                 )
@@ -3661,8 +3746,7 @@ class ManageTeamView(APIView):
                             )
                         from functools import partial
 
-                        from accounts.key_cache import publish_key_revocation
-                        from accounts.models.user import OrgApiKey
+                        from accounts.key_cache import disable_member_org_keys_on_commit
                         from accounts.services.gateway_key_refs import (
                             revoke_member_gateway_keys_in_atomic,
                             revoke_member_mcp_oauth_grants,
@@ -3681,18 +3765,10 @@ class ManageTeamView(APIView):
                                 include_unscoped=True,
                             )
                         )
-                        for (
-                            api_key,
-                            secret_key,
-                        ) in OrgApiKey.no_workspace_objects.filter(
-                            user_id=member.id,
-                            organization=organization,
-                        ).values_list("api_key", "secret_key"):
-                            if api_key:
-                                transaction.on_commit(
-                                    partial(publish_key_revocation, api_key, secret_key)
-                                )
-                        revoke_member_gateway_keys_in_atomic(organization, member.id)
+                        disable_member_org_keys_on_commit(member.id, organization)
+                        revoke_member_gateway_keys_in_atomic(
+                            organization, member.id, actor=request.user
+                        )
                         revoke_member_mcp_oauth_grants(
                             member.id, organization_id=organization.id
                         )

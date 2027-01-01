@@ -68,6 +68,9 @@ async function submit() {
 }
 
 describe("add rows from a file: refusal", () => {
+  // The envelope of model_hub/views/utils/dataset_import_refusals.py. The row
+  // upload route answers a plain 400 today (upload-file-write-mode.test.jsx);
+  // the window reads this one if the route starts to send it.
   it("shows the cause and the next step from a refusal instead of the error toast", async () => {
     const data = {
       status: false,
@@ -97,6 +100,36 @@ describe("add rows from a file: refusal", () => {
     expect(card.textContent).toContain("DATASET_IMPORT_TOO_LARGE");
     expect(h.snackbar).not.toHaveBeenCalled();
     expect(h.close).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["file: The submitted file is empty.", "The submitted file is empty."],
+    ["The file is not valid JSON.", "The file is not valid JSON."],
+  ])("keeps the server's reason in the window: %s", async (result, shown) => {
+    h.post.mockRejectedValue({ status: false, result, statusCode: 400 });
+
+    await submit();
+
+    expect(await screen.findByTestId("upload-error")).toHaveTextContent(
+      new RegExp(`^${shown}$`),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(shown);
+    expect(h.snackbar).toHaveBeenCalledWith(shown, { variant: "error" });
+    expect(h.close).not.toHaveBeenCalled();
+  });
+
+  it("drops the reason once the file is sent again", async () => {
+    h.post.mockRejectedValueOnce({ result: "file: Empty.", statusCode: 400 });
+    await submit();
+    await screen.findByTestId("upload-error");
+
+    h.post.mockReturnValue(new Promise(() => {}));
+    const buttons = screen.getAllByRole("button");
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("upload-error")).toBeNull(),
+    );
   });
 
   it("keeps a failure on the error toast", async () => {

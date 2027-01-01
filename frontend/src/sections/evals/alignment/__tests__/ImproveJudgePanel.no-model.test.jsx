@@ -24,7 +24,9 @@ vi.mock("../alignmentApi", () => ({
   useRefreshAgreement: () => vi.fn(),
 }));
 vi.mock("src/sections/evals/hooks/useEvalVersions", () => ({
-  useEvalVersions: () => ({ data: { versions: [] } }),
+  useEvalVersions: (id) => ({
+    data: { template_id: id, versions: [], total: 0 },
+  }),
 }));
 vi.mock("notistack", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
@@ -41,7 +43,8 @@ vi.mock("src/utils/axios", () => ({
 const report = {
   n: 6,
   judge_model: "gpt-4o-mini",
-  source_key: "binding:label",
+  source_key:
+    "20000000-0000-4000-8000-000000000001:30000000-0000-4000-8000-000000000001",
   labelled_rows: [],
 };
 

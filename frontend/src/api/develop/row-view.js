@@ -6,7 +6,6 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { isSurfaceShown } from "src/launch/launchSwitch";
 import { notOfferedLine } from "src/sections/common/Collab/notOffered";
 import { isPendingRowId } from "src/sections/develop-detail/DataTab/Versions/pendingRows";
 import { parseVersionParam } from "./dataset-versions";
@@ -52,22 +51,16 @@ export const asOfVersionParam = () =>
         new URLSearchParams(window.location.search).get("version"),
       );
 
-// Size of the grid's current set (for `– of 71` when the row is outside it);
-// as of a version, the as-of table's (N3) with the same compare / change.
-async function setTotal(datasetId, nav) {
+// Size of the grid's current set (for `– of 71` when the row is outside it).
+async function setTotal(datasetId, { filters, sort, search }) {
   try {
-    const url = nav.versionId
-      ? endpoints.develop.versions.table(datasetId, nav.versionId)
-      : endpoints.develop.getDatasetDetail(datasetId);
-    const res = await axios.get(url, {
+    const res = await axios.get(endpoints.develop.getDatasetDetail(datasetId), {
       params: {
         current_page_index: 0,
         page_size: 1,
-        filters: JSON.stringify(nav.filters ?? []),
-        sort: JSON.stringify(nav.sort ?? []),
-        ...(nav.search && { search: JSON.stringify(nav.search) }),
-        ...(nav.versionId && nav.compare && { compare: nav.compare }),
-        ...(nav.versionId && nav.change && { change: nav.change }),
+        filters: JSON.stringify(filters),
+        sort: JSON.stringify(sort),
+        ...(search && { search: JSON.stringify(search) }),
       },
     });
     return res.data?.result?.metadata?.total_rows ?? null;
@@ -77,57 +70,70 @@ async function setTotal(datasetId, nav) {
 }
 
 /**
- * POST get-row-data for one row inside the grid's navigation set. When the
- * row is outside the set (404 with filters on), the row itself is read
- * without filters and `outside` is set; `notFound` when it is gone.
+ * One row as of an older version. get-row-data reads the latest rows and
+ * refuses a version, so the row comes from that version's own table (N3),
+ * asked by row id with the banner's compare / change. The neighbours are the
+ * grid's (`prev` and `next` null).
+ */
+async function fetchVersionRow(datasetId, rowId, nav) {
+  const compare = nav.compare ? { compare: nav.compare } : {};
+  const read = async (narrowing) => {
+    const res = await axios.get(
+      endpoints.develop.versions.table(datasetId, nav.versionId),
+      { params: { row_ids: rowId, page_size: 1, ...compare, ...narrowing } },
+    );
+    return res.data?.result?.table?.[0] ?? null;
+  };
+  const inView = await read(nav.change ? { change: nav.change } : {});
+  // A row the change filter leaves out still opens, outside the set.
+  const current = inView ?? (nav.change ? await read({}) : null);
+  return {
+    current,
+    prev: inView ? null : [],
+    next: inView ? null : [],
+    position: { index: null, total: null },
+    outside: Boolean(current && !inView),
+    notFound: !current,
+  };
+}
+
+// get-row-data sorts by the dataset's own columns only.
+const ownColumnSort = (sort) =>
+  (sort ?? []).filter(
+    (item) => !String(item?.column_id ?? "").startsWith("system:"),
+  );
+
+/**
+ * POST get-row-data for one row inside the grid's navigation set, narrowed by
+ * the same filters as the grid's table read. When the row is outside the set
+ * (404 with filters on), the row itself is read without filters and `outside`
+ * is set; `notFound` when it is gone.
  * `prev` is null when the server sends none (dev's get-row-data answers
- * only `next`): not known, so the Row view asks the grid instead.
- * @returns {{current: object|null, prev: string[]|null, next: string[],
- *   position: {index: number|null, total: number|null}, outside: boolean,
- *   notFound: boolean}}
+ * only `next`): not known, so the Row view asks the grid instead. Both are
+ * null when the grid is sorted by something get-row-data can't sort by
+ * (`system:*`), and as of an older version (fetchVersionRow).
+ * @returns {Promise<{current: object|null, prev: string[]|null,
+ *   next: string[]|null, position: {index: number|null, total: number|null},
+ *   outside: boolean, notFound: boolean}>}
  */
 export async function fetchRowInView(datasetId, rowId, nav = {}) {
+  if (nav.versionId) return fetchVersionRow(datasetId, rowId, nav);
   const body = {
     row_id: rowId,
     filters: nav.filters ?? [],
-    sort: nav.sort ?? [],
+    sort: ownColumnSort(nav.sort),
     ...(nav.search && { search: nav.search }),
-    // integration: as of a version, the as-of view's narrowing too (N3 keys).
-    ...(nav.versionId && { version_id: nav.versionId }),
-    ...(nav.versionId && nav.compare && { compare: nav.compare }),
-    ...(nav.versionId && nav.change && { change: nav.change }),
   };
-  // The row itself, outside the narrowed set (same version).
-  const whole = {
-    row_id: rowId,
-    filters: [],
-    sort: [],
-    ...(nav.versionId && { version_id: nav.versionId }),
-  };
+  const gridOrder = body.sort.length !== (nav.sort ?? []).length;
+  // The row itself, outside the narrowed set.
+  const whole = { row_id: rowId, filters: [], sort: [] };
   const post = (b) =>
-    axios.post(endpoints.develop.getRowData(datasetId), b).then(async (r) => {
+    axios.post(endpoints.develop.getRowData(datasetId), b).then((r) => {
       const result = r.data?.result ?? {};
-      if (
-        result.current &&
-        !nav.versionId &&
-        isSurfaceShown("dataset.splits")
-      ) {
-        const membership = await axios.get(
-          `${endpoints.develop.splits.list(datasetId)}membership/`,
-          { params: { row_id: rowId } },
-        );
-        result.current = {
-          ...result.current,
-          row_meta: {
-            ...result.current.row_meta,
-            split_ids: membership.data.result.split_ids,
-          },
-        };
-      }
       return {
         current: result.current ?? null,
-        prev: result.prev?.row_id ?? null,
-        next: result.next?.row_id ?? [],
+        prev: gridOrder ? null : result.prev?.row_id ?? null,
+        next: gridOrder ? null : result.next?.row_id ?? [],
         position: {
           index: Number.isFinite(result.position?.index)
             ? result.position.index
@@ -143,10 +149,7 @@ export async function fetchRowInView(datasetId, rowId, nav = {}) {
   } catch (error) {
     if (statusOf(error) !== 404) throw error;
     const narrowed =
-      body.filters.length > 0 ||
-      Boolean(body.search) ||
-      body.sort.length > 0 ||
-      Boolean(body.change);
+      body.filters.length > 0 || Boolean(body.search) || body.sort.length > 0;
     if (!narrowed) {
       return {
         current: null,
@@ -160,7 +163,7 @@ export async function fetchRowInView(datasetId, rowId, nav = {}) {
     try {
       const [alone, total] = await Promise.all([
         post(whole),
-        setTotal(datasetId, nav),
+        setTotal(datasetId, body),
       ]);
       return {
         ...alone,

@@ -8,7 +8,7 @@
 schema: "connector-manifest/v1#provider"
 app: launchdarkly
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -76,3 +76,32 @@ sources:
     fetchedAt: 2026-11-19
 # OSS: excluded: omega mcp login cannot complete this OAuth sign-in (its public client is not proven).
 x-omega: { oss: exclude, ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-LD-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+# LaunchDarkly names the changed resource kind, not a separate event type.
+triggers:
+  events:
+    - event: "environment"
+      description: "An environment changes; the payload is identical to its audit log entry."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-LD-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/_id"
+        eventTypePointer: "/kind"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://launchdarkly.com/docs/api/webhooks", fetchedAt: 2026-12-31 }

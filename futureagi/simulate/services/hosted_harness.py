@@ -772,7 +772,9 @@ def create_selected_harness_run(
     if split is not None:
         request["split"] = split
     if max_credits is not None:
-        request["max_credits"] = max_credits
+        from simulate.services.harness_usage import json_credit_value
+
+        request["max_credits"] = json_credit_value(max_credits)
     if persona_id is not None:
         request["persona_id"] = str(persona_id)
     same_key = HostedHarnessJob.no_workspace_objects.filter(
@@ -3949,15 +3951,6 @@ def resume_run(
                 apply_policy=True,
                 voice=_resolve_scenario_modality(job, {}) == "voice",
             )
-            # A legacy $0.01-credit limit resolves below what was sent; the limit
-            # it resolves to must still be above the spend.
-            if resolved_limit is not None and resolved_limit <= spent_credits:
-                raise HostedHarnessError(
-                    "run_limit_too_low",
-                    f"Raise the limit above the {spent_credits:g} credits already used.",
-                    status_code=422,
-                    details={"current_usage": spent_credits},
-                )
             job.max_credits = resolved_limit
             # The raised limit is in $1.00 credits; mark it so the cap migrator
             # never rescales it as a legacy $0.01 value.
@@ -6073,7 +6066,11 @@ def request_cancellation(
                 # A parked copy or build with no live sandbox ends immediately here.
                 parked = metadata.get("customization_parked")
                 if isinstance(parked, dict) and parked.get("object_key"):
-                    removed_parked_key = str(parked["object_key"])
+                    from simulate.services.harness_releases import parked_checkpoint
+
+                    # Only the workspace stored for this copy is removed with it.
+                    kept = parked_checkpoint(locked)
+                    removed_parked_key = str(kept["object_key"]) if kept else None
                     metadata.pop("customization_parked", None)
                     locked.payload = {**(locked.payload or {}), "metadata": metadata}
                     cleared_parked = True

@@ -4,8 +4,6 @@ import Iconify from "src/components/iconify";
 import ViewerLock from "../../../../components/ViewerLock";
 import useSimulationAccess from "../../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../../workspace.constants";
-import { FIX_WITH_CODING_AGENT_HINT } from "../fixmyagent/codingAgentBrief";
-import FixWithCodingAgentButton from "../fixmyagent/FixWithCodingAgentButton";
 import type { RunIdentity } from "./runPage.types";
 import type { RunFix } from "./useRunFix";
 
@@ -58,11 +56,6 @@ export default function RunFixActions({
             </Button>
           </Tooltip>
         </ViewerLock>
-      )}
-      {fix.canOfferCodingAgent && (
-        <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
-          <FixWithCodingAgentButton onClick={fix.openBrief} />
-        </Tooltip>
       )}
       {!identity?.fixRun && (
         <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>

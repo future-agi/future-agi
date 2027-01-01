@@ -96,7 +96,7 @@ def test_saml_sso_entitlement_allows_self_hosted_without_cloud_plan(cloud_saml_g
 
 
 @pytest.mark.unit
-def test_idp_upload_create_update_delete_return_402_on_cloud_without_security_pack(
+def test_idp_upload_create_and_update_return_402_on_cloud_without_security_pack(
     cloud_saml_gate,
 ):
     cloud_saml_gate(location=DeploymentLocation.CLOUD, allowed=())
@@ -115,7 +115,6 @@ def test_idp_upload_create_update_delete_return_402_on_cloud_without_security_pa
         for method, action in (
             ("post", "create"),
             ("put", "update"),
-            ("delete", "destroy"),
         ):
             req = getattr(factory, method)("/saml2_auth/idp-uploads/")
             req.user = user
@@ -125,6 +124,55 @@ def test_idp_upload_create_update_delete_return_402_on_cloud_without_security_pa
             assert resp.status_code == 402, f"{action} must return 402"
             assert "Add Security Pack" in resp.data["message"]
             assert resp.data["upgrade_cta"]["label"] == "Add Security Pack"
+
+
+@pytest.mark.unit
+def test_idp_upload_delete_allowed_on_cloud_after_security_pack_detach(
+    cloud_saml_gate,
+):
+    cloud_saml_gate(location=DeploymentLocation.CLOUD, allowed=())
+    org = MagicMock(id=uuid4())
+    user = MagicMock(id=uuid4(), is_authenticated=True, organization=org)
+    idp_obj = MagicMock(
+        id=uuid4(),
+        organization_id=org.id,
+        deleted=False,
+        deleted_at=None,
+        security_generation=1,
+    )
+    factory = APIRequestFactory()
+
+    view = IDPUploadViews()
+    view.format_kwarg = None
+
+    locked_qs = MagicMock()
+    locked_qs.select_for_update.return_value.get.return_value = idp_obj
+
+    class _NoopAtomic:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    with (
+        patch.object(IDPUploadViews, "get_object", return_value=idp_obj),
+        patch.object(IDPUploadViews, "get_queryset", return_value=locked_qs),
+        patch.object(IDPUploadViews, "_revoke_idp_tokens") as revoke_tokens,
+        patch("saml2_auth.views.transaction.atomic", return_value=_NoopAtomic()),
+    ):
+        req = factory.delete("/saml2_auth/idp-uploads/")
+        req.user = user
+        resp = view.destroy(req)
+
+    assert resp.status_code == 200
+    assert idp_obj.deleted is True
+    assert idp_obj.deleted_at is not None
+    assert idp_obj.security_generation == 2
+    idp_obj.save.assert_called_once_with(
+        update_fields=["deleted", "deleted_at", "security_generation"]
+    )
+    revoke_tokens.assert_called_once_with(idp_obj)
 
 
 @pytest.mark.unit

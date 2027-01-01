@@ -844,15 +844,45 @@ func TestOrgCredentialAttemptsLeaveSharedHealth(t *testing.T) {
 	}
 }
 
+// feedsHealth uses the request's fixed deadline and the node's fixed budget,
+// so caller-shortened timeouts do not mark the shared model health.
+func TestFeedsHealthUsesDeterministicNodeBudget(t *testing.T) {
+	const nodeBudget = 10 * time.Second
+	started := time.Unix(1700000000, 123)
+	h := &Handlers{defaultTimeout: nodeBudget}
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Model = "gpt-4o"
+
+	for _, tc := range []struct {
+		name   string
+		budget time.Duration
+		want   bool
+	}{
+		{name: "caller shortened", budget: 8 * time.Second, want: false},
+		{name: "full node budget", budget: 9 * time.Second, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithDeadline(context.Background(), started.Add(tc.budget))
+			defer cancel()
+			run := attemptRun{h: h, rc: rc, ctx: ctx, started: started}
+			if got := run.feedsHealth(models.OutcomeTimeout, models.ErrClassTimeout, models.OriginGateway); got != tc.want {
+				t.Fatalf("feedsHealth() = %t for deadline budget %s, want %t", got, tc.budget, tc.want)
+			}
+		})
+	}
+}
+
 // A gateway timeout counts against the model only when the model had the
 // node's own time to answer: a caller (x-agentcc-timeout) or an org that asks
-// for less must not mark the model slow for everyone.
+// for less must not mark the model slow for everyone. This smoke test keeps
+// generous budgets so scheduling jitter does not decide whether dispatch began.
 func TestCallerDeadlineTimeoutsLeaveModelHealth(t *testing.T) {
 	g := newAttemptsGateway(t, attemptsGatewayOpts{})
 	health := routing.NewModelHealth()
 	g.srv.handlers.SetInjectedDeps(InjectedDeps{ModelHealth: health})
-	g.first.callDelay, g.second.callDelay = 5*time.Second, 5*time.Second
-	g.srv.handlers.defaultTimeout = 500 * time.Millisecond
+	g.first.callDelay, g.second.callDelay = 10*time.Second, 10*time.Second
+	g.srv.handlers.defaultTimeout = 6 * time.Second
 
 	chat := func(timeoutHeader string) {
 		t.Helper()
@@ -870,14 +900,14 @@ func TestCallerDeadlineTimeoutsLeaveModelHealth(t *testing.T) {
 	}
 
 	for i := 0; i < 3; i++ {
-		chat("20ms")
+		chat("5s")
 	}
 	if n := healthN(health); n != 0 {
 		t.Fatalf("timeouts the caller asked for fed the health %d times", n)
 	}
 
 	for i := 0; i < 3; i++ {
-		chat("") // the node's own 500 ms
+		chat("") // the node's own six-second timeout
 	}
 	first, second := health.Snapshot("first", "gpt-4o"), health.Snapshot("second", "gpt-4o")
 	if first.N+second.N != 3 || first.SuccessRate+second.SuccessRate != 0 {

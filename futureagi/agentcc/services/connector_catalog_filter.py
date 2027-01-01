@@ -542,7 +542,11 @@ def is_local_stdio_provider(provider: Mapping[str, Any] | None) -> bool:
     return str(transport or "").strip().lower() == "stdio"
 
 
-def is_rest_oauth_unsupported(provider: Mapping[str, Any] | None) -> bool:
+def is_rest_oauth_unsupported(
+    provider: Mapping[str, Any] | None,
+    *,
+    clients: Mapping[str, Any] | None = None,
+) -> bool:
     """Return True when a provider declares OAuth but has no runnable OAuth flow.
 
     REST-kind OAuth2 providers do not have an interactive OAuth flow unless
@@ -567,7 +571,18 @@ def is_rest_oauth_unsupported(provider: Mapping[str, Any] | None) -> bool:
             or provider.get("oauth_flow_built") is True
         ):
             return False
-        if _is_ready_k2_rest_oauth(provider):
+        # A declared OAuth pilot is served by the K2 runtime even when no
+        # FutureAGI platform client is installed. In that case readiness is
+        # own_app_required, so the catalog remains usable for BYO org OAuth.
+        from agentcc.services import connector_k2
+
+        app_id = str(provider.get("app") or "").strip().lower()
+        if (
+            connector_k2.DECLARED_PILOTS.get(app_id) == provider.get("id")
+            and provider.get("id") == connector_k2.PROVIDER_ID
+        ):
+            return False
+        if _is_ready_k2_rest_oauth(provider, clients=clients):
             return False
         return True
     return False
@@ -577,6 +592,7 @@ def _is_ready_k2_rest_oauth(
     provider: Mapping[str, Any] | None,
     *,
     platform_client_checker=None,
+    clients: Mapping[str, Any] | None = None,
     rest_runtime_configured: bool | None = None,
     k2_apps: bool | None = None,
 ) -> bool:
@@ -618,6 +634,7 @@ def _is_ready_k2_rest_oauth(
         provider,
         app_id=app_id,
         checker=platform_client_checker,
+        clients=clients,
     )
 
 
@@ -625,6 +642,7 @@ def classify_oauth_readiness(
     provider: Mapping[str, Any] | None,
     *,
     platform_client_checker=None,
+    clients: Mapping[str, Any] | None = None,
 ) -> str:
     """Return honest OAuth readiness for ``provider``.
 
@@ -635,7 +653,7 @@ def classify_oauth_readiness(
         return "not_oauth"
     if _provider_auth_kind(provider) not in _OAUTH_AUTH_KINDS:
         return "not_oauth"
-    if is_rest_oauth_unsupported(provider):
+    if is_rest_oauth_unsupported(provider, clients=clients):
         return "oauth_not_built"
 
     own_app = provider.get("own_app")
@@ -683,6 +701,7 @@ def classify_oauth_readiness(
             provider,
             app_id=app_id,
             checker=platform_client_checker,
+            clients=clients,
         ):
             return "own_app_required"
 
@@ -694,6 +713,7 @@ def _credential_plan(
     *,
     app_id: str = "",
     platform_client_checker=None,
+    clients: Mapping[str, Any] | None = None,
     upstream_oauth: bool | None = None,
     k2_apps: bool | None = None,
 ) -> dict[str, Any]:
@@ -717,6 +737,7 @@ def _credential_plan(
         provider,
         app_id=app_id,
         checker=platform_client_checker,
+        clients=clients,
     )
     resolved_app = (
         str(
@@ -728,7 +749,7 @@ def _credential_plan(
         .lower()
     )
 
-    if is_rest_oauth_unsupported(provider):
+    if is_rest_oauth_unsupported(provider, clients=clients):
         k2_on = k2_apps_enabled() if k2_apps is None else bool(k2_apps)
         return {
             "mode": "oauth",
@@ -748,7 +769,7 @@ def _credential_plan(
         upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
     )
     readiness = classify_oauth_readiness(
-        provider, platform_client_checker=platform_client_checker
+        provider, platform_client_checker=platform_client_checker, clients=clients
     )
     if not upstream_on:
         return {
@@ -882,6 +903,7 @@ def classify_one_click_mode(
     *,
     rest_runtime_configured: bool | None = None,
     platform_client_checker=None,
+    clients: Mapping[str, Any] | None = None,
     upstream_oauth: bool | None = None,
     dcr_enabled: bool | None = None,
     k2_apps: bool | None = None,
@@ -918,9 +940,7 @@ def classify_one_click_mode(
         from agentcc.services import managed_connector_catalog as managed_catalog
 
         if managed_catalog.is_managed_provider_ready(
-            app_id,
-            provider,
-            rest_runtime_configured=rest_runtime_configured,
+            app_id, provider, rest_runtime_configured=rest_runtime_configured
         ):
             return "instant"
         return None
@@ -931,6 +951,14 @@ def classify_one_click_mode(
         if microsoft.blocked(provider, app_id=app_id):
             return None
         raw_auth = provider.get("auth")
+        # Served cards carry an annotated ``credential.kind = "oauth"``, which
+        # ``_provider_auth_kind`` prefers, so the approval guards below read the
+        # kind the catalog declares.
+        declared_kind = (
+            str(raw_auth.get("kind") or "").strip().lower()
+            if isinstance(raw_auth, Mapping)
+            else ""
+        ) or auth_kind
         approval = (
             raw_auth.get("clientApproval") if isinstance(raw_auth, Mapping) else None
         )
@@ -939,6 +967,8 @@ def classify_one_click_mode(
             and approval.get("required") is True
             and not approval.get("approvedAt")
         )
+        if declared_kind == "mcp_oauth" and pending_client_approval:
+            return None
         upstream_on = (
             upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
         )
@@ -951,6 +981,7 @@ def classify_one_click_mode(
                 or _is_ready_k2_rest_oauth(
                     provider,
                     platform_client_checker=platform_client_checker,
+                    clients=clients,
                     rest_runtime_configured=rest_runtime_configured,
                     k2_apps=k2_apps,
                 )
@@ -958,11 +989,31 @@ def classify_one_click_mode(
                 return "oauth_platform"
             return None
 
-        has_platform = (
+        oauth2_spec = raw_auth.get("oauth2") if isinstance(raw_auth, Mapping) else None
+        client_sources = (
+            oauth2_spec.get("clientSources")
+            if isinstance(oauth2_spec, Mapping)
+            else None
+        ) or []
+        reg_modes = (
+            oauth2_spec.get("registration")
+            if isinstance(oauth2_spec, Mapping)
+            else None
+        ) or []
+        platform_allowed_by_manifest = (
+            not client_sources or "platform" in client_sources
+        ) and (
+            not pending_client_approval
+            or declared_kind != "oauth2"
+            or not reg_modes
+            or "preregistered" in reg_modes
+        )
+        has_platform = platform_allowed_by_manifest and (
             provider_platform_client_installed(
                 provider,
                 app_id=app_id,
                 checker=platform_client_checker,
+                clients=clients,
             )
             or provider.get("platform_client_configured") is True
         )
@@ -1049,6 +1100,7 @@ def enrich_app_one_click(
     *,
     rest_runtime_configured: bool | None = None,
     platform_client_checker=None,
+    clients: Mapping[str, Any] | None = None,
     upstream_oauth: bool | None = None,
     dcr_enabled: bool | None = None,
     k2_apps: bool | None = None,
@@ -1072,6 +1124,7 @@ def enrich_app_one_click(
                 prov,
                 rest_runtime_configured=rest_runtime_configured,
                 platform_client_checker=platform_client_checker,
+                clients=clients,
                 upstream_oauth=upstream_oauth,
                 dcr_enabled=dcr_enabled,
                 k2_apps=k2_apps,
@@ -1244,6 +1297,7 @@ def rank_providers_oauth_first(
     providers: Sequence[Mapping[str, Any]],
     *,
     managed_ready_fn=None,
+    clients: Mapping[str, Any] | None = None,
 ) -> list[Mapping[str, Any]]:
     """Order providers ready OAuth first, then ready managed, own-app OAuth,
     API key, unbuilt OAuth, and unready managed last.
@@ -1254,7 +1308,7 @@ def rank_providers_oauth_first(
     def _auth_rank(prov: Mapping[str, Any]) -> int:
         mode = classify_auth_mode(prov)
         if mode == "oauth":
-            readiness = classify_oauth_readiness(prov)
+            readiness = classify_oauth_readiness(prov, clients=clients)
             if readiness == "ready":
                 return 0
             if readiness == "own_app_required":
@@ -1284,6 +1338,7 @@ def filter_app_providers(
     extra_unreachable_hosts: frozenset[str] = frozenset(),
     rest_runtime_configured: bool | None = None,
     managed_ready_fn=None,
+    clients: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return a normalized app record with dead hosts removed and OAuth ranked first."""
     raw_providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
@@ -1292,7 +1347,9 @@ def filter_app_providers(
         for p in raw_providers
         if not has_unreachable_host(p, extra_unreachable_hosts=extra_unreachable_hosts)
     ]
-    ranked = rank_providers_oauth_first(reachable, managed_ready_fn=managed_ready_fn)
+    ranked = rank_providers_oauth_first(
+        reachable, managed_ready_fn=managed_ready_fn, clients=clients
+    )
     result = dict(app)
     result["providers"] = ranked
     if ranked and all(is_local_stdio_provider(p) for p in ranked):
@@ -1312,7 +1369,10 @@ def filter_app_providers(
             )
             for p in ranked
         )
-        if all(classify_oauth_readiness(p) == "oauth_not_built" for p in ranked):
+        if all(
+            classify_oauth_readiness(p, clients=clients) == "oauth_not_built"
+            for p in ranked
+        ):
             result["status"] = "coming_soon"
             result["default_provider"] = None
             result["unavailable_reason"] = OAUTH_NOT_BUILT_REASON
@@ -1329,27 +1389,48 @@ def filter_app_providers(
             result["rest_runtime_required"] = True
             primary = ranked[0]
             result["auth_mode"] = classify_auth_mode(primary)
-            result["oauth_readiness"] = classify_oauth_readiness(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(
+                primary, clients=clients
+            )
         elif all_unready_managed:
             result["status"] = "coming_soon"
             result["default_provider"] = None
             result["unavailable_reason"] = MANAGED_VENDOR_UNAVAILABLE_REASON
             primary = ranked[0]
             result["auth_mode"] = classify_auth_mode(primary)
-            result["oauth_readiness"] = classify_oauth_readiness(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(
+                primary, clients=clients
+            )
         else:
             primary = ranked[0]
             result["default_provider"] = primary.get("id")
             result["auth_mode"] = classify_auth_mode(primary)
-            result["oauth_readiness"] = classify_oauth_readiness(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(
+                primary, clients=clients
+            )
             runnable_modes = {
                 classify_auth_mode(p)
                 for p in ranked
-                if classify_oauth_readiness(p) != "oauth_not_built"
+                if classify_oauth_readiness(p, clients=clients) != "oauth_not_built"
             }
             if runnable_modes == {"api_key"}:
                 result["api_key_only"] = True
                 result["auth_label"] = "API key only"
+            from agentcc.services import connector_k2
+
+            # Connect starts the default provider, so a sign-in the gateway
+            # refuses gives way to another provider. Without a runtime for
+            # sign-ins FutureAGI's own is not connectable either: keep the first.
+            if connector_k2.runtime_url() and connector_k2.sign_in_refused(primary):
+                result["default_provider"] = next(
+                    (
+                        p.get("id")
+                        for p in ranked
+                        if not connector_k2.sign_in_refused(p)
+                        and not is_local_stdio_provider(p)
+                    ),
+                    primary.get("id"),
+                )
     return result
 
 
@@ -1541,6 +1622,7 @@ def search_and_paginate_catalog(
     include_unreachable: bool = False,
     rest_runtime_configured: bool | None = None,
     pre_enriched: bool = False,
+    clients: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Filter, enrich, rank, search, and paginate catalog records."""
     q = (query or "").strip().lower()
@@ -1561,9 +1643,12 @@ def search_and_paginate_catalog(
         else:
             app = enrich_app_one_click(
                 filter_app_providers(
-                    raw, rest_runtime_configured=rest_runtime_configured
+                    raw,
+                    rest_runtime_configured=rest_runtime_configured,
+                    clients=clients,
                 ),
                 rest_runtime_configured=rest_runtime_configured,
+                clients=clients,
             )
         if not include_unreachable and (
             app.get("unavailable_reason") == ENDPOINT_UNREACHABLE_REASON

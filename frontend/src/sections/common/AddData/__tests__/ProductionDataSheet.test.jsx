@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   navigate: vi.fn(),
   dirty: vi.fn(),
+  columns: vi.fn(),
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
@@ -24,12 +25,13 @@ vi.mock("react-router-dom", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/api/develop/develop-detail", () => ({
   useDevelopDatasetList: () => ({ data: [] }),
-  useGetDatasetColumns: () => ({ data: [{ name: "input" }] }),
+  useGetDatasetColumns: (...args) => ({ data: mocks.columns(...args) }),
 }));
 import ProductionDataSheet from "../ProductionDataSheet";
 let client;
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.columns.mockReturnValue([{ name: "input" }]);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mocks.get.mockImplementation(async (path) => ({
     data: {
@@ -146,6 +148,37 @@ it("splits mappings between existing and new destination columns", async () => {
     ),
   );
 });
+it("keeps production values out of a prompt's column", async () => {
+  // GetColumnDetailView with for_scenario: every column with its source.
+  mocks.columns.mockImplementation((_id, _options, params) =>
+    [
+      { id: "c1", name: "input", data_type: "text", source: "OTHERS" },
+      { id: "c2", name: "output", data_type: "text", source: "run_prompt" },
+    ].filter((column) => params?.for_scenario || column.source === "OTHERS"),
+  );
+  await setup({ dataset_id: "existing" });
+  const column = screen.getByLabelText("Column 2");
+  expect(column).toHaveValue("production_output");
+  expect(screen.getByText("New column in this dataset")).toBeVisible();
+
+  // The server refuses the prompt's name for a new column; so does the sheet.
+  fireEvent.change(column, { target: { value: "output" } });
+  expect(column).toBeInvalid();
+  expect(screen.getByText(/Choose another name/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add 1 row" })).toBeDisabled();
+
+  fireEvent.change(column, { target: { value: "reply" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add 1 row" }));
+  await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+  expect(mocks.post.mock.lastCall[1]).toMatchObject({
+    mapping_config: [
+      { col_name: "input", span_field: "input", data_type: "text" },
+    ],
+    new_mapping_config: [
+      { col_name: "reply", span_field: "output", data_type: "json" },
+    ],
+  });
+});
 it("keeps the sheet and selection after a refused write", async () => {
   await setup();
   mocks.post.mockRejectedValueOnce(new Error("Source unavailable"));
@@ -199,7 +232,7 @@ it("names a session source, and the selected rows' sessions, for sessions", asyn
               },
             ],
           }
-        : { dataset_id: "created", status: "processing" },
+        : { dataset_id: "created", status: "completed", added: 1, skipped: 0 },
     },
   }));
   render(
@@ -224,8 +257,30 @@ it("names a session source, and the selected rows' sessions, for sessions", asyn
     path.includes("add_to_new_dataset"),
   );
   expect(payload).toMatchObject({
+    // Rows are counted by the answer, as for traces and spans.
+    bulk_sync: true,
     span_ids: ["span"],
     source_kind: "session",
     session_ids: ["session-1"],
+  });
+});
+it("keeps one way in for an existing dataset, whatever field a column takes", async () => {
+  await setup({ dataset_id: "existing" });
+  fireEvent.mouseDown(screen.getByLabelText("Source field 1"));
+  fireEvent.click(await screen.findByRole("option", { name: "model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove column 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add 1 row" }));
+  await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+  // The imports job knows no model field and would skip no earlier import.
+  expect(
+    mocks.post.mock.calls
+      .map(([path]) => path)
+      .filter((path) => !path.includes("preview")),
+  ).toEqual(["/tracer/dataset/add_to_existing_dataset/"]);
+  expect(mocks.post.mock.lastCall[1]).toMatchObject({
+    mapping_config: [
+      { col_name: "input", span_field: "model", data_type: "json" },
+    ],
+    new_mapping_config: [],
   });
 });

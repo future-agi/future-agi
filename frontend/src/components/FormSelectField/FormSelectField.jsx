@@ -63,16 +63,11 @@ const FormSelectField = (
   };
 
   const handleScroll = (e) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.target;
+    const target = e.currentTarget ?? e.target;
+    if (!target) return;
+    const { scrollTop, scrollHeight, clientHeight } = target;
     if (scrollTop + clientHeight >= scrollHeight - 5) {
       onScrollEnd?.();
-    }
-  };
-
-  const setRef = (innerRef) => {
-    const container = innerRef;
-    if (container) {
-      container.addEventListener("scroll", handleScroll);
     }
   };
 
@@ -165,13 +160,19 @@ const FormSelectField = (
               }}
               sx={{ ...rest?.InputSx }}
               MenuProps={{
+                ...rest?.MenuProps,
                 PaperProps: {
-                  ref: setRef,
+                  ...rest?.MenuProps?.PaperProps,
+                  onScroll: (e) => {
+                    rest?.MenuProps?.PaperProps?.onScroll?.(e);
+                    handleScroll(e);
+                  },
                   sx: {
                     maxHeight: dropDownMaxHeight || 150,
                     display: "flex",
                     flexDirection: "column",
                     paddingTop: theme.spacing(0),
+                    ...rest?.MenuProps?.PaperProps?.sx,
                   },
                 },
               }}

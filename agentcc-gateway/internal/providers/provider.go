@@ -377,3 +377,13 @@ type SystemOneProvider interface {
 type DecisionsProvider interface {
 	CreateDecision(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
 }
+
+// VercelSystemOneProvider is implemented by an OpenAI-format provider pointing
+// at Vercel AI Gateway, which exposes TypeSafe System One at
+// POST {base_url}/typesafe/v1/systemone. Kept separate from SystemOneProvider
+// so OpenAI Decisions routing (decisionFormatOf) never misclassifies OpenAI
+// providers as System One.
+type VercelSystemOneProvider interface {
+	IsVercelAPI() bool
+	VercelSystemOne(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
+}

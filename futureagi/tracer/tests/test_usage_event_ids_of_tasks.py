@@ -249,6 +249,11 @@ def test_a_scan_of_traces(project, events):
     assert len(ids.first_try | ids.scheduled_once_more | ids.new_run) == 3
     assert None not in ids.first_try | ids.scheduled_once_more | ids.new_run
     assert ids.outside == {None}
+    assert events
+    assert all(
+        event.properties["workspace_id"] == str(project.workspace_id)
+        for event in events
+    )
 
 
 def test_a_second_try_that_scans_the_traces_that_are_left(project, events):

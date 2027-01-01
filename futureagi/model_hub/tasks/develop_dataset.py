@@ -21,6 +21,7 @@ from evaluations.usage_step import (
     scheduled_activity,
     usage_event_id_kwargs,
 )
+from model_hub.services.dataset_job_writes import save_from_job
 from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
@@ -41,6 +42,7 @@ except ImportError:
     EvalRecommender = _ee_stub("EvalRecommender")
     SyntheticDataAgent = _ee_stub("SyntheticDataAgent")
 from tfc.telemetry import wrap_for_thread
+from tfc.utils.evaluation_denials import UsageRefused
 
 logger = structlog.get_logger(__name__)
 from model_hub.models.choices import (
@@ -57,7 +59,10 @@ from model_hub.models.develop_dataset import (
     Row,
 )
 from model_hub.serializers.develop_dataset import ColumnSerializer
-from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
+from model_hub.utils.kb_helpers import (  # noqa: E402
+    is_kb_deleted_or_cancelled,
+    update_kb_status_from_files,
+)
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -158,10 +163,66 @@ def run_generate_new_rows_test(
         logger.error(f"An error occurred: {e}")
 
 
+# The generator asks a model about a tenth of the example rows, all at once.
+MAX_EXAMPLE_ROWS = 200
+
+
 @temporal_activity(time_limit=3600, queue="tasks_xl")
 def generate_new_rows(
     dataset_id, validated_data, gen_columns, new_rows_id, sample_size_reference_data=5
 ):
+    try:
+        _write_generated_rows(dataset_id, validated_data, gen_columns, new_rows_id)
+    except Exception as exc:
+        from model_hub.tasks.annotation_export import _temporal_will_retry
+
+        # A retry fills the same rows, so only the last try shows a failure.
+        if getattr(exc, "non_retryable", False) or not _temporal_will_retry():
+            _mark_new_rows_failed(dataset_id, gen_columns, new_rows_id, exc)
+        raise
+
+
+def _mark_new_rows_failed(dataset_id, gen_columns, new_rows_id, error) -> None:
+    """Show the failure in the new rows only; the other rows keep their values."""
+    try:
+        Cell.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            row_id__in=new_rows_id,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value_infos={"reason": synthetic_failure_reason(error)},
+        )
+        Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            name__in=[col["name"] for col in gen_columns],
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(status=StatusType.COMPLETED.value)
+    except Exception:
+        logger.exception("synthetic_new_rows_mark_failed", dataset_id=str(dataset_id))
+
+
+def _stored_values(dataset, columns, row_ids) -> dict:
+    """The rows as the generator reads them, in the order of ``row_ids``.
+
+    Every column has one value per row, also where a row has no cell yet: the
+    generator can't read columns of different lengths.
+    """
+    stored = {
+        (row_id, column_id): value
+        for row_id, column_id, value in Cell.objects.filter(
+            dataset=dataset, row_id__in=row_ids, column__in=columns
+        ).values_list("row_id", "column_id", "value")
+    }
+    return {
+        column.name: [stored.get((row_id, column.pk)) for row_id in row_ids]
+        for column in columns
+    }
+
+
+def _write_generated_rows(dataset_id, validated_data, gen_columns, new_rows_id):
     dataset = Dataset.objects.get(id=dataset_id)
     agent = SyntheticDataAgent(
         dataset_id=dataset_id,
@@ -175,15 +236,17 @@ def generate_new_rows(
             SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
         ]
     )
+    fill_columns = list(total_columns)
+    if validated_data.get("append_only"):
+        # The other columns belong to their own jobs: their state is not ours.
+        generated = {col["name"] for col in gen_columns}
+        fill_columns = [col for col in fill_columns if col.name in generated]
     all_rows = Row.objects.filter(dataset=dataset, deleted=False).exclude(
         id__in=new_rows_id
     )
-    # if all_rows.count() > sample_size_reference_data:
-    #     sampled_row_ids = random.sample(
-    #         list(all_rows.values_list("id", flat=True)), sample_size_reference_data
-    #     )
-    # else:
     sampled_row_ids = list(all_rows.values_list("id", flat=True))
+    if len(sampled_row_ids) > MAX_EXAMPLE_ROWS:
+        sampled_row_ids = random.sample(sampled_row_ids, MAX_EXAMPLE_ROWS)
 
     if len(gen_columns) > 0:
         payload = {
@@ -213,23 +276,27 @@ def generate_new_rows(
                         if col.get("values") is not None
                         else {}
                     ),
+                    # The rules set per column in the form, as on creation.
+                    **({"property": col["property"]} if col.get("property") else {}),
                 }
                 for col in gen_columns
             ],
             "schema": {col["name"]: {"type": col["data_type"]} for col in gen_columns},
             "batch_size": validated_data["num_rows"],
-            "reference_data": {
-                col.name: [
-                    cell.value
-                    for cell in Cell.objects.filter(
-                        column__name=col.name,
-                        dataset=dataset,
-                        row__id__in=sampled_row_ids,  # foreign key mapping to get row from sampled row ids
-                    )
-                ]
-                for col in total_columns
-            },
+            **_knowledge_base_payload(
+                _dataset_knowledge_base_id(
+                    validated_data.get("kb_id"), dataset_id, dataset.organization_id
+                ),
+                validated_data["dataset"]["description"],
+                dataset.organization_id,
+            ),
         }
+        # The generator plans from documents or from example rows, never from
+        # both, and it can't plan from examples that hold no value.
+        if "knowledge_base" not in payload:
+            examples = _stored_values(dataset, total_columns, sampled_row_ids)
+            if any(value for values in examples.values() for value in values):
+                payload["reference_data"] = examples
 
         started_at = time.monotonic()
         synthetic_df = agent.generate_and_validate(payload)
@@ -242,12 +309,14 @@ def generate_new_rows(
             duration_ms=round((time.monotonic() - started_at) * 1000, 2),
         )
 
-        for col in total_columns:
+        for col in fill_columns:
             for i in range(validated_data["num_rows"]):
                 try:
                     value = synthetic_df.iloc[i][col.name]
                 except KeyError:
                     value = ""
+                if isinstance(value, (dict, list)):
+                    value = json.dumps(value, ensure_ascii=False)
 
                 # using get_or_create to avoid having to create cells every time we create rows
                 cell, _ = Cell.objects.get_or_create(
@@ -262,12 +331,12 @@ def generate_new_rows(
                 cell.status = CellStatus.PASS.value
                 cell.save()
 
-            col.status = StatusType.COMPLETED.value
-            col.save()
+            # Status only: the column may have been renamed while this ran.
+            Column.objects.filter(pk=col.pk).update(status=StatusType.COMPLETED.value)
 
     else:
         logger.info("ADDING EMPTY VALUES FOR NEW ROWS")
-        for col in total_columns:
+        for col in fill_columns:
             for i in range(validated_data["num_rows"]):
                 # using get_or_create to avoid having to create cells every time we create rows
                 cell, _ = Cell.objects.get_or_create(
@@ -300,7 +369,8 @@ def generate_new_columns(
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
     )
-    rows = Row.objects.filter(id__in=row_ids)
+    # Read once: the generated values are matched to the rows by position.
+    rows = list(Row.objects.filter(id__in=row_ids))
     new_column_db_models = list(Column.objects.filter(id__in=new_column_db_model_ids))
     total_columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
         source__in=[
@@ -338,18 +408,11 @@ def generate_new_columns(
         "schema": {
             col["name"]: {"type": col["data_type"]} for col in new_columns_required_info
         },
-        "reference_data": {
-            col.name: [
-                cell.value
-                for cell in Cell.objects.filter(
-                    column__name=col.name,
-                    dataset=dataset,
-                    row__id__in=row_ids,  # foreign key mapping to get row from sampled row ids
-                )
-            ]
-            for col in total_columns
-            if col not in new_column_db_models
-        },
+        "reference_data": _stored_values(
+            dataset,
+            [col for col in total_columns if col not in new_column_db_models],
+            [row.pk for row in rows],
+        ),
         "batch_size": max_order,
     }
 
@@ -371,6 +434,24 @@ def generate_new_columns(
             cell.value = value
             cell.status = CellStatus.PASS.value
             cell.save()
+
+
+def _knowledge_base_payload(kb_id, description, organization_id) -> dict:
+    """The generator's knowledge base input, or ``{}`` without matching documents."""
+    if not kb_id:
+        return {}
+    doc_ids = KBIndexer().get_subset_kb_id(
+        description, kb_id, organization_id=str(organization_id)
+    )
+    if not doc_ids:
+        return {}
+    return {
+        "knowledge_base": {
+            "table_name": KB_TABLE_NAME,
+            "kb_id": kb_id,
+            "doc_ids": [str(doc_id) for doc_id in doc_ids],
+        }
+    }
 
 
 def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
@@ -406,7 +487,7 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
     return str(kb.pk)
 
 
-class SyntheticDataUsageLimitExceeded(ValueError):
+class SyntheticDataUsageLimitExceeded(UsageRefused):
     """The organization has no synthetic-data usage left."""
 
 
@@ -511,9 +592,7 @@ def create_synthetic_dataset(
                 str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION
             )
             if not _usage_check.allowed:
-                raise SyntheticDataUsageLimitExceeded(
-                    _usage_check.reason or "Usage limit exceeded"
-                )
+                raise SyntheticDataUsageLimitExceeded.from_check(_usage_check)
 
         dataset = Dataset.objects.get(id=dataset_id)
         agent = SyntheticDataAgent(
@@ -522,9 +601,7 @@ def create_synthetic_dataset(
             organization_id=organization.id,
             workspace_id=dataset.workspace_id,
         )
-        dataset.status = StatusType.RUNNING.value
-        dataset.failure_reason = None
-        dataset.save()
+        save_from_job(dataset_id, status=StatusType.RUNNING.value, failure_reason=None)
         payload = {
             "requirements": {
                 "Dataset Name": validated_data["dataset"]["name"],
@@ -559,24 +636,11 @@ def create_synthetic_dataset(
             },
             "batch_size": validated_data["num_rows"],
         }
-        if kb_id:
-            indexer = KBIndexer()
-            doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"],
-                kb_id,
-                organization_id=str(organization.id),
+        payload.update(
+            _knowledge_base_payload(
+                kb_id, validated_data["dataset"]["description"], organization.id
             )
-            doc_ids = [str(u) for u in doc_ids] if doc_ids else []
-            if doc_ids:
-                payload.update(
-                    {
-                        "knowledge_base": {
-                            "table_name": KB_TABLE_NAME,
-                            "kb_id": kb_id,
-                            "doc_ids": doc_ids,
-                        }
-                    }
-                )
+        )
 
         logger.info(f"payload: {payload}")
 
@@ -649,17 +713,15 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
-        if not isinstance(dataset.dataset_config, dict):
-            dataset.dataset_config = {}
-        dataset.dataset_config.update(
+        save_from_job(
+            dataset_id,
             {
                 "eval_recommendations": recommend_evals,
                 "synthetic_generation_status": "completed",
                 "synthetic_generation_error": None,
-            }
+            },
+            status=StatusType.COMPLETED.value,
         )
-        dataset.status = StatusType.COMPLETED.value
-        dataset.save()
 
         if creating_synthetic_dataset:
             api_call_type = APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
@@ -727,6 +789,9 @@ def create_synthetic_dataset(
                             properties={
                                 "source": "synthetic_dataset",
                                 "source_id": str(dataset.id),
+                                "workspace_id": str(
+                                    getattr(dataset, "workspace_id", None) or ""
+                                ),
                                 "raw_cost_usd": str(actual_cost),
                                 **cost_flag,
                                 **llm_usage_properties(agent),
@@ -959,6 +1024,9 @@ def ingest_files_to_s3(files, kb_id, org):
         file_errors = {}
         latest_error = None
         kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
+        if kb_file.status == StatusType.DELETING.value:
+            logger.info("kb_deleted_or_cancelled_skip_ingestion", kb_id=kb_id)
+            return None
         kb_file.status = StatusType.PROCESSING.value
         kb_file.save(update_fields=["status", "updated_at"])
 
@@ -1007,33 +1075,13 @@ def ingest_files_to_s3(files, kb_id, org):
             logger.info(f"KB {kb_id} was deleted/cancelled, skipping status update")
             return None
 
-        if docs:
-            Files.objects.filter(id__in=docs).update(status=StatusType.COMPLETED.value)
-        # Keep each file's own error so the files table can show why it failed.
-        for failed_file in Files.objects.filter(id__in=list(file_errors)):
-            Files.objects.filter(id=failed_file.id).update(
-                status=StatusType.FAILED.value,
-                metadata=_file_metadata_with_error(
-                    failed_file.metadata, file_errors[str(failed_file.id)]
-                ),
-            )
-
-        kb_file.refresh_from_db()
-        file_statuses = list(kb_file.files.values_list("status", flat=True))
-        kb_file.last_error = latest_error[:10000] if latest_error else None
-
-        if any(status == StatusType.PROCESSING.value for status in file_statuses):
-            kb_file.status = StatusType.PROCESSING.value
-        elif all(status == StatusType.FAILED.value for status in file_statuses):
-            kb_file.status = StatusType.FAILED.value
-        elif any(status == StatusType.FAILED.value for status in file_statuses):
-            kb_file.status = StatusType.PARTIAL_COMPLETED.value
-        elif all(status == StatusType.COMPLETED.value for status in file_statuses):
-            kb_file.status = StatusType.COMPLETED.value
-        else:
-            kb_file.status = StatusType.COMPLETED.value
-
-        kb_file.save(update_fields=["status", "last_error", "updated_at"])
+        update_kb_status_from_files(
+            kb_id,
+            completed_file_ids=docs,
+            failed_file_errors=file_errors,
+            last_error=latest_error,
+            metadata_updater=_file_metadata_with_error,
+        )
 
         return docs
 

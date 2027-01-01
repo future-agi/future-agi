@@ -1,3 +1,7 @@
+import {
+  creditsAsUsd,
+  creditsAsUsdWords,
+} from "src/sections/topics/explore/live/creditUnit";
 import { answerText, summarizeCounts } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { formatShare, unwantedAnswer } from "./viz/askAnswers";
@@ -186,22 +190,15 @@ export const rateWords = (rate) =>
 export const etaWords = (seconds) =>
   seconds ? `${durationWords(seconds)} left` : "";
 
-/** Credits as people read them: whole from 10 up, else to a tenth ("0.7"). */
-export const creditAmount = (credits) => {
-  const value = Math.max(0, credits || 0);
-  return value >= 10
-    ? Math.round(value).toLocaleString()
-    : String(Math.round(value * 10) / 10);
-};
+/** USD cost from server credits ($0.01 each): "$1.20", "<$0.01", "$0.00". */
+export const creditAmount = (credits) =>
+  creditsAsUsd(Math.max(0, Number(credits) || 0));
 
-/** "120 credits", "0.7 credits", "1 credit". */
-export const creditCount = (credits) => {
-  const amount = creditAmount(credits);
-  return `${amount} credit${amount === "1" ? "" : "s"}`;
-};
+/** Exact/charged cost in USD: "$1.20", "<$0.01", "$0.00". */
+export const creditCount = (credits) => creditAmount(credits);
 
-/** "about 120 credits". */
-export const creditWords = (credits) => `about ${creditCount(credits)}`;
+/** Prose estimate in USD: "about $1.20", "under $0.01". */
+export const creditWords = (credits) => creditsAsUsdWords(credits);
 
 /** "about 7 min", "about 3 h 20 min". */
 export function durationWords(seconds) {

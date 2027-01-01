@@ -885,8 +885,11 @@ def decorate_servers(
     The lifecycle service lists OAuth grants only. Absence from that list must
     not disconnect an active personal bearer, API-key or header credential.
     The caller derives the exceptions from its org/user-scoped active rows.
+    The organization's one account starts here only for an Owner or Admin, and
+    only when its sign-in is ready.
     """
     oauth_servers = []
+    shared_servers = []
     for rows in servers.values():
         for server in rows:
             personal = (
@@ -909,6 +912,14 @@ def decorate_servers(
                 )
             elif personal:
                 oauth_servers.append(server)
+            elif shared:
+                shared_servers.append(server)
+    starts = mcp_connections.shared_starts(
+        org, user, [server["server_id"] for server in shared_servers]
+    )
+    for server in shared_servers:
+        server["start_url"] = None
+        server.update(starts.get(server["server_id"], {}))
     if not oauth_servers:
         return
     own = {row["server_id"]: row for row in _own_connections(org, user)}

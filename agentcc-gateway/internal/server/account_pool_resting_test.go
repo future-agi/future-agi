@@ -281,7 +281,7 @@ func TestAccountFullOfCallsInFlightSaysSo(t *testing.T) {
 	key := g.key(t, "alice", nil, nil)
 	w := g.post(key, "/v1/chat/completions", restingChat(restingModel))
 	g.wantResting(t, w, 1, 1)
-	if !strings.Contains(w.Body.String(), "calls in flight") {
+	if !strings.Contains(w.Body.String(), "no room right now") {
 		t.Fatalf("message does not name the calls in flight: %s", w.Body.String())
 	}
 	q.Release(held)
@@ -465,4 +465,152 @@ func TestPoolFallbackOffPrefersTheAccountThatRests(t *testing.T) {
 			g.wantResting(t, g.post(g.key(t, "alice", nil, allowed), "/v1/chat/completions", restingChat(model)), 90, 100)
 		})
 	}
+}
+
+// An internal key acting for a person (e.g. Console with X-Gateway-Admin-Token
+// + X-Account-Pool-User-Id) resolves through the gateway's global registry when
+// FallbackToBYOK is on. When no registry provider serves the model, a resting
+// connected account must still answer 429 account_pool_exhausted rather than
+// 404 model_not_found across every route, while honoring fallback switches and
+// key model restrictions.
+func TestRestingAccountAnswers429ForInternalPersonCalls(t *testing.T) {
+	const (
+		internalKey   = "sk-resting-internal-console"
+		restrictedKey = "sk-resting-internal-xai-only"
+		sandboxKey    = "sk-resting-platform-sandbox"
+		claudeModel   = "claude-opus-5-6"
+	)
+
+	addInternalKeys := func(extra func(*config.Config)) func(*config.Config) {
+		return func(cfg *config.Config) {
+			cfg.Auth.Keys = append(cfg.Auth.Keys,
+				config.AuthKeyConfig{
+					Name:     "internal-console",
+					Key:      internalKey,
+					Owner:    "console",
+					KeyType:  "internal",
+					Metadata: map[string]string{"org_id": "org-m"},
+				},
+				config.AuthKeyConfig{
+					Name:      "internal-xai-only",
+					Key:       restrictedKey,
+					Owner:     "console",
+					KeyType:   "internal",
+					Providers: []string{"xai"},
+					Metadata:  map[string]string{"org_id": "org-m"},
+				},
+				config.AuthKeyConfig{
+					Name:     "platform-sandbox",
+					Key:      sandboxKey,
+					Owner:    "alice",
+					KeyType:  auth.KeyTypePlatformSandbox,
+					Models:   []string{"gpt-4o"},
+					Metadata: map[string]string{"org_id": "org-m", "user_id": "alice"},
+				},
+			)
+			if extra != nil {
+				extra(cfg)
+			}
+		}
+	}
+
+	postForPerson := func(g *restingGateway, key, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-Gateway-Admin-Token", adminToken)
+		req.Header.Set("X-Account-Pool-Workspace-Id", "org-m")
+		req.Header.Set("X-Account-Pool-User-Id", "alice")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		g.srv.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	t.Run("live 429 then rest returns 429 account_pool_exhausted with FallbackToBYOK on", func(t *testing.T) {
+		g := newRestingGateway(t, &tenant.OrgConfig{}, addInternalKeys(nil))
+		g.connect(t, "admin", accountpool.ScopeWorkspacePool, nil)
+
+		g.limited.Store(true)
+		if w := postForPerson(g, internalKey, "/v1/chat/completions", restingChat(restingModel)); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("first request = %d, want provider 429; body=%s", w.Code, w.Body.String())
+		}
+		calls := g.calls.Load()
+		w := postForPerson(g, internalKey, "/v1/chat/completions", restingChat(restingModel))
+		g.wantResting(t, w, 110, 120)
+		if !strings.Contains(w.Body.String(), codeAccountPoolExhausted) {
+			t.Fatalf("code is not %s: %s", codeAccountPoolExhausted, w.Body.String())
+		}
+		if g.calls.Load() != calls {
+			t.Fatal("a resting account was called")
+		}
+	})
+
+	t.Run("resting anthropic/claude-opus-5-6 answers 429 across every route and keeps unknown 404", func(t *testing.T) {
+		g := newRestingGateway(t, &tenant.OrgConfig{}, addInternalKeys(nil))
+		id := g.connect(t, "admin", accountpool.ScopeWorkspacePool, func(r *accountpool.CreateAccountRequest) {
+			r.Provider = "anthropic"
+			r.Models = []string{claudeModel}
+		})
+		g.rest(id, 90*time.Second)
+
+		qualified := "anthropic/" + claudeModel
+		for name, call := range map[string][2]string{
+			"chat":         {"/v1/chat/completions", restingChat(qualified)},
+			"chat stream":  {"/v1/chat/completions", strings.Replace(restingChat(qualified), "{", `{"stream":true,`, 1)},
+			"variant":      {"/v1/chat/completions", restingChat(qualified + ":nitro")},
+			"messages":     {"/v1/messages", restingChat(qualified)},
+			"count tokens": {"/v1/messages/count_tokens", restingChat(qualified)},
+			"responses":    {"/v1/responses", `{"model":"` + qualified + `","input":"hi"}`},
+		} {
+			t.Run(name, func(t *testing.T) {
+				w := postForPerson(g, internalKey, call[0], call[1])
+				g.wantResting(t, w, 80, 90)
+			})
+		}
+
+		// A model no account or global provider serves still answers 404 without Retry-After.
+		w := postForPerson(g, internalKey, "/v1/chat/completions", restingChat("anthropic/no-such-model"))
+		if w.Code != http.StatusNotFound || w.Header().Get("Retry-After") != "" {
+			t.Fatalf("unknown model = %d Retry-After=%q, want 404 without Retry-After; body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+		}
+	})
+
+	t.Run("org fallback chain respects failover on_status_codes and refused fallback yields 429", func(t *testing.T) {
+		org := &tenant.OrgConfig{
+			Routing: &tenant.RoutingConfig{
+				FallbackEnabled: true,
+				ModelFallbacks:  map[string][]string{restingModel: {"gpt-4o"}},
+				Failover:        &tenant.FailoverConfig{Enabled: true, OnStatusCodes: []int{503}},
+			},
+		}
+		g := newRestingGateway(t, org, addInternalKeys(nil))
+		id := g.connect(t, "admin", accountpool.ScopeWorkspacePool, nil)
+		g.rest(id, 90*time.Second)
+
+		// Org chain configured only for 503 must NOT jump to gpt-4o while account is resting on 429.
+		w := postForPerson(g, internalKey, "/v1/chat/completions", restingChat(restingModel))
+		g.wantResting(t, w, 80, 90)
+
+		// Explicit caller models[] falls back to global operator gpt-4o.
+		withFallback := strings.Replace(restingChat(restingModel), "{", `{"models":["gpt-4o"],`, 1)
+		if w := postForPerson(g, internalKey, "/v1/chat/completions", withFallback); w.Code != http.StatusOK {
+			t.Fatalf("explicit models[] fallback = %d, want 200; body=%s", w.Code, w.Body.String())
+		}
+
+		// When the explicit fallback's provider is refused for the key, the resting account's 429 still answers.
+		wRefused := postForPerson(g, restrictedKey, "/v1/chat/completions", withFallback)
+		g.wantResting(t, wRefused, 80, 90)
+	})
+
+	t.Run("platform_sandbox key allowed_models restriction still returns 403 without leaking resting account", func(t *testing.T) {
+		g := newRestingGateway(t, &tenant.OrgConfig{}, addInternalKeys(nil))
+		id := g.connect(t, "admin", accountpool.ScopeWorkspacePool, nil)
+		g.rest(id, 90*time.Second)
+
+		w := g.post(sandboxKey, "/v1/chat/completions", restingChat(restingModel))
+		if w.Code != http.StatusForbidden || w.Header().Get("Retry-After") != "" || !strings.Contains(w.Body.String(), "model_not_permitted") {
+			t.Fatalf("restricted sandbox key = %d Retry-After=%q, want 403 model_not_permitted without Retry-After; body=%s",
+				w.Code, w.Header().Get("Retry-After"), w.Body.String())
+		}
+	})
 }

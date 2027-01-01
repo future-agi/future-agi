@@ -188,7 +188,7 @@ class TestDownloadArtifactAsync:
     async def test_returns_bytes_on_200(self):
         response = _FakeHttpResponse(200, content=b"mp3-bytes")
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             out = await VapiRecordingService.download_artifact_async(
@@ -201,7 +201,7 @@ class TestDownloadArtifactAsync:
     async def test_raises_auth_error(self, status):
         response = _FakeHttpResponse(status)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(VapiAuthError):
@@ -213,7 +213,7 @@ class TestDownloadArtifactAsync:
     async def test_raises_not_ready_on_404(self):
         response = _FakeHttpResponse(404)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(VapiArtifactNotReadyError):
@@ -225,7 +225,7 @@ class TestDownloadArtifactAsync:
     async def test_raises_rate_limit_on_429(self):
         response = _FakeHttpResponse(429)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(VapiRateLimitError):
@@ -260,7 +260,7 @@ class TestDownloadArtifactAsync:
         response.aiter_bytes = oversized_chunks
         monkeypatch.setattr("tracer.utils.vapi_recording.MAX_AUDIO_FILE_SIZE", 4)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(ValueError, match="maximum size"):
@@ -273,7 +273,7 @@ class TestDownloadArtifactSync:
     def test_returns_bytes_on_200(self):
         response = _FakeHttpResponse(200, content=b"mp3-bytes")
         with patch(
-            "tracer.utils.vapi_recording.httpx.Client",
+            "tracer.utils.vapi_recording.pinned_client",
             return_value=_FakeSyncClient(response),
         ):
             out = VapiRecordingService.download_artifact_sync(
@@ -293,7 +293,7 @@ class TestDownloadArtifactSync:
     def test_raises_typed_error(self, status, exc_type):
         response = _FakeHttpResponse(status)
         with patch(
-            "tracer.utils.vapi_recording.httpx.Client",
+            "tracer.utils.vapi_recording.pinned_client",
             return_value=_FakeSyncClient(response),
         ):
             with pytest.raises(exc_type):
@@ -308,7 +308,7 @@ class TestDownloadArtifactSync:
         response.iter_bytes = lambda chunk_size=None: iter([b"1234", b"5"])
         monkeypatch.setattr("tracer.utils.vapi_recording.MAX_AUDIO_FILE_SIZE", 4)
         with patch(
-            "tracer.utils.vapi_recording.httpx.Client",
+            "tracer.utils.vapi_recording.pinned_client",
             return_value=_FakeSyncClient(response),
         ):
             with pytest.raises(ValueError, match="maximum size"):

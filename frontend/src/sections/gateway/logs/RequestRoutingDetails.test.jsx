@@ -296,6 +296,12 @@ describe("BillingSection unpriced model alert (OME-1479)", () => {
     expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
       /cost_source=unpriced/i,
     );
+    expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
+      /blocking budgets.*counted conservatively/i,
+    );
+    expect(screen.getByTestId("unpriced-cost-alert")).not.toHaveTextContent(
+      /Spend isn't metered/i,
+    );
 
     rerender(
       <BillingSection

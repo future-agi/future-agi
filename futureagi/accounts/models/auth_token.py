@@ -93,7 +93,8 @@ class AuthToken(BaseModel):
     # (password, passkey, second factor, or step-up re-auth) for this ACCESS
     # row, set from the server clock (or a verified IdP auth_time on SSO step-up).
     # A refresh, an SSO/invite sign-in, a support session, and a reset link leave
-    # it null. The Omega session exchange enforces recency against this timestamp.
+    # it null. The Omega session exchange passes it on as the assertion's auth_time
+    # and admits the session whatever its age.
     interactive_auth_at = models.DateTimeField(null=True, blank=True)
     # The IdP's `amr` for an SSO step-up, passed through to the host assertion
     # only while `interactive_auth_at` stands (accounts.services.step_up).

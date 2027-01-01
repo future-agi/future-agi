@@ -93,9 +93,9 @@ export const DATASETS_DOCS = DOCS;
 // DSX launch integration (the capability contract; inventory create:drawer,
 // create:blank-grid, create:task-suite, create:from-production): a launch
 // build's New dataset drawer offers only the doors dev serves. From
-// production traces posts to the imports endpoint dev does not have
-// (dataset.fromProduction). Task suite is offered: the create route stores
-// its kind and environment.
+// production traces opens the Add-data sheet, which writes Observe rows
+// through tracer/dataset/ (dataset.fromProduction). Task suite is offered: the
+// create route stores its kind and environment.
 const LAUNCH_HIDDEN_CREATE = Object.freeze({
   fromProduction: () => !isSurfaceShown("dataset.fromProduction"),
   manuallyCreateDataset: () => !isSurfaceShown("dataset.imports.blankGrid"),

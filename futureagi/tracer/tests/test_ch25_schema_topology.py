@@ -76,8 +76,27 @@ def test_topology_identity_separates_local_and_each_replicated_target():
     assert is_hosted_production("production", "DEV") is False
 
 
-def test_hosted_apply_command_refuses_before_loading_connection_config(monkeypatch):
-    monkeypatch.setenv("ENV_TYPE", "production")
+@pytest.mark.parametrize("environment", ["prod", " Production ", "", None, "cloud"])
+def test_a_production_region_is_hosted_without_a_known_env_type(environment):
+    assert is_hosted_production(environment, "EU") is True
+    assert is_hosted_production(environment, " us ") is True
+    # A server of one's own names no region.
+    assert is_hosted_production(environment, "") is False
+
+
+@pytest.mark.parametrize("environment", ["local", "test", "Staging", "development"])
+def test_a_named_non_production_environment_is_not_hosted_production(environment):
+    assert is_hosted_production(environment, "US") is False
+
+
+@pytest.mark.parametrize("environment", ["production", None])
+def test_hosted_apply_command_refuses_before_loading_connection_config(
+    monkeypatch, environment
+):
+    if environment is None:
+        monkeypatch.delenv("ENV_TYPE", raising=False)
+    else:
+        monkeypatch.setenv("ENV_TYPE", environment)
     monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
     with mock.patch.object(apply_command, "get_v2_config") as get_config:
         with pytest.raises(CommandError, match="hosted production"):

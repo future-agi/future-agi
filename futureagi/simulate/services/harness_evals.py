@@ -8,6 +8,7 @@ deterministic checkpoints do not come through here.
 from __future__ import annotations
 
 import copy
+import threading
 import uuid
 from collections.abc import Iterable
 from typing import Any
@@ -43,6 +44,9 @@ MOST_SELECTED_EVALS = 8
 # return value into the cache right after the function returns, so a
 # transient read failure would still get memoised forever.
 _offerable_eval_names_cache: frozenset[str] | None = None
+# Callers that arrive while the cache is empty wait for one read of the
+# definitions instead of each parsing every file.
+_offerable_eval_names_lock = threading.Lock()
 
 
 def offerable_eval_names() -> frozenset[str]:
@@ -58,28 +62,33 @@ def offerable_eval_names() -> frozenset[str]:
     transient failure for the life of the worker.
     """
     global _offerable_eval_names_cache
-    if _offerable_eval_names_cache is not None:
-        return _offerable_eval_names_cache
+    cached = _offerable_eval_names_cache
+    if cached is not None:
+        return cached
 
     from model_hub.management.commands.seed_system_evals import load_yaml_evals
 
-    try:
-        names = frozenset(
-            str(data["name"])
-            for data in load_yaml_evals()
-            if isinstance(data, dict)
-            and data.get("name")
-            and data.get("offered_in_environments") is True
-        )
-    except Exception:
-        # Unreadable definitions offer nothing rather than taking a launch down.
-        logger.exception("harness_eval_offer_unreadable")
-        return frozenset()
-    if not names:
-        logger.warning("harness_eval_offer_empty")
-        return frozenset()
-    _offerable_eval_names_cache = names
-    return _offerable_eval_names_cache
+    with _offerable_eval_names_lock:
+        cached = _offerable_eval_names_cache
+        if cached is not None:
+            return cached
+        try:
+            names = frozenset(
+                str(data["name"])
+                for data in load_yaml_evals()
+                if isinstance(data, dict)
+                and data.get("name")
+                and data.get("offered_in_environments") is True
+            )
+        except Exception:
+            # Unreadable definitions offer nothing rather than taking a launch down.
+            logger.exception("harness_eval_offer_unreadable")
+            return frozenset()
+        if not names:
+            logger.warning("harness_eval_offer_empty")
+            return frozenset()
+        _offerable_eval_names_cache = names
+        return names
 
 
 # Equal by definition to harness_environment.AGENT_TYPE_VOICE /
@@ -90,9 +99,25 @@ AGENT_KIND_CHAT = "chat"
 
 # A template is relevant to a kind of agent when it carries one of these
 # tags, matched case-insensitively on trimmed strings, the way the product's
-# own eval list matches them. `Agents` is in both sets on purpose.
-_RELEVANT_TAGS_VOICE = ("Conversation", "Voice", "Audio", "Agents")
-_RELEVANT_TAGS_CHAT = ("Conversation", "Chatbot behaviors", "Agents")
+# own eval list matches them. `Agents` is in both sets on purpose. The keys in
+# capitals are the categories the evaluator pages save (EVAL_CATEGORY_TAGS in
+# model_hub/utils/eval_list.py).
+_RELEVANT_TAGS_VOICE = (
+    "Conversation",
+    "Voice",
+    "Audio",
+    "Agents",
+    "CONVERSATION",
+    "VOICE_AUDIO",
+    "AGENTS_TOOLS",
+)
+_RELEVANT_TAGS_CHAT = (
+    "Conversation",
+    "Chatbot behaviors",
+    "Agents",
+    "CONVERSATION",
+    "AGENTS_TOOLS",
+)
 _RELEVANT_TAGS = {
     AGENT_KIND_VOICE: frozenset(tag.lower() for tag in _RELEVANT_TAGS_VOICE),
     AGENT_KIND_CHAT: frozenset(tag.lower() for tag in _RELEVANT_TAGS_CHAT),
@@ -603,11 +628,13 @@ def briefed_eval_names(organization, workspace) -> set[str]:
     )
 
 
-# The flat cost of one eval run, whatever the eval. Nothing is free: every
-# run costs this, and a judged eval — `eval_type` `llm` or `agent` —
+# The flat cost of one eval run, in the $1 credits every Simulate page counts in
+# (billing.yaml `eval_code_checks` and `eval_judge_runs`). Nothing is free: a
+# judged eval — `eval_type` `llm` or `agent` — costs the higher fee and
 # additionally charges the judge's tokens on top of it; `charges_judge_tokens`
 # on the entry says which is which.
-EVAL_RUN_CREDITS = 0.5
+EVAL_RUN_CREDITS = 0.0005
+JUDGED_EVAL_RUN_CREDITS = 0.001
 
 
 def eval_entry(
@@ -620,7 +647,8 @@ def eval_entry(
 
     `required_keys` is the template's stored order; `inputs` is sorted by key.
     The two are deliberately not aligned — pair them by `key`, never by
-    position. `credits_per_run` is always `EVAL_RUN_CREDITS`: nothing is free.
+    position. `credits_per_run` is `EVAL_RUN_CREDITS`, or
+    `JUDGED_EVAL_RUN_CREDITS` for a judged eval: nothing is free.
     `charges_judge_tokens` is derived, not stored: a code eval is judged by
     code the platform runs and asks no model; an `llm` or `agent` eval sends
     the transcript to a judge and is billed for its tokens on top of the flat
@@ -634,6 +662,7 @@ def eval_entry(
     column names it resolved.
     """
     mapping = effective_simulation_mapping(template, mapping)
+    judged = str(template.eval_type or "") in ("llm", "agent")
     return {
         "name": str(template.name or ""),
         "description": str(template.description or "")[:500],
@@ -646,8 +675,8 @@ def eval_entry(
         "required_keys": _required_keys(template),
         "agent_type": agent_kind(modality),
         "modality": modality,
-        "credits_per_run": EVAL_RUN_CREDITS,
-        "charges_judge_tokens": str(template.eval_type or "") in ("llm", "agent"),
+        "credits_per_run": JUDGED_EVAL_RUN_CREDITS if judged else EVAL_RUN_CREDITS,
+        "charges_judge_tokens": judged,
         "inputs": [
             {
                 "key": key,

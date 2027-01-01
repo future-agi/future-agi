@@ -200,10 +200,10 @@ AddTagsPopover.propTypes = {
     PropTypes.shape({
       id: PropTypes.string.isRequired,
       type: PropTypes.oneOf(["trace", "span"]).isRequired,
-      currentTags: PropTypes.array,
+      currentTags: PropTypes.oneOfType([PropTypes.array, PropTypes.string]),
     }),
   ),
-  currentTags: PropTypes.array,
+  currentTags: PropTypes.oneOfType([PropTypes.array, PropTypes.string]),
   onSuccess: PropTypes.func,
 };
 

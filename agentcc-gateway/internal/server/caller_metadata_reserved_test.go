@@ -210,6 +210,10 @@ var rf14NotRequestMetadata = map[[3]string]string{
 	// fills (HTTPPollControlPlane.PollTargets), never a request.
 	{"internal/connectortriggers/gmail_poller.go", "target", "userId"}:  "the poll target's mailbox user",
 	{"internal/connectortriggers/gmail_poller.go", "target", "labelId"}: "the poll target's mailbox label",
+	// An OAuth credential grant's own metadata returned by Django's token channel
+	// (QuickBooks realmId captured on the Intuit callback), never request metadata.
+	{"internal/mcp/credentials/grant_lifetime.go", "tok", "realmId"}: "the OAuth token grant's QuickBooks realmId, forwarded as an internal routing header",
+	{"internal/mcp/credentials/resolver.go", "tok", "realmId"}:       "the shared OAuth token's QuickBooks realmId, forwarded as an internal routing header",
 }
 
 // TestEveryGatewayMetadataKeyIsReservedOrCallerSettable holds the reserved

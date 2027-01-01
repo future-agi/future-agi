@@ -47,12 +47,13 @@ def _amount(value):
     return amount
 
 
-def billable_eval_cost(cost, evaluator=None):
+def billable_eval_cost(cost, evaluator=None, *, org_id=None):
     """USD charged for one evaluator execution, or None when it is unknown.
 
-    The same amount the usage event bills: the evaluator's reported cost plus
-    the per-run eval fee, or the fee alone for a Jev evaluator and for a judge
-    that ran on the customer's own key, whatever its cost says. Without the
+    The same amount the usage event bills ``org_id``'s plan: the evaluator's
+    reported cost plus the per-run eval fee, or the fee alone for a Jev
+    evaluator and for a judge that ran on the customer's own key, whatever its
+    cost says, with the markup of a plan from before Pricing V2. Without the
     billing module there is no fee and the reported cost is the charge (nothing
     on the customer's own key). An evaluator that reports no cost (code and
     local evaluators) costs the fee. A model with no known price, or an invalid
@@ -66,14 +67,25 @@ def billable_eval_cost(cost, evaluator=None):
     try:
         from sdk.utils.helpers import _is_jev_evaluator
 
-        fee_only = own_key or _is_jev_evaluator(evaluator)
+        is_jev = _is_jev_evaluator(evaluator)
+        is_managed_jev = (
+            is_jev
+            and getattr(getattr(evaluator, "client", None), "is_managed", False) is True
+        )
+        fee_only = own_key or (is_jev and not is_managed_jev)
         reported = Decimal("0") if fee_only else _reported_cost(cost)
         if reported is None:
             return None
         fee = _amount(BillingConfig.get().get_eval_per_run_fee())
         if fee is None:
             return None
-        return reported + fee
+        usd = reported + fee
+        if org_id is None:
+            return usd
+        from ee.usage.services.plan_credits import billed_credits
+
+        per_dollar = billed_credits(org_id, 100.0, properties={"raw_cost_usd": 1})
+        return usd * Decimal(str(per_dollar)) / 100
     except Exception as exc:  # noqa: BLE001 - fail closed on any fee read error
         # A pricing failure must not record a lower spend than was charged. The
         # unknown cost closes a limited task's gate for the week, so say why.

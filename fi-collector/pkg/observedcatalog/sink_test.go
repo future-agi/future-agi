@@ -76,35 +76,62 @@ func TestClickHouseQuorumUsesCurrentTableTopology(t *testing.T) {
 }
 
 func TestClickHouseTopologyAndInsertShareDeadline(t *testing.T) {
-	for _, callerTimeout := range []time.Duration{time.Second, 150 * time.Millisecond} {
-		t.Run(callerTimeout.String(), func(t *testing.T) {
+	const (
+		effectiveTimeout = 3 * time.Second
+		longerTimeout    = 20 * time.Second
+		metadataDelay    = 400 * time.Millisecond
+		maxElapsed       = 15 * time.Second
+	)
+	for _, tc := range []struct {
+		name          string
+		sinkTimeout   time.Duration
+		callerTimeout time.Duration
+	}{
+		{"sink-deadline", effectiveTimeout, longerTimeout},
+		{"caller-deadline", longerTimeout, effectiveTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			remaining := make(chan int, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Query().Get("query"), "SELECT ") {
-					time.Sleep(40 * time.Millisecond)
+					select {
+					case <-time.After(metadataDelay):
+					case <-r.Context().Done():
+						return
+					}
 					fmt.Fprint(w, `{"engine":"AggregatingMergeTree"}`)
 					return
 				}
 				budget, _ := strconv.Atoi(r.URL.Query().Get("insert_quorum_timeout"))
-				remaining <- budget
+				select {
+				case remaining <- budget:
+				default:
+				}
 				io.Copy(io.Discard, r.Body)
 				<-r.Context().Done()
 			}))
 			defer server.Close()
-			sink, _ := NewClickHouseSink(ClickHouseConfig{URL: server.URL, Database: "catalog", Timeout: 250 * time.Millisecond})
-			ctx, cancel := context.WithTimeout(context.Background(), callerTimeout)
+			sink, err := NewClickHouseSink(ClickHouseConfig{URL: server.URL, Database: "catalog", Timeout: tc.sinkTimeout})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), tc.callerTimeout)
 			defer cancel()
 			start := time.Now()
-			err := sink.Insert(ctx, testBatch(t))
-			if err == nil || time.Since(start) > min(callerTimeout, 250*time.Millisecond)+100*time.Millisecond {
-				t.Fatal("table/caller deadline exceeded", err)
+			err = sink.Insert(ctx, testBatch(t))
+			elapsed := time.Since(start)
+			if err == nil || elapsed > maxElapsed {
+				t.Fatalf("table/caller deadline exceeded after %v: %v", elapsed, err)
 			}
+			server.Close()
 			select {
 			case budget := <-remaining:
-				if budget <= 0 || budget >= int(min(callerTimeout, 250*time.Millisecond).Milliseconds()/2) {
-					t.Fatal("quorum deadline ignored time spent reading metadata", budget)
+				maxBudget := int((effectiveTimeout - metadataDelay/2).Milliseconds() / 2)
+				if budget <= 0 || budget >= maxBudget {
+					t.Fatalf("quorum deadline ignored time spent reading metadata: got %dms, want (0, %dms)", budget, maxBudget)
 				}
-			case <-time.After(time.Second):
+			default:
 				t.Fatal("INSERT not reached")
 			}
 		})

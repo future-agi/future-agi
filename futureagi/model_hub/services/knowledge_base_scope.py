@@ -7,16 +7,31 @@ default workspace can also use the organization's knowledge bases saved
 without a workspace.
 """
 
+from __future__ import annotations
+
 import json
+from typing import TypeVar
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import (
+    Case,
+    Exists,
+    IntegerField,
+    Model,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.utils.workspace_scope import workspace_filter
+
+_ModelT = TypeVar("_ModelT", bound=Model)
 
 
 class KnowledgeBaseUnavailable(ValueError):
@@ -111,6 +126,18 @@ def resolve_scoped_knowledge_base(
     return kb
 
 
+def shown_knowledge_base_status(kb: KnowledgeBaseFile) -> str:
+    """The status to show for ``kb``: one that never got a file is not started.
+
+    Up to v1.68.0 a knowledge base created without files was stored as
+    Processing, and no run ever changed that. Only those have neither a file
+    nor a size: one that is being filled from a dataset has its cells' size.
+    """
+    if kb.status == StatusType.PROCESSING.value and not kb.size and not kb.files.all():
+        return StatusType.NOT_STARTED.value
+    return kb.status
+
+
 def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
     """Return True when a knowledge base has at least one indexed file ready for use."""
     active_files = kb.files.filter(deleted=False)
@@ -120,6 +147,39 @@ def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
         StatusType.COMPLETED.value,
         StatusType.PARTIAL_COMPLETED.value,
     )
+
+
+def filter_and_rank_knowledge_base_search(
+    queryset: QuerySet[_ModelT],
+    search: object,
+    *,
+    secondary_order: tuple[str, ...] = ("-created_at",),
+) -> QuerySet[_ModelT]:
+    """Filter a knowledge-base queryset by name search with exact matches first.
+
+    Rank order when ``search`` is non-empty:
+    0. Exact case-sensitive name match (``name__exact``)
+    1. Exact case-insensitive name match (``name__iexact``)
+    2. Remaining substring matches (``name__icontains``)
+
+    Secondary ordering defaults to ``("-created_at",)`` matching ``BaseModel``.
+    """
+    if not search:
+        return queryset
+    term = str(search)
+    ranked: QuerySet[_ModelT] = (
+        queryset.filter(name__icontains=term)
+        .annotate(
+            _kb_name_match_rank=Case(
+                When(name__exact=term, then=Value(0)),
+                When(name__iexact=term, then=Value(1)),
+                default=Value(2),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("_kb_name_match_rank", *secondary_order)
+    )
+    return ranked
 
 
 def with_indexed_content(knowledge_bases):
@@ -204,45 +264,38 @@ def _extract_kb_list_entries(value: object) -> list[object]:
     return [value]
 
 
-def _collect_uuid_input_refs(
-    value: object,
-    refs: list[object],
-    depth: int = 0,
-) -> None:
-    if depth > 4 or value is None:
-        return
+def _input_uuid(value: object) -> UUID | None:
     if isinstance(value, UUID):
-        refs.append(value)
-        return
-    if isinstance(value, dict):
-        for nested in value.values():
-            _collect_uuid_input_refs(nested, refs, depth + 1)
-        return
-    if isinstance(value, list | tuple | set):
-        for item in value:
-            _collect_uuid_input_refs(item, refs, depth + 1)
-        return
+        return value
     if not isinstance(value, str):
-        return
-
-    candidate = value
-    if len(candidate) >= 2 and candidate.startswith('"') and candidate.endswith('"'):
-        candidate = candidate[1:-1]
-
+        return None
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
     try:
-        refs.append(UUID(candidate))
-        return
+        return UUID(value)
     except ValueError:
-        pass
+        return None
 
-    stripped = value.strip()
-    if stripped.startswith("[") and stripped.endswith("]"):
+
+def _uuid_input_refs(value: object) -> list[UUID]:
+    """The ids the deterministic evaluator reads as knowledge bases in one input.
+
+    The same rule as ``detect_input_type``: an id on its own, or a list (native
+    or JSON) of nothing but ids. An id inside other data, such as a message or
+    a retrieved document, is part of the text to judge.
+    """
+    ref = _input_uuid(value)
+    if ref is not None:
+        return [ref]
+    if isinstance(value, str) and value.strip().startswith("["):
         try:
-            parsed = json.loads(stripped)
-        except (json.JSONDecodeError, TypeError):
-            return
-        if isinstance(parsed, list) and parsed:
-            _collect_uuid_input_refs(parsed, refs, depth + 1)
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return []
+    if not isinstance(value, list):
+        return []
+    refs = [item_ref for item in value if (item_ref := _input_uuid(item)) is not None]
+    return refs if len(refs) == len(value) else []
 
 
 def extract_requested_knowledge_base_ids(
@@ -252,8 +305,12 @@ def extract_requested_knowledge_base_ids(
     inputs: object = None,
     input_data_types: object = None,
     detect_uuid_inputs: bool = False,
+    batched_inputs: bool = False,
 ) -> list[object]:
-    """Collect every knowledge base identifier referenced in a run payload."""
+    """Collect every knowledge base identifier referenced in a run payload.
+
+    With ``batched_inputs``, each element of a list input is one run's value.
+    """
     refs: list[object] = []
     if kb_id is not None and kb_id != "":
         refs.append(kb_id)
@@ -302,7 +359,10 @@ def extract_requested_knowledge_base_ids(
                 refs.append(val)
 
     if detect_uuid_inputs and isinstance(inputs, dict):
-        _collect_uuid_input_refs(inputs, refs)
+        for value in inputs.values():
+            batched = batched_inputs and isinstance(value, list)
+            for item in value if batched else [value]:
+                refs.extend(_uuid_input_refs(item))
 
     return refs
 
@@ -316,6 +376,7 @@ def validate_scoped_knowledge_bases(
     inputs: object = None,
     input_data_types: object = None,
     detect_uuid_inputs: bool = False,
+    batched_inputs: bool = False,
     require_workspace: bool = False,
 ) -> list[KnowledgeBaseFile]:
     """Verify every requested KB is live and usable from the given scope.
@@ -330,6 +391,7 @@ def validate_scoped_knowledge_bases(
         inputs=inputs,
         input_data_types=input_data_types,
         detect_uuid_inputs=detect_uuid_inputs,
+        batched_inputs=batched_inputs,
     )
     if not refs:
         return []

@@ -1443,26 +1443,6 @@ def _json_array_membership_predicate(
     raise AssertionError(f"membership predicate received {operation!r}")
 
 
-def _refuse_promoted_json_attribute(key: str, *, project_ids: Any = None) -> None:
-    """A JSON-overflow filter on a promoted content key (or a sentinel) has
-    no logical SQL: on items_v1 rows the value lives in trajectory items.
-
-    Refuse while the store is readable and the filter's project scope can
-    hold compacted rows, instead of silently missing rows. A scope whose
-    projects have no stored items keeps the stored JSON, which is exact
-    there. A missing or empty scope is treated as compacted and refuses."""
-    from tracer.services.clickhouse.v2.trajectory_sql import (
-        refuse_promoted_attribute_sql,
-        scope_project_ids,
-    )
-
-    refuse_promoted_attribute_sql(
-        key,
-        surface="json_attribute_filter",
-        project_ids=scope_project_ids(project_ids),
-    )
-
-
 def _json_array_attribute_plan(
     *,
     key: str,
@@ -1473,7 +1453,6 @@ def _json_array_attribute_plan(
 ) -> LatestFilterPredicate:
     """Compile a latest-state array membership predicate over JSON overflow."""
 
-    _refuse_promoted_json_attribute(key, project_ids=project_ids)
     operation, values = _normalize_json_array_values(config)
     exists_alias = f"latest_json_array_exists_{index}"
     value_alias = f"latest_json_array_value_{index}"
@@ -1625,7 +1604,6 @@ def _json_map_attribute_plan(
     behaviour where a missing or differently typed attribute is not a match.
     """
 
-    _refuse_promoted_json_attribute(key, project_ids=project_ids)
     operation, members = _normalize_json_map_values(config)
     exists_alias = f"latest_json_map_exists_{index}"
     value_alias = f"latest_json_map_value_{index}"
@@ -1688,9 +1666,7 @@ def compile_span_attribute_row_predicate(
     latest-state compiler prevents text/number/bool and overflow JSON filters
     from drifting between the two API surfaces.
 
-    ``project_ids`` is the caller's project scope (one id or several). A JSON
-    filter on a promoted content key refuses only when that scope can hold
-    compacted rows; without a scope it refuses whenever the store is readable.
+    ``project_ids`` is the caller's project scope (one id or several).
     """
 
     key, config = _parts(item)
@@ -1705,7 +1681,6 @@ def compile_span_attribute_row_predicate(
         plan = _attribute_plan(item, index=index, scope="span", project_ids=project_ids)
         return plan.seed_predicate, dict(plan.params)
 
-    _refuse_promoted_json_attribute(key, project_ids=project_ids)
     key_param = f"latest_filter_key_{index}"
     bound_key = f"%({key_param})s"
     source_exists = (
@@ -2048,6 +2023,7 @@ def _column_plan(
     value_type: str,
     nullable: bool,
     scope: str,
+    source_metric: str | None = None,
 ) -> LatestFilterPredicate:
     _, config = _parts(item)
     filter_type = str(
@@ -2126,6 +2102,7 @@ def _column_plan(
             if operation in _POSITIVE_RAW_WITNESS_OPS
             else None
         ),
+        source_metric=source_metric,
     )
 
 
@@ -2311,28 +2288,6 @@ def _content_value_sql(value: str) -> str:
     )
 
 
-def _refuse_content_comparison(project_ids: Any) -> None:
-    """A comparison over the stored content column matches a preview on a
-    compacted (trajectory store) side. Refuse it, as the filter builder does,
-    while the store is readable and the scope can hold compacted rows.
-    NOT_READY reads no state; emptiness predicates never get here."""
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
-    state = trajectory_sql.trajectory_read_state()
-    if state is trajectory_sql.TrajectoryReadState.NOT_READY:
-        return
-    if trajectory_sql.require_logical_reads_for(
-        trajectory_sql.scope_project_ids(project_ids), state
-    ):
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        raise TrajectoryHydrationUnavailable(
-            "logical_system_metric_content_unsupported"
-        )
-
-
 def _content_column_plan(
     item: dict[str, Any],
     *,
@@ -2370,7 +2325,6 @@ def _content_column_plan(
         )
         params = {}
     else:
-        _refuse_content_comparison(project_ids)
         predicate, params = _comparison(
             alias=_content_value_sql(alias),
             exists_alias=None,
@@ -2436,7 +2390,6 @@ def _input_output_search_plan(
         )
     except ValueError as exc:
         raise UnsupportedFilterShapeError(str(exc)) from exc
-    _refuse_content_comparison(project_ids)
     param = f"latest_filter_input_output_{index}"
     columns = ("input", "output")
     aliases = tuple(f"latest_{column}_search_{index}" for column in columns)
@@ -2702,6 +2655,7 @@ def _system_metric_plan(
         value_type=value_type,
         nullable=nullable,
         scope=scope,
+        source_metric="status" if trace_mode and column == "status" else None,
     )
 
 
@@ -2760,6 +2714,7 @@ def compile_trace_filter_plans(
                     value_type=value_type,
                     nullable=nullable,
                     scope="root",
+                    source_metric="status" if key == "status" else None,
                 )
             )
         elif key in _TRACE_ANY_SPAN_COLUMNS:

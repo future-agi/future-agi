@@ -16,6 +16,9 @@ func (r *Resolver) grantLocked(k Key, tok Token, epoch personalEpoch, u *userLif
 	fp := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s", tok.CredentialVersion, tok.AccessToken)))
 	auth, fresh, cancel := r.lifetimeLocked(k, fp, tok.ExpiresAt, epoch, u)
 	auth.Header = http.Header{"Authorization": {"Bearer " + tok.AccessToken}}
+	if realm := tok.Metadata["realmId"]; realm != "" {
+		auth.Header.Set("X-Agentcc-QuickBooks-RealmId", realm)
+	}
 	auth.Version = tok.CredentialVersion
 	return auth, fresh, cancel
 }

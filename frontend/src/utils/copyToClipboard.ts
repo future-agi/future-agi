@@ -1,6 +1,28 @@
 import { logger } from "./logger";
 
-export async function copyToClipboard(text: unknown) {
+const DIALOG_HOST_SELECTOR =
+  '[role="dialog"], [aria-modal="true"], .MuiDialog-container';
+const OPEN_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], .MuiDialog-container';
+
+function resolveFallbackContainer(previousFocus: Element | null): HTMLElement {
+  const directHost = previousFocus?.closest?.(DIALOG_HOST_SELECTOR);
+  if (directHost instanceof HTMLElement) return directHost;
+
+  const modalRoot = previousFocus?.closest?.(".MuiModal-root");
+  const modalHost = modalRoot?.querySelector?.(DIALOG_HOST_SELECTOR);
+  if (modalHost instanceof HTMLElement) return modalHost;
+
+  if (!previousFocus || previousFocus === document.body) {
+    const openDialogs = document.querySelectorAll(OPEN_DIALOG_SELECTOR);
+    const topDialog = openDialogs[openDialogs.length - 1];
+    if (topDialog instanceof HTMLElement) return topDialog;
+  }
+
+  return document.body;
+}
+
+export async function copyToClipboard(text: unknown): Promise<boolean> {
   // Serialize objects/arrays to JSON to avoid "[object Object]" from .toString();
   // pass primitives through unchanged.
   const value =
@@ -12,27 +34,45 @@ export async function copyToClipboard(text: unknown) {
     // optional chaining before touching .writeText so it never throws
     // "Cannot read properties of undefined (reading 'writeText')".
     if (navigator?.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value as string);
-      return true;
+      try {
+        await navigator.clipboard.writeText(value as string);
+        return true;
+      } catch (clipboardErr) {
+        logger.warn("Clipboard API write failed: ", clipboardErr);
+      }
     }
-    // Fallback for contexts without the async Clipboard API.
+    // Fallback for contexts without the async Clipboard API (e.g. plain HTTP).
+    if (typeof document.execCommand !== "function") {
+      return false;
+    }
+    const textValue = value == null ? "" : String(value);
     const textarea = document.createElement("textarea");
-    textarea.value = value == null ? "" : String(value);
+    textarea.value = textValue;
+    textarea.setAttribute("readonly", "");
     textarea.style.position = "fixed";
     textarea.style.top = "-9999px";
+    textarea.style.left = "-9999px";
     textarea.style.opacity = "0";
     // Copying from the textarea takes focus from the control that asked for
-    // the copy. Give it back afterwards, so a keyboard user keeps their place
-    // and the control's tooltip or message is not closed by the blur.
+    // the copy. Mount inside any active dialog focus trap so the trap does not
+    // steal focus before execCommand("copy") runs, then restore focus after.
     const previousFocus = document.activeElement as HTMLElement | null;
-    document.body.appendChild(textarea);
-    textarea.focus();
+    const host = resolveFallbackContainer(previousFocus);
+    host.appendChild(textarea);
+    textarea.focus({ preventScroll: true });
     textarea.select();
+    textarea.setSelectionRange(0, textValue.length);
     let ok = false;
     try {
-      ok = document.execCommand("copy");
+      const hasFocusAndSelection =
+        document.activeElement === textarea &&
+        (textValue.length === 0 ||
+          textarea.selectionEnd > textarea.selectionStart);
+      if (hasFocusAndSelection) {
+        ok = Boolean(document.execCommand("copy"));
+      }
     } finally {
-      document.body.removeChild(textarea);
+      textarea.remove();
       if (previousFocus && previousFocus !== document.body) {
         previousFocus.focus?.({ preventScroll: true });
       }

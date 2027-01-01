@@ -4,7 +4,6 @@ import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
-import { errorToShow } from "src/sections/omega/shared/omegaStates";
 
 import { useFileBlob } from "../api/queries";
 import SandboxErrorState from "../components/SandboxErrorState";
@@ -41,7 +40,7 @@ export default function FilePreview({ sandboxId, path, bytes }) {
       </Typography>
     );
   }
-  const error = errorToShow(blob);
+  const error = blob.error;
   if (error)
     return (
       <SandboxErrorState

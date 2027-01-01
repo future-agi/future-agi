@@ -55,7 +55,8 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, executor_token, gateway_pool_key, gateway_tokens, host_binds, mcp_state_keys, pepper
+from . import (envfile, eval_network, executor_token, gateway_pool_key, gateway_tokens, host_binds, mcp_state_keys,
+               pepper)
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1108,6 +1109,8 @@ class Updater:
             command: Sequence[str] = (
                 "exec",
                 "-T",
+                "--user",
+                "10001",
                 "-w",
                 "/app/backend",
                 "app",
@@ -1881,6 +1884,17 @@ class Updater:
 
         changes = host_binds.changes(self.installation.env, self.installation.environ, containers,
                                      lambda: self.installation.config(refresh=True))
+        return self._keep_settings(changes, lambda: host_binds.kept_text(self._env_name(), changes))
+
+    def _set_eval_network(self, containers: List[Dict[str, Any]]) -> bool:
+        """One manual env commit before the rollout: code evals keep the network they had (eval_network)."""
+
+        changes = eval_network.changes(self.installation.env, self.installation.environ, containers)
+        return self._keep_settings(changes, lambda: eval_network.kept_text(self._env_name()))
+
+    def _keep_settings(self, changes: Dict[str, str], text: Callable[[], str]) -> bool:
+        """Write settings that keep an upgraded install's behaviour in their own env commit, and say so."""
+
         if not changes:
             return False
         path = self._env_path()
@@ -1891,7 +1905,7 @@ class Updater:
         except envfile.EnvCommitError as exc:
             raise UpdateError(f"{exc}. Setting {', '.join(sorted(changes))} stopped before the rollout") from exc
         self.installation.reload_env()
-        self.say(host_binds.kept_text(self._env_name(), changes))
+        self.say(text())
         return True
 
     def _pepper_refusal(self, *, stage: bool = False) -> None:
@@ -2746,9 +2760,11 @@ class Updater:
             previous_values = dict(found_values, **((resumed or {}).get("previous_values") or {}))
             containers = self.installation.containers()
             # Finishing a staged update never changes the env file the stage's binding fingerprinted: the
-            # stage run (with this updater) wrote the bind variables already.
-            wrote_binds = (self.automation_guard is None and staged is None
-                           and self._set_host_binds(containers))
+            # stage run (with this updater) wrote the kept settings already.
+            wrote_kept = False
+            if self.automation_guard is None and staged is None:
+                wrote_kept = self._set_host_binds(containers)
+                wrote_kept = self._set_eval_network(containers) or wrote_kept
             identity = self._identity()
             record: Dict[str, Any] = {
                 "kind": "apply",
@@ -2774,7 +2790,7 @@ class Updater:
             }
             # An empty mapping is the host adapter's "nothing to bind" (an ordinary apply): it writes no metadata,
             # while the staged-resume check above still ran for any non-None binding.
-            if release_binding and (wrote_secrets or wrote_binds) and not resumed:
+            if release_binding and (wrote_secrets or wrote_kept) and not resumed:
                 from .install import VERSION_VARIABLES
                 from .orchestrator import fingerprints
                 fresh = self.installation.fresh()
@@ -2851,8 +2867,20 @@ class Updater:
         from .install import DISTRIBUTED_ONLY_SERVICES, STANDALONE_ONLY_SERVICES
         service = (STANDALONE_ONLY_SERVICES[0] if self.installation.mode == "standalone"
                    else DISTRIBUTED_ONLY_SERVICES[0])
-        words = ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator", service,
-                 "python", "manage.py", "harness_versions_backfill", "--auto"]
+        words = ["exec", "-T"]
+        if self.installation.mode == "standalone":
+            words.extend(("--user", "10001"))
+        words.extend((
+            "-e",
+            "SERVICE_TYPE=bootstrap",
+            "-e",
+            "STARTUP_DB_MUTATION_MODE=operator",
+            service,
+            "python",
+            "manage.py",
+            "harness_versions_backfill",
+            "--auto",
+        ))
         compose = self.installation.compose_hint()
         again = f"Run it again with: {compose} {' '.join(words)}"
         try:

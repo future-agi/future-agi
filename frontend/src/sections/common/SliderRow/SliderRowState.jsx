@@ -105,7 +105,12 @@ const SliderRowState = ({
       <Box sx={sliderContainerStyles}>
         <ModelOptionSlider
           {...rest}
-          aria-label="Slider"
+          aria-label={
+            rest["aria-label"] ??
+            (typeof label === "string" && label.trim()
+              ? label.trim()
+              : "Slider")
+          }
           valueLabelDisplay={isNull ? "off" : "auto"}
           valueLabelFormat={(val) => val?.toFixed(2)}
           size="medium"

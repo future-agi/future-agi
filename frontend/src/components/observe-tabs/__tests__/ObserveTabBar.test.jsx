@@ -11,7 +11,9 @@ import {
 import { rulesOf } from "src/utils/__tests__/styleRules";
 import React from "react";
 import { Route, Routes } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import ObserveTabBar from "../ObserveTabBar";
+import CustomViewTab from "../CustomViewTab";
 import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
@@ -36,6 +38,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 }));
 
 const mockCreateSavedView = vi.fn();
+const mockUpdateSavedView = vi.fn();
 let mockSavedViewsList = [];
 // Features the deployment's license or plan denies.
 const capabilities = vi.hoisted(() => ({ denied: new Set() }));
@@ -50,7 +53,7 @@ vi.mock("src/api/project/saved-views", () => ({
   resolveExpectedRevision: vi.fn(),
   useGetSavedViews: () => ({ data: { custom_views: mockSavedViewsList } }),
   useCreateSavedView: () => ({ mutate: mockCreateSavedView }),
-  useUpdateSavedView: () => ({ mutate: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: mockUpdateSavedView }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
   useReorderSavedViews: () => ({ mutate: vi.fn() }),
   // Mirror of the real helper (the factory replaces the whole module).
@@ -172,33 +175,38 @@ describe("ObserveTabBar — Query integration", () => {
   it.each([undefined, "simulator"])(
     "keeps Query visible for %s projects without shifting saved-view shortcuts",
     (projectSource) => {
-      const onTabChange = vi.fn();
-      mockSavedViewsList = [
-        { id: "saved", name: "Saved traces", tab_type: "traces" },
-      ];
-      renderWithCtx({ projectSource, onTabChange });
-      fireEvent.click(screen.getByRole("tab", { name: /^Query/ }));
-      expect(onTabChange).toHaveBeenLastCalledWith("query");
-      onTabChange.mockClear();
-      fireEvent.keyDown(document, { key: "2" });
-      if (projectSource === "simulator") {
-        expect(onTabChange).not.toHaveBeenCalled();
-        expect(screen.queryByRole("tab", { name: /^Sessions/ })).toBeNull();
-        expect(screen.queryByRole("tab", { name: /^Users/ })).toBeNull();
-        expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
-      } else {
-        expect(onTabChange).toHaveBeenLastCalledWith("sessions");
-        expect(screen.getByRole("tab", { name: /^Users/ })).toBeVisible();
+      setInsightsHubOverride(false);
+      try {
+        const onTabChange = vi.fn();
+        mockSavedViewsList = [
+          { id: "saved", name: "Saved traces", tab_type: "traces" },
+        ];
+        renderWithCtx({ projectSource, onTabChange });
+        fireEvent.click(screen.getByRole("tab", { name: /^Query/ }));
+        expect(onTabChange).toHaveBeenLastCalledWith("query");
+        onTabChange.mockClear();
+        fireEvent.keyDown(document, { key: "2" });
+        if (projectSource === "simulator") {
+          expect(onTabChange).not.toHaveBeenCalled();
+          expect(screen.queryByRole("tab", { name: /^Sessions/ })).toBeNull();
+          expect(screen.queryByRole("tab", { name: /^Users/ })).toBeNull();
+          expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
+        } else {
+          expect(onTabChange).toHaveBeenLastCalledWith("sessions");
+          expect(screen.getByRole("tab", { name: /^Users/ })).toBeVisible();
+        }
+        onTabChange.mockClear();
+        fireEvent.keyDown(document, { key: "a" });
+        if (projectSource === "simulator") {
+          expect(onTabChange).not.toHaveBeenCalled();
+        } else {
+          expect(onTabChange).toHaveBeenLastCalledWith("insights");
+        }
+        fireEvent.keyDown(document, { key: "4" });
+        expect(onTabChange).toHaveBeenLastCalledWith("view-saved");
+      } finally {
+        setInsightsHubOverride(null);
       }
-      onTabChange.mockClear();
-      fireEvent.keyDown(document, { key: "a" });
-      if (projectSource === "simulator") {
-        expect(onTabChange).not.toHaveBeenCalled();
-      } else {
-        expect(onTabChange).toHaveBeenLastCalledWith("insights");
-      }
-      fireEvent.keyDown(document, { key: "4" });
-      expect(onTabChange).toHaveBeenLastCalledWith("view-saved");
     },
   );
 
@@ -210,8 +218,16 @@ describe("ObserveTabBar — Query integration", () => {
 
 describe("ObserveTabBar — workspace roles", () => {
   beforeEach(() => {
+    // This person's own view.
     mockSavedViewsList = [
-      { id: "saved", name: "Saved traces", tab_type: "traces" },
+      {
+        id: "saved",
+        name: "Saved traces",
+        tab_type: "traces",
+        is_owner: true,
+        can_edit: true,
+        can_delete: true,
+      },
     ];
   });
   afterEach(() => {
@@ -228,6 +244,59 @@ describe("ObserveTabBar — workspace roles", () => {
       expect(document.querySelector("[data-create-view-btn]")).toBeNull();
     },
   );
+
+  // The server refuses a Viewer every change of a saved view, their own
+  // included (futureagi/tracer/tests/test_viewer_saved_view_writes.py).
+  const closeView = () =>
+    screen.queryByRole("button", { name: "Delete Saved traces" });
+  const openMenu = () => {
+    useTabStore.setState({ contextMenuAnchor: null });
+    fireEvent.contextMenu(screen.getByText("Saved traces"));
+    return useTabStore.getState().contextMenuAnchor;
+  };
+
+  it.each(["Viewer", "workspace_viewer"])(
+    "opens a saved view, without closing, renaming or moving it, for role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      const onTabChange = vi.fn();
+      renderWithCtx({ onTabChange });
+      expect(closeView()).toBeNull();
+      expect(openMenu()).toBeNull();
+      expect(
+        document.querySelector('[aria-roledescription="sortable"]'),
+      ).toBeNull();
+      fireEvent.click(screen.getByText("Saved traces"));
+      expect(onTabChange).toHaveBeenCalledWith("view-saved");
+    },
+  );
+
+  it.each(["workspace_member", "workspace_admin", "Member"])(
+    "closes, renames and moves a saved view for role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      renderWithCtx();
+      expect(closeView()).toBeInTheDocument();
+      expect(openMenu()).toMatchObject({ viewId: "saved" });
+      expect(
+        document.querySelector('[aria-roledescription="sortable"]'),
+      ).not.toBeNull();
+    },
+  );
+
+  it("shows no tab for the trace drawer's display, which is no list view", () => {
+    mockSavedViewsList = [
+      ...mockSavedViewsList,
+      {
+        id: "drawer",
+        name: "Default trace drawer view",
+        tab_type: "trace_drawer",
+      },
+    ];
+    renderWithCtx();
+    expect(screen.getByText("Saved traces")).toBeVisible();
+    expect(screen.queryByText("Default trace drawer view")).toBeNull();
+  });
 
   it.each(["workspace_member", "workspace_admin"])(
     "offers Create view to role %s",
@@ -344,6 +413,12 @@ describe("ObserveTabBar — Insights tab", () => {
   beforeEach(() => {
     mockSavedViewsList = [];
     capabilities.denied = new Set();
+    setInsightsHubOverride(false);
+  });
+
+  afterEach(() => {
+    cleanup();
+    setInsightsHubOverride(null);
   });
 
   // By role and name: with the insightsHub flag on, the "Insights" link-out
@@ -408,15 +483,18 @@ describe("ObserveTabBar — Insights hub link-out", () => {
   beforeEach(() => {
     mockSavedViewsList = [];
     capabilities.denied = new Set();
+    setTopicsTabOverride(false);
   });
 
   afterEach(() => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
   });
 
   it("is hidden while the flag is off", () => {
+    setInsightsHubOverride(false);
     renderWithCtx();
     expect(hubLink()).toBeNull();
     expect(document.querySelector("[data-insights-hub-link]")).toBeNull();
@@ -440,6 +518,7 @@ describe("ObserveTabBar — Insights hub link-out", () => {
   });
 
   it("keeps the bar's own Insights tab while the flag is off", () => {
+    setInsightsHubOverride(false);
     renderWithCtx();
     expect(screen.getByRole("tab", { name: "Insights" })).toBeInTheDocument();
     expect(hubLink()).toBeNull();
@@ -617,6 +696,7 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
 
   it("keeps the old tooltip while the topicsTab flag is off", async () => {
     setInsightsHubOverride(true);
+    setTopicsTabOverride(false);
     renderWithCtx({ projectName: "Support bot" });
     expect(await tooltipOf(hubLink())).toBe("Open in Insights hub");
   });
@@ -916,5 +996,98 @@ describe("ObserveTabBar — saveAsNewRequested handling", () => {
     expect(await screen.findByText("Save a view")).toBeInTheDocument();
     expect(await screen.findByRole("textbox")).toBeInTheDocument();
     expect(useTabStore.getState().saveAsNewRequested).toBe(false);
+  });
+});
+
+describe("ObserveTabBar — inline rename with keyboard DnD sensor", () => {
+  beforeEach(() => {
+    mockUpdateSavedView.mockReset();
+    capabilities.denied = new Set();
+    workspace.currentWorkspaceRole = "workspace_member";
+    mockSavedViewsList = [
+      {
+        id: "v1",
+        name: "Refunds",
+        tab_type: "traces",
+        can_edit: true,
+        can_delete: true,
+        is_owner: true,
+        visibility: "personal",
+        revision: 4,
+      },
+    ];
+    useTabStore.setState({ editingTabId: null });
+  });
+
+  afterEach(() => {
+    useTabStore.setState({ editingTabId: null });
+    cleanup();
+  });
+
+  it("keeps spaces when renaming a saved view inline inside the sortable tab bar", async () => {
+    const user = userEvent.setup();
+    renderWithCtx({ activeTab: "view-v1" });
+
+    const tab = screen.getByRole("tab", { name: /Refunds/ });
+    expect(tab.closest('[aria-roledescription="sortable"]')).not.toBeNull();
+
+    act(() => {
+      useTabStore.getState().startRenaming("v1");
+    });
+
+    const input = await screen.findByRole("textbox");
+    expect(input.closest('[aria-roledescription="sortable"]')).toBeNull();
+
+    await user.clear(input);
+    await user.type(input, "All open refund cases");
+    expect(input).toHaveValue("All open refund cases");
+
+    await user.keyboard("{Enter}");
+
+    expect(mockUpdateSavedView).toHaveBeenCalledWith(
+      {
+        id: "v1",
+        name: "All open refund cases",
+        expected_revision: 4,
+      },
+      expect.any(Object),
+    );
+    expect(useTabStore.getState().editingTabId).toBeNull();
+  });
+
+  it("stops rename keydown events from bubbling to draggable ancestors and cancels on Escape", async () => {
+    const user = userEvent.setup();
+    const onParentKeyDown = vi.fn();
+    const onRenameSubmit = vi.fn();
+    const onRenameCancel = vi.fn();
+
+    render(
+      <div
+        role="tablist"
+        aria-label="Saved views"
+        tabIndex={-1}
+        onKeyDown={onParentKeyDown}
+      >
+        <CustomViewTab
+          view={mockSavedViewsList[0]}
+          isActive
+          isRenaming
+          onClick={vi.fn()}
+          onRenameSubmit={onRenameSubmit}
+          onRenameCancel={onRenameCancel}
+        />
+      </div>,
+    );
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "one two");
+    expect(input).toHaveValue("one two");
+    expect(onParentKeyDown).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(onRenameCancel).toHaveBeenCalledTimes(1);
+    expect(onRenameSubmit).not.toHaveBeenCalled();
+    expect(onParentKeyDown).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
-from functools import partial, wraps
+from functools import wraps
 from types import SimpleNamespace
 from typing import Any
 
@@ -47,18 +47,24 @@ from agentic_eval.core.llm.completion_result import (
     sanitize_provider_refusal_message,
 )
 from agentic_eval.core.llm.provider_keys import (
+    ProviderKeyMissingError,
     optional_provider_key,
     required_provider_key,
 )
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.reasoning_capabilities import (
+    is_claude_model,
+    is_openai_reasoning_model,
+    parse_reasoning_effort,
+    resolve_reasoning_effort_for_model,
+)
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     billable_count,
     cached_prompt_tokens,
     calculate_total_cost,
     cost_is_unknown,
 )
-from agentic_eval.core_evals.run_prompt.model_pricing import platform_price_instant
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -284,6 +290,69 @@ def async_log_llm_usage(func):
     return wrapper
 
 
+# Request fields that pin a call to a customer's custom endpoint.
+_CUSTOM_ENDPOINT_KEYS = (
+    "api_base",
+    "base_url",
+    "apiBase",
+    "azure_endpoint",
+)
+
+# Request fields that carry one provider's credentials or routing.
+_PROVIDER_ROUTING_KEYS = frozenset(
+    {
+        "api_key",
+        *_CUSTOM_ENDPOINT_KEYS,
+        "api_version",
+        "api_type",
+        "azure",
+        "azure_ad_token",
+        "azure_ad_token_provider",
+        "custom_llm_provider",
+        "deployment_id",
+        "fallbacks",
+        "model_list",
+        "organization",
+        "vertex_location",
+        "vertex_project",
+        "vertex_credentials",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_region_name",
+        "aws_session_token",
+        "aws_role_name",
+        "aws_session_name",
+        "aws_external_id",
+        "aws_profile_name",
+        "aws_web_identity_token",
+        "aws_sts_endpoint",
+        "aws_bedrock_runtime_endpoint",
+        "headers",
+        "extra_headers",
+        "client",
+        "aclient",
+    }
+)
+
+# What a fallback on the refused request's own provider may take from it. A
+# request can carry fields of several providers, so each provider names its own.
+_SAME_PROVIDER_ROUTING_KEYS = {
+    "vertex_ai": ("vertex_location", "vertex_project", "vertex_credentials"),
+    "openai": ("api_key",),
+    "anthropic": ("api_key",),
+    "openrouter": ("api_key",),
+}
+
+# Tried in this order after the Vertex and OpenAI fallbacks, each only when the
+# deployment has its key: (provider, model, environment variable).
+_ENV_KEY_FALLBACK_SPECS = (
+    ("anthropic", "anthropic/claude-sonnet-4-6", "ANTHROPIC_API_KEY"),
+    ("openrouter", "openrouter/openai/gpt-4o-mini", "OPENROUTER_API_KEY"),
+)
+_ENV_KEY_FALLBACK_TEMPERATURE = 0.2
+_ENV_KEY_FALLBACK_MAX_TOKENS = 8100
+
+
 class LLM:
     """
     A class representing a Language Model instance with support for multiple providers.
@@ -317,8 +386,10 @@ class LLM:
         org_id: str | None = None,
         workspace_id: str | None = None,
         model_route: Any | None = None,
+        reasoning_effort: str | None = None,
         *,
         is_judge: bool = False,
+        require_gateway: bool = False,
     ):
         """
         Initialize the LLM instance.
@@ -347,6 +418,7 @@ class LLM:
         self.model_name = model_name
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.reasoning_effort: str | None = parse_reasoning_effort(reasoning_effort)
         self.history: list[Message] = []
         self.config = config or {}
         self.optimizer = optimizer
@@ -358,6 +430,8 @@ class LLM:
             self._bind_model_route(model_route)
             api_key = self.api_key
         self.is_judge = is_judge
+        self._require_gateway = bool(require_gateway)
+        self._disable_gateway_sdk_retries = False
         self.last_finish_reason: str | None = None
 
         # Initialize usage tracking
@@ -435,6 +509,11 @@ class LLM:
             return cleaned
 
         self._caller_supplied_api_key = _real_caller_key(api_key)
+        # Where the caller's key was saved for, when that is not the provider's
+        # own address; the key is only ever sent there.
+        self._caller_base_url = (
+            _dict_base_url(api_key) if isinstance(api_key, dict) else None
+        )
 
         def _key_for(name: str, env_var: str) -> str | None:
             # Never populate a provider slot with the platform env var when the
@@ -504,6 +583,7 @@ class LLM:
         self._platform_key_conflict: tuple[str, str] | None = (
             platform_key_conflicts[0] if platform_key_conflicts else None
         )
+        self._missing_endpoint_key_error: Exception | None = None
 
         # Initialize provider-specific client
         if self.provider == "openai":
@@ -513,7 +593,7 @@ class LLM:
                 # caller's own key and never fall back to or leak the platform
                 # OPENAI_API_KEY to a custom endpoint.
                 resolved_key = _dict_api_key(api_key)
-                resolved_base = _dict_base_url(api_key)
+                resolved_base = self._caller_base_url
                 if not resolved_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
                 client_kwargs: dict[str, Any] = {"api_key": resolved_key}
@@ -526,12 +606,13 @@ class LLM:
                 self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
                 openai_key = self.provider_api_keys.get("openai")
-                self.llm_client = OpenAI(
-                    api_key=openai_key if isinstance(openai_key, str) else None
-                )
-                self.llm_client_async = AsyncOpenAI(
-                    api_key=openai_key if isinstance(openai_key, str) else None
-                )
+                if isinstance(openai_key, str) and openai_key:
+                    self.llm_client = OpenAI(api_key=openai_key)
+                    self.llm_client_async = AsyncOpenAI(api_key=openai_key)
+                else:
+                    # Leave direct SDK clients unset when no OpenAI key is configured;
+                    # internal gateway routing still works without a direct vendor key.
+                    self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
         elif self.provider == "anthropic":
             if isinstance(api_key, dict):
                 anthropic_key: str | None = _dict_api_key(api_key)
@@ -548,17 +629,26 @@ class LLM:
             if self._platform_key_conflict is not None:
                 self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
-                self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
-                self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
+                anthropic_kwargs: dict[str, Any] = {"api_key": anthropic_key}
+                if self._caller_base_url is not None:
+                    anthropic_kwargs["base_url"] = self._caller_base_url
+                self.llm_client = anthropic.Client(**anthropic_kwargs)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+                self.llm_client_async = AsyncAnthropic(**anthropic_kwargs)
         elif self.provider == "openrouter":
-            # Left as None, not an SDK client, when no OpenRouter key is set or a
-            # caller key conflicts with the platform env variable.
+            # Left as None, not an SDK client, when no OpenRouter key is set,
+            # gateway-only routing is required, or a caller key conflicts with
+            # the platform env variable. If no gateway client is available
+            # either, the deferred ProviderKeyMissingError is raised below.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
-            openrouter_key = (
-                None
-                if self._platform_key_conflict is not None
-                else self._endpoint_key(api_key, "OPENROUTER_API_KEY")
-            )
+            openrouter_key: str | None = None
+            if (
+                not getattr(self, "_require_gateway", False)
+                and self._platform_key_conflict is None
+            ):
+                try:
+                    openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
+                except ProviderKeyMissingError as exc:
+                    self._missing_endpoint_key_error = exc
             if openrouter_key is not None:
                 self.provider_api_keys["openrouter"] = openrouter_key
                 if self.api_key is None:
@@ -572,15 +662,20 @@ class LLM:
                     api_key=openrouter_key,
                 )
         elif self.provider == "xai":
-            # Left as None, not an SDK client, when no xAI key is set or a
-            # caller key conflicts with the platform env variable; direct
-            # requests check for it with _require_direct_client.
+            # Left as None, not an SDK client, when no xAI key is set,
+            # gateway-only routing is required, or a caller key conflicts with
+            # the platform env variable; direct requests check for it with
+            # _require_direct_client, and missing keys without a gateway raise below.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
-            xai_key = (
-                None
-                if self._platform_key_conflict is not None
-                else self._endpoint_key(api_key, "XAI_API_KEY")
-            )
+            xai_key: str | None = None
+            if (
+                not getattr(self, "_require_gateway", False)
+                and self._platform_key_conflict is None
+            ):
+                try:
+                    xai_key = self._endpoint_key(api_key, "XAI_API_KEY")
+                except ProviderKeyMissingError as exc:
+                    self._missing_endpoint_key_error = exc
             if xai_key is not None:
                 self.provider_api_keys["xai"] = xai_key
                 if self.api_key is None:
@@ -639,18 +734,35 @@ class LLM:
             self._missing_vertex_variable = next(
                 (name for name in VERTEX_ENV_VARIABLES if not os.getenv(name)), None
             )
+            self._vertex_client_init_error: Exception | None = None
             if self._missing_vertex_variable is not None:
                 # No direct client. A gateway can still serve the calls; with
                 # no gateway either, this is refused below.
                 self.llm_client = None  # type: ignore[assignment]
                 self.llm_client_async = None  # type: ignore[assignment]
             else:
-                self.llm_client = genai.Client(
-                    http_options=HttpOptions(api_version="v1")
-                )  # type: ignore[assignment]
-                self.llm_client_async = genai.Client(
-                    http_options=HttpOptions(api_version="v1")
-                )  # type: ignore[assignment]
+                vertex_location = (
+                    ModelConfigs.get_vertex_location(self.model_name)
+                    or os.getenv("GOOGLE_CLOUD_LOCATION")
+                    or "global"
+                )
+                try:
+                    self.llm_client = genai.Client(
+                        vertexai=True,
+                        project=os.getenv("GOOGLE_CLOUD_PROJECT"),
+                        location=vertex_location,
+                        http_options=HttpOptions(api_version="v1"),
+                    )  # type: ignore[assignment]
+                    self.llm_client_async = genai.Client(
+                        vertexai=True,
+                        project=os.getenv("GOOGLE_CLOUD_PROJECT"),
+                        location=vertex_location,
+                        http_options=HttpOptions(api_version="v1"),
+                    )  # type: ignore[assignment]
+                except Exception as exc:  # noqa: BLE001 - invalid/placeholder local Vertex credentials must not block gateway-backed init
+                    self._vertex_client_init_error = exc
+                    self.llm_client = None  # type: ignore[assignment]
+                    self.llm_client_async = None  # type: ignore[assignment]
 
         # Initialize gateway client for internal LLM routing (all providers)
         self._gateway_client = None
@@ -680,6 +792,12 @@ class LLM:
 
         if self._gateway_client is None and self._async_gateway_client is None:
             self._require_vertex_credentials()
+            vertex_init_err = getattr(self, "_vertex_client_init_error", None)
+            if vertex_init_err is not None:
+                raise vertex_init_err
+            endpoint_key_err = getattr(self, "_missing_endpoint_key_error", None)
+            if endpoint_key_err is not None:
+                raise endpoint_key_err
 
     def _require_vertex_credentials(self) -> None:
         """Raise when a direct Vertex AI request has no deployment credentials.
@@ -702,6 +820,18 @@ class LLM:
             return {"api_key": cleaned} if is_filled_secret(cleaned) else {}
         if isinstance(raw_key, dict):
             key_fields = api_key_kwargs(raw_key)
+            if not is_filled_secret(key_fields.get("api_base")):
+                key_fields.pop("api_base", None)
+                caller_base = getattr(self, "_caller_base_url", None)
+                if not is_filled_secret(caller_base):
+                    raw_base = raw_key.get("base_url")
+                    caller_base = (
+                        raw_base.strip()
+                        if isinstance(raw_base, str) and is_filled_secret(raw_base)
+                        else None
+                    )
+                if is_filled_secret(caller_base):
+                    key_fields["api_base"] = caller_base
             return {k: v for k, v in key_fields.items() if v}
         return {}
 
@@ -873,8 +1003,12 @@ class LLM:
             return None
         from agentcc.services.platform_key import (
             build_platform_gateway_headers,
+            byok_gateway_routing_enabled,
             extract_plain_provider_key,
         )
+
+        if not byok_gateway_routing_enabled():
+            return None
 
         plain_key = extract_plain_provider_key(getattr(self, "api_key", None))
         has_gw_byok = False
@@ -887,6 +1021,7 @@ class LLM:
 
                 from model_hub.services.gateway_provider_keys import (
                     lookup_gateway_provider_credential,
+                    split_custom_endpoint,
                 )
             except ImportError:
                 has_gw_byok = False
@@ -898,6 +1033,11 @@ class LLM:
                         workspace_id=getattr(self, "workspace_id", None),
                     )
                     has_gw_byok = bool(gw_plain_key or gw_cfg)
+                    if gw_cfg and not gw_plain_key:
+                        # Saved for a custom base URL: still the key to compare.
+                        gw_plain_key = split_custom_endpoint(gw_cfg)[0]
+                        if not isinstance(gw_plain_key, str):
+                            gw_plain_key = None
                 except (
                     ImproperlyConfigured,
                     DatabaseError,
@@ -1033,6 +1173,160 @@ class LLM:
             )
             return None
 
+    def _uses_caller_api_key(self) -> bool:
+        """True when an explicit caller/org BYOK credential is set (not a deployment env var)."""
+        if getattr(self, "_caller_supplied_api_key", None) is not None:
+            return True
+        raw_key = getattr(self, "api_key", None)
+        if isinstance(raw_key, dict):
+            return True
+        if not hasattr(self, "_caller_supplied_api_key") or getattr(
+            self, "org_id", None
+        ):
+            return bool(raw_key)
+        return False
+
+    @staticmethod
+    def _is_cloud_deployment() -> bool:
+        try:
+            from ee.usage.deployment import DeploymentMode
+
+            return bool(DeploymentMode.is_cloud())
+        except (ImportError, AttributeError, RuntimeError):
+            return False
+
+    def _should_fail_closed_on_cloud_gateway(
+        self,
+        *,
+        direct_job=None,
+        streaming: bool = False,
+        ws_manager=None,
+    ) -> bool:
+        """True when a Cloud internal gateway call must fail closed instead of
+        escaping to local direct provider credentials or fallback models."""
+        if not self._is_cloud_deployment() or self._uses_caller_api_key():
+            return False
+        if getattr(self, "_require_gateway", False):
+            return True
+        return bool(
+            getattr(self, "_async_gateway_client", None) is not None
+            and (direct_job is not None or (streaming and ws_manager))
+        )
+
+    @staticmethod
+    def _no_retry_gateway_client(client: Any, *, disable_retries: bool) -> Any:
+        """Disable hidden OpenAI SDK retries for metered prompt calls."""
+        if disable_retries and callable(getattr(client, "with_options", None)):
+            return client.with_options(max_retries=0)
+        return client
+
+    def _gateway_request_headers(self, *, disable_fallback: bool) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        org_id = getattr(self, "org_id", None)
+        if isinstance(org_id, str) and org_id:
+            headers["X-Org-Id"] = org_id
+        if disable_fallback:
+            headers["x-agentcc-config"] = '{"fallback":{"enabled":false}}'
+        return headers
+
+    @staticmethod
+    def _gateway_header_substitution_error(
+        headers: Any, *, requested_model: str
+    ) -> str | None:
+        if headers is None:
+            return None
+        if str(headers.get("x-agentcc-fallback-used") or "").strip().lower() == "true":
+            return "Internal AI Gateway substituted a fallback model"
+        header_model = str(headers.get("x-agentcc-model-used") or "").strip()
+        if header_model and not direct_metering.models_match(
+            requested_model, header_model
+        ):
+            return (
+                f"Internal AI Gateway substituted model {header_model!r} "
+                f"for requested {requested_model!r}"
+            )
+        return None
+
+    @staticmethod
+    def _validate_gateway_served_model(
+        response: Any,
+        *,
+        requested_model: str,
+        reject_fallback: bool,
+        is_stream: bool = False,
+    ) -> None:
+        if not reject_fallback or response is None or is_stream:
+            return
+        served = getattr(response, "model", None)
+        if isinstance(served, str) and served.strip():
+            if not direct_metering.models_match(requested_model, served):
+                raise ValueError(
+                    f"Internal AI Gateway substituted model {served!r} "
+                    f"for requested {requested_model!r}"
+                )
+
+    @classmethod
+    def _gateway_create_sync(
+        cls,
+        client: Any,
+        kwargs: dict[str, Any],
+        *,
+        requested_model: str,
+        reject_fallback: bool,
+    ) -> Any:
+        if reject_fallback and isinstance(client, OpenAI):
+            raw_resp = client.chat.completions.with_raw_response.create(**kwargs)
+            header_err = cls._gateway_header_substitution_error(
+                raw_resp.headers, requested_model=requested_model
+            )
+            if header_err is not None:
+                try:
+                    raw_resp.http_response.close()
+                except (OSError, RuntimeError):
+                    logger.debug("gateway_response_close_failed", exc_info=True)
+                raise ValueError(header_err)
+            response = raw_resp.parse()
+        else:
+            response = client.chat.completions.create(**kwargs)
+        cls._validate_gateway_served_model(
+            response,
+            requested_model=requested_model,
+            reject_fallback=reject_fallback,
+            is_stream=bool(kwargs.get("stream")),
+        )
+        return response
+
+    @classmethod
+    async def _gateway_create_async(
+        cls,
+        client: Any,
+        kwargs: dict[str, Any],
+        *,
+        requested_model: str,
+        reject_fallback: bool,
+    ) -> Any:
+        if reject_fallback and isinstance(client, AsyncOpenAI):
+            raw_resp = await client.chat.completions.with_raw_response.create(**kwargs)
+            header_err = cls._gateway_header_substitution_error(
+                raw_resp.headers, requested_model=requested_model
+            )
+            if header_err is not None:
+                try:
+                    await raw_resp.http_response.aclose()
+                except (OSError, RuntimeError):
+                    logger.debug("gateway_response_close_failed", exc_info=True)
+                raise ValueError(header_err)
+            response = raw_resp.parse()
+        else:
+            response = await client.chat.completions.create(**kwargs)
+        cls._validate_gateway_served_model(
+            response,
+            requested_model=requested_model,
+            reject_fallback=reject_fallback,
+            is_stream=bool(kwargs.get("stream")),
+        )
+        return response
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -1075,16 +1369,22 @@ class LLM:
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
 
-        if getattr(self, "api_key", None):
+        if self._uses_caller_api_key():
             return self._try_org_byok_gateway_completion(
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
-        if not getattr(self, "_gateway_client", None):
+        base_gateway_client = getattr(self, "_gateway_client", None)
+        if base_gateway_client is None:
+            if self._should_fail_closed_on_cloud_gateway():
+                raise RuntimeError(
+                    "Internal AI Gateway client is unavailable on Cloud deployment"
+                )
             return None
 
-        extra_headers = {}
-        if getattr(self, "org_id", None):
-            extra_headers["X-Org-Id"] = self.org_id
+        disable_retries = getattr(self, "_require_gateway", False) or getattr(
+            self, "_disable_gateway_sdk_retries", False
+        )
+        extra_headers = self._gateway_request_headers(disable_fallback=disable_retries)
         kwargs = self._build_gateway_request_kwargs(
             payload=payload,
             extra_headers=extra_headers or None,
@@ -1092,12 +1392,14 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
-        from agentcc.services.platform_key import is_org_rule_refusal
+        from agentcc.services.platform_key import is_gateway_policy_refusal
 
+        requested_model = str(kwargs.get("model") or self.model_name)
+        max_attempts = 1 if disable_retries else self.GATEWAY_MAX_ATTEMPTS
         last_error: BaseException | None = None
         all_transport = True
-        for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
-            gateway_client = self._gateway_client
+        for attempt in range(max_attempts):
+            gateway_client = base_gateway_client
             if deadline_monotonic is not None:
                 remaining = deadline_monotonic - time.monotonic()
                 if remaining <= 0:
@@ -1120,10 +1422,21 @@ class LLM:
                     )
                 else:
                     kwargs["timeout"] = remaining
+            else:
+                gateway_client = self._no_retry_gateway_client(
+                    gateway_client, disable_retries=disable_retries
+                )
             try:
-                response = gateway_client.chat.completions.create(**kwargs)
+                response = self._gateway_create_sync(
+                    gateway_client,
+                    kwargs,
+                    requested_model=requested_model,
+                    reject_fallback=disable_retries,
+                )
             except Exception as gw_err:
-                if is_org_rule_refusal(gw_err):
+                if isinstance(
+                    gw_err, ProviderRequestRefusalError
+                ) or is_gateway_policy_refusal(gw_err):
                     raise
                 last_error = gw_err
                 if not _is_gateway_transport_error(gw_err):
@@ -1133,7 +1446,7 @@ class LLM:
                     error=str(gw_err),
                     model=payload.get("model", self.model_name),
                     attempt=attempt + 1,
-                    max_attempts=self.GATEWAY_MAX_ATTEMPTS,
+                    max_attempts=max_attempts,
                 )
                 if deadline_monotonic is not None:
                     # Checked on every attempt, the last included: a bounded
@@ -1144,7 +1457,7 @@ class LLM:
                         raise GatewayDeadlineExceeded(
                             "gateway completion timed out"
                         ) from gw_err
-                if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
+                if attempt < max_attempts - 1:
                     delay = self.GATEWAY_RETRY_BACKOFF[attempt]
                     if deadline_monotonic is not None:
                         delay = min(delay, remaining)
@@ -1157,11 +1470,16 @@ class LLM:
                     raise GatewayDeadlineExceeded(
                         "gateway completion deadline exceeded"
                     )
+                if response is None and self._should_fail_closed_on_cloud_gateway():
+                    raise ValueError("Internal AI Gateway returned an empty response")
                 return response
         if raise_on_transport_failure and last_error is not None and all_transport:
             raise GatewayTransportError(
-                f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
+                f"gateway transport failed after {max_attempts} attempts"
             ) from last_error
+        if self._should_fail_closed_on_cloud_gateway() and last_error is not None:
+            self._raise_if_non_retryable_client_error(last_error)
+            raise last_error
         return None
 
     def _try_managed_ai_completion(
@@ -1277,16 +1595,24 @@ class LLM:
         if managed_response is not None:
             return managed_response
 
-        if getattr(self, "api_key", None):
+        if self._uses_caller_api_key():
             return await self._try_org_byok_gateway_completion_async(
                 payload, tools=tools
             )
-        if not getattr(self, "_async_gateway_client", None):
+        gateway_client = getattr(self, "_async_gateway_client", None)
+        if gateway_client is None:
+            if self._should_fail_closed_on_cloud_gateway(direct_job=direct_job):
+                raise RuntimeError(
+                    "Internal AI Gateway client is unavailable on Cloud deployment"
+                )
             return None
 
-        extra_headers = {}
-        if getattr(self, "org_id", None):
-            extra_headers["X-Org-Id"] = self.org_id
+        disable_retries = (
+            direct_job is not None
+            or getattr(self, "_require_gateway", False)
+            or getattr(self, "_disable_gateway_sdk_retries", False)
+        )
+        extra_headers = self._gateway_request_headers(disable_fallback=disable_retries)
         kwargs = self._build_gateway_request_kwargs(
             payload=payload,
             extra_headers=extra_headers or None,
@@ -1294,18 +1620,43 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
-        from agentcc.services.platform_key import is_org_rule_refusal
+        from agentcc.services.platform_key import is_gateway_policy_refusal
 
-        for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
+        requested_model = str(kwargs.get("model") or self.model_name)
+        call_client = self._no_retry_gateway_client(
+            gateway_client, disable_retries=disable_retries
+        )
+
+        async def _call_gateway(**call_kwargs: Any) -> Any:
+            return await self._gateway_create_async(
+                call_client,
+                call_kwargs,
+                requested_model=requested_model,
+                reject_fallback=disable_retries,
+            )
+
+        max_attempts = 1 if disable_retries else self.GATEWAY_MAX_ATTEMPTS
+        last_gw_err: Exception | None = None
+        for attempt in range(max_attempts):
             try:
-                return await direct_metering.dispatch(
+                response = await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    self._async_gateway_client.chat.completions.create,
+                    _call_gateway,
                     **kwargs,
                 )
+                if response is None and self._should_fail_closed_on_cloud_gateway(
+                    direct_job=direct_job
+                ):
+                    raise ValueError("Internal AI Gateway returned an empty response")
+                return response
             except Exception as gw_err:
-                if is_org_rule_refusal(gw_err):
+                last_gw_err = gw_err
+                if isinstance(
+                    gw_err, ProviderRequestRefusalError
+                ) or is_gateway_policy_refusal(gw_err):
+                    raise
+                if direct_metering.has_unresolved_call(direct_job):
                     raise
                 logger.warning(
                     "async_gateway_attempt_failed",
@@ -1314,11 +1665,344 @@ class LLM:
                     else str(gw_err),
                     model=payload.get("model", self.model_name),
                     attempt=attempt + 1,
-                    max_attempts=self.GATEWAY_MAX_ATTEMPTS,
+                    max_attempts=max_attempts,
                 )
-                if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
+                if attempt < max_attempts - 1:
                     await asyncio.sleep(self.GATEWAY_RETRY_BACKOFF[attempt])
+        if (
+            self._should_fail_closed_on_cloud_gateway(direct_job=direct_job)
+            and last_gw_err is not None
+        ):
+            self._raise_if_non_retryable_client_error(last_gw_err)
+            raise last_gw_err
         return None
+
+    async def _try_gateway_stream_async(
+        self,
+        payload: dict,
+        *,
+        direct_job=None,
+        ws_manager=None,
+        current_activity: str | None = None,
+        on_stream_start=None,
+    ) -> Any | None:
+        """Stream an internal platform completion through the AgentCC gateway.
+
+        Returns the final streamed text when ``direct_job`` is active (after
+        ``direct_metering.consume_stream`` has emitted all WebSocket frames and
+        recorded exact usage), the open async stream when ``direct_job`` is
+        ``None``, or ``None`` if the gateway cannot open the stream on a
+        non-Cloud deployment that may fall back to direct provider streaming.
+        """
+        if self._uses_caller_api_key():
+            return None
+        gateway_client = getattr(self, "_async_gateway_client", None)
+        if gateway_client is None:
+            if self._should_fail_closed_on_cloud_gateway(
+                direct_job=direct_job, streaming=True, ws_manager=ws_manager
+            ):
+                raise RuntimeError(
+                    "Internal AI Gateway client is unavailable on Cloud deployment"
+                )
+            return None
+
+        stream_payload = dict(payload)
+        if "messages" in stream_payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            stream_payload["messages"] = sanitize_judge_messages(
+                stream_payload["messages"]
+            )
+        stream_payload["stream"] = True
+        stream_payload["stream_options"] = {"include_usage": True}
+
+        extra_headers = self._gateway_request_headers(disable_fallback=True)
+        kwargs = self._build_gateway_request_kwargs(
+            payload=stream_payload,
+            extra_headers=extra_headers or None,
+        )
+        requested_model = str(kwargs.get("model") or self.model_name)
+
+        from agentcc.services.platform_key import is_gateway_policy_refusal
+
+        def _must_fail_closed(err: BaseException) -> bool:
+            return (
+                isinstance(err, ProviderRequestRefusalError)
+                or is_gateway_policy_refusal(err)
+                or self._is_non_retryable_client_error(err)[0]
+                or self._is_cloud_deployment()
+            )
+
+        call_client = self._no_retry_gateway_client(
+            gateway_client, disable_retries=True
+        )
+
+        async def _open_gateway_stream(**call_kwargs: Any) -> Any:
+            return await self._gateway_create_async(
+                call_client,
+                call_kwargs,
+                requested_model=requested_model,
+                reject_fallback=True,
+            )
+
+        if direct_job is not None:
+            stream_started = False
+
+            async def _consume_gateway_stream(call, stream):
+                nonlocal stream_started
+                stream_started = True
+                if callable(on_stream_start):
+                    on_stream_start()
+                return await direct_metering.consume_stream(
+                    self, ws_manager, current_activity or "", call, stream
+                )
+
+            try:
+                return await direct_metering.dispatch(
+                    direct_job,
+                    kwargs,
+                    _open_gateway_stream,
+                    consume=_consume_gateway_stream,
+                    **kwargs,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as gw_err:
+                if stream_started or direct_metering.has_unresolved_call(direct_job):
+                    raise
+                if _must_fail_closed(gw_err):
+                    self._raise_if_non_retryable_client_error(gw_err)
+                    raise
+                logger.warning(
+                    "async_gateway_stream_failed",
+                    error=gw_err.__class__.__name__,
+                    model=stream_payload.get("model", self.model_name),
+                )
+                return None
+
+        try:
+            stream = await _open_gateway_stream(**kwargs)
+            if stream is None and self._should_fail_closed_on_cloud_gateway(
+                direct_job=direct_job, streaming=True, ws_manager=ws_manager
+            ):
+                raise ValueError("Internal AI Gateway returned an empty stream")
+            return stream
+        except asyncio.CancelledError:
+            raise
+        except Exception as gw_err:
+            if _must_fail_closed(gw_err):
+                self._raise_if_non_retryable_client_error(gw_err)
+                raise
+            logger.warning(
+                "async_gateway_stream_failed",
+                error=str(gw_err),
+                model=stream_payload.get("model", self.model_name),
+            )
+            return None
+
+    async def _consume_ws_stream_async(
+        self,
+        response: Any,
+        *,
+        ws_manager: Any,
+        type: str | None,
+        uuid: str | None,
+        current_activity: str | None,
+        on_stream_start=None,
+        require_completion_and_usage: bool = False,
+        requested_model: str | None = None,
+    ) -> str:
+        """Consume an async OpenAI-compatible stream and forward chunks to ``ws_manager``."""
+        import inspect
+
+        response_content = ""
+        chunk_pos = 0
+        chunk = None
+        usage_chunk = None
+        finish_reason = None
+
+        try:
+            if callable(on_stream_start):
+                on_stream_start()
+            # Send started message
+            if type in ("improve_id", "improve_prompt"):
+                await ws_manager.send_improve_prompt_activity_message(
+                    improve_id=uuid or "",
+                    current_activity=current_activity or "",
+                    status="started",
+                )
+            elif type in ("generation_id", "generate_prompt"):
+                await ws_manager.send_generate_prompt_activity_message(
+                    generation_id=uuid or "",
+                    current_activity=current_activity or "",
+                    status="started",
+                )
+            else:
+                message = {
+                    "type": type,
+                    "uuid": uuid,
+                    "chunk": "",
+                    "streaming_status": "started",
+                    "current_activity": current_activity,
+                }
+                await ws_manager._send_to_channel(message)
+
+            # Stream chunks
+            i = 0
+            async for chunk in response:
+                try:
+                    if require_completion_and_usage and requested_model:
+                        chunk_model = getattr(chunk, "model", None)
+                        if (
+                            isinstance(chunk_model, str)
+                            and chunk_model.strip()
+                            and not direct_metering.models_match(
+                                requested_model, chunk_model
+                            )
+                        ):
+                            raise ValueError(
+                                f"Internal AI Gateway substituted model {chunk_model.strip()!r} "
+                                f"for requested {requested_model!r}"
+                            )
+                    if getattr(chunk, "usage", None) is not None:
+                        usage_chunk = chunk
+                    if chunk.choices:
+                        choice = chunk.choices[0]
+                        finish_reason = (
+                            getattr(choice, "finish_reason", None) or finish_reason
+                        )
+                        if choice.delta and choice.delta.content:
+                            chunk_message = choice.delta.content
+                            if chunk_message:
+                                response_content += chunk_message
+                                chunk_pos = i
+
+                                # Check if streaming is stopped
+                                if type in ("improve_id", "improve_prompt"):
+                                    if await ws_manager.is_improve_prompt_stopped(
+                                        uuid or ""
+                                    ):
+                                        if usage_chunk is not None:
+                                            self._record_call(
+                                                usage_chunk, cost_response=None
+                                            )
+                                        await ws_manager.send_improve_prompt_activity_message(
+                                            improve_id=uuid or "",
+                                            current_activity=current_activity or "",
+                                            status="stopped",
+                                            chunk=response_content,
+                                            chunk_pos=chunk_pos,
+                                        )
+                                        raise asyncio.CancelledError
+                                elif type in ("generation_id", "generate_prompt"):
+                                    if await ws_manager.is_generate_prompt_stopped(
+                                        uuid or ""
+                                    ):
+                                        if usage_chunk is not None:
+                                            self._record_call(
+                                                usage_chunk, cost_response=None
+                                            )
+                                        await ws_manager.send_generate_prompt_activity_message(
+                                            generation_id=uuid or "",
+                                            current_activity=current_activity or "",
+                                            status="stopped",
+                                            chunk=response_content,
+                                            chunk_pos=chunk_pos,
+                                        )
+                                        raise asyncio.CancelledError
+
+                                # Send chunk via ws_manager
+                                if type in ("improve_id", "improve_prompt"):
+                                    await (
+                                        ws_manager.send_improve_prompt_activity_message(
+                                            improve_id=uuid or "",
+                                            current_activity=current_activity or "",
+                                            status="running",
+                                            chunk=chunk_message,
+                                            chunk_pos=chunk_pos,
+                                        )
+                                    )
+                                elif type in ("generation_id", "generate_prompt"):
+                                    await ws_manager.send_generate_prompt_activity_message(
+                                        generation_id=uuid or "",
+                                        current_activity=current_activity or "",
+                                        status="running",
+                                        chunk=chunk_message,
+                                        chunk_pos=chunk_pos,
+                                    )
+                                else:
+                                    message = {
+                                        "type": type,
+                                        "uuid": uuid,
+                                        "chunk": chunk_message,
+                                        "chunk_pos": str(chunk_pos),
+                                        "streaming_status": "running",
+                                        "current_activity": current_activity,
+                                    }
+                                    await ws_manager._send_to_channel(message)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.exception("llm_stream_error", error=str(e))
+                    raise e
+                finally:
+                    i += 1
+        finally:
+            close = getattr(response, "aclose", None) or getattr(
+                response, "close", None
+            )
+            if close is not None:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+
+        empty_verdict = self.is_judge and is_blank(response_content)
+        incomplete_gateway_stream = require_completion_and_usage and (
+            finish_reason != "stop" or usage_chunk is None or is_blank(response_content)
+        )
+        status = (
+            "error" if (empty_verdict or incomplete_gateway_stream) else "completed"
+        )
+        if type in ("improve_id", "improve_prompt"):
+            await ws_manager.send_improve_prompt_activity_message(
+                improve_id=uuid or "",
+                current_activity=current_activity or "",
+                status=status,
+                chunk=response_content,
+                chunk_pos=chunk_pos,
+            )
+        elif type in ("generation_id", "generate_prompt"):
+            await ws_manager.send_generate_prompt_activity_message(
+                generation_id=uuid or "",
+                current_activity=current_activity or "",
+                status=status,
+                chunk=response_content,
+                chunk_pos=chunk_pos,
+            )
+        else:
+            message = {
+                "type": type,
+                "uuid": uuid,
+                "chunk": response_content,
+                "streaming_status": status,
+                "current_activity": current_activity,
+            }
+            await ws_manager._send_to_channel(message)
+        if empty_verdict:
+            raise EmptyCompletionError()
+        if incomplete_gateway_stream:
+            if usage_chunk is not None:
+                self._record_call(usage_chunk, cost_response=None)
+            raise ValueError(
+                "Prompt provider did not confirm completion and billable usage"
+            )
+        if chunk is None:
+            return ""
+
+        self._record_call(usage_chunk or chunk, cost_response=None)
+        return response_content or ""
 
     async def _try_managed_ai_completion_async(
         self, payload: dict, tools: list | None = None
@@ -1366,6 +2050,19 @@ class LLM:
         with self._accounting()[1]:
             self._call_counts["calls"] += 1
             self._call_counts["own_key"] += int(own_key)
+            usage = getattr(response, "usage", None)
+            prompt_tokens = getattr(usage, "prompt_tokens", None)
+            completion_tokens = getattr(usage, "completion_tokens", None)
+            if (
+                usage is None
+                or type(prompt_tokens) is not int
+                or prompt_tokens < 0
+                or type(completion_tokens) is not int
+                or completion_tokens < 0
+            ):
+                self._call_counts["missing_usage"] = (
+                    self._call_counts.get("missing_usage", 0) + 1
+                )
             self._count_usage(response)
             self._price_new_usage(cost_response, model_name)
 
@@ -1466,9 +2163,7 @@ class LLM:
         if self._cost_is_unknown():
             return
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(
-            effective_model, added, at=platform_price_instant()
-        )
+        catalog = calculate_total_cost(effective_model, added, platform=True)
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
             self._add_cost(catalog)
@@ -1551,6 +2246,24 @@ class LLM:
             msg = sanitize_provider_refusal_message(error, status_code=status_code)
             raise ProviderRequestRefusalError(msg, status_code=status_code) from error
 
+    def _only_a_fallback_can_answer(self, error: BaseException) -> bool:
+        """Whether this model would refuse another try in the same way.
+
+        A fallback model may still answer then. A refusal by the gateway's own
+        policy that cannot be retried holds for every model, so it is raised. A
+        temporary one is handled like any temporary error.
+        """
+        from agentcc.services.platform_key import is_gateway_policy_refusal
+
+        if is_gateway_policy_refusal(error):
+            self._raise_if_non_retryable_client_error(error)
+            return False
+        return (
+            vertex_sign_in_failed(error)
+            or vertex_token_exchange_error(error) is not None
+            or self._is_non_retryable_client_error(error)[0]
+        )
+
     def _set_last_finish_reason_from_response(self, response: Any) -> None:
         self.last_finish_reason = None
         choices = getattr(response, "choices", None)
@@ -1588,7 +2301,12 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
-        if self.provider == "xai" and not self._managed_route_active():
+        use_gateway_only = self._should_fail_closed_on_cloud_gateway()
+        if (
+            self.provider == "xai"
+            and not self._managed_route_active()
+            and not use_gateway_only
+        ):
             self._require_direct_client("llm_client")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
@@ -1614,30 +2332,41 @@ class LLM:
             # One key: one gateway call; a refusal or failure is final.
             return self._managed_route_content(self._managed_route_completion(payload))
 
+        refused: Exception | None = None
+        gateway_fail_closed: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
-                if self.provider == "vertex_ai":
-                    payload.pop("max_tokens", None)
-
                 litellm.set_verbose = False
                 managed_transport = self._requires_managed_transport(
                     payload.get("model")
                 )
 
                 # Handle different providers
-                if self.provider == "vllm" and not managed_transport:
+                if (
+                    self.provider == "vllm"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     vllm_result = self._handle_vllm_completion(payload)
                     return str(vllm_result)
-                elif self.provider == "protect" and not managed_transport:
+                elif (
+                    self.provider == "protect"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_result = self._handle_protect_completion(payload)
                     # Return the full protect_result dict for DeterministicEvaluator
                     return protect_result
-                elif self.provider == "protect_flash" and not managed_transport:
+                elif (
+                    self.provider == "protect_flash"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_flash_result = self._handle_protect_flash_completion(
                         payload
                     )
                     return protect_flash_result
-                elif self.provider == "xai":
+                elif self.provider == "xai" and not use_gateway_only:
                     # For XAI, use OpenAI client directly instead of litellm
                     response = self.llm_client.chat.completions.create(
                         model=self.model_name,
@@ -1664,6 +2393,13 @@ class LLM:
                             raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
+                    if use_gateway_only:
+                        raise ValueError(
+                            "Internal AI Gateway returned an empty response"
+                        )
+
+                    if self.provider == "vertex_ai":
+                        payload.pop("max_tokens", None)
 
                     self._require_vertex_credentials()
                     if streaming:
@@ -1765,12 +2501,32 @@ class LLM:
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
                     raise
+                from agentcc.services.platform_key import is_gateway_policy_refusal
+
+                gateway_policy_refusal = getattr(
+                    self, "_gateway_client", None
+                ) is not None and is_gateway_policy_refusal(e)
+                if (
+                    gateway_policy_refusal
+                    or self._should_fail_closed_on_cloud_gateway()
+                ):
+                    gateway_fail_closed = e
+                    logger.exception(
+                        "llm_api_error",
+                        provider=self.provider,
+                        error=str(e),
+                        attempt=attempt,
+                        payload={**payload, "messages": "[REDACTED]"},
+                    )
+                    break
                 logger.exception(
                     f"{self.provider} API error: {str(e)}",
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
-                self._raise_if_non_retryable_client_error(e)
+                if self._only_a_fallback_can_answer(e):
+                    refused = e
+                    break
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -1785,7 +2541,23 @@ class LLM:
 
                 time.sleep(RETRY_DELAY)
 
-        return self._handle_final_fallback(messages, payload)
+        if gateway_fail_closed is not None:
+            self._raise_if_non_retryable_client_error(gateway_fail_closed)
+            raise gateway_fail_closed
+
+        try:
+            return self._handle_final_fallback(messages, payload)
+        except EmptyCompletionError:
+            raise
+        except APIStatusError as org_rule:
+            # The organization's rule: the only gateway error a fallback raises.
+            self._raise_if_non_retryable_client_error(org_rule)
+            raise
+        except ValueError:
+            # No fallback model answered: say why the chosen model refused.
+            if refused is not None:
+                self._raise_if_non_retryable_client_error(refused)
+            raise
 
     def _get_completion_with_tools(
         self,
@@ -1968,10 +2740,19 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
-        if self.provider == "xai" and not self._managed_route_active():
-            self._require_direct_client("llm_client_async")
         direct_job = direct_metering.active_job(ws_manager)
         direct_metering.check_live(direct_job)
+        use_gateway_only = self._should_fail_closed_on_cloud_gateway(
+            direct_job=direct_job,
+            streaming=streaming,
+            ws_manager=ws_manager,
+        )
+        if (
+            self.provider == "xai"
+            and not self._managed_route_active()
+            and not use_gateway_only
+        ):
+            self._require_direct_client("llm_client_async")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -1995,30 +2776,47 @@ class LLM:
                 response = await self._managed_route_completion_async(payload)
             return self._managed_route_content(response)
 
+        refused: Exception | None = None
+        stream_committed = False
+        cloud_gateway_failed: Exception | None = None
+
+        def _mark_stream_committed() -> None:
+            nonlocal stream_committed
+            stream_committed = True
+
         for attempt in range(MAX_RETRIES):
             direct_metering.check_live(direct_job)
             try:
-                if self.provider == "vertex_ai":
-                    payload.pop("max_tokens", None)
-
                 litellm.set_verbose = False
                 managed_transport = self._requires_managed_transport(
                     payload.get("model")
                 )
 
                 # Handle different providers
-                if self.provider == "vllm" and not managed_transport:
+                if (
+                    self.provider == "vllm"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     vllm_result = self._handle_vllm_completion(payload)
                     return str(vllm_result)
-                elif self.provider == "protect" and not managed_transport:
+                elif (
+                    self.provider == "protect"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_result = self._handle_protect_completion(payload)
                     return protect_result
-                elif self.provider == "protect_flash" and not managed_transport:
+                elif (
+                    self.provider == "protect_flash"
+                    and not managed_transport
+                    and not use_gateway_only
+                ):
                     protect_flash_result = self._handle_protect_flash_completion(
                         payload
                     )
                     return protect_flash_result
-                elif self.provider == "xai":
+                elif self.provider == "xai" and not use_gateway_only:
                     # For XAI, use OpenAI client directly instead of litellm
                     response = await direct_metering.dispatch(
                         direct_job,
@@ -2056,6 +2854,49 @@ class LLM:
                                 raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
+                        if use_gateway_only:
+                            raise ValueError(
+                                "Internal AI Gateway returned an empty response"
+                            )
+                    elif not self._uses_caller_api_key() and (
+                        getattr(self, "_async_gateway_client", None) is not None
+                        or self._should_fail_closed_on_cloud_gateway(
+                            direct_job=direct_job,
+                            streaming=streaming,
+                            ws_manager=ws_manager,
+                        )
+                    ):
+                        gw_stream = await self._try_gateway_stream_async(
+                            payload,
+                            direct_job=direct_job,
+                            ws_manager=ws_manager,
+                            current_activity=current_activity,
+                            on_stream_start=_mark_stream_committed,
+                        )
+                        if gw_stream is not None:
+                            if direct_job is not None:
+                                if not isinstance(gw_stream, str):
+                                    raise ValueError("Prompt stream returned no text")
+                                return gw_stream
+                            return await self._consume_ws_stream_async(
+                                gw_stream,
+                                ws_manager=ws_manager,
+                                type=type,
+                                uuid=uuid,
+                                current_activity=current_activity,
+                                on_stream_start=_mark_stream_committed,
+                                require_completion_and_usage=True,
+                                requested_model=str(
+                                    payload.get("model") or self.model_name
+                                ),
+                            )
+                        if use_gateway_only:
+                            raise ValueError(
+                                "Internal AI Gateway returned an empty stream"
+                            )
+
+                    if self.provider == "vertex_ai":
+                        payload.pop("max_tokens", None)
 
                     self._require_vertex_credentials()
                     if streaming and ws_manager:
@@ -2079,18 +2920,18 @@ class LLM:
                         payload.setdefault(key_arg, key_val)
 
                     direct_stream = direct_job is not None and streaming
+
+                    async def _consume_direct_stream(call, stream):
+                        _mark_stream_committed()
+                        return await direct_metering.consume_stream(
+                            self, ws_manager, current_activity or "", call, stream
+                        )
+
                     response = await direct_metering.dispatch(
                         direct_job,
                         payload,
                         litellm.acompletion,
-                        consume=partial(
-                            direct_metering.consume_stream,
-                            self,
-                            ws_manager,
-                            current_activity or "",
-                        )
-                        if direct_stream
-                        else None,
+                        consume=_consume_direct_stream if direct_stream else None,
                         **payload,
                         drop_params=True,
                         timeout=LITELLM_REQUEST_TIMEOUT,
@@ -2102,151 +2943,14 @@ class LLM:
                             raise ValueError("Prompt stream returned no text")
                         return response
                     if streaming and ws_manager:
-                        response_content = ""
-                        chunk_pos = 0
-
-                        # Send started message
-                        if type in ("improve_id", "improve_prompt"):
-                            await ws_manager.send_improve_prompt_activity_message(
-                                improve_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status="started",
-                            )
-                        elif type in ("generation_id", "generate_prompt"):
-                            await ws_manager.send_generate_prompt_activity_message(
-                                generation_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status="started",
-                            )
-                        else:
-                            message = {
-                                "type": type,
-                                "uuid": uuid,
-                                "chunk": "",
-                                "streaming_status": "started",
-                                "current_activity": current_activity,
-                            }
-                            await ws_manager._send_to_channel(message)
-
-                        # Stream chunks
-                        i = 0
-                        chunk = None
-                        async for chunk in response:
-                            try:
-                                if chunk.choices and chunk.choices[0].delta:
-                                    if chunk.choices[0].delta.content:
-                                        chunk_message = chunk.choices[0].delta.content
-                                        if chunk_message:
-                                            response_content += chunk_message
-                                            chunk_pos = i
-
-                                            # Check if streaming is stopped (for improve_prompt)
-                                            if type in ("improve_id", "improve_prompt"):
-                                                if await ws_manager.is_improve_prompt_stopped(
-                                                    uuid or ""
-                                                ):
-                                                    await ws_manager.send_improve_prompt_activity_message(
-                                                        improve_id=uuid or "",
-                                                        current_activity=current_activity
-                                                        or "",
-                                                        status="stopped",
-                                                        chunk=response_content,
-                                                        chunk_pos=chunk_pos,
-                                                    )
-                                                    return response_content
-                                            elif type in (
-                                                "generation_id",
-                                                "generate_prompt",
-                                            ):
-                                                if await ws_manager.is_generate_prompt_stopped(
-                                                    uuid or ""
-                                                ):
-                                                    await ws_manager.send_generate_prompt_activity_message(
-                                                        generation_id=uuid or "",
-                                                        current_activity=current_activity
-                                                        or "",
-                                                        status="stopped",
-                                                        chunk=response_content,
-                                                        chunk_pos=chunk_pos,
-                                                    )
-                                                    return response_content
-
-                                            # Send chunk via ws_manager
-                                            if type in ("improve_id", "improve_prompt"):
-                                                await ws_manager.send_improve_prompt_activity_message(
-                                                    improve_id=uuid or "",
-                                                    current_activity=current_activity
-                                                    or "",
-                                                    status="running",
-                                                    chunk=chunk_message,
-                                                    chunk_pos=chunk_pos,
-                                                )
-                                            elif type in (
-                                                "generation_id",
-                                                "generate_prompt",
-                                            ):
-                                                await ws_manager.send_generate_prompt_activity_message(
-                                                    generation_id=uuid or "",
-                                                    current_activity=current_activity
-                                                    or "",
-                                                    status="running",
-                                                    chunk=chunk_message,
-                                                    chunk_pos=chunk_pos,
-                                                )
-                                            else:
-                                                message = {
-                                                    "type": type,
-                                                    "uuid": uuid,
-                                                    "chunk": chunk_message,
-                                                    "chunk_pos": str(chunk_pos),
-                                                    "streaming_status": "running",
-                                                    "current_activity": current_activity,
-                                                }
-                                                await ws_manager._send_to_channel(
-                                                    message
-                                                )
-                            except Exception as e:
-                                logger.exception(
-                                    f"An error occurred during streaming: {str(e)}"
-                                )
-                                raise e
-                            finally:
-                                i += 1
-
-                        empty_verdict = self.is_judge and is_blank(response_content)
-                        status = "error" if empty_verdict else "completed"
-                        if type in ("improve_id", "improve_prompt"):
-                            await ws_manager.send_improve_prompt_activity_message(
-                                improve_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status=status,
-                                chunk=response_content,
-                                chunk_pos=chunk_pos,
-                            )
-                        elif type in ("generation_id", "generate_prompt"):
-                            await ws_manager.send_generate_prompt_activity_message(
-                                generation_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status=status,
-                                chunk=response_content,
-                                chunk_pos=chunk_pos,
-                            )
-                        else:
-                            message = {
-                                "type": type,
-                                "uuid": uuid,
-                                "chunk": response_content,
-                                "streaming_status": status,
-                                "current_activity": current_activity,
-                            }
-                            await ws_manager._send_to_channel(message)
-                        if empty_verdict:
-                            raise EmptyCompletionError()
-                        if chunk is None:
-                            return ""
-
-                        self._record_call(chunk, cost_response=None)
-                        return response_content or ""
+                        return await self._consume_ws_stream_async(
+                            response,
+                            ws_manager=ws_manager,
+                            type=type,
+                            uuid=uuid,
+                            current_activity=current_activity,
+                            on_stream_start=_mark_stream_committed,
+                        )
 
                     self._validate_judge_choice(response)
                     self._record_call(response)
@@ -2263,10 +2967,38 @@ class LLM:
                 raise
             except Exception as e:
                 direct_metering.check_live(direct_job)
+                if stream_committed or direct_metering.has_unresolved_call(direct_job):
+                    raise
                 if self._requires_managed_transport(payload.get("model")):
                     if direct_job is not None:
                         raise ValueError("Direct prompt provider failed") from None
                     raise
+                from agentcc.services.platform_key import is_gateway_policy_refusal
+
+                gateway_policy_refusal = getattr(
+                    self, "_async_gateway_client", None
+                ) is not None and is_gateway_policy_refusal(e)
+                if gateway_policy_refusal or self._should_fail_closed_on_cloud_gateway(
+                    direct_job=direct_job,
+                    streaming=streaming,
+                    ws_manager=ws_manager,
+                ):
+                    cloud_gateway_failed = e
+                    if direct_job is not None:
+                        logger.warning(
+                            "direct_prompt_provider_error",
+                            provider=self.provider,
+                            attempt=attempt,
+                        )
+                    else:
+                        logger.exception(
+                            "API error",
+                            provider=self.provider,
+                            error=str(e),
+                            attempt=attempt,
+                            payload={**payload, "messages": "[REDACTED]"},
+                        )
+                    break
                 if direct_job is not None:
                     logger.warning(
                         "direct_prompt_provider_error",
@@ -2281,7 +3013,9 @@ class LLM:
                         attempt=attempt,
                         payload={**payload, "messages": "[REDACTED]"},
                     )
-                self._raise_if_non_retryable_client_error(e)
+                if self._only_a_fallback_can_answer(e):
+                    refused = e
+                    break
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -2296,23 +3030,37 @@ class LLM:
 
                 await asyncio.sleep(RETRY_DELAY)
 
-        if direct_job is not None:
-            return await self._handle_final_fallback_async(
-                messages, payload, direct_job=direct_job
-            )
-        return await self._handle_final_fallback_async(messages, payload)
+        if cloud_gateway_failed is not None:
+            self._raise_if_non_retryable_client_error(cloud_gateway_failed)
+            raise cloud_gateway_failed
+
+        try:
+            if direct_job is not None:
+                return await self._handle_final_fallback_async(
+                    messages, payload, direct_job=direct_job
+                )
+            return await self._handle_final_fallback_async(messages, payload)
+        except EmptyCompletionError:
+            raise
+        except APIStatusError as org_rule:
+            # The organization's rule: the only gateway error a fallback raises.
+            self._raise_if_non_retryable_client_error(org_rule)
+            raise
+        except ValueError:
+            # No fallback model answered: say why the chosen model refused.
+            if refused is not None:
+                self._raise_if_non_retryable_client_error(refused)
+            raise
 
     async def _handle_final_fallback_async(
         self, messages: Messages, payload: Payload, direct_job=None
     ) -> str:
         """Async version of final fallback handling."""
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         self._refuse_fallback_on_managed_route()
-        payload = dict(payload)
-        payload["drop_params"] = True
-        payload.pop("max_output_tokens", None)
-        payload.pop("thinking", None)
-        payload.pop("stream", None)
-        payload.pop("stream_options", None)
+        selected_payload = payload
+        payload = self._fallback_base_payload(selected_payload)
         original_max_tokens = payload.get("max_tokens")
 
         vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
@@ -2322,7 +3070,10 @@ class LLM:
 
         try:
             logger.info(f"Final fallback: attempting {vertex_cfg.model_name}")
-            vertex_payload = dict(payload)
+            vertex_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, vertex_cfg.provider),
+            }
             vertex_payload["model"] = vertex_cfg.model_name
             vertex_payload["temperature"] = vertex_cfg.temperature
             vertex_payload["max_tokens"] = min(
@@ -2334,6 +3085,11 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            gateway_content = await self._gateway_fallback_content_async(
+                vertex_payload, direct_job=direct_job
+            )
+            if gateway_content is not None:
+                return gateway_content
             response = await direct_metering.dispatch(
                 direct_job,
                 vertex_payload,
@@ -2353,17 +3109,26 @@ class LLM:
             raise
         except Exception as vertex_error:
             direct_metering.check_live(direct_job)
+            if is_org_rule_refusal(vertex_error):
+                raise
             if direct_job is None:
                 logger.exception(
                     f"Vertex fallback error: {str(vertex_error)}",
                     payload={**payload, "messages": "[REDACTED]"},
                 )
             else:
-                logger.warning("direct_prompt_fallback_failed", provider="vertex")
+                logger.warning(
+                    "direct_prompt_fallback_failed",
+                    provider="vertex",
+                    error_type=type(vertex_error).__name__,
+                )
 
         try:
             logger.info("Final fallback: attempting OpenAI GPT-5.1")
-            openai_payload = dict(payload)
+            openai_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, openai_cfg.provider),
+            }
             openai_payload["model"] = openai_cfg.model_name
             openai_payload["temperature"] = openai_cfg.temperature
             openai_payload["max_tokens"] = min(
@@ -2376,6 +3141,11 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
+            gateway_content = await self._gateway_fallback_content_async(
+                openai_payload, direct_job=direct_job
+            )
+            if gateway_content is not None:
+                return gateway_content
             response = await direct_metering.dispatch(
                 direct_job,
                 openai_payload,
@@ -2395,13 +3165,183 @@ class LLM:
             raise
         except Exception as openai_error:
             direct_metering.check_live(direct_job)
+            if is_org_rule_refusal(openai_error):
+                raise
+            last_error: Exception = openai_error
             if direct_job is None:
                 logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             else:
-                logger.warning("direct_prompt_fallback_failed", provider="openai")
-                raise ValueError("Direct prompt fallback failed") from None
-            logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
+                logger.warning(
+                    "direct_prompt_fallback_failed",
+                    provider="openai",
+                    error_type=type(openai_error).__name__,
+                )
+
+        for provider, model_name, api_key in self._env_key_fallbacks():
+            try:
+                logger.info(
+                    "llm_env_key_fallback_attempt", provider=provider, model=model_name
+                )
+                env_payload = self._env_key_fallback_payload(
+                    payload, base_messages, provider, model_name, api_key
+                )
+                response = await direct_metering.dispatch(
+                    direct_job,
+                    env_payload,
+                    litellm.acompletion,
+                    **env_payload,
+                    num_retries=LITELLM_NUM_RETRIES,
+                    retry_strategy=LITELLM_RETRY_STRATEGY,
+                )
+                self._record_call(response, model_name=model_name)
+                if not response.choices:
+                    raise ValueError("Empty response from model")
+                content = response.choices[0].message.content
+                return content if content is not None else ""
+            except Exception as env_error:  # noqa: BLE001
+                # Whatever stopped this provider, the next one may answer.
+                direct_metering.check_live(direct_job)
+                last_error = env_error
+                logger.warning(
+                    "direct_prompt_fallback_failed"
+                    if direct_job is not None
+                    else "llm_env_key_fallback_failed",
+                    provider=provider,
+                    error_type=type(env_error).__name__,
+                )
+
+        if direct_job is not None:
+            raise ValueError("Direct prompt fallback failed") from None
+        logger.error("Max retries reached for all APIs")
+        raise ValueError("FAILED_TO_PROCESS_EVALUATION") from last_error
+
+    def _gateway_fallback_content(self, payload: Payload) -> str | None:
+        """A fallback model's answer through the gateway, None without one.
+
+        The gateway can hold provider credentials this deployment does not.
+        With a caller's key it is skipped: it would send that key, which is for
+        the refused provider, to the fallback's provider.
+        """
+        if getattr(self, "api_key", None):
+            return None
+        response = self._try_gateway_completion(payload)
+        if response is None:
+            return None
+        return self._fallback_response_content(response, payload["model"])
+
+    async def _gateway_fallback_content_async(
+        self, payload: Payload, direct_job: Any = None
+    ) -> str | None:
+        """Async twin of ``_gateway_fallback_content``."""
+        if getattr(self, "api_key", None):
+            return None
+        if direct_job is None:
+            response = await self._try_gateway_completion_async(payload)
+        else:
+            response = await self._try_gateway_completion_async(
+                payload, direct_job=direct_job
+            )
+        if response is None:
+            return None
+        return self._fallback_response_content(response, payload["model"])
+
+    def _fallback_response_content(self, response: Any, model_name: str) -> str:
+        self._validate_judge_choice(response)
+        self._record_call(response, model_name=model_name)
+        if not response.choices:
+            raise ValueError("Empty response from model")
+        content = response.choices[0].message.content
+        return content if content is not None else ""
+
+    @staticmethod
+    def _fallback_base_payload(payload: Payload) -> Payload:
+        """The refused request without what only its own provider understands.
+
+        Credentials and routing never reach another provider: LiteLLM would
+        send a Bedrock region, a Vertex location or a customer's key along.
+        """
+        dropped = _PROVIDER_ROUTING_KEYS | {
+            "max_output_tokens",
+            "thinking",
+            "stream",
+            "stream_options",
+        }
+        cleaned = {key: val for key, val in payload.items() if key not in dropped}
+        cleaned["drop_params"] = True
+        return cleaned
+
+    def _has_custom_endpoint(self, payload: Payload) -> bool:
+        """Whether the request or caller key is bound to a custom endpoint."""
+        for key in _CUSTOM_ENDPOINT_KEYS:
+            val = payload.get(key)
+            if is_filled_secret(val) or (val and not isinstance(val, str)):
+                return True
+        if is_filled_secret(getattr(self, "_caller_base_url", None)):
+            return True
+        raw_key = getattr(self, "api_key", None)
+        if isinstance(raw_key, dict):
+            for key in _CUSTOM_ENDPOINT_KEYS:
+                val = raw_key.get(key)
+                if is_filled_secret(val) or (val and not isinstance(val, str)):
+                    return True
+        return False
+
+    def _same_provider_routing(self, payload: Payload, provider: str) -> Payload:
+        """Credentials the fallback may keep: this provider's own fields only.
+
+        A key bound to a custom endpoint (``api_base``, ``base_url``,
+        ``apiBase``, ``azure_endpoint``, or ``_caller_base_url``) belongs to
+        that host, which need not serve the fallback model, so it is not kept.
+        """
+        if self.provider != provider or self._has_custom_endpoint(payload):
+            return {}
+        return {
+            key: payload[key]
+            for key in _SAME_PROVIDER_ROUTING_KEYS.get(provider, ())
+            if payload.get(key) is not None
+        }
+
+    def _env_key_fallbacks(self) -> list[tuple[str, str, str]]:
+        """``(provider, model, key)`` of the last fallbacks this deployment has
+        a key for.
+
+        Not for a judge: a verdict from yet another model would silently
+        change what the score means, so a judge reports the refusal instead.
+        """
+        if getattr(self, "is_judge", False):
+            return []
+        return [
+            (provider, model_name, key)
+            for provider, model_name, env_var in _ENV_KEY_FALLBACK_SPECS
+            if (key := (os.getenv(env_var) or "").strip())
+        ]
+
+    def _env_key_fallback_payload(
+        self,
+        payload: Payload,
+        base_messages: Messages,
+        provider: str,
+        model_name: str,
+        api_key: str,
+    ) -> Payload:
+        """A request built from scratch, so nothing model-specific is carried."""
+        messages = base_messages
+        if self.provider == "vertex_ai":
+            messages = self.handle_vertex_ai_fallback(messages)
+        request = {
+            "model": model_name,
+            "messages": preprocess_messages_for_provider(messages, provider),
+            "temperature": _ENV_KEY_FALLBACK_TEMPERATURE,
+            "max_tokens": min(
+                int(payload.get("max_tokens") or _ENV_KEY_FALLBACK_MAX_TOKENS),
+                _ENV_KEY_FALLBACK_MAX_TOKENS,
+            ),
+            "drop_params": True,
+            "api_key": api_key,
+        }
+        if payload.get("response_format"):
+            request["response_format"] = payload["response_format"]
+        return request
 
     def _prepare_completion_payload(
         self,
@@ -2448,8 +3388,17 @@ class LLM:
         if drop_params is True:
             payload["drop_params"] = True
 
-        if reasoning_effort:
-            payload["reasoning_effort"] = reasoning_effort
+        effective_reasoning_effort = (
+            reasoning_effort
+            if reasoning_effort is not None
+            else resolve_reasoning_effort_for_model(
+                _model,
+                getattr(self, "reasoning_effort", None),
+                provider=getattr(self, "provider", None),
+            )
+        )
+        if effective_reasoning_effort:
+            payload["reasoning_effort"] = effective_reasoning_effort
 
         # Set provider-specific model and parameters
         if self.provider == "vertex_ai":
@@ -2811,13 +3760,11 @@ class LLM:
 
     def _handle_final_fallback(self, messages: Messages, payload: Payload) -> str:
         """Handle final fallback attempts when primary provider fails."""
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         self._refuse_fallback_on_managed_route()
-        payload = dict(payload)
-        payload["drop_params"] = True
-        payload.pop("max_output_tokens", None)
-        payload.pop("thinking", None)
-        payload.pop("stream", None)
-        payload.pop("stream_options", None)
+        selected_payload = payload
+        payload = self._fallback_base_payload(selected_payload)
         original_max_tokens = payload.get("max_tokens")
 
         vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
@@ -2827,7 +3774,10 @@ class LLM:
 
         try:
             logger.info(f"Final fallback: attempting {vertex_cfg.model_name}")
-            vertex_payload = dict(payload)
+            vertex_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, vertex_cfg.provider),
+            }
             vertex_payload["model"] = vertex_cfg.model_name
             vertex_payload["temperature"] = vertex_cfg.temperature
             vertex_payload["max_tokens"] = min(
@@ -2839,6 +3789,9 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            gateway_content = self._gateway_fallback_content(vertex_payload)
+            if gateway_content is not None:
+                return gateway_content
             response = litellm.completion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -2854,6 +3807,8 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as vertex_error:
+            if is_org_rule_refusal(vertex_error):
+                raise
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
                 payload={**payload, "messages": "[REDACTED]"},
@@ -2861,7 +3816,10 @@ class LLM:
 
         try:
             logger.info("Final fallback: attempting OpenAI GPT-5.1")
-            openai_payload = dict(payload)
+            openai_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, openai_cfg.provider),
+            }
             openai_payload["model"] = openai_cfg.model_name
             openai_payload["temperature"] = openai_cfg.temperature
             openai_payload["max_tokens"] = min(
@@ -2874,6 +3832,9 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
+            gateway_content = self._gateway_fallback_content(openai_payload)
+            if gateway_content is not None:
+                return gateway_content
             response = litellm.completion(
                 **openai_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -2889,9 +3850,40 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as openai_error:
+            if is_org_rule_refusal(openai_error):
+                raise
+            last_error: Exception = openai_error
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
-            logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
+
+        for provider, model_name, api_key in self._env_key_fallbacks():
+            try:
+                logger.info(
+                    "llm_env_key_fallback_attempt", provider=provider, model=model_name
+                )
+                env_payload = self._env_key_fallback_payload(
+                    payload, base_messages, provider, model_name, api_key
+                )
+                response = litellm.completion(
+                    **env_payload,
+                    num_retries=LITELLM_NUM_RETRIES,
+                    retry_strategy=LITELLM_RETRY_STRATEGY,
+                )
+                self._record_call(response, model_name=model_name)
+                if not response.choices:
+                    raise ValueError("Empty response from model")
+                content = response.choices[0].message.content
+                return content if content is not None else ""
+            except Exception as env_error:  # noqa: BLE001
+                # Whatever stopped this provider, the next one may answer.
+                last_error = env_error
+                logger.warning(
+                    "llm_env_key_fallback_failed",
+                    provider=provider,
+                    error_type=type(env_error).__name__,
+                )
+
+        logger.error("Max retries reached for all APIs")
+        raise ValueError("FAILED_TO_PROCESS_EVALUATION") from last_error
 
     def _try_alternate_image_format(self, messages):
         new_messages = []
@@ -3280,7 +4272,11 @@ class LLM:
             "OPENAI_API_KEY",
         )
 
-        openai_client = OpenAI(api_key=openai_api_key)
+        client_kwargs: dict[str, Any] = {"api_key": openai_api_key}
+        caller_base_url = getattr(self, "_caller_base_url", None)
+        if caller_base_url is not None and openai_api_key == caller_key:
+            client_kwargs["base_url"] = caller_base_url
+        openai_client = OpenAI(**client_kwargs)
         response = openai_client.audio.transcriptions.create(
             model="whisper-1", file=("audio.wav", audio_bytes)
         )
@@ -3314,12 +4310,20 @@ class LLM:
                     route="agentcc_gateway",
                     model=self.model_name,
                 )
-                gateway_kwargs = {
+                gateway_kwargs: dict[str, Any] = {
                     "model": self.model_name,
                     "messages": prompt,
                     "temperature": self.temperature,
                     "max_tokens": self.max_tokens,
                 }
+                gateway_reasoning_effort = resolve_reasoning_effort_for_model(
+                    self.model_name,
+                    getattr(self, "reasoning_effort", None),
+                    provider=provider or getattr(self, "provider", None),
+                    for_gateway=True,
+                )
+                if gateway_reasoning_effort:
+                    gateway_kwargs["reasoning_effort"] = gateway_reasoning_effort
                 if response_format:
                     gateway_kwargs["response_format"] = response_format
                 response = gateway.chat.completions.create(**gateway_kwargs)
@@ -3394,6 +4398,7 @@ class LLM:
             message_count=len(prompt) if isinstance(prompt, list) else 1,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=getattr(self, "reasoning_effort", None),
         )
 
         if self._managed_route_active():
@@ -3406,6 +4411,14 @@ class LLM:
                 "temperature": self.temperature,
                 "max_tokens": self.max_tokens,
             }
+            managed_reasoning_effort = resolve_reasoning_effort_for_model(
+                self.model_name,
+                getattr(self, "reasoning_effort", None),
+                provider=provider or getattr(self, "provider", None),
+                for_gateway=True,
+            )
+            if managed_reasoning_effort:
+                managed_payload["reasoning_effort"] = managed_reasoning_effort
             if response_format:
                 managed_payload["response_format"] = response_format
             content = self._managed_route_content(
@@ -3451,6 +4464,24 @@ class LLM:
                 payload["max_tokens"] = self.max_tokens
             if response_format:
                 payload["response_format"] = response_format
+            reasoning_effort = resolve_reasoning_effort_for_model(
+                self.model_name,
+                getattr(self, "reasoning_effort", None),
+                provider=provider or getattr(self, "provider", None),
+            )
+            if reasoning_effort:
+                payload["reasoning_effort"] = reasoning_effort
+                if is_openai_reasoning_model(self.model_name):
+                    if "max_tokens" in payload:
+                        payload["max_completion_tokens"] = payload.pop("max_tokens")
+                    if reasoning_effort != "none" and payload.get("temperature") != 1.0:
+                        payload.pop("temperature", None)
+                elif (
+                    is_claude_model(self.model_name)
+                    and reasoning_effort != "none"
+                    and payload.get("temperature") != 1.0
+                ):
+                    payload.pop("temperature", None)
 
             # Handle API key scenarios
             own_key = False

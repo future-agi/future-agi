@@ -264,6 +264,7 @@ type orgBudgetCounter struct {
 	heldSpend        int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
 	modelHeld        map[string]int64
 	largest          int64 // the most one call was recorded at since the start, in micro-dollars; a new period keeps it (unpricedHold)
+	unpricedBooked   bool  // an unpriced call booked conservative spend in this period
 	periodStart      time.Time
 	doubts           budgetpkg.Doubts // SeedDoubt
 	warnedThresholds map[string]struct{}
@@ -368,7 +369,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		var est float64
 		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
-			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: true}); e.State == Estimated && e.USD > 0 {
+			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, NamedOutput: true}); e.State == Estimated && e.USD > 0 {
 				est, longPrompt = e.USD, e.LongPrompt
 			}
 		}
@@ -488,13 +489,16 @@ func (c orgLevelCheck) blocks() bool { return c.action == tenant.BudgetActionBlo
 func (c orgLevelCheck) counter() string { return cmp.Or(c.counted, c.level) }
 
 // enforcedLevel reports whether lc has a limit to hold calls to: its own, or
-// one for a model.
+// one for a model where the budget says that it holds alone.
 func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 	if lc == nil {
 		return false
 	}
 	if lc.Limit > 0 {
 		return true
+	}
+	if !lc.HoldsPerModelAlone() {
+		return false
 	}
 	for _, limit := range lc.PerModel {
 		if limit > 0 {
@@ -569,7 +573,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant
 	// request, and one large body must not hold up the org's other calls.
 	var estimate CallEstimate
 	if budgets.AdmissionEstimate || slices.ContainsFunc(checks, orgLevelCheck.blocks) {
-		estimate = p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate})
+		estimate = p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate, DenseText: budgets.AdmissionEstimate})
 	}
 	if budgets.AdmissionEstimate {
 		if err := requireEstimate(rc, estimate); err != nil {
@@ -677,7 +681,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	var holdAmt int64
 	if c.blocks() {
 		strict = c.estimate.strict(c.admit)
-		holdAmt = p.holdAmount(c.estimate)
+		holdAmt = p.levelHold(rc, bc, c.estimate.Model, p.holdAmount(c.estimate), c.admit)
 		if unpricedOnOwnKey(rc, c.estimate) {
 			holdAmt = unpricedHold(bc, c.limit, 0)
 		}
@@ -730,7 +734,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
-			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period), false); err != nil {
+			msg := spentMessage(c.level, c.key, "", spend, c.limit, c.period) +
+				unpricedSpentNote(c.blocks() && unpricedOnOwnKey(rc, c.estimate), bc.hasUnpricedBooked(c.period, now))
+			if err := past(msg, false); err != nil {
 				return err
 			}
 		case overWorstCase:
@@ -771,7 +777,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			}
 			switch judgeHold(modelLimit, ms, mh, holdAmt, strict) {
 			case limitSpent:
-				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period), false); err != nil {
+				msg := spentMessage(c.level, c.key, named, ms, modelLimit, c.period) +
+					unpricedSpentNote(c.blocks() && unpricedOnOwnKey(rc, c.estimate), bc.hasUnpricedBooked(c.period, now))
+				if err := past(msg, false); err != nil {
 					return err
 				}
 			case overWorstCase:
@@ -998,6 +1006,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 				budgets = orgCfg.Budgets
 			}
 			p.recordOrgHierarchicalSpend(budgets, isProvider, orgID, rc, cost)
+			if !priced {
+				p.markUnpricedLevels(orgID, spendLevels(budgets, isProvider, rc))
+			}
 		}
 	}
 
@@ -1065,6 +1076,17 @@ func (p *Plugin) recordLevels(orgID string, levels []spendLevel, cost float64) {
 	now := p.clock()
 	for _, l := range levels {
 		p.recordToCounterWithRedis(hc.getOrCreateCounter(l.Level, l.Key), orgID, l.Level, l.Key, l.Model, cost, l.Period, now)
+	}
+}
+
+// markUnpricedLevels records that conservative spend from an unpriced call
+// contributed to each counter in its current period, so later exhaustion
+// refusals can explain why the budget was used up.
+func (p *Plugin) markUnpricedLevels(orgID string, levels []spendLevel) {
+	hc := p.getOrgHierarchy(orgID)
+	now := p.clock()
+	for _, l := range levels {
+		hc.getOrCreateCounter(l.Level, l.Key).markUnpricedBooked(l.Period, now)
 	}
 }
 

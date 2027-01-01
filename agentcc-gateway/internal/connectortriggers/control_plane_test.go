@@ -387,8 +387,8 @@ func TestControlPlaneResolveResolveEndpointSigningKeyAndTenancy(t *testing.T) {
 	if vendor.Scheme != "hmac-sha256" || vendor.Header != "X-Hub-Signature-256" || vendor.Prefix != "sha256=" || vendor.IdentitySource != "github-headers" {
 		t.Fatalf("unexpected vendor descriptor: %+v", vendor)
 	}
-	if len(vendorKey) != 32 {
-		t.Fatalf("vendorKey len=%d, want 32", len(vendorKey))
+	if len(vendorKey) != 64 {
+		t.Fatalf("vendorKey len=%d, want the 64 characters a person can paste", len(vendorKey))
 	}
 	if bytes.Contains(vendorKey, []byte("upstream-pat")) {
 		t.Fatal("vendor key leaked upstream MCP credential")

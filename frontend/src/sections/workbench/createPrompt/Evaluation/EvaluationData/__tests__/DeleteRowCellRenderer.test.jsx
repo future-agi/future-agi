@@ -39,11 +39,14 @@ describe("DeleteRowCellRenderer", () => {
     expect(onDelete).toHaveBeenCalledWith("1");
   });
 
-  it("renders nothing for viewer roles", () => {
-    auth.role = "Viewer";
-    renderRenderer();
-    expect(screen.queryByRole("button")).toBeNull();
-  });
+  it.each(["Viewer", "workspace_viewer", "Operator", "workspace_operator"])(
+    "renders nothing for the read-only role %s",
+    (role) => {
+      auth.role = role;
+      renderRenderer();
+      expect(screen.queryByRole("button")).toBeNull();
+    },
+  );
 
   it("renders nothing for a persisted row", () => {
     renderRenderer({

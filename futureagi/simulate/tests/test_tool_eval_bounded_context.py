@@ -6,6 +6,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from simulate.models import AgentDefinition, CallExecution
 from simulate.services.test_executor import (
     MAX_TOOL_CALLS_PER_EVALUATION,
@@ -85,8 +87,16 @@ def _make_tool_eval_fixtures(num_calls: int, context_len: int = 30_000):
     return tool_calls, call_data, test_execution, call_execution
 
 
-def test_run_tool_evaluation_caps_tool_calls_and_passes_bounded_context() -> None:
-    total_calls = MAX_TOOL_CALLS_PER_EVALUATION + 5
+@pytest.mark.parametrize(
+    ("total_calls", "limit", "evaluated"),
+    [
+        pytest.param(60, MAX_TOOL_CALLS_PER_EVALUATION, 60, id="long-conversation"),
+        pytest.param(13, 8, 8, id="past-the-limit"),
+    ],
+)
+def test_run_tool_evaluation_covers_each_tool_call_up_to_the_limit(
+    total_calls: int, limit: int, evaluated: int
+) -> None:
     tool_calls, call_data, test_execution, call_execution = _make_tool_eval_fixtures(
         total_calls
     )
@@ -121,16 +131,23 @@ def test_run_tool_evaluation_caps_tool_calls_and_passes_bounded_context() -> Non
             return_value=api_row,
         ),
         patch("simulate.services.scoring_status.mark_eval_progress"),
+        patch("simulate.services.test_executor.MAX_TOOL_CALLS_PER_EVALUATION", limit),
     ):
         executor._run_tool_evaluation(call_execution, test_execution)
 
-    assert len(seen_contexts) == MAX_TOOL_CALLS_PER_EVALUATION
+    assert len(seen_contexts) == evaluated
     assert all(len(c) <= MAX_TOOL_EVAL_CONTEXT_CHARS for c in seen_contexts)
     assert all(n <= MAX_TOOL_EVAL_NEIGHBOR_CALLS for n in seen_all_tool_calls_lens)
     statuses = [v["status"] for v in call_execution.tool_outputs.values()]
-    assert statuses.count("completed") == MAX_TOOL_CALLS_PER_EVALUATION
-    assert statuses.count("skipped") == 5
+    assert statuses.count("completed") == evaluated
+    assert statuses.count("skipped") == total_calls - evaluated
     assert "running" not in statuses
+    # A call that was not checked carries no verdict and says why.
+    assert all(
+        v["value"] == "Skipped" and v["reason"]
+        for v in call_execution.tool_outputs.values()
+        if v["status"] == "skipped"
+    )
 
 
 def test_run_tool_evaluation_persists_tool_outputs_incrementally_per_call() -> None:

@@ -26,7 +26,6 @@ from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
-    AgentccRequestLog,
     AgentccRequestMetricBucket,
     AgentccSpendLedger,
 )
@@ -37,7 +36,8 @@ from agentcc.serializers.contracts import (
     SpendSummaryResponseSerializer,
 )
 from agentcc.services.budget_validation import budget_key_identifiers
-from agentcc.services.request_tag_budgets import tag_budget_spend
+from agentcc.services.request_tag_budgets import gateway_budget_spend
+from agentcc.services.retention import spend_request_logs
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_q
@@ -169,7 +169,29 @@ def _days_before(moment):
     return Q(spend_date__lte=moment.date())
 
 
-def _has_tag_budgets(org_id) -> bool:
+_ORG_BUDGET_KEYS = (
+    "org_limit",
+    "hard_limit",
+    "organization",
+    "org",
+    "orgLimit",
+    "hardLimit",
+)
+
+
+def _has_positive_budget_limit(value: Any) -> bool:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return value > 0
+    if isinstance(value, dict):
+        limit = value.get("limit")
+        return (
+            isinstance(limit, int | float) and not isinstance(limit, bool) and limit > 0
+        )
+    return False
+
+
+def _configured_budget_scopes(org_id) -> tuple[bool, bool]:
+    """Return ``(has_org_budget, has_tag_budgets)`` for the org's active config."""
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
             organization_id=org_id, is_active=True, deleted=False
@@ -178,7 +200,13 @@ def _has_tag_budgets(org_id) -> bool:
         .first()
     )
     budgets = config.budgets if config is not None else None
-    return isinstance(budgets, dict) and bool(budgets.get("tags"))
+    if not isinstance(budgets, dict):
+        return False, False
+    has_org = any(
+        _has_positive_budget_limit(budgets.get(key)) for key in _ORG_BUDGET_KEYS
+    )
+    has_tags = bool(budgets.get("tags"))
+    return has_org, has_tags
 
 
 class SpendSummaryView(APIView):
@@ -234,11 +262,7 @@ class SpendSummaryView(APIView):
             period = request.validated_query_data.get("period", "monthly")
             start = _period_start(period)
 
-            logs = AgentccRequestLog.no_workspace_objects.filter(
-                started_at__gte=start,
-                deleted=False,
-                cache_hit=False,
-            )
+            logs = spend_request_logs().filter(started_at__gte=start, cache_hit=False)
             buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
                 bucket_start__gte=start,
                 deleted=False,
@@ -262,11 +286,15 @@ class SpendSummaryView(APIView):
                 buckets = buckets.filter(organization_id=only_org)
                 ledger = ledger.filter(organization_id=only_org)
             scope_kind = None
+            console_org_id: Any = None
+            gateway_org_spend: Decimal | None = None
             extra: dict[str, Any] = {}
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)
                 if org_id is None:
                     return self._gm.forbidden_response("Organization required")
+                console_org_id = org_id
+                matches_requested_org = not only_org or str(only_org) == str(org_id)
                 logs = logs.filter(organization_id=org_id)
                 buckets = buckets.filter(organization_id=org_id)
                 ledger = ledger.filter(organization_id=org_id)
@@ -300,7 +328,7 @@ class SpendSummaryView(APIView):
                     # default workspace of the organization reads those.
                     workspace = getattr(request, "workspace", None)
                     if getattr(workspace, "is_default", False):
-                        extra["organization_spend"] = float(
+                        org_spend = float(
                             sum(
                                 qs.filter(
                                     workspace_q(workspace, "workspace", qs.model)
@@ -309,14 +337,30 @@ class SpendSummaryView(APIView):
                                 for qs in (organization_logs, buckets)
                             )
                         )
+                        if not window and matches_requested_org:
+                            has_org_budget, _ = _configured_budget_scopes(org_id)
+                            if has_org_budget:
+                                gw_org_spend, _ = gateway_budget_spend(
+                                    org_id, period, include_tags=False
+                                )
+                                if gw_org_spend is not None:
+                                    org_spend = max(org_spend, float(gw_org_spend))
+                        extra["organization_spend"] = org_spend
                     # Unstored metric buckets carry no user_id, so member-scoped
                     # callers only read stored logs and rolled-up spend ledger rows.
                     buckets = buckets.none()
                     ledger = ledger.filter(user_id=caller_user_id)
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
-                elif not window and _has_tag_budgets(org_id):
-                    extra |= tag_budget_spend(org_id, period)
+                elif not window and matches_requested_org:
+                    has_org_budget, has_tag_budgets = _configured_budget_scopes(org_id)
+                    if has_org_budget or has_tag_budgets:
+                        gw_org_spend, tag_extra = gateway_budget_spend(
+                            org_id, period, include_tags=has_tag_budgets
+                        )
+                        extra |= tag_extra
+                        if has_org_budget and gw_org_spend is not None:
+                            gateway_org_spend = gw_org_spend
 
             paging = {}
             page_size = request.validated_query_data.get("page_size")
@@ -488,9 +532,9 @@ class SpendSummaryView(APIView):
             # Per-org, per-user spend (omitted for API-key-pair callers, which
             # are scoped strictly to their own key's spend).
             if scope_kind != "api_key":
-                for qs in (logs, ledger):
+                for user_qs in (logs, ledger):
                     for row in (
-                        qs.exclude(user_id__isnull=True)
+                        user_qs.exclude(user_id__isnull=True)
                         .exclude(user_id="")
                         .values("organization_id", "user_id")
                         .annotate(total=cost_sum)
@@ -518,6 +562,16 @@ class SpendSummaryView(APIView):
                         org_models[row["model"]] = org_models.get(
                             row["model"], Decimal("0")
                         ) + Decimal(row["total"])
+
+            if (
+                scope_kind == "org_admin"
+                and console_org_id is not None
+                and gateway_org_spend is not None
+                and gateway_org_spend > Decimal("0")
+            ):
+                org_str = str(console_org_id)
+                if gateway_org_spend > org_totals.get(org_str, Decimal("0")):
+                    org_totals[org_str] = gateway_org_spend
 
             result = {
                 org_str: {

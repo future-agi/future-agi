@@ -178,9 +178,6 @@ def test_a_refused_repeat_tells_nobody(take_in, notified, storage_mode, organiza
         [_refused(organization, "r-3", **REPEAT), _sent(organization, "ok", **REPEAT)]
     )
     assert repeats == ([], [])
-    if storage_mode == "off":
-        assert first == answered == ([], [])
-        return
     both = [("error.occurred", "first"), ("request.completed", "first")]
     assert first == (both, ["first"])
     assert answered == ([("request.completed", "ok")], [])
@@ -195,7 +192,7 @@ def test_any_other_failed_try_is_told(take_in, notified, storage_mode, organizat
         _refused(organization, "customer", **customer),
     ):
         events, mails = notified([entry])
-        told = [] if storage_mode == "off" else [entry["request_id"]]
+        told = [entry["request_id"]]
         assert [r for name, r in events if name == "error.occurred"] == told
         assert mails == told
 

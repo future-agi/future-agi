@@ -27,6 +27,7 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "box",
         "canva",
         "capsule-crm",
+        "discord",
         "docusign",
         "dropbox",
         "front",
@@ -38,37 +39,90 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "salesforce",
         "slack",
         "webex",
+        "x-twitter",
         "xero",
         "zendesk",
         "zoom",
+        "outreach",
+        "quickbooks",
+        "reddit",
+        "salesloft",
+        "zoho-crm",
+        "zoho-desk",
         "gmail",
         "google-calendar",
         "google-docs",
         "google-drive",
         "google-sheets",
         "google-slides",
+        "linkedin",
+        "spotify",
+        "youtube",
+        "gcp-gcs",
+        "gcp-pubsub",
+        "google-admin",
+        "google-analytics",
+        "google-bigquery",
+        "google-chat",
+        "google-contacts",
+        "google-forms",
+        "google-meet",
+        "google-tasks",
+        "azure-devops",
+        "microsoft-excel",
+        "microsoft-onedrive",
+        "microsoft-onenote",
+        "microsoft-outlook",
+        "microsoft-planner",
+        "microsoft-sharepoint",
+        "microsoft-teams",
+        "microsoft-todo",
     }
 )
 
 K2_PILOT_APPS = frozenset(
     {
+        "azure-devops",
+        "gcp-gcs",
+        "gcp-pubsub",
         "gmail",
+        "google-admin",
         "google-calendar",
+        "google-chat",
+        "google-contacts",
         "google-docs",
         "google-drive",
+        "google-forms",
+        "google-meet",
         "google-sheets",
         "google-slides",
+        "google-tasks",
+        "microsoft-excel",
+        "microsoft-onedrive",
+        "microsoft-onenote",
+        "microsoft-outlook",
+        "microsoft-planner",
+        "microsoft-sharepoint",
+        "microsoft-teams",
+        "microsoft-todo",
+        "youtube",
     }
 )
 
 GOOGLE_WORKSPACE_APPS = frozenset(
     {
+        "gcp-gcs",
+        "gcp-pubsub",
         "gmail",
+        "google-admin",
         "google-analytics",
         "google-bigquery",
         "google-calendar",
+        "google-chat",
+        "google-contacts",
         "google-docs",
         "google-drive",
+        "google-forms",
         "google-meet",
         "google-sheets",
         "google-slides",
@@ -78,13 +132,17 @@ GOOGLE_WORKSPACE_APPS = frozenset(
 
 MICROSOFT_365_APPS = frozenset(
     {
+        "azure-devops",
         "microsoft-entra",
         "microsoft-entra-id",
         "microsoft-excel",
         "microsoft-onedrive",
+        "microsoft-onenote",
         "microsoft-outlook",
+        "microsoft-planner",
         "microsoft-sharepoint",
         "microsoft-teams",
+        "microsoft-todo",
     }
 )
 
@@ -387,9 +445,12 @@ def platform_client_installed(
     return get_platform_client(group, clients=clients) is not None
 
 
-def installed_client_groups_fingerprint() -> tuple[str, ...]:
+def installed_client_groups_fingerprint(
+    *, clients: Mapping[str, PlatformOAuthClient] | None = None
+) -> tuple[str, ...]:
     """Return a sorted, secret-free tuple of installed client group names."""
-    return tuple(sorted(load_platform_clients().keys()))
+    registry = clients if clients is not None else load_platform_clients()
+    return tuple(sorted(registry.keys()))
 
 
 def missing_preregistered_clients(
@@ -400,12 +461,16 @@ def missing_preregistered_clients(
     registry = clients if clients is not None else load_platform_clients()
     missing: list[str] = []
     for app in sorted(PREREGISTERED_PLATFORM_APPS):
-        if app in K2_PILOT_APPS:
+        if app in GOOGLE_WORKSPACE_APPS:
             has_client = (
                 platform_client_installed(app, clients=registry)
                 or platform_client_installed("google", clients=registry)
                 or platform_client_installed("google-workspace-mcp", clients=registry)
             )
+        elif app in MICROSOFT_365_APPS:
+            has_client = platform_client_installed(
+                app, clients=registry
+            ) or platform_client_installed("microsoft", clients=registry)
         else:
             has_client = platform_client_installed(app, clients=registry)
         if not has_client:

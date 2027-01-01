@@ -1759,6 +1759,7 @@ const TestPlayground = React.forwardRef(
                     key={`${urlDatasetId || "picker"}:${testSeedKey}`}
                     ref={datasetTestRef}
                     templateId={templateId}
+                    evalType={evalType}
                     initialDatasetId={urlDatasetId || undefined}
                     onDatasetSelect={handleDatasetSelect}
                     model={evalType === "code" ? "" : model}
@@ -1771,6 +1772,7 @@ const TestPlayground = React.forwardRef(
                     errorLocalizerEnabled={errorLocalizerEnabled}
                     onReadyChange={handleDatasetReady}
                     isComposite={isComposite}
+                    isSystemEval={isSystemEval}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
                     unsavedDefinition={unsavedDefinition}

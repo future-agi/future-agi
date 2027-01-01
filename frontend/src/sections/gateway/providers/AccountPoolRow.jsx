@@ -13,21 +13,29 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { GatewayStatusChip } from "../components/frame";
 import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
+import { accountModelsLine, isFindingModels } from "./accountRefresh";
+import { limitResetFacts } from "./limitReset";
+import LimitResetLine from "./LimitResetLine";
+import { useLiveText } from "../utils/useLiveText";
 import QuotaWindowBar from "./QuotaWindowBar";
 import {
   accountCapFacts,
+  accountCountdowns,
   formatCooldown,
   upstreamRateFacts,
 } from "./quotaFacts";
 
+// The stored sign-in is gone or was refused: only a new one helps.
+function needsNewSignIn(account) {
+  return (
+    Boolean(account?.needs_reconnect) || account?.status === "reauth_required"
+  );
+}
+
+// Only the short-lived access token ran out. The gateway keeps the account in
+// use and renews the token with the next request or its half-hourly run.
 function isTokenExpired(account) {
-  if (
-    account?.needs_reconnect ||
-    account?.status === "reauth_required" ||
-    account?.status === "expired"
-  ) {
-    return true;
-  }
+  if (account?.status === "expired") return true;
   if (!account?.token_expires_at) return false;
   const diffMs = new Date(account.token_expires_at).getTime() - Date.now();
   return Number.isFinite(diffMs) && diffMs <= 0;
@@ -67,11 +75,28 @@ function getLiveHealth(account) {
         : "Cooldown",
     };
   }
-  if (isTokenExpired(account)) {
+  if (needsNewSignIn(account)) {
     return {
       label: "Re-auth needed",
       color: "error",
-      detail: "OAuth token expired — reconnect to resume",
+      detail: "The saved sign-in no longer works. Reconnect to resume.",
+    };
+  }
+  if (isTokenExpired(account)) {
+    return {
+      label: "Token expired",
+      color: "warning",
+      detail:
+        "The gateway renews it with the next request if the provider allows it. Select Refresh to renew it now.",
+    };
+  }
+  // The gateway gives every account a status; a row without one is the saved
+  // copy (agentcc/views/account_pools.py, source "persisted").
+  if (!account?.status) {
+    return {
+      label: "Status unknown",
+      color: "default",
+      detail: "The gateway has not reported this account's status.",
     };
   }
   return {
@@ -87,6 +112,7 @@ const NUM_SX = { display: "block", fontVariantNumeric: "tabular-nums" };
 // windows, else the provider's per-minute limits, else the caps set here. The
 // caps are listed under the first two as well, since they hold beside them.
 function QuotaAndCacheCell({ account }) {
+  useLiveText(() => accountCountdowns(account));
   const quota = account.quota || {};
   const hitPct = Math.max(
     0,
@@ -120,6 +146,28 @@ function QuotaAndCacheCell({ account }) {
   if (cooldownText) barColor = "warning";
   else if (usedPct >= 80) barColor = "error";
   else if (usedPct >= 55) barColor = "warning";
+
+  // Only the saved copy of an account comes without a status and a quota.
+  if (!account.status && !account.quota) {
+    const dailyCap = Number(account.daily_token_cap) || 0;
+    const monthlyCap = Number(account.monthly_usd_cap) || 0;
+    const capParts = [];
+    if (dailyCap > 0) capParts.push(`${dailyCap.toLocaleString()} tokens/day`);
+    if (monthlyCap > 0) capParts.push(`$${monthlyCap.toLocaleString()}/month`);
+    const capsSummary = capParts.join(" · ");
+    return (
+      <Stack sx={{ minWidth: 168 }}>
+        <Typography variant="s3" color="text.secondary">
+          Usage unknown
+        </Typography>
+        {capsSummary && (
+          <Typography variant="s3" color="text.secondary">
+            {capsSummary}
+          </Typography>
+        )}
+      </Stack>
+    );
+  }
 
   return (
     <Box sx={{ minWidth: 168 }} data-testid={`pool-quota-cell-${account.id}`}>
@@ -179,6 +227,7 @@ function QuotaAndCacheCell({ account }) {
           </Typography>
         </Tooltip>
       ))}
+      <LimitResetLine account={account} testId={`pool-resets-${account.id}`} />
     </Box>
   );
 }
@@ -189,6 +238,7 @@ export default function AccountPoolRow({
   account,
   mobile,
   busy,
+  refreshFailed = false,
   canMutate = true,
   canToggleScope = true,
   onToggleScope,
@@ -197,15 +247,18 @@ export default function AccountPoolRow({
   onViewUsage,
   onTest,
   onEditLimits,
-  onRefreshOAuth,
+  onRefresh,
   onReconnect,
+  onResetLimit,
 }) {
   const isWorkspace =
     account.scope === "workspace_pool" || account.scope === "workspace";
   const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team pool" : "Only me";
   const health = getLiveHealth(account);
-  const needsReauth = health.label === "Re-auth needed";
+  // An expired token whose refresh just failed gets the way out as well.
+  const needsReauth =
+    needsNewSignIn(account) || (refreshFailed && isTokenExpired(account));
   const ownerName = account.owner_name || "";
   const ownerEmail = account.email || account.owner_email || "";
   const secondaryIdentity =
@@ -249,8 +302,10 @@ export default function AccountPoolRow({
   );
 
   const modelsUnverified =
-    account?.models_status === "unverified" ||
-    account?.models_verified === false;
+    !isFindingModels(account) &&
+    (account?.models_status === "unverified" ||
+      account?.models_verified === false);
+  const modelsLine = accountModelsLine(account);
   const healthBadge = (
     <Stack
       direction="row"
@@ -279,10 +334,54 @@ export default function AccountPoolRow({
           data-testid="models-unverified-chip"
         />
       )}
+      {modelsLine && (
+        <Tooltip title={modelsLine.detail}>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            sx={{ ...NUM_SX, flexBasis: "100%" }}
+            data-testid={`pool-models-line-${account.id}`}
+          >
+            {modelsLine.text}
+          </Typography>
+        </Tooltip>
+      )}
     </Stack>
   );
 
   const usageHref = `${paths.dashboard.gateway.accounts}?tab=usage&account_pool_id=${encodeURIComponent(account.id)}`;
+
+  // Offered only where somebody could use it, and with the reason when not now.
+  const resets = onResetLimit
+    ? limitResetFacts(account.quota?.limit_reset)
+    : null;
+  let resetBlocked = resets?.button === "off" ? resets.reason : "";
+  if (resets?.button === "on") {
+    if (!canMutate) {
+      resetBlocked = "Only someone who manages this account can reset it.";
+    } else if (needsReauth) resetBlocked = "Reconnect this account first.";
+    else if (isPaused) resetBlocked = "Resume this account first.";
+  }
+
+  const secondaryActions = [
+    onEditLimits && {
+      testId: `pool-limits-btn-${account.id}`,
+      label: "Limits",
+      onClick: () => onEditLimits(account),
+    },
+    onTogglePause && {
+      testId: `pool-pause-toggle-${account.id}`,
+      label: isPaused ? "Resume" : "Pause",
+      onClick: () => onTogglePause(account),
+    },
+    {
+      testId: `pool-remove-btn-${account.id}`,
+      label: "Disconnect",
+      onClick: () => onRemove(account),
+    },
+  ]
+    .filter(Boolean)
+    .map((action) => ({ ...action, disabled: busy || !canMutate }));
 
   const actionButtons = (
     <Stack
@@ -314,7 +413,7 @@ export default function AccountPoolRow({
           Test
         </Button>
       )}
-      {(onRefreshOAuth || onReconnect) && (
+      {(onRefresh || onReconnect) && (
         <Button
           size="small"
           variant="outlined"
@@ -322,44 +421,40 @@ export default function AccountPoolRow({
           onClick={() =>
             needsReauth && onReconnect
               ? onReconnect(account)
-              : onRefreshOAuth?.(account)
+              : onRefresh?.(account)
           }
           data-testid={`pool-refresh-oauth-btn-${account.id}`}
         >
           {needsReauth ? "Reconnect" : "Refresh"}
         </Button>
       )}
-      {onEditLimits && (
+      {resets?.button && (
+        <Tooltip title={resetBlocked}>
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={busy || Boolean(resetBlocked)}
+              onClick={() => onResetLimit(account)}
+              data-testid={`pool-reset-limit-btn-${account.id}`}
+            >
+              Reset limit
+            </Button>
+          </span>
+        </Tooltip>
+      )}
+      {secondaryActions.map(({ testId, label, disabled, onClick }) => (
         <Button
+          key={testId}
           size="small"
           variant="outlined"
-          disabled={busy || !canMutate}
-          onClick={() => onEditLimits(account)}
-          data-testid={`pool-limits-btn-${account.id}`}
+          disabled={disabled}
+          onClick={onClick}
+          data-testid={testId}
         >
-          Limits
+          {label}
         </Button>
-      )}
-      {onTogglePause && (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={busy || !canMutate}
-          onClick={() => onTogglePause(account)}
-          data-testid={`pool-pause-toggle-${account.id}`}
-        >
-          {isPaused ? "Resume" : "Pause"}
-        </Button>
-      )}
-      <Button
-        size="small"
-        variant="outlined"
-        disabled={busy || !canMutate}
-        onClick={() => onRemove(account)}
-        data-testid={`pool-remove-btn-${account.id}`}
-      >
-        Disconnect
-      </Button>
+      ))}
     </Stack>
   );
 
@@ -441,6 +536,7 @@ AccountPoolRow.propTypes = {
   account: PropTypes.object.isRequired,
   mobile: PropTypes.bool,
   busy: PropTypes.bool,
+  refreshFailed: PropTypes.bool,
   canMutate: PropTypes.bool,
   canToggleScope: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,
@@ -449,6 +545,7 @@ AccountPoolRow.propTypes = {
   onViewUsage: PropTypes.func,
   onTest: PropTypes.func,
   onEditLimits: PropTypes.func,
-  onRefreshOAuth: PropTypes.func,
+  onRefresh: PropTypes.func,
   onReconnect: PropTypes.func,
+  onResetLimit: PropTypes.func,
 };

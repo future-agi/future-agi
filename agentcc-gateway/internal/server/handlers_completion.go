@@ -177,6 +177,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
+	h.noteOnlyProvider(ctx, rc, orgCfg, chatReq.Model)
 
 	// The actual selected instance owns the credential, including a direct
 	// org-provider fallback or override with no billing metadata.
@@ -207,6 +208,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		ctx = h.withExplicitStreamModelTimeoutFor(ctx, rc, orgCfg, callerModel, req.Model)
 		h.handleCompletionStream(ctx, w, rc, provider)
 	} else if native, ok := supportsNativeTextCompletion(provider); ok {
 		rc.GuardrailInspectionOnly = true

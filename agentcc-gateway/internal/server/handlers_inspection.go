@@ -49,22 +49,7 @@ func (h *Handlers) processInputInspection(ctx context.Context, rc *models.Reques
 }
 
 func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestContext, contract models.InspectionContract, call pipeline.ProviderFunc, commit pipeline.ResponseCommit) error {
-	if rc.Inspection == nil {
-		rc.Inspection = models.InspectionFromContext(ctx)
-	}
-	if rc.Inspection == nil {
-		rc.Inspection = models.NewInspectionState(contract)
-	}
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
-	}
-	if rc.SelectedGuardrailRequest() != nil {
-		request = rc.SelectedGuardrailRequest()
-	}
-	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
-		rc.Inspection.Complete(models.InspectionInput, request)
-	}
+	prepareInspectionContract(ctx, rc, contract)
 	inspected := func(ctx context.Context, rc *models.RequestContext) error {
 		if err := call(ctx, rc); err != nil {
 			return err

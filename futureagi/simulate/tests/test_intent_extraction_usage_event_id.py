@@ -93,7 +93,10 @@ def intent_events(monkeypatch, settings):
 @pytest.fixture
 def thread_visible_lookups(monkeypatch):
     """Stub only the ORM lookups made from worker threads."""
-    row = SimpleNamespace(organization=SimpleNamespace(id="org-1"))
+    row = SimpleNamespace(
+        organization=SimpleNamespace(id="org-1"),
+        scenario=SimpleNamespace(workspace_id="ws-1"),
+    )
     monkeypatch.setattr(ScenarioGraph.objects, "get", lambda **kwargs: row)
     monkeypatch.setattr(Scenarios.objects, "get", lambda **kwargs: row)
 
@@ -139,6 +142,7 @@ def test_extract_intents_retry_reuses_id_only_within_scheduled_activity(
     assert retry == first
     assert new_run is not None and new_run != first
     assert new_activity is not None and new_activity != first
+    assert all(event["properties"]["workspace_id"] == "ws-1" for event in intent_events)
 
 
 @pytest.mark.unit

@@ -7,6 +7,7 @@ import os
 import re
 import traceback
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 from urllib.parse import urlparse
@@ -18,7 +19,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
-from tfc.utils.ssrf_guard import BodyTooLarge, SsrfBlocked, safe_fetch
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -58,7 +59,6 @@ _MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30
 _MEDIA_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024
 # Leading bytes fetched to sniff a URL's media type in ``detect_input_type``.
 _URL_SNIFF_BYTES = 8192
-_URL_SNIFF_TIMEOUT_SECONDS = 100
 # Statuses whose body is the start of the object: a full answer, or the range
 # asked for.
 _URL_SNIFF_OK_STATUSES = frozenset({200, 206})
@@ -71,34 +71,25 @@ def _sniff_url(url: str) -> tuple[int, bytes, str]:
     Fetched through the URL guard (``safe_fetch``): the connection goes to the
     address that was checked, every redirect hop is checked again, and no hop
     connects to a private, link-local or metadata address, or to a storage
-    endpoint's address. A refused URL raises ``SsrfBlocked`` before anything
-    is sent.
+    endpoint's address (``media_refuse_address``). A refused URL raises
+    ``SsrfBlocked`` before anything is sent.
 
     Only the first ``_URL_SNIFF_BYTES`` are asked for, so the whole object is
-    never pulled. A server that ignores the range is read no further than the
-    budget (``BodyTooLarge``); its headers are fetched instead, so the type
-    comes from Content-Type alone.
+    never pulled. The body of a server that ignores the range is cut there and
+    the connection closed; no second request is made, since such a server often
+    answers only GET.
     """
-    from tfc.utils.storage_client import storage_endpoint_address
-
-    try:
-        response = safe_fetch(
-            url,
-            method="GET",
-            timeout=_URL_SNIFF_TIMEOUT_SECONDS,
-            max_bytes=_URL_SNIFF_BYTES,
-            headers={"Range": f"bytes=0-{_URL_SNIFF_BYTES - 1}"},
-            refuse_address=storage_endpoint_address,
-        )
-        content = response.content[:_URL_SNIFF_BYTES]
-    except BodyTooLarge:
-        response = safe_fetch(
-            url,
-            method="HEAD",
-            timeout=_URL_SNIFF_TIMEOUT_SECONDS,
-            refuse_address=storage_endpoint_address,
-        )
-        content = b""
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_URL_SNIFF_BYTES,
+        truncate_at_max_bytes=True,
+        headers={"Range": f"bytes=0-{_URL_SNIFF_BYTES - 1}"},
+        refuse_address=media_refuse_address(url),
+    )
+    content = response.content[:_URL_SNIFF_BYTES]
     content_type = response.headers.get("Content-Type", "").lower()
     return response.status_code, content, content_type
 
@@ -532,17 +523,58 @@ def fetch_media_url(url: str, headers: dict[str, str] | None = None):
     (``safe_fetch``) like the type sniff: the connection goes to the address
     that was checked, every redirect hop is checked again, no hop connects to
     a private, link-local or metadata address or to a storage endpoint's
-    address, and the body is bounded by ``_MEDIA_DOWNLOAD_MAX_BYTES``."""
-    from tfc.utils.storage_client import storage_endpoint_address
-
+    address (``media_refuse_address``), and the body is bounded by
+    ``_MEDIA_DOWNLOAD_MAX_BYTES``."""
     return safe_fetch(
         url,
         method="GET",
         headers=headers,
         timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
         max_bytes=_MEDIA_DOWNLOAD_MAX_BYTES,
-        refuse_address=storage_endpoint_address,
+        refuse_address=media_refuse_address(url),
     )
+
+
+def _is_link_served_media_key(object_key: str | None) -> bool:
+    """Whether a key in the platform's own bucket names no organization and is
+    served by its link, as the grid shows it: media stored without an owner
+    (``tempcust/<uuid>.<ext>``: generated speech and images, media of older
+    traces) and a dataset's images and documents. An allowlist: a private
+    folder or a new one is never in it."""
+    folder, *rest = (object_key or "").split("/")
+    if folder == "tempcust":
+        return len(rest) == 1 and is_uuid(rest[0].split(".", 1)[0])
+    return folder in ("images", "documents") and bool(rest)
+
+
+def media_refuse_address(url: str) -> Callable[[str, int], bool] | None:
+    """``safe_fetch``'s ``refuse_address`` for a caller's media ``url``: the
+    addresses of the storage endpoints (``storage_endpoint_address``).
+
+    None for the link of a media object in our own bucket on a self-hosted
+    endpoint, which would be refused for its own address. An operator who gives
+    the store a public address serves media by that link, so it is fetched as a
+    browser does, without our credentials. A private address, a private folder
+    and any other name for the endpoint are still refused."""
+    from tfc.utils.storage import UPLOAD_BUCKET_NAME, _media_namespace
+    from tfc.utils.storage_client import (
+        _host_form,
+        _shared_provider_host,
+        extract_object_key,
+        storage_endpoint_address,
+    )
+
+    object_key = extract_object_key(url, UPLOAD_BUCKET_NAME)
+    if (
+        object_key
+        and not _shared_provider_host(_host_form(urlparse(url).hostname) or "")
+        and (
+            _is_link_served_media_key(object_key)
+            or _media_namespace(object_key.split("/"))
+        )
+    ):
+        return None
+    return storage_endpoint_address
 
 
 def read_media_url(
@@ -551,16 +583,51 @@ def read_media_url(
     """The body and content type of a caller's media ``url``.
 
     A URL into the platform's own bucket (a self-hosted MinIO recording, for
-    example) is never fetched over HTTP: its key is read with the storage
-    client, and only when it belongs to ``organization_id``
-    (``read_own_storage_media``). Any other URL goes through
-    ``fetch_media_url``, and an answer other than 2xx raises."""
-    from tfc.utils.storage import names_own_storage, read_own_storage_media
+    example) is read by key with the storage client, and only when the key
+    belongs to ``organization_id`` (``read_own_storage_media``). The exception
+    is a key whose link is all a reader needs (``_is_link_served_media_key``).
+    It is downloaded by that link, without the platform's credentials, as the
+    type sniff already does; only on the endpoint of a self-hosted store is it
+    read by key, for any reader. A recording filed under a voice provider's call
+    id, which names nobody (``is_unowned_recording_key``), is only ever
+    downloaded by its link. Any other URL goes through ``fetch_media_url``, and
+    an answer other than 2xx raises."""
+    from tfc.utils.storage import (
+        UPLOAD_BUCKET_NAME,
+        _read_own_storage_object,
+        is_unowned_recording_key,
+        names_own_storage,
+        read_own_storage_media,
+    )
+    from tfc.utils.storage_client import (
+        STORAGE_BACKEND,
+        _host_form,
+        _shared_provider_host,
+        extract_object_key,
+    )
 
     if names_own_storage(url):
         content_type = mimetypes.guess_type(urlparse(url).path)[0]
-        body = read_own_storage_media(url, organization_id)
-        return body, content_type or "application/octet-stream"
+        object_key = extract_object_key(url, UPLOAD_BUCKET_NAME)
+        link_served = _is_link_served_media_key(object_key)
+        if not link_served and not is_unowned_recording_key(object_key):
+            body = read_own_storage_media(url, organization_id)
+            return body, content_type or "application/octet-stream"
+        host = _host_form(urlparse(url).hostname) or ""
+        if (
+            link_served
+            and STORAGE_BACKEND == "minio"
+            and not _shared_provider_host(host)
+        ):
+            # A self-hosted endpoint is often on a private address, which the
+            # URL guard refuses, so what its link serves is read with the
+            # storage client.
+            body = _read_own_storage_object(url, UPLOAD_BUCKET_NAME)
+            if content_type is None:
+                # A dataset's keys have no extension.
+                kind = filetype.guess(body)
+                content_type = kind.mime if kind is not None else None
+            return body, content_type or "application/octet-stream"
     response = fetch_media_url(url, headers=headers)
     if not 200 <= response.status_code < 300:
         raise ValueError(f"Media download returned {response.status_code}")

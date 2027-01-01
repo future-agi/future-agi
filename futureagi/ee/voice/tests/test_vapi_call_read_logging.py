@@ -7,7 +7,7 @@ import pytest
 import requests
 from structlog.testing import capture_logs
 
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import CallNotPlacedError, VapiApiError
 from ee.voice.services.vapi_service import VapiService
 from simulate.pydantic_schemas.chat import ChatMessage, ChatRole
 
@@ -181,6 +181,19 @@ def test_create_outbound_call_keeps_provider_message_in_exception_not_logs():
     assert len(api_errors) == 1
     assert api_errors[0]["status_code"] == 400
     assert "response_body" not in api_errors[0]
+
+
+def test_a_failed_number_lookup_says_that_no_call_was_placed():
+    service = _service()
+
+    with (
+        patch("requests.get", return_value=_response(502, "bad gateway")),
+        patch("requests.post") as post,
+        pytest.raises(CallNotPlacedError),
+    ):
+        service.create_outbound_call("ast-1", "+15550007781", "+15550002222")
+
+    post.assert_not_called()
 
 
 def test_update_assistant_and_send_message_to_chat_never_log_provider_body():

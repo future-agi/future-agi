@@ -67,7 +67,7 @@ class TestManagePyCommand:
         [
             (
                 STANDALONE,
-                "docker compose exec app python manage.py reset_password "
+                "docker compose exec --user 10001 app python manage.py reset_password "
                 "--email <address>",
             ),
             (
@@ -91,7 +91,9 @@ class TestManagePyCommand:
 
     def test_defaults_to_the_running_setup(self, setup_env):
         setup_env(embedded_worker=True)
-        assert manage_py_command("create_user").startswith("docker compose exec app ")
+        assert manage_py_command("create_user").startswith(
+            "docker compose exec --user 10001 app "
+        )
 
     def test_helm_names_the_real_namespace_and_deployment(self, monkeypatch):
         """The chart passes both, so the command runs as printed."""

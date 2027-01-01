@@ -15,7 +15,7 @@ func (e *entry) sharedClient() (mcp.UpstreamClient, error) {
 	defer timer.Stop()
 	for {
 		e.mu.Lock()
-		c, retired, changed := e.client, e.retired, e.connectionChanged
+		c, retired, changed := e.client, e.retired || e.draining, e.connectionChanged
 		healthy := c != nil && c.Healthy()
 		e.mu.Unlock()
 		if !retired && healthy {

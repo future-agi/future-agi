@@ -199,7 +199,7 @@ func TestTranslateMessage_MissingThoughtSignatureUsesDummyFallback(t *testing.T)
 				Content:   tc.content,
 				ToolCalls: tc.toolCalls,
 			}
-			gc := translateMessage(msg, nil)
+			gc, _ := translateMessage(msg, nil)
 
 			partIdx := 0
 			if tc.wantText != "" {
@@ -271,7 +271,7 @@ func TestTranslateRequest_MultiTurnMissingThoughtSignatureFallback(t *testing.T)
 		},
 	}
 
-	gr, model := translateRequest(req)
+	gr, model, _ := translateRequest(req)
 	if model != "gemini-3-flash" {
 		t.Errorf("model = %q, want %q", model, "gemini-3-flash")
 	}
@@ -331,7 +331,7 @@ func TestTranslateResponse_PrecedingThoughtPartSignatureCarriedToFunctionCall(t 
 		}
 
 		// Round-trip back into translateRequest to confirm the signature survives.
-		gr, _ := translateRequest(&models.ChatCompletionRequest{
+		gr, _, _ := translateRequest(&models.ChatCompletionRequest{
 			Model: "gemini-3-flash",
 			Messages: []models.Message{
 				{Role: "user", Content: mustJSON("go")},
@@ -468,7 +468,7 @@ func TestParseStreamData_PrecedingChunkSignatureCarriedToFunctionCall(t *testing
 			}
 
 			// Verify follow-up translateRequest preserves the recovered signatures.
-			gr, _ := translateRequest(&models.ChatCompletionRequest{
+			gr, _, _ := translateRequest(&models.ChatCompletionRequest{
 				Model: "gemini-3-flash",
 				Messages: []models.Message{
 					{Role: "user", Content: mustJSON("go")},
@@ -613,7 +613,7 @@ func TestTranslateRequest_ExtraContentParallelAndMalformed(t *testing.T) {
 			{Role: "tool", ToolCallID: "call_1_extra", Content: mustJSON("ok")},
 		},
 	}
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 	var sigs []string
 	for _, p := range gr.Contents[1].Parts {
 		if p.FunctionCall != nil {

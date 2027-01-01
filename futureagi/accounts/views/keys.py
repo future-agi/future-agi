@@ -399,7 +399,10 @@ class GetKeysView(APIView):
                 )
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
-            return Response({"status": "success", "data": serialized_keys.data})
+            response = Response({"status": "success", "data": serialized_keys.data})
+            response["Cache-Control"] = "no-store"
+            response["Pragma"] = "no-cache"
+            return response
 
         except Exception:
             traceback.print_exc()
@@ -503,7 +506,7 @@ class GetKeysView(APIView):
             },
             actor=request.user,
         )
-        return Response(
+        response = Response(
             {
                 "status": "success",
                 "data": {
@@ -515,6 +518,9 @@ class GetKeysView(APIView):
                 },
             }
         )
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
 
 
 # A session support started for the user may not switch or delete the
@@ -602,6 +608,8 @@ class SecretKeyAPIViewSet(ViewSet):
             if search:
                 apiKeys = apiKeys.filter(name__icontains=search)
 
+            # A page that shows one kind of key asks for it here: leaving the
+            # others out after paging would leave gaps in every page.
             key_type = (request.query_params.get("type") or "").strip()
             if key_type:
                 apiKeys = apiKeys.filter(type=key_type)
@@ -957,7 +965,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 "expires_at": org_key.expires_at,
                 "scope": org_key.scope or SCOPE_FULL,
             }
-            return self._gm.success_response(response)
+            http_response = self._gm.success_response(response)
+            http_response["Cache-Control"] = "no-store"
+            http_response["Pragma"] = "no-cache"
+            return http_response
         except APIException:
             # A refusal with its own status and code, such as an environment a coding
             # agent key cannot be bound to.

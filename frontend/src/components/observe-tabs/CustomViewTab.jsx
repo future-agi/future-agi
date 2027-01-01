@@ -36,6 +36,9 @@ const CustomViewTab = ({
   }, [isRenaming, view.name]);
 
   const handleRenameKeyDown = (e) => {
+    // Keep typing keys (Space, Enter, Escape, arrows) inside the rename field
+    // so parent tab handlers and DnD sensors do not intercept them.
+    e.stopPropagation();
     if (e.key === "Enter") {
       e.preventDefault();
       if (renameValue.trim()) {
@@ -77,6 +80,7 @@ const CustomViewTab = ({
         data-view-id={view.id}
         tabIndex={isActive ? 0 : -1}
         onKeyDown={(e) => {
+          if (!canManage || !onContextMenu) return;
           if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
             e.preventDefault();
             const rect = e.currentTarget.getBoundingClientRect();
@@ -84,11 +88,14 @@ const CustomViewTab = ({
           }
         }}
         onClick={() => onClick(tabKey)}
-        onContextMenu={(e) => {
-          if (!canManage) return;
-          e.preventDefault();
-          onContextMenu(e.clientX, e.clientY, view.id);
-        }}
+        onContextMenu={
+          canManage && onContextMenu
+            ? (e) => {
+                e.preventDefault();
+                onContextMenu(e.clientX, e.clientY, view.id);
+              }
+            : undefined
+        }
         sx={{
           display: "inline-flex",
           alignItems: "center",
@@ -128,6 +135,7 @@ const CustomViewTab = ({
             onKeyDown={handleRenameKeyDown}
             onBlur={handleRenameBlur}
             onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             variant="standard"
             size="small"
             sx={{
@@ -165,7 +173,7 @@ const CustomViewTab = ({
             }}
           />
         )}
-        {canManage && !isRenaming && view.can_delete && (
+        {canManage && onClose && !isRenaming && view.can_delete && (
           <IconButton
             className="close-btn"
             aria-label={`Delete ${view.name}`}
@@ -210,8 +218,10 @@ CustomViewTab.propTypes = {
   isRenaming: PropTypes.bool,
   canManage: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
-  onClose: PropTypes.func.isRequired,
-  onContextMenu: PropTypes.func.isRequired,
+  // Left out for a Viewer: closing a tab deletes its view, and the menu
+  // renames and changes it.
+  onClose: PropTypes.func,
+  onContextMenu: PropTypes.func,
   onRenameSubmit: PropTypes.func.isRequired,
   onRenameCancel: PropTypes.func.isRequired,
 };

@@ -66,6 +66,7 @@ vi.mock("src/api/errorFeed/error-feed", async (importOriginal) => ({
   useErrorFeedStats,
 }));
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import ErrorFeedView from "../ErrorFeedView";
 import { useErrorFeedStore } from "../store";
 
@@ -110,16 +111,57 @@ const feedError = () =>
     result: "User not associated with an organization",
   });
 
-const renderPage = () => {
+const renderPage = (role) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ErrorFeedView />
-    </QueryClientProvider>,
+    <AuthContext.Provider
+      value={{ user: {}, authenticated: Boolean(role), role }}
+    >
+      <QueryClientProvider client={queryClient}>
+        <ErrorFeedView />
+      </QueryClientProvider>
+    </AuthContext.Provider>,
   );
 };
+
+// No alert is active here. The server refuses a Viewer's new alert.
+describe("ErrorFeedView alert buttons", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.replaceState({}, "", "/dashboard/error-feed");
+    fetchAllObserveProjects.mockResolvedValue([]);
+    axiosGet.mockResolvedValue(emptyPage);
+  });
+  const setUpBySlackOrEmail = () =>
+    screen.getByRole("button", { name: "Set up Slack / email alert" });
+
+  it("opens the rules, not the form, for a Viewer", async () => {
+    renderPage("workspace_viewer");
+    expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
+
+    expect(screen.queryByRole("button", { name: "Set up alerts" })).toBeNull();
+    expect(setUpBySlackOrEmail()).toBeDisabled();
+    expect(
+      screen.getByLabelText(
+        "Viewers can't create alerts. Ask a workspace admin for Member access.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    expect(window.location.pathname).toBe("/dashboard/error-feed/alerts");
+    expect(window.location.search).toBe("");
+  });
+
+  it("opens the form for a Member", async () => {
+    renderPage("workspace_member");
+    expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
+
+    expect(setUpBySlackOrEmail()).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Set up alerts" }));
+    expect(window.location.search).toBe("?create=1");
+  });
+});
 
 describe("ErrorFeedView empty and failure states", () => {
   beforeEach(() => {
@@ -168,9 +210,12 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(screen.queryByText(NO_PROJECTS_TITLE)).not.toBeInTheDocument();
   });
 
-  it.each(["1", "7"])(
-    "says nothing matches instead of all clear when only the time range is set to %s days",
-    async (timeRange) => {
+  it.each([
+    ["1", "last 24 hours"],
+    ["7", "last 7 days"],
+  ])(
+    "keeps the time-range empty state unfiltered for %s days",
+    async (timeRange, windowLabel) => {
       useErrorFeedStore.setState({ timeRange });
       fetchAllObserveProjects.mockResolvedValue([
         { id: "p-1", name: "Checkout bot" },
@@ -179,8 +224,10 @@ describe("ErrorFeedView empty and failure states", () => {
 
       renderPage();
 
-      expect(await screen.findByText(NO_MATCH_TITLE)).toBeInTheDocument();
-      expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+      expect(
+        await screen.findByText(`No errors found in the ${windowLabel}`),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(NO_MATCH_TITLE)).not.toBeInTheDocument();
       expect(axiosGet).toHaveBeenCalledWith(
         "/tracer/feed/issues/",
         expect.objectContaining({

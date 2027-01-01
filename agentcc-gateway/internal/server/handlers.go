@@ -807,7 +807,7 @@ func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, o
 	return own
 }
 
-// resolveOrgProvider finds the org's own provider for model (orgRouteFor)
+// resolveOrgProvider finds the org's own provider for model (orgRouteForKey)
 // for a handler that does not apply the org's model_map: a model_map alias
 // whose provider would be sent another model name is not taken here, so it
 // resolves as before the map was read. It returns the provider, its ID and
@@ -816,7 +816,7 @@ func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, o
 // that the call is the org's own (byok) and the id the org registered when it
 // differs from model (metaOrgUpstreamModel).
 func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
-	p, providerID, upstream, host, _ := h.orgRouteFor(rc, orgID, orgCfg, model)
+	p, providerID, upstream, host := h.orgRouteForKey(rc, orgID, orgCfg, model)
 	if p == nil {
 		return nil, "", ""
 	}
@@ -867,6 +867,18 @@ func (h *Handlers) orgProviderFor(rc *models.RequestContext, orgID string, orgCf
 // it returns the first failure and that provider's ID instead.
 func (h *Handlers) orgRouteFor(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
 	return h.orgRouteForExcluding(rc, orgID, orgCfg, model, nil, dryRun...)
+}
+
+// orgRouteForKey is orgRouteFor among the providers that the key's own provider
+// list allows. When the list leaves out every one that serves model, the choice
+// is orgRouteFor's: the caller's own check then refuses the call with the list
+// as the reason.
+func (h *Handlers) orgRouteForKey(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string, string) {
+	p, providerID, upstream, host, denied, _, _ := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, rc.Metadata[metaKeyAllowedProviders])
+	if p == nil && denied > 0 {
+		p, providerID, upstream, host, _ = h.orgRouteFor(rc, orgID, orgCfg, model)
+	}
+	return p, providerID, upstream, host
 }
 
 func (h *Handlers) orgRouteForExcluding(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
@@ -1129,13 +1141,10 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 		rc.Metadata["org_cache_backend"] = cache.Backend
 	}
 
-	// Semantic caching is opt-in per org: default OFF unless the org explicitly
-	// enables cache.semantic.enabled, so by default only an identical prompt
-	// is answered from the cache.
-	if cache.Semantic != nil && cache.Semantic.Enabled {
-		rc.Metadata["org_cache_semantic_enabled"] = "true"
-	} else {
-		rc.Metadata["org_cache_semantic_enabled"] = "false"
+	// An org without cache.semantic.enabled has not chosen: the gateway's own
+	// cache.semantic applies.
+	if cache.Semantic != nil && cache.Semantic.Enabled != nil {
+		rc.Metadata["org_cache_semantic_enabled"] = strconv.FormatBool(*cache.Semantic.Enabled)
 	}
 }
 
@@ -1604,14 +1613,46 @@ func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Durat
 		return context.WithTimeout(ctx, timeout)
 	}
 	release := func() {}
-	if _, asked := middleware.RequestTimeoutHeader(r); asked {
-		ctx, release = context.WithTimeout(ctx, timeout)
+	if r != nil {
+		if _, asked := middleware.RequestTimeoutHeader(r); asked {
+			ctx, release = context.WithTimeout(ctx, timeout)
+			ctx = models.WithExplicitTimeout(ctx, timeout)
+		}
 	}
 	ctx, cancel := models.WithStreamLimit(ctx, timeout)
 	return ctx, func() {
 		cancel()
 		release()
 	}
+}
+
+// withExplicitStreamModelTimeoutFor records an explicit routing.model_timeouts
+// value on ctx for a single streamed attempt so common.DoStream honors it above
+// a shorter provider client timeout. Routed streams attach this per attempt in
+// withModelAttemptTimeout/openRoutedStream so fallback models never inherit the
+// primary model's timeout. Caller timeout headers already attach explicit
+// timeout in withRequestTimeout and keep precedence.
+func (h *Handlers) withExplicitStreamModelTimeoutFor(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, asked, model string) context.Context {
+	if rc == nil || !rc.IsStream {
+		return ctx
+	}
+	if len(rc.RequestHeaders) > 0 {
+		if _, hasHeader := middleware.RequestTimeoutHeader(&http.Request{Header: rc.RequestHeaders}); hasHeader {
+			return ctx
+		}
+	}
+	ceiling := h.maxTimeout
+	if isAsyncJobContext(ctx) {
+		ceiling = 0
+	}
+	d, ok := h.resolveModelTimeoutFor(orgCfg, asked, ceiling)
+	if !ok {
+		d, ok = h.resolveModelTimeoutFor(orgCfg, model, ceiling)
+	}
+	if ok && d > 0 {
+		return models.WithExplicitTimeout(ctx, d)
+	}
+	return ctx
 }
 
 // clampTimeout holds d at server.max_request_timeout, the ceiling
@@ -1800,12 +1841,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
-	outerTimeout := timeout
-	if h.hasOuterFallbackPlan(rc) {
-		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
-			outerTimeout = ot
-		}
-	}
+	outerTimeout := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, req.Stream)
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
 	defer cancel()
 
@@ -1835,7 +1871,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	h.noteTarget(rc, provider)
+	h.tellsTools(rc)
 	if apiErr := capbudget.QualifyCapChat(rc, h.capPrices(rc), int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -1849,6 +1885,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
+		if postOuter := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, true); postOuter > models.StreamLimitTimeout(ctx) {
+			models.StreamSetTimeout(ctx, postOuter)
+		}
 		h.handleStream(ctx, w, rc, provider, orgCfg)
 	} else {
 		h.handleNonStream(ctx, w, rc, provider, orgCfg)
@@ -2113,6 +2152,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						break
 					}
 					var apiErr *models.APIError
+					platformFallbackRefused := false
 					h.withKeyIdentity(rc, func() {
 						if !h.keyProviderAllowed(rc, fbProviderID) {
 							apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
@@ -2128,9 +2168,17 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 							return
 						}
 						apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+						if apiErr == nil && platformRunOutsideOrgRules(rc, orgCfg) {
+							// The route's own check leaves the provider of a
+							// platform run as it is, so a fallback is judged here.
+							if err := h.orgPolicyRefusal(rc, orgCfg, fbProviderID, upstreamModel, fbP); err != nil {
+								apiErr = err
+								platformFallbackRefused = true
+							}
+						}
 					})
 					if apiErr != nil {
-						if refused == nil {
+						if refused == nil && !platformFallbackRefused {
 							refused = apiErr
 						}
 						before.restore(rc)
@@ -2164,9 +2212,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	if len(rc.OrgModelMap) > 0 {
 		if providerID, ok := rc.OrgModelMap[model]; ok {
 			p, found := h.registry.GetProvider(providerID)
-			if found && passedOver(h.orgPolicyRefusal(rc, rules, providerID, model, p), model, providerID) {
+			if found && passedOver(h.choiceRefusal(rc, rules, providerID, model, p), model, providerID) {
 				for id, pcfg := nextOrgProviderListing(rules, model, "", false); pcfg != nil; id, pcfg = nextOrgProviderListing(rules, model, id, true) {
-					if other, ok := h.registry.GetProvider(id); ok && !passedOver(h.orgPolicyRefusal(rc, rules, id, model, other), model, id) {
+					if other, ok := h.registry.GetProvider(id); ok && !passedOver(h.choiceRefusal(rc, rules, id, model, other), model, id) {
 						providerID, p = id, other
 						break
 					}
@@ -2326,7 +2374,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	// non-chat requests (embeddings, rerank, images, audio, OCR) served by
 	// another model than the one named would answer in another model's terms,
 	// and an embedding would land in another vector space.
-	if allowsResolutionFallback(rc) {
+	var primaryAPIErr *models.APIError
+	primaryNotServed := errors.As(err, &primaryAPIErr) && primaryAPIErr.NotServed
+	tryFallback := allowsResolutionFallback(rc)
+	if resting := accountsRestingFromContext(ctx); resting != nil && primaryNotServed {
+		if !shouldTryModelFallback(h.effectiveFailover(rules), rc, rules, resting) {
+			tryFallback = false
+		}
+	}
+	if tryFallback {
 		// refused is the first refusal of a skipped entry: when every entry
 		// that resolves is refused, the request gets the answer a direct
 		// request for it gets, not the resolution error.
@@ -2454,6 +2510,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			}
 		}
 		if refused != nil && declaresFallbackPlan(rc) {
+			if primaryNotServed {
+				answer := *refused
+				answer.NotServed = true
+				return nil, "", &answer
+			}
 			return nil, "", refused
 		}
 	}

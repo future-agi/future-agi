@@ -1,10 +1,11 @@
 from django.db.models import F
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.pairwise_judges import PairwiseJudgeJob
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -55,6 +56,14 @@ def require_write(request):
 
 class PairwiseJudgeCreateView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        # Support sessions may list judge jobs, not start one.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         query_serializer=PairwiseJudgeListQuerySerializer,
@@ -127,8 +136,11 @@ class PairwiseJudgeDetailView(APIView):
     )
     @primary_required
     def get(self, request, experiment_id, job_id):
+        from accounts.authentication import is_support_session
+
         job = scoped_job(request, experiment_id, job_id)
-        job = reconcile_job(job.pk)
+        if not is_support_session(request):
+            job = reconcile_job(job.pk)
         data = job_data(job)
         page = request.validated_query_data
         offset, limit = page["offset"], page["limit"]
@@ -141,7 +153,7 @@ class PairwiseJudgeDetailView(APIView):
 
 
 class PairwiseJudgeCancelView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @validated_request(
         request_serializer=PairwiseJudgeCancelSerializer,

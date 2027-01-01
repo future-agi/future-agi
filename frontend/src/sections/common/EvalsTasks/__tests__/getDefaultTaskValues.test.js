@@ -108,7 +108,11 @@ describe("getDefaultTaskValues time window", () => {
 
   it("does not set savedHistoricalWindow on a continuous task", () => {
     const v = getDefaultTaskValues(
-      task(["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"], {}, "continuous"),
+      task(
+        ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"],
+        {},
+        "continuous",
+      ),
       null,
     );
     expect(v.savedHistoricalWindow).toBeUndefined();

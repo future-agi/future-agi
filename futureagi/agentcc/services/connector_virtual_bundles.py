@@ -33,6 +33,8 @@ from agentcc.services.config_push import (
     push_org_config,
     validate_org_config,
 )
+from agentcc.services.managed_models_default import initial_managed_models
+from agentcc.services.mcp_default_server import serves_org
 from agentcc.services.org_config_writer import lock_org
 from agentcc.services.virtual_bundle_rules import (
     BundleRequest,
@@ -49,6 +51,8 @@ logger = logging.getLogger(__name__)
 VIRTUAL_SERVERS_FLAG = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
 MCP_VIRTUAL_SERVERS_DISABLED_CODE = "mcp_virtual_servers_disabled"
 GROUP_PRINCIPAL_PREFIX = "group:"
+# Settings are stored as they were sent; the gateway contract accepts both.
+_USER_IDS_SPELLINGS = ("user_ids", "userIds")
 BUNDLE_SLUG_INVALID = "bundle_slug_invalid"
 BUNDLE_SLUG_CONFLICT = "bundle_slug_conflicts_connector"
 BUNDLE_CONNECTORS_INVALID = "bundle_connectors_invalid"
@@ -61,6 +65,8 @@ RULE_WOULD_GO_MESSAGE = (
     "the page: it shows the rule, and you can switch it off there. An API call "
     'that means to take it away also sends "approval_policy": {"mode": "none"}.'
 )
+# The code an added connector is refused with for the same reason.
+MCP_CONFIG_SPELLING = "connector_mcp_config_spelling"
 
 GATEWAY_SYNC_FAILED_MESSAGE = (
     "Config saved but gateway sync failed. A gateway connected to this app "
@@ -313,7 +319,7 @@ def resolve_group_member_user_ids(
 def _collect_mcp_group_ids(mcp: Mapping[str, Any] | None) -> list[str]:
     if not isinstance(mcp, Mapping):
         return []
-    vservers = mcp.get("virtual_servers")
+    vservers = mcp.get("virtual_servers", mcp.get("virtualServers"))
     if not isinstance(vservers, Mapping):
         return []
     collected: list[str] = []
@@ -331,7 +337,8 @@ def _collect_mcp_group_ids(mcp: Mapping[str, Any] | None) -> list[str]:
                     continue
                 match = rule.get("match")
                 if isinstance(match, Mapping):
-                    collected.extend(_extract_group_principals(match.get("user_ids")))
+                    for field in _USER_IDS_SPELLINGS:
+                        collected.extend(_extract_group_principals(match.get(field)))
     return normalize_allowed_groups(collected)
 
 
@@ -379,7 +386,7 @@ def expand_virtual_server_group_access(
     if not group_ids:
         return result
     members_by_group = resolve_group_member_user_ids(org_id, group_ids)
-    vservers = result.get("virtual_servers")
+    vservers = result.get("virtual_servers", result.get("virtualServers"))
     if not isinstance(vservers, dict):
         return result
     for vs in vservers.values():
@@ -398,14 +405,13 @@ def expand_virtual_server_group_access(
                 if not isinstance(rule, dict):
                     continue
                 match = rule.get("match")
-                if (
-                    isinstance(match, dict)
-                    and isinstance(match.get("user_ids"), list)
-                    and _extract_group_principals(match.get("user_ids"))
-                ):
-                    match["user_ids"] = _expand_principal_list(
-                        match["user_ids"], members_by_group
-                    )
+                if not isinstance(match, dict):
+                    continue
+                for field in _USER_IDS_SPELLINGS:
+                    if _extract_group_principals(match.get(field)):
+                        match[field] = _expand_principal_list(
+                            match[field], members_by_group
+                        )
     return result
 
 
@@ -443,7 +449,7 @@ def can_teammate_access_bundle(
     access = virtual_server.get("access")
     if not isinstance(access, Mapping):
         return True
-    if access.get("default_for_org") is True:
+    if serves_org(virtual_server):
         return True
 
     allowed_keys = {
@@ -615,6 +621,7 @@ def save_virtual_bundle(
                 version=next_version,
                 is_active=True,
                 cost_tracking=default_cost_tracking_config(),
+                managed_models=initial_managed_models(org),
                 created_by=actor,
             )
             previous_mcp: dict[str, Any] = {}
@@ -653,6 +660,14 @@ def save_virtual_bundle(
             previous_mcp = copy.deepcopy(new_config.mcp)
 
         mcp = previous_mcp if isinstance(previous_mcp, dict) else {}
+        # Bundles are written under the snake_case key only, so a section saved
+        # under the other spelling is left to its admin.
+        if "virtualServers" in mcp:
+            raise VirtualBundleConflictError(
+                "mcp.virtualServers is saved under another spelling; save it as "
+                "mcp.virtual_servers before saving a bundle.",
+                code=MCP_CONFIG_SPELLING,
+            )
         raw_servers = mcp.get("servers")
         servers: dict[str, Any] = raw_servers if isinstance(raw_servers, dict) else {}
         raw_vservers = mcp.get("virtual_servers")

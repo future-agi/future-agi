@@ -20,13 +20,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import MemberWorkspaceAuthentication
+from accounts.models.audit_log import AuditAction, AuditScope
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import (
     Workspace,
     WorkspaceMembership,
-    admitted_seat_level,
     seat_admits_workspace_admin,
 )
 from accounts.permissions import (
@@ -56,6 +56,11 @@ from accounts.serializers.rbac import (
     WorkspaceMemberRoleUpdateSerializer,
 )
 from accounts.services import member_role_service
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    invite_grants_builder,
+    is_builder_level,
+)
 from accounts.services.invite_grants import (
     INVITE_CANCEL,
     INVITE_OVERWRITE,
@@ -73,7 +78,10 @@ from accounts.services.member_role_service import (
     lock_member_role_rows,
     locked_org_level,
 )
-from accounts.services.workspace_members import list_workspace_members
+from accounts.services.workspace_members import (
+    list_workspace_members,
+    listed_seat_level,
+)
 from accounts.signals.membership_signals import (
     schedule_virtual_bundle_group_resync,
 )
@@ -534,6 +542,14 @@ class InviteCreateAPIView(APIView):
                 targets[key] = (address, account)
 
             with transaction.atomic():
+                if invite_grants_builder(target_org_level, workspace_access):
+                    enforce_new_builder_seats(
+                        organization,
+                        [
+                            acc.pk if acc is not None else None
+                            for _, acc in targets.values()
+                        ],
+                    )
                 for key in sorted(targets, key=lambda k: (k.lower(), k)):
                     address, account = targets[key]
                     try:
@@ -965,6 +981,9 @@ class InviteCreateAPIView(APIView):
         # Workspace access follows the org membership. An account that is
         # active in another org waits for its accept here as well.
         is_existing_active = not new_account and org_membership.is_active
+        in_every_workspace = (
+            was_active_member and target_user.has_global_workspace_access(organization)
+        )
         unfiltered_ws_qs = WorkspaceMembership._base_manager
         for ws_entry in workspace_access:
             ws_id = ws_entry.get("workspace_id")
@@ -985,13 +1004,17 @@ class InviteCreateAPIView(APIView):
                         )
                         .first()
                     )
-                    if seat is not None and admitted_seat_level(seat) >= ws_level:
-                        # Adding a member to workspaces never lowers a role they
-                        # already hold in one of them. Edit role does that.
+                    if seat is not None:
+                        # An invite never changes the role a member already
+                        # holds in a workspace, up or down. Edit role does that.
                         if seat.organization_membership_id != org_membership.pk:
                             unfiltered_ws_qs.filter(pk=seat.pk).update(
                                 organization_membership=org_membership
                             )
+                        continue
+                    if in_every_workspace:
+                        # An organization Admin or Owner has access through that
+                        # role. A seat would only outlast it, at the invited role.
                         continue
                 unfiltered_ws_qs.update_or_create(
                     workspace=workspace,
@@ -1006,6 +1029,22 @@ class InviteCreateAPIView(APIView):
                         "deleted_at": None,
                     },
                 )
+                if was_active_member:
+                    # An invite that waits for its accept, or that brings a
+                    # removed member back, is audited as "member.invited" with
+                    # its workspaces. A current member gets no such entry.
+                    log_audit(
+                        organization=organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.pk,
+                        changes={
+                            "workspace_id": str(workspace.pk),
+                            "role": ws_role,
+                            "level": ws_level,
+                        },
+                        actor=inviter,
+                    )
             except Workspace.DoesNotExist:
                 continue
         return target_user
@@ -1281,7 +1320,7 @@ class InviteResendAPIView(APIView):
             action="invite.resent",
             scope="organization",
             target_id=invite.id,
-            changes=changes or None,
+            changes={"email": invite.target_email, **changes},
         )
 
         return gm.success_response(answer)
@@ -1714,16 +1753,22 @@ class MemberListAPIView(APIView):
             else:
                 # No workspace context — return ALL workspace memberships
                 ws_memberships = ws_by_user.get(user.id, [])
+                seat_levels = [
+                    listed_seat_level(ws_mem, mem.level_or_legacy)
+                    for ws_mem in ws_memberships
+                ]
 
                 workspaces_list = [
                     {
                         "workspace_id": str(ws_mem.workspace_id),
                         "workspace_name": ws_mem.workspace.display_name
                         or ws_mem.workspace.name,
-                        "ws_level": ws_mem.level_or_legacy,
-                        "ws_role": Level.to_ws_string(ws_mem.level_or_legacy),
+                        "ws_level": seat_level,
+                        "ws_role": Level.to_ws_string(seat_level),
                     }
-                    for ws_mem in ws_memberships
+                    for ws_mem, seat_level in zip(
+                        ws_memberships, seat_levels, strict=True
+                    )
                 ]
 
                 # Admin+ auto-gets WS Admin in all org workspaces
@@ -1753,10 +1798,9 @@ class MemberListAPIView(APIView):
                 row["workspaces"] = workspaces_list
 
                 # Keep ws_level/ws_role for backward compat (highest role)
-                if ws_memberships:
-                    best = max(ws_memberships, key=lambda m: m.level_or_legacy)
-                    row["ws_level"] = best.level_or_legacy
-                    row["ws_role"] = Level.to_ws_string(best.level_or_legacy)
+                if seat_levels:
+                    row["ws_level"] = max(seat_levels)
+                    row["ws_role"] = Level.to_ws_string(max(seat_levels))
                 elif mem.level_or_legacy >= Level.ADMIN:
                     row["ws_level"] = Level.WORKSPACE_ADMIN
                     row["ws_role"] = Level.to_ws_string(Level.WORKSPACE_ADMIN)
@@ -2088,6 +2132,7 @@ class MemberRemoveAPIView(APIView):
         )
 
         created_gateway_keys: list[dict[str, str]] = []
+        disabled_api_key_count = 0
         try:
             with transaction.atomic():
                 # Last owner guard: the target's account and the legacy Owner
@@ -2164,24 +2209,18 @@ class MemberRemoveAPIView(APIView):
                     _offers_for_account(target_account, organization).update(
                         status=InviteStatus.CANCELLED
                     )
-                    from accounts.key_cache import publish_key_revocation
-                    from accounts.models.user import OrgApiKey
+                    from accounts.key_cache import disable_member_org_keys_on_commit
 
-                    for api_key, secret_key in OrgApiKey.no_workspace_objects.filter(
-                        user_id=target_account.id,
-                        organization=organization,
-                    ).values_list("api_key", "secret_key"):
-                        if api_key:
-                            transaction.on_commit(
-                                partial(publish_key_revocation, api_key, secret_key)
-                            )
+                    disabled_api_key_count = disable_member_org_keys_on_commit(
+                        target_account.id, organization
+                    )
                     from accounts.services.gateway_key_refs import (
                         revoke_member_gateway_keys_in_atomic,
                         revoke_member_mcp_oauth_grants,
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_account.id
+                        organization, target_account.id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_account.id, organization_id=organization.id
@@ -2293,23 +2332,14 @@ class MemberRemoveAPIView(APIView):
                         # a later invite starts fresh and brings a removed member back.
                         pending_invites.update(status=InviteStatus.CANCELLED)
 
-                        # Evict cached collector snapshots for this member's personal
-                        # keys in this organization on commit without affecting keys
-                        # held in other organizations.
-                        from accounts.key_cache import publish_key_revocation
-                        from accounts.models.user import OrgApiKey
+                    # Permanently disable this member's personal and minted API
+                    # keys in this organization and evict collector caches on
+                    # commit without affecting system keys or other orgs.
+                    from accounts.key_cache import disable_member_org_keys_on_commit
 
-                        for (
-                            api_key,
-                            secret_key,
-                        ) in OrgApiKey.no_workspace_objects.filter(
-                            user_id=target_membership.user_id,
-                            organization=organization,
-                        ).values_list("api_key", "secret_key"):
-                            if api_key:
-                                transaction.on_commit(
-                                    partial(publish_key_revocation, api_key, secret_key)
-                                )
+                    disabled_api_key_count = disable_member_org_keys_on_commit(
+                        target_membership.user_id, organization
+                    )
 
                     from accounts.services.gateway_key_refs import (
                         revoke_member_gateway_keys_in_atomic,
@@ -2317,7 +2347,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_membership.user_id
+                        organization, target_membership.user_id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_membership.user_id, organization_id=organization.id
@@ -2341,15 +2371,18 @@ class MemberRemoveAPIView(APIView):
             )
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
+        audit_changes: dict[str, object] = {
+            "role": audit_role,
+            "level": audit_level,
+        }
+        if disabled_api_key_count:
+            audit_changes["disabled_api_keys"] = disabled_api_key_count
         log_audit(
             organization=organization,
             action="member.removed",
             scope="organization",
             target_id=user_id,
-            changes={
-                "role": audit_role,
-                "level": audit_level,
-            },
+            changes=audit_changes,
         )
 
         return gm.success_response(
@@ -2727,6 +2760,22 @@ class MemberReactivateAPIView(APIView):
             # Capture the removal timestamp before reactivating so we restore
             # only the workspace seats switched off by that removal.
             deactivated_at = target_membership.updated_at
+            ws_restore_qs = WorkspaceMembership._base_manager.filter(
+                user_id=user_id,
+                workspace__organization=organization,
+                is_active=False,
+                deleted=False,
+            )
+            if deactivated_at is not None:
+                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
+
+            # Only the roles this restore brings back count: an older builder
+            # seat that stays off does not make a Viewer a builder.
+            if is_builder_level(locked_target_level) or any(
+                is_builder_level(seat.level_or_legacy)
+                for seat in ws_restore_qs.filter(workspace__is_active=True)
+            ):
+                enforce_new_builder_seats(organization, [user_id])
 
             # Re-activate org membership
             target_membership.is_active = True
@@ -2738,14 +2787,6 @@ class MemberReactivateAPIView(APIView):
             )
 
             # Re-activate only workspace memberships deactivated by this removal.
-            ws_restore_qs = WorkspaceMembership._base_manager.filter(
-                user_id=user_id,
-                workspace__organization=organization,
-                is_active=False,
-                deleted=False,
-            )
-            if deactivated_at is not None:
-                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
             restored_ws_ids = list(ws_restore_qs.values_list("workspace_id", flat=True))
             ws_restored = ws_restore_qs.update(
                 is_active=True,
@@ -3084,6 +3125,9 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
                     return gm.forbidden_response(
                         get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
+
+            if is_builder_level(new_ws_level):
+                enforce_new_builder_seats(organization, [target_user.pk])
 
             old_level = ws_membership.level_or_legacy
             ws_membership.level = new_ws_level

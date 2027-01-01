@@ -533,7 +533,7 @@ def test_a_credit_refusal_writes_and_starts_nothing(tone, billed, started):
 def test_billing_that_cannot_answer_refuses_and_writes_nothing(
     tone, billed, started, monkeypatch
 ):
-    def down():
+    def down(org_id):
         raise rescore.instant_run.CreditCheckUnavailable()
 
     monkeypatch.setattr(rescore.instant_run, "credits_per_answer", down)
@@ -1618,6 +1618,34 @@ def test_the_api_refuses_an_explanation_that_is_not_an_eval_change(
     assert asked.status_code == 409, asked.content
     assert asked.json()["code"] == rescore.NOT_AN_EVAL
     assert WhyRescore.no_workspace_objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_the_api_requires_instant_eval_capability(
+    tone, billed, started, why_editor, monkeypatch
+):
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+    from tfc.ee_gating import EEFeature
+
+    explanation = measured(tone)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(
+            allowed=feature_id != EEFeature.INSTANT_EVAL.value,
+            feature_id=feature_id,
+        ),
+    )
+    asked = why_editor.post(
+        "/tracer/why/rescore/",
+        {"explanation_id": str(explanation.id), "confirmed_rows": 50},
+        format="json",
+    )
+    assert asked.status_code == 402, asked.content
+    assert asked.json()["error"]["detail"]["feature"] == EEFeature.INSTANT_EVAL.value
+    assert WhyRescore.no_workspace_objects.count() == 0
+    assert started == []
 
 
 # ─── One re-score per explanation ────────────────────────────────────────────

@@ -19,7 +19,8 @@ import (
 // larger one does not fit an int64: billing.WithMarkup then gives a lower price.
 const mostOutputTokens = math.MaxInt32
 
-// ModelFacts is what the gateway knows about the model that an attempt is sent to.
+// ModelFacts is what the gateway knows about the model that an attempt on credits is
+// sent to.
 type ModelFacts struct {
 	ID                 string // with its maker, such as openai/gpt-5.5
 	Context, MaxOutput int    // 0 when unknown
@@ -58,23 +59,25 @@ func (p *Plugin) setMaximum(rc *models.RequestContext, st *runState, est *estima
 		}
 		return est.explain(refusal, st.capMicros)
 	}
-	pricedCredits := st.strict == nil && isManaged(rc) && m.CostOf != nil
+	priced := st.strict == nil && m.CostOf != nil
 	// A priced credit call needs none: in a run both amounts are set below, without a store nothing is held.
-	if st.strict == nil && !(pricedCredits && (m.InRun || st.skipStore)) {
+	if st.strict == nil && !(priced && isManaged(rc) && (m.InRun || st.skipStore)) {
 		*est = p.estimate(rc, st) // at the limit that is sent
 	}
 	if m.InRun {
 		est.held = m.AttemptMicros
-		if pricedCredits {
-			est.micros = est.held // the estimate does not know the limit that credits send
+		if priced {
+			// The estimate knows neither the limit that credits send nor an own price.
+			est.micros, est.priced = est.held, true
 		}
 	}
 	return nil
 }
 
 // CapAttempt keeps the next attempt of a call under the call's maximum: with
-// what the earlier attempts can have cost, it may cost no more. It lowers the
-// attempt's output limit until the most that the attempt can cost fits, and
+// what the earlier attempts can have cost, it may cost no more. An attempt on
+// credits counts at the most that it can cost, and one on an own key at its
+// estimate (capOwnKey). It lowers the attempt's output limit until that fits, and
 // refuses it when less than minClampTokens would be left. It takes no hold, and
 // it starts from the caller's own limits, so it can run twice for one attempt
 // and a cheap model does not keep the low limit of a dear one. Only a further
@@ -138,7 +141,7 @@ func (p *Plugin) holdMore(rc *models.RequestContext, kind models.AttemptKind, pr
 func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, providerID, model string, limit, spent int64) *models.APIError {
 	m, req, b := rc.Billing.Maximum, rc.Request, &rc.Billing
 	managed := isManaged(rc)
-	b.OutputCeiling, m.AttemptMicros, m.ListedFees, m.CostOf = 0, 0, 0, nil
+	b.OutputCeiling, m.AttemptMicros, m.CostOf = 0, 0, nil
 	if !m.CompareOnly {
 		rc.SetOutputLimits(m.MaxTokens, m.MaxCompletionTokens)
 	}
@@ -158,11 +161,11 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 	if limit >= 0 {
 		room = max(limit-spent, 0)
 	}
-	if refusal := unpricedExtra(rc, model); refusal != nil && !managed && !m.AllowUnpriced {
-		return refusal
+	if !managed {
+		return p.capOwnKey(rc, kind, providerID, model, room)
 	}
 
-	hop, priced := p.hop(rc, kind, providerID, model, managed)
+	hop, priced := p.hop(rc, providerID, model)
 	if !priced {
 		if m.AllowUnpriced {
 			return nil
@@ -174,17 +177,14 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 		facts = p.deps.Facts(rc, providerID, model)
 	}
 	hop.Search = facts.Search
-	if !managed {
-		hop.SearchUSD = facts.Search.ListedUSD // these price lists have none
-	}
-	if hop.Search.Guessed && !m.PerCall && !(managed && m.CreditsMicros >= 0) {
+	if hop.Search.Guessed && !m.PerCall && m.CreditsMicros < 0 {
 		hop.Search = mediabound.Search{} // counts in the run after the call, as the fee of a tool does
 	}
 	m.CostOf = hop.UsageCost
 	// 0 or below is no limit, also beside one: a provider can read only that field.
 	old, current := aboveZero(req.MaxTokens), aboveZero(req.MaxCompletionTokens)
 	noLimit := sent == 0 || old != req.MaxTokens || current != req.MaxCompletionTokens
-	if !m.CompareOnly && (managed || sent > 0) { // else a lower limit goes into the field that the caller used
+	if !m.CompareOnly {
 		rc.SetOutputLimits(old, current)
 	}
 	out := sent
@@ -192,39 +192,36 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 		facts.KeepsLimit = false
 	} else if out == 0 {
 		out = billing.DefaultMaxOut(facts.MaxOutput, m.DefaultOutput)
-		if managed && !m.InRun && facts.MaxOutput > 0 {
+		if !m.InRun && facts.MaxOutput > 0 {
 			out = facts.MaxOutput
 		}
 	}
 	out = min(out, mostOutputTokens)
-	atLeast := func(int) int64 { return 0 }
 	first := rc.FirstForm(providerID, model)
-	if managed || hop.Cards[0].Inclusive != nil {
-		worst := func(output int) admission.Estimate {
-			at := *first
-			if sent > 0 {
-				setMaxTokens(&at, output)
-			}
-			return admission.WorstCaseOf(rc, &at, providerID, model, func(string, string, string) (models.PriceCard, bool) { return hop.Cards[0], true }, hop.MarkupBps, output)
+	worst := func(output int) admission.Estimate {
+		at := *first
+		if sent > 0 {
+			setMaxTokens(&at, output)
 		}
-		est := worst(out)
-		if !est.Priced {
-			return ErrCallCapUnenforceable(m.Scope, model)
-		}
-		if est.Inclusive {
-			if m.AttemptMicros = est.Micros; est.Micros > room {
-				one := estimate{card: hop.Cards[0], markupBps: hop.MarkupBps, maxOut: out}
-				return maximumRefusal(m, est.Micros, room, orgLimit, one.lowerTokensFit(rc, room))
-			}
-			return nil
-		}
-		top, high := out, est.Micros
-		if !facts.KeepsLimit && facts.MaxOutput > out {
-			top = facts.MaxOutput
-			high = worst(top).Micros
-		}
-		atLeast = straightLine(worst(1).Micros, high, top) // more than the bound for a prompt above the context
+		return admission.WorstCaseOf(rc, &at, providerID, model, func(string, string, string) (models.PriceCard, bool) { return hop.Cards[0], true }, hop.MarkupBps, output)
 	}
+	est := worst(out)
+	if !est.Priced {
+		return ErrCallCapUnenforceable(m.Scope, model)
+	}
+	if est.Inclusive {
+		if m.AttemptMicros = est.Micros; est.Micros > room {
+			one := estimate{card: hop.Cards[0], markupBps: hop.MarkupBps, maxOut: out}
+			return maximumRefusal(m, est.Micros, room, orgLimit, one.lowerTokensFit(rc, room))
+		}
+		return nil
+	}
+	top, high := out, est.Micros
+	if !facts.KeepsLimit && facts.MaxOutput > out {
+		top = facts.MaxOutput
+		high = worst(top).Micros
+	}
+	atLeast := straightLine(worst(1).Micros, high, top) // more than the bound for a prompt above the context
 	hop.Row, hop.Context = mediabound.ModelRow{ID: facts.ID, NoFiles: facts.NoFiles}, facts.Context
 	if facts.NoFiles { // only the fee needs the pages
 		hop.Pages = admission.CountPDFs(b)
@@ -272,9 +269,6 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 		most = cost(out)
 	}
 	m.AttemptMicros = most
-	if !managed {
-		m.ListedFees = fees.Total
-	}
 	switch {
 	case m.CompareOnly || !paysOutput:
 	case creditsLimit:
@@ -292,6 +286,66 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 		}
 	}
 	return nil
+}
+
+// capOwnKey is capTo for an attempt on an own key, with room left of the call's
+// limits. It counts the attempt at its estimate, the prompt and the output limit at the
+// price per token, as the org's max_call_cost_usd does (fitFor): the provider bills the
+// org for its own key, so the limit is no promise of ours. The org's own price for the
+// model can count here when it is the lower one (ownKeyEstimate); fitFor always reads it.
+// An output limit is sent only when the caller's, or the default of a call with none,
+// has to be lowered.
+func (p *Plugin) capOwnKey(rc *models.RequestContext, kind models.AttemptKind, providerID, model string, room int64) *models.APIError {
+	m := rc.Billing.Maximum
+	if m.CompareOnly {
+		return nil // its quote was compared with every limit (ProcessRequest)
+	}
+	if req := rc.Request; billing.OutputCap(req, 0) > 0 { // a field of 0 or below beside a limit is not sent, as on credits
+		rc.SetOutputLimits(aboveZero(req.MaxTokens), aboveZero(req.MaxCompletionTokens))
+	}
+	e := p.ownKeyEstimate(rc, kind, providerID, model)
+	if !e.priced {
+		if m.AllowUnpriced {
+			return nil
+		}
+		return ErrCallCapUnenforceable(m.Scope, model)
+	}
+	if e.micros > room {
+		out, micros, ok := clampOutput(rc.FirstForm(providerID, model), &e, room)
+		if !ok {
+			return maximumRefusal(m, e.micros, room, false, e.lowerTokensFit(rc, room))
+		}
+		sendMaxTokens(rc, out)
+		rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
+		e.micros = micros
+	}
+	m.AttemptMicros = e.micros
+	return nil
+}
+
+// ownKeyEstimate is the estimate of an attempt on an own key: at the listed price, or at
+// the price that the attempt is recorded at when that gives less, or when the list has none.
+func (p *Plugin) ownKeyEstimate(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) estimate {
+	m := rc.Billing.Maximum
+	e := p.estimateAt(rc, providerID, model, p.ownKeyList(), 0, m.DefaultOutput)
+	if e.priced {
+		m.CostOf = admission.Hop{Cards: []models.PriceCard{e.card}}.UsageCost
+	}
+	if p.deps.OwnKeyHop == nil {
+		return e
+	}
+	// A model with a price per image can cost more than its tokens, and the call
+	// is then recorded without a price.
+	hop, ok := p.deps.OwnKeyHop(rc, kind, providerID, model)
+	if !ok || !hop.Cards[0].Billable() || e.card.Image != 0 {
+		return e
+	}
+	m.CostOf = hop.UsageCost
+	own := p.estimateAt(rc, providerID, model, func(string, string, string) (models.PriceCard, bool) { return hop.Cards[0], true }, 0, m.DefaultOutput)
+	if own.priced && (!e.priced || own.micros < e.micros) {
+		return own
+	}
+	return e
 }
 
 // clampOf is the lowered output limit that the answer's header names, "" for none.
@@ -348,39 +402,18 @@ func spent(rc *models.RequestContext) int64 {
 			micros += a.Pricing.CostOf(a.Usage)
 		case a.Unanswered || a.Billable:
 			micros += a.MostMicros()
-			if a.Pricing != nil {
-				micros += a.Pricing.ListedFees
-			}
 		}
 	}
 	return min(micros, math.MaxInt64/2)
 }
 
-// hop is the price of an attempt; ok is false when there is none.
-func (p *Plugin) hop(rc *models.RequestContext, kind models.AttemptKind, providerID, model string, managed bool) (admission.Hop, bool) {
-	prices := p.deps.Prices
-	if managed {
-		cards := admission.HopCards(rc, providerID, model, prices)
-		for _, card := range cards {
-			if !card.Billable() {
-				return admission.Hop{}, false
-			}
+// hop is the price of an attempt on credits; ok is false when there is none.
+func (p *Plugin) hop(rc *models.RequestContext, providerID, model string) (admission.Hop, bool) {
+	cards := admission.HopCards(rc, providerID, model, p.deps.Prices)
+	for _, card := range cards {
+		if !card.Billable() {
+			return admission.Hop{}, false
 		}
-		return admission.Hop{Cards: cards, MarkupBps: p.deps.Settings.markupBps()}, len(cards) > 0
 	}
-	if p.deps.OwnKeyPrices != nil {
-		prices = p.deps.OwnKeyPrices
-	}
-	var listed models.PriceCard
-	ok := false
-	if prices != nil {
-		listed, ok = prices(providerID, model, "")
-	}
-	if p.deps.OwnKeyHop == nil {
-		return admission.Hop{Cards: []models.PriceCard{listed}}, ok && listed.Billable()
-	}
-	// A model with a price per image can cost more than its tokens, and the call
-	// is then recorded without a price.
-	hop, priced := p.deps.OwnKeyHop(rc, kind, providerID, model)
-	return hop, priced && hop.Cards[0].Billable() && !(ok && listed.Image != 0)
+	return admission.Hop{Cards: cards, MarkupBps: p.deps.Settings.markupBps()}, len(cards) > 0
 }

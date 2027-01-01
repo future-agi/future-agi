@@ -36,6 +36,9 @@ type streamState struct {
 	currentBlockIndex int
 	// begun is set when the model has begun, if only to think, which gives no chunk.
 	begun bool
+	// active is set for the current event when it carries non-keepalive model
+	// activity (including thinking_delta and signature_delta).
+	active bool
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -67,6 +70,21 @@ type textDelta struct {
 	Text string `json:"text"`
 }
 
+type deltaTypeOnly struct {
+	Type string `json:"type"`
+}
+
+func isThinkingBlockDelta(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var d deltaTypeOnly
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return false
+	}
+	return d.Type == "thinking_delta" || d.Type == "signature_delta"
+}
+
 type inputJSONDelta struct {
 	Type        string `json:"type"`
 	PartialJSON string `json:"partial_json"`
@@ -86,6 +104,7 @@ type contentBlockStartData struct {
 // parseSSELine parses a single SSE data line and returns a StreamChunk if one should be emitted.
 // Returns (chunk, done, error).
 func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk, bool, error) {
+	s.active = false
 	if data == "" {
 		return nil, false, nil
 	}
@@ -94,8 +113,15 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
 		return nil, false, err
 	}
+	if event.Type == "" {
+		event.Type = eventType
+	}
 
-	s.begun = s.begun || strings.HasPrefix(event.Type, "content_block")
+	if event.Type != "ping" && event.Type != "error" &&
+		(strings.HasPrefix(event.Type, "content_block") || isThinkingBlockDelta(event.Delta)) {
+		s.begun = true
+		s.active = true
+	}
 	switch event.Type {
 	case "message_start":
 		return s.handleMessageStart(event)
@@ -106,6 +132,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	case "content_block_stop":
 		return nil, false, nil
 	case "message_delta":
+		s.active = true
 		return s.handleMessageDelta(event)
 	case "message_stop":
 		return nil, true, nil
@@ -374,10 +401,10 @@ func parseSSELines(lines []string, state *streamState) ([]*models.StreamChunk, b
 			continue
 		}
 
-		if strings.HasPrefix(line, "event: ") {
-			currentEvent = strings.TrimPrefix(line, "event: ")
-		} else if strings.HasPrefix(line, "data: ") {
-			currentData = strings.TrimPrefix(line, "data: ")
+		if rawEvent, ok := strings.CutPrefix(line, "event:"); ok {
+			currentEvent = strings.TrimSpace(rawEvent)
+		} else if rawData, ok := strings.CutPrefix(line, "data:"); ok {
+			currentData = strings.TrimSpace(rawData)
 		}
 	}
 

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,9 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -19,6 +20,23 @@ import (
 )
 
 const decodeEchoCanary = "violet-canary-731"
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // A refusal must actually have been logged. Check all captured records for
 // the canary, not just the diagnostics on the expected line.
@@ -208,82 +226,5 @@ func TestPreparedShapeDiagnostic(t *testing.T) {
 				checkDecodeDiagnostic(t, logs.String(), "prepared_shape", -1)
 			})
 		}
-	}
-}
-
-// Use the real gate's failure reporting, without running a topology probe.
-type openDiagnosticGate struct{ *trajectory.Gate }
-
-func (openDiagnosticGate) Open() bool { return true }
-
-func TestTrajectoryBreakerReason(t *testing.T) {
-	for _, tc := range []struct {
-		err    error
-		reason string
-	}{
-		{gateWriteError(context.Canceled), "context_ended"},
-		{gateWriteError(errors.New(decodeEchoCanary)), "not_inserted"},
-		{errors.New(decodeEchoCanary), "items_insert_failed"},
-	} {
-		var logs lockedBuffer
-		gate := trajectory.NewGate(trajectory.GateConfig{Log: slog.New(slog.NewJSONHandler(&logs, nil))})
-		gate.ReportItemsFailure(tc.err)
-		out := logs.String()
-		if strings.Contains(out, decodeEchoCanary) {
-			t.Fatal("unexpected error text in gate event")
-		}
-		lines := logEvents(t, out, "trajectory_breaker_open")
-		if len(lines) != 1 || lines[0]["reason"] != tc.reason {
-			t.Errorf("missing gate reason %s", tc.reason)
-		}
-	}
-}
-
-func TestTrajectoryWriteDiagnostics(t *testing.T) {
-	for _, target := range []string{"items", "spans"} {
-		t.Run(target, func(t *testing.T) {
-			ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				q := r.URL.Query()
-				if (target == "items" && strings.Contains(q.Get("query"), "INTO trajectory_items")) ||
-					(target == "spans" && q.Get("input_format_skip_unknown_fields") == "0") {
-					http.Error(w, "Code: 117. DB::Exception: Unknown field: "+decodeEchoCanary, http.StatusBadRequest)
-				}
-			}))
-			defer ch.Close()
-			writer := newSpanTestWriter(t, ch.URL, t.TempDir()+"/dl.jsonl")
-			defer writer.Close()
-			var logs lockedBuffer
-			log := slog.New(slog.NewJSONHandler(&logs, nil))
-			writer.SetLogger(log)
-			gate := openDiagnosticGate{trajectory.NewGate(trajectory.GateConfig{Log: log})}
-			s := New(Config{}, writer, nil, nil, nil, WithLogger(log), WithTrajectoryGate(gate))
-			row := map[string]any{"id": "span"}
-			batch := trajectory.NewBatch()
-			batch.AddFallback(trajectory.SpanFallback{Row: row})
-			if target == "items" {
-				batch.AddItem(trajectory.Item{ProjectID: "p", ScopeID: "s", ItemHash: "h"})
-			}
-			s.enqueueParcels(parcel{rows: []map[string]any{row}, traj: batch})
-			s.drainNow(context.Background())
-			out := logs.String()
-			if strings.Contains(out, decodeEchoCanary) {
-				t.Fatal("database response text in logs")
-			}
-			event, reason := "trajectory_dedup_gate_closed", "spans_schema_error"
-			if target == "items" {
-				lines := logEvents(t, out, "trajectory_items_fallback_inline")
-				if len(lines) != 1 || lines[0]["err"] != "clickhouse_error [status 400 code 117]" {
-					t.Error("missing classified diagnostic for inline fallback")
-				}
-				event, reason = "trajectory_breaker_open", "clickhouse_error"
-			}
-			lines := logEvents(t, out, event)
-			if len(lines) != 1 || lines[0]["reason"] != reason {
-				t.Fatalf("missing gate reason for %s", event)
-			}
-			if _, ok := lines[0]["err"]; ok {
-				t.Errorf("unexpected error field on %s", event)
-			}
-		})
 	}
 }

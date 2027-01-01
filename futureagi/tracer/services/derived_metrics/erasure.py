@@ -666,6 +666,8 @@ def _erasure_mutex(organization_id):
     try:
         database.set_autocommit(False)
         with database.cursor() as cursor:
+            # Idle by design until the erasure ends: exempt from the database's limit.
+            cursor.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
             cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [key])
             acquired = cursor.fetchone()[0]
         if acquired:

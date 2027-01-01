@@ -29,15 +29,21 @@ from tracer.services.clickhouse.eval_logger_table import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     filtered_window_statement,
+    undeleted_rows_sql,
 )
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
 )
+from tracer.services.clickhouse.query_builders.filter_seed_witness import floor_hour
 from tracer.services.clickhouse.query_builders.filters import (
+    TRACE_ERROR_STATUS_VALUES,
     ClickHouseFilterBuilder,
     SkillEvidenceWindow,
+    is_native_trace_status_filter,
     is_skill_filter,
     normalize_filter_op,
+    selective_error_status_case_variants,
+    trace_status_filter_matches_error,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     LatestFilterPredicate,
@@ -159,13 +165,15 @@ _UNINDEXED_POSITIVE_MICRO_SEED_STRATA = 4
 _CANONICAL_TRACE_ID_SEED_PREDICATE = re.compile(
     r"trace_id (?:=|IN) %\(latest_filter_param_\d+\)s"
 )
-# These public voice values parse provider-specific ``raw_log`` JSON.  Running
-# that expression while discovering roots makes a sparse 12-month filter scan
-# every root in a wide time slice before its finite LIMIT can help.  Acquire a
-# cheap root-ordered identity superset instead and keep the existing finite
-# latest-state classifier authoritative for membership.  ``call_type`` already
-# used this lane; ``ended_reason`` has the same provider-normalization shape.
-_CLASSIFIER_ONLY_ROOT_SEED_METRICS = frozenset({"call_type", "ended_reason"})
+# Root-scoped metrics whose seed must stay an unfiltered root superset and
+# leave exact evaluation to the finite latest-state classifier:
+# - ``call_type`` and ``ended_reason`` parse provider-specific ``raw_log`` JSON
+#   and would scan wide slices before LIMIT can help.
+# - ``status`` uses effective trace status (any live ``ERROR`` child span
+#   promotes the trace's status to ``ERROR``), so filtering ``status`` on the
+#   root row alone during seeding would drop errored traces whose root is
+#   ``OK`` or ``UNSET``.
+_CLASSIFIER_ONLY_ROOT_SEED_METRICS = frozenset({"call_type", "ended_reason", "status"})
 
 
 def _unix_microseconds(value: datetime) -> int:
@@ -957,9 +965,57 @@ class TraceListQueryBuilder(BaseQueryBuilder):
           )"""
         return fragment, params
 
+    def _effective_status_seed_mode(
+        self,
+    ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+        """Classify native trace ``status`` filters for pure-SQL candidate seeding.
+
+        Returns ``(mode, raw_status_variants, upper_status_values)``:
+        - ``("include", ...)`` when a selective positive error filter
+          (``equals``/``in`` over ``ERROR``/``ERRORED``/``FAILED``) restricts
+          matching traces to those carrying a live error-like span.
+        - ``("exclude", ("ERROR", "Error", "error"), ("ERROR",))`` when a
+          native trace ``status`` filter excludes effective ``ERROR`` (such as
+          ``Status = OK`` or ``Status != ERROR``) and no selective error
+          inclusion applies.
+        - ``("", (), ())`` otherwise.
+        """
+        include_upper: set[str] | None = None
+        saw_exclude = False
+        for item in self._active_non_time_filters():
+            if not is_native_trace_status_filter(item):
+                continue
+            normalized_error = self._normalized_selective_error_status_values(item)
+            if normalized_error:
+                vals = set(normalized_error)
+                include_upper = vals if include_upper is None else include_upper & vals
+                continue
+            config = item.get("filter_config") or item.get("filterConfig") or {}
+            raw_op = config.get("filter_op") or config.get("filterOp")
+            filter_op = str(raw_op) if raw_op is not None else None
+            raw_value = config.get("filter_value", config.get("filterValue"))
+            if not trace_status_filter_matches_error(filter_op, raw_value):
+                saw_exclude = True
+        if include_upper is not None:
+            upper_tuple = tuple(sorted(include_upper or {"ERROR"}))
+            return (
+                "include",
+                selective_error_status_case_variants(upper_tuple),
+                upper_tuple,
+            )
+        if saw_exclude:
+            return ("exclude", TRACE_ERROR_STATUS_VALUES, ("ERROR",))
+        return ("", (), ())
+
+    def _status_plan_runs_only_in_classifier(self, plan: LatestFilterPredicate) -> bool:
+        """Keep root ``status`` seeds in classifier unless ``ERROR`` is excluded."""
+        if plan.source_metric != "status":
+            return self._root_plan_runs_only_in_classifier(plan)
+        return self._effective_status_seed_mode()[0] != "exclude"
+
     @staticmethod
     def _root_plan_runs_only_in_classifier(plan: LatestFilterPredicate) -> bool:
-        """Return whether root discovery must avoid a provider JSON predicate.
+        """Return whether root discovery must defer this root plan to classification.
 
         The seed remains a complete superset when this predicate is omitted:
         every matching trace still has a canonical root in the requested
@@ -1304,10 +1360,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     ) -> LatestFilterPredicate | None:
         """Return the indexed positive error witness used by Display.
 
-        Trace status is evaluated on the canonical root span.  A matching
-        trace must therefore have at least one physical error-status row.
-        The raw status bloom is a safe candidate superset for equals/IN error
-        filters; the finite global classifier still decides current root membership.
+        Effective trace status is ``ERROR`` when any live span in the trace has
+        ``ERROR`` status, and otherwise the canonical root span's status.  A
+        matching trace must therefore have at least one physical error-status
+        row.  The raw status bloom is a safe candidate superset for equals/IN
+        error filters; the finite global classifier still decides current
+        effective trace status membership.
         """
 
         for item_index, item in enumerate(self._active_non_time_filters()):
@@ -1842,15 +1900,13 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             and (
                 self._positive_exact_end_user_seed_filter() is not None
                 or self._positive_relational_seed_filter() is not None
+                or self._effective_status_seed_mode()[0] == "include"
             )
         ):
             # The root seed is constrained by an exact project-scoped
-            # relational membership subquery. Read the requested window once
-            # instead of serially proving empty two-day slices for a sparse
-            # relation. The has_eval relation is root-id scoped within this
-            # window, so widening it into repeated slices would reread the
-            # same project spans and eval partitions without reducing the
-            # relation itself.
+            # relational or indexed live-error membership subquery. Read the
+            # requested window once instead of serially proving empty slices
+            # for a sparse relation or rare error population.
             return request_width
         if (
             not self._bounded_identity_only
@@ -1913,6 +1969,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             and (
                 self._positive_exact_end_user_seed_filter() is not None
                 or self._positive_relational_seed_filter() is not None
+                or self._effective_status_seed_mode()[0] == "include"
             )
         ):
             return request_width
@@ -3136,8 +3193,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     def _candidate_witness_plans(self) -> list[LatestFilterPredicate]:
         """Return positive leaves safe for a finite exact candidate prefilter.
 
-        Accepts positive any-span leaves and the root-scoped native ERROR
-        status leaf (an ERROR canonical root implies a live ERROR row exists).
+        Accepts positive any-span leaves and the trace-scoped native ERROR
+        status leaf (an ERROR effective trace status implies a live ERROR row
+        exists).
         The probe is scoped to a caller-supplied set of at most 512 trace
         identities and a bounded time slice.  Unlike a broad raw anchor it can
         therefore replay the latest physical state, including JSON overflow,
@@ -3726,7 +3784,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             plan
             for plan in plans
             if plan.scope == "root"
-            and not self._root_plan_runs_only_in_classifier(plan)
+            and not self._status_plan_runs_only_in_classifier(plan)
         ]
         root_seed_plan_predicates = [
             (plan, plan.raw_witness_predicate or plan.seed_predicate)
@@ -3956,6 +4014,71 @@ class TraceListQueryBuilder(BaseQueryBuilder):
               FROM matching_user_trace_identities
           )
             """
+        status_seed_fragment = ""
+        status_seed_mode, status_seed_variants, status_seed_upper = (
+            self._effective_status_seed_mode()
+        )
+        if status_seed_mode:
+            org_scope = self.project_ids is not None
+            status_identity = "project_id, trace_id" if org_scope else "trace_id"
+            status_lhs = f"({status_identity})" if org_scope else status_identity
+            status_op = "IN" if status_seed_mode == "include" else "NOT IN"
+            live_error_start = floor_hour(slice_start - timedelta(days=1))
+            params["filter_live_error_start_us"] = _unix_microseconds(live_error_start)
+            params["filter_live_error_status_values"] = status_seed_variants
+            params["filter_live_error_upper_values"] = status_seed_upper
+            status_group_by = self.filter_classifier_physical_group_by(
+                org_scope=org_scope
+            )
+            status_immutable_pv = ""
+            status_pv_agg = ""
+            status_mutable_pv_where = ""
+            if self.project_version_id:
+                if self._filter_project_version_is_immutable():
+                    status_immutable_pv = (
+                        "AND project_version_id = %(project_version_id)s"
+                    )
+                else:
+                    status_pv_agg = (
+                        ",\n                  argMax(tuple(project_version_id), "
+                        "_peerdb_version).1 AS latest_project_version_id"
+                    )
+                    status_mutable_pv_where = (
+                        "\n                AND latest_project_version_id "
+                        "= %(project_version_id)s"
+                    )
+            status_seed_fragment = f"""
+          AND {status_lhs} {status_op} (
+              SELECT DISTINCT {status_identity}
+              FROM (
+                  SELECT
+                      {status_identity},
+                      argMax(is_deleted, _peerdb_version) AS latest_is_deleted,
+                      argMax(status, _peerdb_version) AS latest_status{status_pv_agg}
+                  FROM {self.TABLE}
+                  PREWHERE {self.project_filter_sql()}
+                    {status_immutable_pv}
+                    AND start_time >= fromUnixTimestamp64Micro(
+                        %(filter_live_error_start_us)s
+                    )
+                  WHERE id IN (
+                      SELECT id
+                      FROM {self.TABLE}
+                      PREWHERE {self.project_filter_sql()}
+                        {status_immutable_pv}
+                        AND start_time >= fromUnixTimestamp64Micro(
+                            %(filter_live_error_start_us)s
+                        )
+                      WHERE is_deleted = 0
+                        AND status IN %(filter_live_error_status_values)s
+                      GROUP BY id
+                  )
+                  GROUP BY {status_group_by}
+              ) AS live_error_candidate_spans
+              WHERE latest_is_deleted = 0{status_mutable_pv_where}
+                AND upperUTF8(toString(ifNull(latest_status, '')))
+                    IN %(filter_live_error_upper_values)s
+          )"""
         query = f"""
         {candidate_cte}
         SELECT {identity_select}, start_time
@@ -3969,7 +4092,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
           AND start_time >= fromUnixTimestamp64Micro(%(filter_slice_start_us)s)
           AND start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s)
         WHERE 1 = 1
-          {predicate_fragment}{relation_predicate_fragment}{datetime_fragment}
+          {predicate_fragment}{relation_predicate_fragment}
+          {status_seed_fragment}{datetime_fragment}
           {sampling_fragment}
           {keyset_fragment}
         ORDER BY start_time {order_direction}, {identity_order}
@@ -4118,7 +4242,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             plan
             for plan in plans
             if plan.scope == "root"
-            and not self._root_plan_runs_only_in_classifier(plan)
+            and not self._status_plan_runs_only_in_classifier(plan)
         ]
         any_span_plans = [plan for plan in plans if plan.scope == "any"]
         allowed_start, allowed_end = request_start, request_end
@@ -4351,6 +4475,75 @@ class TraceListQueryBuilder(BaseQueryBuilder):
               )
             """
 
+        status_seed_fragment = ""
+        if not _unindexed_positive_micro_seed and not self.has_runtime_cohort():
+            status_seed_mode, status_seed_variants, status_seed_upper = (
+                self._effective_status_seed_mode()
+            )
+            if status_seed_mode:
+                org_scope = self.project_ids is not None
+                status_identity = "project_id, trace_id" if org_scope else "trace_id"
+                status_lhs = f"({status_identity})" if org_scope else status_identity
+                status_op = "IN" if status_seed_mode == "include" else "NOT IN"
+                live_error_start = floor_hour(slice_start - timedelta(days=1))
+                params["filter_live_error_start_us"] = _unix_microseconds(
+                    live_error_start
+                )
+                params["filter_live_error_status_values"] = status_seed_variants
+                params["filter_live_error_upper_values"] = status_seed_upper
+                status_group_by = self.filter_classifier_physical_group_by(
+                    org_scope=org_scope
+                )
+                status_immutable_pv = ""
+                status_pv_agg = ""
+                status_mutable_pv_where = ""
+                if self.project_version_id:
+                    if self._filter_project_version_is_immutable():
+                        status_immutable_pv = (
+                            "AND project_version_id = %(project_version_id)s"
+                        )
+                    else:
+                        status_pv_agg = (
+                            ",\n                  argMax(tuple(project_version_id), "
+                            "_peerdb_version).1 AS latest_project_version_id"
+                        )
+                        status_mutable_pv_where = (
+                            "\n                AND latest_project_version_id "
+                            "= %(project_version_id)s"
+                        )
+                status_seed_fragment = f"""
+          AND {status_lhs} {status_op} (
+              SELECT DISTINCT {status_identity}
+              FROM (
+                  SELECT
+                      {status_identity},
+                      argMax(is_deleted, _peerdb_version) AS latest_is_deleted,
+                      argMax(status, _peerdb_version) AS latest_status{status_pv_agg}
+                  FROM {self.TABLE}
+                  PREWHERE {self.project_filter_sql()}
+                    {status_immutable_pv}
+                    AND start_time >= fromUnixTimestamp64Micro(
+                        %(filter_live_error_start_us)s
+                    )
+                  WHERE id IN (
+                      SELECT id
+                      FROM {self.TABLE}
+                      PREWHERE {self.project_filter_sql()}
+                        {status_immutable_pv}
+                        AND start_time >= fromUnixTimestamp64Micro(
+                            %(filter_live_error_start_us)s
+                        )
+                      WHERE is_deleted = 0
+                        AND status IN %(filter_live_error_status_values)s
+                      GROUP BY id
+                  )
+                  GROUP BY {status_group_by}
+              ) AS live_error_candidate_spans
+              WHERE latest_is_deleted = 0{status_mutable_pv_where}
+                AND upperUTF8(toString(ifNull(latest_status, '')))
+                    IN %(filter_live_error_upper_values)s
+          )"""
+
         if _deduplicate_traces:
             # Exact graphs need trace identities, not every matching sibling
             # span. Collapse the raw necessary-superset witness inside the
@@ -4386,7 +4579,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
               AND start_time >= fromUnixTimestamp64Micro(%(filter_slice_start_us)s)
               AND start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s)
             WHERE 1 = 1
-              {predicate_fragment}{datetime_fragment}
+              {predicate_fragment}{status_seed_fragment}{datetime_fragment}
               {sampling_fragment}
             GROUP BY project_id, trace_id
         ) AS deduplicated_trace_witnesses
@@ -4433,7 +4626,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
           AND start_time >= fromUnixTimestamp64Micro(%(filter_slice_start_us)s)
           AND start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s)
         WHERE 1 = 1
-          {predicate_fragment}{datetime_fragment}
+          {predicate_fragment}{status_seed_fragment}{datetime_fragment}
           {sampling_fragment}
           {keyset_fragment}
         {order_fragment}
@@ -4543,8 +4736,14 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         # is the same contract used by exact graphs, task/eval selection, and
         # list pagination. Root-only classifiers can still prune their physical
         # scan to the request window because no child can affect membership.
+        has_effective_status_plan = any(
+            plan.source_metric == "status" for plan in root_plans
+        )
         has_non_root_membership = bool(
-            any_span_plans or residual_filters or has_sim_filter
+            any_span_plans
+            or residual_filters
+            or has_sim_filter
+            or has_effective_status_plan
         )
         scope_span_witnesses_to_request_window = (
             scope_to_request_window
@@ -4632,12 +4831,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             if plan_aggregates
             else ""
         )
-        root_aggregate_aliases = [
-            aggregate.rsplit(" AS ", 1)[1].strip()
+        root_aggregate_specs = [
+            (plan.source_metric, aggregate.rsplit(" AS ", 1)[1].strip())
             for plan in root_plans
             for aggregate in plan.aggregates
         ]
-        if any(not alias for alias in root_aggregate_aliases):
+        if any(not alias for _, alias in root_aggregate_specs):
             raise AssertionError("root latest-state aggregate requires an alias")
 
         if scope_to_request_window:
@@ -4676,12 +4875,26 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         canonical_root_order = self._filter_classifier_root_order()
         if self.has_runtime_cohort():
             canonical_root_order = self._runtime_root_order()
+        version_scoped_child_guard = (
+            "_latest_root_project_version = %(project_version_id)s AND "
+            if self.project_version_id
+            and not self._filter_project_version_is_immutable()
+            else ""
+        )
         canonical_root_aggregates = [
             (
+                f"if(countIf({version_scoped_child_guard}"
+                f"upperUTF8(toString(ifNull({alias}, ''))) = 'ERROR') > 0, "
+                f"'ERROR', "
                 f"{root_aggregate}(tuple({alias}), {canonical_root_order}, "
-                f"{canonical_root_condition}).1 AS {alias}"
+                f"{canonical_root_condition}).1) AS {alias}"
+                if source_metric == "status"
+                else (
+                    f"{root_aggregate}(tuple({alias}), {canonical_root_order}, "
+                    f"{canonical_root_condition}).1 AS {alias}"
+                )
             )
-            for alias in root_aggregate_aliases
+            for source_metric, alias in root_aggregate_specs
         ]
         canonical_root_aggregate_fragment = (
             ",\n                "
@@ -5623,10 +5836,15 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
         project_eval_config_ids: tuple[str, ...] | None = None,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered trace ids only — same root-span predicate/window as build(),
         no pagination/order. Lets the eval resolver select the same traces this
         list endpoint returns.
+
+        ``exclude_deleted`` (Instant eval and Topics) also leaves out a trace
+        whose deletion has not merged yet (``undeleted_rows_sql``). It reads
+        the ``start_time`` window, so it does not go with ``created_at_floor``.
 
         ``project_eval_config_ids`` (eval resolver only): when given, eval
         membership filters match only evals of these project eval configs, so
@@ -5709,12 +5927,18 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             search_fragment = "AND trace_name ILIKE %(search)s"
             self.params["search"] = f"%{self.search}%"
 
+        undeleted = (
+            undeleted_rows_sql(self.TABLE, self.project_filter_sql(), roots=True)
+            if exclude_deleted
+            else ""
+        )
+
         query = f"""
         SELECT trace_id
         FROM {self.TABLE}
         {self.project_where()}
           AND (parent_span_id IS NULL OR parent_span_id = '')
-          {time_where}{datetime_fragment}
+          {time_where}{datetime_fragment}{undeleted}
           {pv_fragment}
           {search_fragment}
           {filter_fragment}
@@ -5848,8 +6072,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             "AS trace_tags"
         )
 
-    @staticmethod
-    def _trace_tags_join_sql() -> str:
+    def _trace_tags_join_sql(self) -> str:
         """Return an optional source join for the trace-tag projection."""
 
         return ""
@@ -5887,6 +6110,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         *,
         root_row_metrics: bool = False,
         exact: bool = False,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching traces (for pagination).
 
@@ -5894,7 +6118,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             root_row_metrics: Count the same latest root rows with the same
                 predicates as ``build(root_row_metrics=True)``.
             exact: Count distinct traces exactly (``uniqExact``) instead of
-                with the approximate ``uniq``.
+                with the approximate ``uniq``. On its own it still counts a
+                deleted trace until its parts merge.
+            exclude_deleted: Leave those traces out, as
+                ``build_id_query(exclude_deleted=True)`` does.
 
         Returns:
             A ``(query_string, params)`` tuple returning a single count.
@@ -5954,6 +6181,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         latest_fragment = (
             self._latest_physical_root_fragment() if root_row_metrics else ""
         )
+        if exclude_deleted:
+            latest_fragment += undeleted_rows_sql(
+                self.TABLE, self.project_filter_sql(), roots=True
+            )
 
         # Optional project_version_id filter
         pv_fragment = ""

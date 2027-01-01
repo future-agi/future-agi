@@ -18,6 +18,7 @@ import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
+import { fMoney } from "../UsageSummaryV2/usage-pricing";
 import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 import { AMOUNT_IN_WORDS, typedDollars } from "./spendLimitAmount";
 
@@ -33,6 +34,11 @@ const LIMIT_QUERY = {
 const BUDGETS_QUERY = {
   queryKey: ["v2-budgets"],
   queryFn: () => axios.get(getBillingV2Endpoint("budgets")),
+};
+// The budget dialog further down the page reads the same answer.
+const SPEND_QUERY = {
+  queryKey: ["v2-usage-overview", "budget-dialog"],
+  queryFn: () => axios.get(getBillingV2Endpoint("usageOverview")),
 };
 
 function parseSuggestedHardCap() {
@@ -68,8 +74,21 @@ const limitPausesUsage = (res) => {
     : undefined;
 };
 
+// This month's spend as the limit counts it. `isWhole` is false where it, or a
+// part of it, is not known, so the real figure can be higher.
+const readSpend = (res) => {
+  const usage = res?.data?.result;
+  const cost = usage?.total_estimated_cost ?? "";
+  const isKnown =
+    !usage?.amounts_unavailable && cost !== "" && Number.isFinite(Number(cost));
+  return {
+    used: isKnown ? Number(cost) : 0,
+    isWhole: isKnown && !usage.kept_data_not_measured?.length,
+  };
+};
+
 const LIMIT_COUNTS =
-  "It counts this month's usage charges, without your platform fee and AI Gateway model spend paid with AI Gateway credits.";
+  "It counts this month's usage charges, without your platform fee and AI Gateway model spend paid with AI Gateway credits. Plan and add-on fees do not count toward it.";
 // Usage is counted after the work, so the limit is not an exact ceiling.
 const LIMIT_PAUSES =
   "After spend reaches it, usage is paused. That can take several minutes, so spend can end above the limit. Running work can stop partway.";
@@ -117,6 +136,12 @@ export default function SpendLimitCard() {
   );
   const [errorMessage, setErrorMessage] = useState("");
   const [removeOpen, setRemoveOpen] = useState(false);
+  // The new limit that has to be confirmed: { amount, used }, with `used` null
+  // where the spend could not be read. Kept while its dialog fades out.
+  const [reached, setReached] = useState(null);
+  const [reachedOpen, setReachedOpen] = useState(false);
+  const checkingSpend = useRef(false);
+  const [isChecking, setIsChecking] = useState(false);
 
   useEffect(() => {
     if (suggestedHardCap != null) {
@@ -136,6 +161,7 @@ export default function SpendLimitCard() {
   };
   const showError = (err) => {
     setRemoveOpen(false);
+    setReachedOpen(false);
     const msg =
       err?.result ||
       err?.response?.data?.result ||
@@ -152,6 +178,7 @@ export default function SpendLimitCard() {
     meta: { errorHandled: true },
     onSuccess: (res, variables) => {
       setRemoveOpen(false);
+      setReachedOpen(false);
       setErrorMessage("");
       if (variables?.hard_cap_usd === null) {
         setHardCapInput("");
@@ -207,7 +234,8 @@ export default function SpendLimitCard() {
       addingWarnings.current = false;
     },
   });
-  const isSaving = saveMutation.isPending || warningsMutation.isPending;
+  const isSaving =
+    isChecking || saveMutation.isPending || warningsMutation.isPending;
 
   if (isLoading && suggestedHardCap == null) {
     return <Skeleton variant="rounded" height={120} />;
@@ -237,7 +265,11 @@ export default function SpendLimitCard() {
     currentHardCap != null && data?.contract_hard_cap_usd == null;
   const canClearViaSave = trimmedInput === "" && canRemoveLimit;
 
-  const handleSave = () => {
+  const saveAmount = (amount) =>
+    saveMutation.mutate({ hard_cap_usd: String(amount) });
+
+  const handleSave = async () => {
+    if (checkingSpend.current) return;
     setErrorMessage("");
     if (trimmedInput === "") {
       setRemoveOpen(true);
@@ -248,7 +280,34 @@ export default function SpendLimitCard() {
       setErrorMessage(AMOUNT_IN_WORDS);
       return;
     }
-    saveMutation.mutate({ hard_cap_usd: String(parsed) });
+    if (billingPackage?.total_spend_budgets_enforced === false) {
+      saveAmount(parsed);
+      return;
+    }
+    checkingSpend.current = true;
+    setIsChecking(true);
+    let spend;
+    try {
+      spend = readSpend(
+        await queryClient.fetchQuery({
+          ...SPEND_QUERY,
+          staleTime: 0,
+          meta: { errorHandled: true },
+        }),
+      );
+    } catch {
+      spend = { used: 0, isWhole: false };
+    } finally {
+      checkingSpend.current = false;
+      setIsChecking(false);
+    }
+    const isReached = spend.used >= parsed;
+    if (!isReached && spend.isWhole) {
+      saveAmount(parsed);
+      return;
+    }
+    setReached({ amount: parsed, used: isReached ? spend.used : null });
+    setReachedOpen(true);
   };
 
   const handleAddWarnings = () => {
@@ -354,7 +413,9 @@ export default function SpendLimitCard() {
             }
             sx={{ whiteSpace: "nowrap" }}
           >
-            {saveMutation.isPending ? "Saving..." : "Save spend limit"}
+            {isChecking || saveMutation.isPending
+              ? "Saving..."
+              : "Save spend limit"}
           </Button>
           <Fade in={canRemoveLimit} unmountOnExit>
             <Button
@@ -371,6 +432,36 @@ export default function SpendLimitCard() {
           </Fade>
         </Stack>
       </Stack>
+
+      <ConfirmDialog
+        open={reachedOpen}
+        onClose={() => {
+          if (saveMutation.isPending) return;
+          setReachedOpen(false);
+        }}
+        closeDisabled={saveMutation.isPending}
+        title={
+          reached?.used == null
+            ? "This month's spend couldn't be checked"
+            : "This limit is already reached"
+        }
+        content={
+          reached?.used == null
+            ? `If you have already used ${fMoney(reached?.amount)} or more this month, usage will be paused after you save this limit. Running work can stop partway.`
+            : `You have used ${fMoney(reached.used)} this month, and this limit is ${fMoney(reached.amount)}. Usage will be paused after you save it. Running work can stop partway.`
+        }
+        action={
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="error"
+            loading={saveMutation.isPending}
+            onClick={() => saveAmount(reached.amount)}
+          >
+            {reached?.used == null ? "Save anyway" : "Save and pause usage"}
+          </LoadingButton>
+        }
+      />
 
       <ConfirmDialog
         open={removeOpen}

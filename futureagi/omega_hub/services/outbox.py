@@ -137,6 +137,26 @@ def deliver_one(
     row = _claim(row_id, now)
     if row is None:
         return None
+    if not row.recipients:
+        row.status = EmailOutboxStatus.DEAD
+        row.dead_at = now
+        row.next_attempt_at = now
+        row.last_error = "Cannot deliver an email with no recipients"
+        row.save(
+            update_fields=[
+                "status",
+                "dead_at",
+                "next_attempt_at",
+                "last_error",
+                "updated_at",
+            ]
+        )
+        logger.error(
+            "omega_hub_email_empty_recipients",
+            outbox_id=str(row.pk),
+            template=row.template,
+        )
+        return str(row.status)
     if send is None:
         from omega_hub.services.notify import _deliver_message
 

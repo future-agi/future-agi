@@ -141,7 +141,6 @@ export const ADDON_DESCRIPTIONS = {
   scale: [
     "Everything in Boost",
     "Unlimited resources",
-    "Custom roles",
     "Optimization",
     "1-year data retention",
   ],
@@ -277,8 +276,8 @@ export function getFeatureGroups(formatCompact) {
 
 // Comparison rows for the Developer / Team / Business / Enterprise plans.
 // Limits read the keys the plans reply sends for each V2 plan (or the
-// pricing_v2 catalog entry); "allPlans" rows are the capabilities
-// billing.yaml turns on for every plan.
+// pricing_v2 catalog entry). What billing.yaml turns on for every plan is named
+// in V2_INCLUDED_ALL_PLANS_SUMMARY instead of a row of identical checks each.
 const formatV2Count = (v) =>
   v === -1 ? "Unlimited" : v.toLocaleString("en-US");
 const formatV2Custom = (v) => (v === -1 ? "Custom" : v.toLocaleString("en-US"));
@@ -287,23 +286,11 @@ const formatV2Days = (days) =>
     ? `${days / 365} year${days >= 730 ? "s" : ""}`
     : `${days} days`;
 
+export const V2_INCLUDED_ALL_PLANS_SUMMARY =
+  "Every plan includes Traces & dashboards, Datasets, Evaluations & Agentic Evaluation, Text & Voice Simulation, Synthetic Data Generation, Knowledge Bases, Review Workflow, Optimization, Monitors & alerts, Project RBAC, and OAuth SSO.";
+
 export function getV2FeatureGroups() {
   return [
-    {
-      name: "Included on every plan",
-      features: [
-        { label: "Traces & dashboards", allPlans: true },
-        { label: "Evaluations & Agentic Evaluation", allPlans: true },
-        { label: "Voice Simulation", allPlans: true },
-        { label: "Synthetic Data Generation", allPlans: true },
-        { label: "Knowledge Bases", allPlans: true },
-        { label: "Review Workflow", allPlans: true },
-        { label: "Optimization", allPlans: true },
-        { label: "Monitors & alerts", allPlans: true },
-        { label: "Project RBAC", allPlans: true },
-        { label: "OAuth SSO", allPlans: true },
-      ],
-    },
     {
       name: "Plan limits",
       features: [
@@ -332,13 +319,6 @@ export function getV2FeatureGroups() {
           format: (v) => formatV2Custom(v),
         },
         {
-          label: "Monitors",
-          key: "monitors",
-          type: "v2",
-          optional: true,
-          format: (v) => formatV2Count(v),
-        },
-        {
           label: "Concurrent GPUs",
           key: "gpu_concurrency",
           type: "v2",
@@ -362,6 +342,21 @@ export function getV2FeatureGroups() {
           type: "v2",
           format: (v) => formatV2Count(v),
         },
+        // The next six are checked when one is created. Team and Business do
+        // not raise them, so each plan shows its number, not a tick.
+        ...[
+          ["Monitors & alerts", "monitors"],
+          ["Annotation queues", "queues"],
+          ["Automation rules", "automation_rules"],
+          ["Shadow experiments", "shadow_experiments"],
+          ["Gateway webhooks", "gateway_webhooks"],
+          ["Gateway email alerts", "gateway_email_alerts"],
+        ].map(([label, key]) => ({
+          label,
+          key,
+          type: "v2",
+          format: formatV2Count,
+        })),
         {
           label: "Included retention",
           key: "retention_included_days",

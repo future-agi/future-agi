@@ -1324,6 +1324,9 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
     const _userCode = {code_json};
     let _runner;
     try {{
+        // new Function sees globals only, so the names Node gives a script file
+        // (require and the rest) are passed on. The jail, not a missing name,
+        // is what contains the run.
         _runner = new Function(
             'inputData',
             '__marker',

@@ -234,6 +234,12 @@ const breakdownColumns = (keyHeader) => [
 
 const STEP_COLUMNS = breakdownColumns("Step");
 const MODEL_COLUMNS = breakdownColumns("Model");
+// One table shows every column from this width on. Steps and Models stand side
+// by side only where the page has room for two of them.
+const BREAKDOWN_MIN_WIDTH = STEP_COLUMNS.reduce(
+  (sum, { minWidth }) => sum + minWidth,
+  0,
+);
 
 // Steps and Models: a grid, or below 640px one card per row carrying every
 // column (the grid would scroll sideways inside the page).
@@ -424,7 +430,7 @@ export default function RunDetailSection() {
         <GatewayEmptyState
           icon="runs"
           title="No requests carry this run id"
-          description="Check the id, or the time it ran: the gateway keeps request logs for this organization's retention period."
+          description="Check the id, or the time it ran: the gateway keeps request logs for this organization's retention period, and requests stored before run ids were recorded belong to no run. A run that only called tools has its calls in MCP > Tool calls."
           actionLabel="All runs"
           onAction={() => navigate(paths.dashboard.gateway.runs)}
         />
@@ -525,7 +531,7 @@ export default function RunDetailSection() {
               display: "grid",
               gap: 2.5,
               alignItems: "start",
-              gridTemplateColumns: { xs: "1fr", xl: "1fr 1fr" },
+              gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${BREAKDOWN_MIN_WIDTH}px), 1fr))`,
             }}
           >
             <Box sx={{ minWidth: 0 }}>

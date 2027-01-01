@@ -995,17 +995,21 @@ def test_each_trace_carries_the_other_measures_in_the_same_bounded_read(metric):
         "toFloat64(countIf((latest_parent_span_id IS NULL OR "
         "latest_parent_span_id = '')) > 0) AS rooted",
         "toFloat64(countIf(latest_observation_type = 'llm')) AS llm_n",
-        "toFloat64(ifNull(usage_completion_tokens, 0)) AS output_tokens_sum",
+        "toFloat64(ifNull(usage_metrics.5, 0)) AS output_tokens_sum",
         "toFloat64(countIf(latest_observation_type = 'tool')) AS tool_n",
         # Each span's newest version, by its whole storage key.
         "argMax(tuple(start_time, parent_span_id, name, status,",
         "GROUP BY project_id, observation_type, service_name, "
         "toStartOfHour(start_time), trace_id, id",
-        # Output tokens follow the trace usage rule.
-        "AS repeated_usage_ids",
-        "AS usage_completion_tokens",
+        # Output tokens follow the materialized trace usage rule.
+        "AS trace_usage_metrics",
+        "ARRAY JOIN trace_usage_metrics AS usage_metrics",
+        "usage_metrics.5 AS usage_completion_tokens",
     ):
         assert per_trace in query
+    assert "AS usage_spans" not in query
+    assert "AS repeated_usage_ids" not in query
+    assert "AS billable_usage_spans" not in query
     for total in (
         "sum(latency_root) AS l_sum",
         "sum(rooted) AS r_sum",
@@ -1041,7 +1045,7 @@ def test_each_trace_carries_the_other_measures_in_the_same_bounded_read(metric):
         assert "start_time >= %(start)s" in query
     # The groups are still defined by the LLM spans' linked versions.
     assert "latest_prompt_version_id IS NOT NULL) AS prompts" in query
-    assert params["read_bytes"] == 1024**3 and params["result_rows"] == 50_000
+    assert params["read_bytes"] == 4 * 1024**3 and params["result_rows"] == 50_000
 
 
 @pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])

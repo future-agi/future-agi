@@ -36,9 +36,15 @@ export default function ImprovePromptDrawer({
   existingPrompt,
   onApplyPrompt,
   promptFor,
+  askForPrompt = false,
 }) {
   const { id } = useParams();
   const extractedPromptText = extractTextFromPrompt(existingPrompt);
+  // The server refuses to improve an empty prompt. With askForPrompt, a
+  // message without text gets a field for the prompt to improve; its text is
+  // kept until the window closes, so a failed run can be tried again.
+  const [typedPrompt, setTypedPrompt] = useState("");
+  const asksForPrompt = askForPrompt && !extractedPromptText.trim();
   const [showImrpovedPrompt, setShowImrpovedPrompt] = useState(false);
   const [openConfirmDialog, setOpenConfirmDialog] = useState(false);
   const [currentPrompt, setCurrentPrompt] = useState(0);
@@ -60,6 +66,10 @@ export default function ImprovePromptDrawer({
   };
   const improvedPromptCloseClicked = useRef(false);
   const cancelRunRef = useRef(null);
+  // The request under way, until it gives a result or the drawer closes.
+  const pendingRequestRef = useRef(null);
+  // The instruction a failed run put back into the field.
+  const restoredInstructionRef = useRef(null);
   // Register cancel cleanup BEFORE useActiveSocket so on unmount the active
   // run settles quietly before useActiveSocket closes the underlying socket.
   useEffect(() => {
@@ -75,6 +85,8 @@ export default function ImprovePromptDrawer({
     control,
     handleSubmit,
     reset,
+    getValues,
+    setValue,
     formState: { isValid },
   } = useForm({
     resolver: zodResolver(schema),
@@ -283,28 +295,55 @@ export default function ImprovePromptDrawer({
       });
     },
     onSuccess: () => {
+      pendingRequestRef.current = null;
       trackEvent(Events.promptImprovePromptClicked, {
         [PropertyName.promptId]: id,
       });
     },
-    onError: (error) => {
+    onError: (error, request) => {
       logger.error("Error generating prompt:", error);
+      restoreFailedInstruction(request);
     },
   });
 
+  // A failed run gave no answer to its instruction: take the message out of
+  // the list and put its text back, so Improve can be pressed again.
+  const restoreFailedInstruction = (request) => {
+    // A closed drawer or a newer run owns the form now.
+    if (pendingRequestRef.current !== request) return;
+    pendingRequestRef.current = null;
+    setFollowUpPrompts((prev) => prev.slice(0, -1));
+    if (getValues("prompt")?.trim()) return;
+    restoredInstructionRef.current = request.prompt;
+    setValue("prompt", request.prompt, { shouldValidate: true });
+  };
+
+  // Closing takes the message and the history away while the window still
+  // slides out: its form keeps the shape it had when it was open.
+  const promptFieldRef = useRef(false);
+  if (open)
+    promptFieldRef.current = asksForPrompt && promptHistory.length === 0;
+  const showPromptField = promptFieldRef.current;
+  const promptMissing = showPromptField && !typedPrompt.trim();
+
   const hadnleImprovePrompt = (data) => {
+    if (promptMissing) return;
     setErrorMessage("");
     setStreamedText("");
     setLoadingStage("generate_planning");
     setIsImprovingPrompt(true);
     const promptData = { ...data };
     if (promptHistory.length === 0) {
-      promptData["existingPrompt"] = extractedPromptText;
+      promptData["existingPrompt"] = asksForPrompt
+        ? typedPrompt.trim()
+        : extractedPromptText;
     } else {
       promptData["existingPrompt"] = promptHistory[currentPrompt];
     }
     handleAppendPrompt(data?.prompt);
     reset();
+    restoredInstructionRef.current = null;
+    pendingRequestRef.current = promptData;
     improvePrompt(promptData);
     setShowImrpovedPrompt(true);
 
@@ -330,6 +369,8 @@ export default function ImprovePromptDrawer({
   };
 
   const handleClose = () => {
+    pendingRequestRef.current = null;
+    restoredInstructionRef.current = null;
     cancelRunRef.current?.();
     cancelRunRef.current = null;
     if (activeSocketRef.current) {
@@ -338,6 +379,7 @@ export default function ImprovePromptDrawer({
     clearGenerationTimeout();
     closeActiveSocket();
     onClose();
+    improvedPromptCloseClicked.current = false;
     setShowImrpovedPrompt(false);
     setOpenConfirmDialog(false);
     setFollowUpPrompts([]);
@@ -346,6 +388,7 @@ export default function ImprovePromptDrawer({
     setErrorMessage("");
     setPromptHistory([]);
     setIsImprovingPrompt(false);
+    setTypedPrompt("");
     reset();
   };
 
@@ -360,7 +403,16 @@ export default function ImprovePromptDrawer({
   };
 
   const handleSoftClose = () => {
-    if (isValid || isImprovingPrompt || promptHistory?.length > 0) {
+    // Text that a failed run put back was sent already: closing does not ask
+    // about it unless the person changed it.
+    const hasNewInstruction =
+      isValid && getValues("prompt") !== restoredInstructionRef.current;
+    if (
+      hasNewInstruction ||
+      typedPrompt.trim() ||
+      isImprovingPrompt ||
+      promptHistory?.length > 0
+    ) {
       setOpenConfirmDialog(true);
     } else {
       handleClose();
@@ -382,9 +434,11 @@ export default function ImprovePromptDrawer({
       navigator.clipboard.writeText(promptHistory[currentPrompt]);
       enqueueSnackbar("Prompt copied", { variant: "success" });
     },
+    // Without a result (a failed first run) there is nothing to take over: the
+    // message would be saved without its text.
+    hasResult: Boolean(promptHistory[currentPrompt]),
     apply: () => {
-      if (typeof promptFor !== "number" && !promptHistory[currentPrompt])
-        return;
+      if (!promptHistory[currentPrompt]) return;
       onApplyPrompt(promptFor, promptHistory[currentPrompt]);
       handleConfirmClose();
     },
@@ -440,7 +494,9 @@ export default function ImprovePromptDrawer({
             onSubmit={handleSubmit(hadnleImprovePrompt)}
             control={control}
             isImprovingPrompt={isImprovingPrompt}
-            isValid={isValid}
+            isValid={isValid && !promptMissing}
+            promptText={typedPrompt}
+            onPromptTextChange={showPromptField ? setTypedPrompt : undefined}
           />
           <Collapse in={showImrpovedPrompt} orientation="horizontal">
             <ImprovedPrompt
@@ -489,4 +545,5 @@ ImprovePromptDrawer.propTypes = {
   existingPrompt: PropTypes.string,
   onApplyPrompt: PropTypes.func,
   promptFor: PropTypes.number,
+  askForPrompt: PropTypes.bool,
 };

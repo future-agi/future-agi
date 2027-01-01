@@ -916,6 +916,12 @@ class WebSocketMessage:
     subscription_description: str
 
 
+@dataclass
+class RateLimitMessage(WebSocketMessage):
+    # One is sent per refused call, so the page keeps a closed one closed.
+    type: str = "rate_limit_notification"
+
+
 def insert_subscription_tier_entries(subscription_tier_entries):
     try:
         for tier in subscription_tier_entries:
@@ -1153,6 +1159,11 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
     exceeded, the latest such timestamp is the first time all windows admit a
     call.
     """
+    # Self-hosted (OSS/EE) installs do not enforce SaaS plan API rate limits
+    # (matching check_if_row_limit_reached and Entitlements.can_create).
+    if not DeploymentMode.is_cloud():
+        return False, {}
+
     if api_call_type in BYOK_EVALUATOR_CALLS or source == FIX_CHECK_RUN_EVAL_SOURCE:
         return False, {}
 
@@ -1401,7 +1412,7 @@ def log_api_call(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1571,7 +1582,7 @@ def log_and_deduct_cost_for_api_request(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1836,6 +1847,7 @@ def log_and_deduct_cost_for_resource_request(
                         amount=max(total_rows, 1),
                         properties={
                             "source": api_call_type,
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "total_rows": total_rows,
                         },
                     )
@@ -1889,9 +1901,9 @@ def deduct_cost_for_request(
         source_id = str(source_id)
 
     try:
-        organization_subscription = OrganizationSubscription.objects.filter(
-            organization=organization
-        ).first()
+        organization_subscription = create_organization_subscription_if_not_exists(
+            organization
+        )
 
         if api_call_type == "voice_call":
             # Always compute the duration-based cost from the Pricing table

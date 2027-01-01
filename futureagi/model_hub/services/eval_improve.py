@@ -7,11 +7,13 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import Any
 
+import structlog
 from django.db.models import F
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import OwnerChoices
-from model_hub.models.develop_dataset import Cell, Column
+from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.models.evals_metric import (
     EvalTemplate,
     EvalTemplateVersion,
@@ -23,12 +25,19 @@ from model_hub.services.eval_agreement import (
     bounded,
 )
 from model_hub.services.eval_agreement_stats import finite
+from model_hub.services.eval_run_admission import run_refusal
+from model_hub.utils.judge_instructions import with_instructions
+from model_hub.utils.workspace_scope import workspace_filter
+
+logger = structlog.get_logger(__name__)
 
 MAX_ROWS = 100
 MAX_INPUT_BYTES = 200000
 MAX_SCORE_CALLS = 24
 MAX_CANDIDATES = 3
 REQUEST_SECONDS = 30
+EXPORT_BATCH_ROWS = 300
+MAX_EXPORT_BYTES = 20_000_000
 
 
 class ImproveDeadlineExceeded(APIException):
@@ -96,9 +105,9 @@ def _current_template(organization, workspace, template_id):
     ):
         raise NotFound("Evaluation not found.")
     template = EvalTemplate.no_workspace_objects.filter(
+        workspace_filter(workspace),
         pk=template_id,
         organization=organization,
-        workspace=workspace,
         deleted=False,
     ).first()
     if template is None:
@@ -115,10 +124,10 @@ def _current_template(organization, workspace, template_id):
         EvalTemplateVersion.no_workspace_objects.filter(
             eval_template=template,
             organization=organization,
-            workspace=workspace,
             deleted=False,
         )
-        .order_by("-version_number")
+        # The version it scores with: the flagged default, else the newest.
+        .order_by("-is_default", "-version_number")
         .first()
     )
     # All changes are on an in-memory copy. Saving remains the separate versions API.
@@ -135,9 +144,14 @@ def _current_template(organization, workspace, template_id):
             setattr(template, field, deepcopy(value))
     instructions = template.criteria or template.config.get("rule_prompt") or ""
     model = template.model or template.config.get("model")
-    if template.config.get(
-        "eval_type_id"
-    ) != "CustomPromptEvaluator" or template.config.get("messages"):
+    # The app stores the instructions as the one system message too, which the
+    # judge does not read again; any other turn is a prompt this cannot improve.
+    messages = template.config.get("messages") or []
+    other_turns = len(messages) > 1 or any(
+        not isinstance(message, dict) or message.get("role") != "system"
+        for message in messages
+    )
+    if template.config.get("eval_type_id") != "CustomPromptEvaluator" or other_turns:
         raise ValidationError(
             "Improve currently supports instruction-based LLM judges."
         )
@@ -155,7 +169,7 @@ def _current_template(organization, workspace, template_id):
     )
 
 
-def _own_credential(model, organization, workspace):
+def own_credential(model, organization, workspace):
     """The workspace's stored key for a judge model, as the eval runner finds
     it, or None when the model runs on a managed route (Turing models, or a
     managed binding). A model with neither a key nor a route is refused with
@@ -189,8 +203,32 @@ def improvement_options(organization, workspace, template_id):
     return {"mode": "improve", **current}
 
 
+def labelled_inputs(binding, row_ids):
+    """``{row_id: inputs}`` of the rows whose mapped inputs are all available, for
+    an export: read in batches, with one limit on what a single answer holds."""
+    result: dict[str, dict[str, Any]] = {}
+    size = 0
+    for start in range(0, len(row_ids), EXPORT_BATCH_ROWS):
+        batch = [{"row_id": row_id} for row_id in row_ids[start:][:EXPORT_BATCH_ROWS]]
+        for example in _inputs(binding, batch, None):
+            if example["inputs"] is None:
+                continue
+            size += len(json.dumps(example["inputs"], default=str).encode())
+            if size > MAX_EXPORT_BYTES:
+                raise AgreementTooLarge(
+                    "The labelled inputs are too large for one export. "
+                    "Choose a source with fewer labelled rows."
+                )
+            result[example["row_id"]] = example["inputs"]
+    return result
+
+
 def _inputs(binding, pairs, template):
-    """Resolve only this binding's mapped cells, never its output/label columns."""
+    """Resolve only this binding's mapped cells, never its output/label columns.
+
+    Without a ``template`` (an export) a row the judge could not read has ``inputs``
+    None instead of refusing them all, and the caller limits the size.
+    """
     from uuid import UUID
 
     from model_hub.views.eval_runner import (
@@ -263,18 +301,25 @@ def _inputs(binding, pairs, template):
                 }
             return {"column": label, "value": val, "status": "ok", "note": None}
 
-    if not mapping or any(
-        key not in mapping for key in template.config.get("required_keys", [])
-    ):
-        raise ValidationError("Map the judge's inputs before improving it.")
+    required = template.config.get("required_keys", []) if template is not None else []
+    if not mapping or any(key not in mapping for key in required):
+        raise ValidationError(
+            "Map the judge's inputs before improving it."
+            if template is not None
+            else "Map the judge's inputs on its dataset first."
+        )
     column_ids = set()
     for key, refs in mapping.items():
         if key == "call_type":
             continue
         for ref in refs if isinstance(refs, list) else [refs]:
+            if not ref and template is None:
+                continue
             if not ref or ref.lower() in {"output", "prompt_chain"}:
                 raise ValidationError(
                     "Map saved dataset inputs before improving this judge."
+                    if template is not None
+                    else "This evaluation reads a run's output, not saved dataset inputs."
                 )
             column_id, _ = _extract_column_id_and_path(ref)
             try:
@@ -300,7 +345,6 @@ def _inputs(binding, pairs, template):
         Cell.no_workspace_objects.filter(
             dataset_id=binding.dataset_id,
             dataset__organization_id=binding.organization_id,
-            dataset__workspace_id=binding.workspace_id,
             dataset__deleted=False,
             row_id__in=row_ids,
             row__dataset_id=F("dataset_id"),
@@ -316,25 +360,47 @@ def _inputs(binding, pairs, template):
     examples = []
     for pair in pairs:
         values = {}
+        states: set[str] = set()
         for key, refs in mapping.items():
             many = isinstance(refs, list)
             parts = [
                 _resolve_input(ref, columns, cells_by_row[pair["row_id"]], key=key)
                 for ref in (refs if many else [refs])
+                if ref or template is not None
             ]
-            if not parts or any(part["status"] != "ok" for part in parts):
+            if template is not None and (
+                not parts or any(part["status"] != "ok" for part in parts)
+            ):
                 raise ValidationError(
                     "Every labelled row needs available mapped inputs."
                 )
-            values[key] = (
-                [part["value"] for part in parts] if many else parts[0]["value"]
-            )
-        examples.append({**pair, "inputs": values})
+            if not parts:
+                continue
+            states.update(part["status"] for part in parts)
+            # A run sends an empty cell as empty text.
+            found = [
+                part["value"] if part["value"] is not None else "" for part in parts
+            ]
+            values[key] = found if many else found[0]
+        usable = "ok" in states and "error" not in states
+        examples.append({**pair, "inputs": values if usable else None})
+    if template is None:
+        return examples
     if len(json.dumps(examples, ensure_ascii=False).encode()) > MAX_INPUT_BYTES:
         raise AgreementTooLarge(
             "The labelled inputs are too large for one improvement request."
         )
     return examples
+
+
+def _row_labels(rows):
+    """Each dataset row's number by its id, as people name a row."""
+    return {
+        str(pk): f"Row {order + 1}"
+        for pk, order in Row.no_workspace_objects.filter(
+            id__in=[row["row_id"] for row in rows]
+        ).values_list("id", "order")
+    }
 
 
 def _apply_edits(instructions, edits):
@@ -440,12 +506,14 @@ def _generate(
         raise ImproveModelFailure() from exc
     # Provenance and all agreement scores are server-computed, never model assertions.
     row_ids = [row["row_id"] for row in drafting]
+    labels = _row_labels(drafting)
+    row_labels = [labels.get(row_id, row_id) for row_id in row_ids]
     return [
         {
             "kind": c["kind"],
             "clause": c["clause"],
             "source": "labels",
-            "from": {"row_ids": row_ids, "row_labels": row_ids},
+            "from": {"row_ids": row_ids, "row_labels": row_labels},
         }
         for c in candidates
     ]
@@ -458,7 +526,8 @@ def _build_judge(template, instructions, model, organization, workspace, deadlin
     _check_deadline(deadline)
     definition = deepcopy(template)
     definition.criteria = instructions
-    definition.config["rule_prompt"] = instructions
+    # As a save stores it, so the draft is scored as it would judge.
+    definition.config = with_instructions(definition.config, instructions)
     try:
         evaluator, _ = create_eval_instance(
             eval_class=get_eval_class("CustomPromptEvaluator"),
@@ -498,6 +567,16 @@ def _build_judge(template, instructions, model, organization, workspace, deadlin
     return _bound_model(evaluator, deadline)
 
 
+def _used_so_far(evaluator):
+    """The model cost and tokens of every call an evaluator has made."""
+    cost = getattr(evaluator, "cost", None) or {}
+    return {
+        "cost": cost.get("total_cost"),
+        "unpriced": cost_is_unknown(cost),
+        "tokens": dict(getattr(evaluator, "token_usage", None) or {}),
+    }
+
+
 def _score(
     template,
     instructions,
@@ -508,6 +587,8 @@ def _score(
     numeric,
     deadline,
     evaluator=None,
+    *,
+    runs,
 ):
     evaluator = evaluator or _build_judge(
         template,
@@ -527,12 +608,14 @@ def _score(
         } <= {"Passed", "Failed"}
         for row in examples:
             _check_deadline(deadline)
+            used = _used_so_far(evaluator)
             batch = evaluator.run(
                 **{
                     **row["inputs"],
                     "required_keys": template.config.get("required_keys", []),
                 }
             )
+            runs.append((evaluator, used, _used_so_far(evaluator)))
             _check_deadline(deadline)
             if len(batch.eval_results) != 1 or batch.eval_results[0] is None:
                 raise ValueError("Missing judge result")
@@ -573,12 +656,79 @@ def _disagreements(examples, scores):
     ]
 
 
-def improve_judge(organization, workspace, template_id, data):
+def _count_judge_runs(runs, template, model, organization, workspace):
+    """Count each judge call of an answered request like any other evaluation run.
+
+    ``runs`` holds an evaluator with what it had used before and after the call.
+    A request that ends without an answer is not counted, the writer's call that
+    drafts candidates isn't an evaluation run, and the gateway meters a managed
+    judge's calls itself. A lost count never fails the answer.
+    """
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.emitter import emit
+        from ee.usage.utils.event_properties import token_usage_properties
+    except ImportError:
+        return
+    from sdk.utils.helpers import (
+        _get_api_call_type,
+        _get_billing_event_type,
+        _without_unconfigured_jev_label,
+    )
+
+    try:
+        billing = BillingConfig.get()
+        api_call_type = _without_unconfigured_jev_label(
+            _get_api_call_type(model), model, template, template.config
+        )
+        for evaluator, before, after in runs:
+            if evaluator._managed_route_active():
+                continue
+            # An evaluator adds its calls up; an unknown price counts as none.
+            model_cost = (
+                0 if after["unpriced"] else (after["cost"] or 0) - (before["cost"] or 0)
+            )
+            cost = model_cost + billing.get_eval_per_run_fee()
+            emit(
+                UsageEvent(
+                    org_id=str(organization.id),
+                    event_type=_get_billing_event_type(
+                        api_call_type, model, evaluator=evaluator
+                    ),
+                    amount=billing.calculate_ai_credits(cost),
+                    properties={
+                        "source": "eval_improve",
+                        "source_id": str(template.id),
+                        "workspace_id": str(getattr(workspace, "id", None) or ""),
+                        "raw_cost_usd": str(cost),
+                        **({"pricing_source": "unknown"} if after["unpriced"] else {}),
+                        **token_usage_properties(
+                            {
+                                name: count - before["tokens"].get(name, 0)
+                                for name, count in after["tokens"].items()
+                            }
+                        ),
+                    },
+                )
+            )
+    except Exception:
+        logger.warning("judge_improvement_usage_emit_failed", exc_info=True)
+
+
+def improve_judge(organization, workspace, template_id, data, *, datasets=None):
+    """The improvement, or the answer that refuses it for its plan or limits."""
     deadline = time.monotonic() + REQUEST_SECONDS
     template, instructions, current = _current_template(
         organization, workspace, template_id
     )
-    credential = _own_credential(current["judge_model"], organization, workspace)
+    credential = own_credential(current["judge_model"], organization, workspace)
+    refusal = run_refusal(
+        organization.id, current["judge_model"], template, template.config
+    )
+    if refusal is not None:
+        return refusal
+    runs: list[tuple[Any, dict[str, Any], dict[str, Any]]] = []
     # The source template may be a built-in whose caller-owned copy is the target.
     report = agreement_report(
         organization,
@@ -586,6 +736,7 @@ def improve_judge(organization, workspace, template_id, data):
         data.get("source_template_id", template_id),
         {"source": data["source_key"]},
         include_pairs=True,
+        datasets=datasets,
     )["report"]
     pairs = report["pairs"] if report else []
     if len(pairs) < 2:
@@ -607,10 +758,10 @@ def improve_judge(organization, workspace, template_id, data):
         )
     _check_deadline(deadline)
     binding = UserEvalMetric.no_workspace_objects.filter(
+        workspace_filter(workspace),
         pk=report["binding_id"],
         dataset_id=report["dataset_id"],
         organization=organization,
-        workspace=workspace,
         deleted=False,
         column_deleted=False,
     ).first()
@@ -672,6 +823,7 @@ def improve_judge(organization, workspace, template_id, data):
         report["numeric"],
         deadline,
         evaluator=baseline,
+        runs=runs,
     )
     before = _agreement(examples, before_scores, draft_ids)
     before["stored"] = sum(row["judge"] == row["human"] for row in examples) / len(
@@ -685,7 +837,7 @@ def improve_judge(organization, workspace, template_id, data):
             len(report["notes"].get(row["row_id"], [])) for row in drafting
         ),
     }
-    if not scoring and candidates:
+    if candidates is not None:
         for candidate in candidates:
             text = _apply_edits(instructions, [candidate])
             scores = _score(
@@ -697,12 +849,16 @@ def improve_judge(organization, workspace, template_id, data):
                 workspace,
                 report["numeric"],
                 deadline,
+                runs=runs,
             )
             candidate.update(
                 instructions=text,
                 agreement=_agreement(examples, scores, draft_ids),
                 disagreements=_disagreements(examples, scores),
             )
+        _count_judge_runs(
+            runs, template, current["judge_model"], organization, workspace
+        )
         return {**result, "candidates": candidates}
     after_scores = _score(
         template,
@@ -713,11 +869,14 @@ def improve_judge(organization, workspace, template_id, data):
         workspace,
         report["numeric"],
         deadline,
+        runs=runs,
     )
+    _count_judge_runs(runs, template, current["judge_model"], organization, workspace)
+    labels = _row_labels(examples)
     verdicts = [
         {
             "row_id": row["row_id"],
-            "row_label": row["row_id"],
+            "row_label": labels.get(row["row_id"], row["row_id"]),
             "part": "draft" if row["row_id"] in draft_ids else "check",
             "human": row["human"],
             "stored": row["judge"],

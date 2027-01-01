@@ -29,6 +29,7 @@ class RemoveUserTool(BaseTool):
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
 
+        from accounts.key_cache import disable_member_org_keys_on_commit
         from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
@@ -172,12 +173,18 @@ class RemoveUserTool(BaseTool):
                     target_user.organization_id is not None
                     and target_user.organization_id != org.id
                 )
-                # Every organization's gateway keys go with an account that is
-                # turned off, else only the keys this organization issued.
+                # Every organization's AI Gateway keys go with an account that
+                # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
-                    org if has_other_orgs else None, target_user.id
+                    org if has_other_orgs else None,
+                    target_user.id,
+                    report_organization=org,
+                    actor=actor,
                 )
                 revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
+                disabled_api_key_count = disable_member_org_keys_on_commit(
+                    target_user.id, org
+                )
                 if not has_other_orgs:
                     # Recorded as this organization's, so only it can turn the
                     # account back on. One that is already off keeps its source.
@@ -192,15 +199,18 @@ class RemoveUserTool(BaseTool):
         close_sockets_for_membership(target_user.id, org.id)
 
         # As the Members page records the same removal.
+        audit_changes: dict[str, object] = {
+            "role": removed_membership.role if removed_membership else None,
+            "level": removed_membership.level if removed_membership else None,
+        }
+        if disabled_api_key_count:
+            audit_changes["disabled_api_keys"] = disabled_api_key_count
         log_audit(
             organization=org,
             action="member.removed",
             scope="organization",
             target_id=target_user.id,
-            changes={
-                "role": removed_membership.role if removed_membership else None,
-                "level": removed_membership.level if removed_membership else None,
-            },
+            changes=audit_changes,
             actor=actor,
         )
 

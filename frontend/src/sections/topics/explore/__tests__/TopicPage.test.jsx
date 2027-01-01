@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   canWrite: true,
   explorer: null,
   closeLoop: null,
+  fixPlan: null,
   project: undefined,
   // The `enabled` argument of each project-detail read.
   projectReads: [],
@@ -107,6 +108,17 @@ vi.mock("../topic/CloseLoop", () => {
   };
   return { default: Card, CLOSE_LOOP_ID: "close-the-loop" };
 });
+// The working steps have theirs (topic/__tests__/TopicFixPlan.test.jsx).
+vi.mock("../topic/TopicFixPlan", () => ({
+  default: (props) => {
+    state.fixPlan = props;
+    return (
+      <section id="close-the-loop" tabIndex={-1}>
+        fix plan steps
+      </section>
+    );
+  },
+}));
 vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
@@ -123,6 +135,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import InsightsHubPage from "src/sections/insights-hub/InsightsHubPage";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setTopicsExploreOverride } from "../../topicsExploreFlag";
+import { setTopicsLiveOverride } from "../../topicsLiveFlag";
 import { setWhyExplainerOverride } from "../../why/whyExplainerFlag";
 import { setTopicsCloseLoopOverride } from "../closeLoopFlag";
 import TopicPage from "../TopicPage";
@@ -189,6 +202,9 @@ const crumbs = () =>
   );
 
 beforeEach(() => {
+  setTopicsLiveOverride(false);
+  setTopicsExploreOverride(false);
+  setWhyExplainerOverride(false);
   state.query = {
     source: { config, run },
     run,
@@ -202,6 +218,7 @@ beforeEach(() => {
   state.canWrite = true;
   state.explorer = null;
   state.closeLoop = null;
+  state.fixPlan = null;
   state.project = { id: "p1", name: "Support bot", source: "observe" };
   state.projectReads = [];
   state.realProjectRead = false;
@@ -211,6 +228,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  setTopicsLiveOverride(null);
+  setTopicsExploreOverride(null);
+  setWhyExplainerOverride(null);
   setTopicsCloseLoopOverride(null);
   setTopicsTabOverride(null);
   delete Element.prototype.scrollIntoView;
@@ -607,14 +628,19 @@ describe("TopicPage", () => {
       for (const name of ["Fix plan", "New report", "Check every session"])
         expect(screen.queryByRole("button", { name })).toBeNull();
       expect(screen.getByText(`explorer ${TOPIC}`)).toBeInTheDocument();
+      // The numbers stay: the card without its steps.
+      expect(screen.getByText("fix plan card")).toBeInTheDocument();
+      expect(state.fixPlan).toBeNull();
     });
 
     it("shows no fix plan card or button with the flag off", () => {
       setTopicsTabOverride(true);
+      setTopicsCloseLoopOverride(false);
       renderAt();
       expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
-      expect(screen.queryByText("fix plan card")).toBeNull();
+      expect(screen.queryByText("fix plan steps")).toBeNull();
       expect(state.closeLoop).toBeNull();
+      expect(state.fixPlan).toBeNull();
     });
 
     it("needs the Topics flag as well as its own", () => {
@@ -623,23 +649,26 @@ describe("TopicPage", () => {
       renderAt();
       expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
       expect(state.closeLoop).toBeNull();
+      expect(state.fixPlan).toBeNull();
     });
 
-    it("puts the card under the header, on the topic's report", () => {
+    // Without the explore views it offered one step and three marked "Soon",
+    // although all four work.
+    it("puts the working steps under the header, on the topic's report", async () => {
       turnOn();
       renderAt();
-      expect(screen.getByText("fix plan card")).toBeInTheDocument();
-      expect(state.closeLoop).toMatchObject({
+      const card = await screen.findByText("fix plan steps");
+      expect(state.closeLoop).toBeNull();
+      expect(state.fixPlan).toMatchObject({
         projectId: "p1",
-        lensId: "short",
+        lens: "short",
         topic: expect.objectContaining({ id: TOPIC, name: NAME }),
-        config,
         run,
         sample: sampleOf(config, run),
         askDenied: false,
+        onEval: expect.any(Function),
       });
       // Between the header and the topic's categories.
-      const card = screen.getByText("fix plan card");
       const explorer = screen.getByText(`explorer ${TOPIC}`);
       expect(
         card.compareDocumentPosition(explorer) &
@@ -647,18 +676,20 @@ describe("TopicPage", () => {
       ).toBeTruthy();
     });
 
-    it("passes on a denied Instant eval, so the card hides its steps", () => {
+    it("passes on a denied Instant eval, so its steps are left out", async () => {
       turnOn();
       state.denied = new Set(["instant_eval"]);
       renderAt();
-      expect(state.closeLoop.askDenied).toBe(true);
+      await screen.findByText("fix plan steps");
+      expect(state.fixPlan.askDenied).toBe(true);
     });
 
-    it("scrolls to the card from the header's Fix plan button", () => {
+    it("scrolls to the card from the header's Fix plan button", async () => {
       turnOn();
       const scroll = vi.fn();
       Element.prototype.scrollIntoView = scroll;
       renderAt();
+      await screen.findByText("fix plan steps");
       fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
       expect(scroll).toHaveBeenCalledTimes(1);
       expect(scroll.mock.contexts[0]).toBe(
@@ -674,6 +705,7 @@ describe("TopicPage", () => {
       renderAt("gone");
       expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
       expect(state.closeLoop).toBeNull();
+      expect(state.fixPlan).toBeNull();
     });
   });
 });

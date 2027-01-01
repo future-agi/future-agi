@@ -908,5 +908,120 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
         self.assertIn("image: temporalio/admin-tools:1.29.7", distributed_text)
 
 
+class StandaloneLogHandoffTests(unittest.TestCase):
+    """The root handoff protects Django logs before uid 10001 takes over."""
+
+    START_SCRIPT = STANDALONE / "bin" / "start"
+
+    def test_start_prepares_existing_logs_before_dropping_root(self):
+        with tempfile.TemporaryDirectory(prefix="standalone-logs-") as tmp:
+            root = Path(tmp)
+            logs = root / "tfc" / "logs"
+            logs.mkdir(parents=True)
+            wsgi = logs / "wsgi.log"
+            wsgi.write_text("created by an early root manage.py\n")
+            outside = root / "outside.log"
+            outside.write_text("keep this target untouched\n")
+            (logs / "rotated.log").symlink_to(outside)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            calls = root / "chown.calls"
+            (fake_bin / "chown").write_text(
+                '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$PREPARE_LOG"\n'
+            )
+            (fake_bin / "chown").chmod(0o755)
+
+            def run_prepare(path: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        "bash",
+                        "-euo",
+                        "pipefail",
+                        "-c",
+                        'source "$1"; prepare_backend_logs "$2"',
+                        "test",
+                        str(self.START_SCRIPT),
+                        str(path),
+                    ],
+                    env={
+                        "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                        "LC_ALL": "C",
+                        "PREPARE_LOG": str(calls),
+                    },
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+
+            result = run_prepare(logs)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(wsgi.exists())
+            self.assertEqual(outside.read_text(), "keep this target untouched\n")
+            fresh_logs = root / "fresh" / "tfc" / "logs"
+            fresh_logs.mkdir(parents=True)
+            fresh_result = run_prepare(fresh_logs)
+            self.assertEqual(fresh_result.returncode, 0, fresh_result.stderr)
+            self.assertTrue((fresh_logs / "wsgi.log").is_file())
+            chown_calls = calls.read_text().splitlines()
+            self.assertTrue(any("10001:10001" in call for call in chown_calls))
+            self.assertTrue(any(str(wsgi) in call for call in chown_calls))
+
+        start = self.START_SCRIPT.read_text()
+        self.assertLess(
+            start.rfind("prepare_backend_logs"), start.index("exec setpriv")
+        )
+
+    def test_install_migration_and_manage_execs_are_uid_10001_for_standalone(self):
+        install = (ROOT / "bin" / "install").read_text()
+        self.assertIn('APP_EXEC_USER="--user 10001"', install)
+        for command in (
+            '( $DC exec -T $APP_EXEC_USER "$APP_SVC" python -c',
+            "sql_ddl_raw=$($DC exec -T $APP_EXEC_USER",
+            'backfill_rerun="$DC exec -T ${APP_EXEC_USER_TEXT}-e',
+            "if backfill_out=$($DC exec -T $APP_EXEC_USER",
+            "if cu_out=$(printf '%s\\n' \"$USER_PASS\" | $DC exec -T $APP_EXEC_USER",
+        ):
+            self.assertIn(command, install)
+
+        powershell = (ROOT / "bin" / "install.ps1").read_text()
+        self.assertIn("$AppExecUserArgs = @()", powershell)
+        self.assertIn(
+            "if ($AppService -eq 'app') { $AppExecUserArgs = @('--user', '10001') }",
+            powershell,
+        )
+        self.assertIn("$ExecUserArgs", powershell)
+        for command in (
+            "@ExecUserArgs $Service python -c",
+            "@AppExecUserArgs -e SERVICE_TYPE=bootstrap",
+            '@AppExecUserArgs -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=',
+        ):
+            self.assertIn(command, powershell)
+
+    def test_standalone_manage_commands_are_explicitly_uid_10001(self):
+        paths = (
+            ROOT / "INSTALLATION.md",
+            ROOT / ".env.example",
+            ROOT / "deploy" / "env-reference.toml",
+            ROOT / "deploy" / "update" / "README.md",
+            ROOT / "futureagi" / "omega_hub" / "ops" / "RUNBOOK.md",
+            ROOT
+            / "futureagi"
+            / "tracer"
+            / "services"
+            / "derived_metrics"
+            / "schema_install.py",
+        )
+        for path in paths:
+            for line in path.read_text().splitlines():
+                if re.search(r"docker compose exec.*\bapp python manage\.py", line):
+                    self.assertIn("--user 10001", line, path)
+
+        setup = (ROOT / "futureagi" / "tfc" / "utils" / "install_setup.py").read_text()
+        self.assertIn(
+            'user = "--user 10001 " if service == "app" else ""',
+            setup,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

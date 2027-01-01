@@ -391,6 +391,237 @@ def test_dataset_size_lookup_uses_the_organization_key(
     assert sent == [{"Authorization": f"Bearer {ORG_KEY}"}]
 
 
+# --- size: the requested subset's own row count ------------------------------
+
+SUBSET_SIZES = [
+    {"config": "ParaphraseRC", "split": "train", "num_rows": 5},
+    {"config": "SelfRC", "split": "train", "num_rows": 3},
+]
+
+
+def _size_reply(monkeypatch, splits):
+    def fake_get(url, headers=None, timeout=None):
+        return _http_response(200, {"size": {"splits": splits}})
+
+    monkeypatch.setattr(f"{CREATE_MODULE}.requests.get", fake_get)
+
+
+def _subset_request(**overrides):
+    return {
+        "name": "Subset import",
+        "model_type": "GenerativeLLM",
+        "huggingface_dataset_name": REPO,
+        "huggingface_dataset_config": "SelfRC",
+        "huggingface_dataset_split": "train",
+        **overrides,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "splits",
+    [SUBSET_SIZES, SUBSET_SIZES[::-1]],
+    ids=["larger-first", "smaller-first"],
+)
+@pytest.mark.parametrize(
+    ("subset", "num_rows"),
+    [("ParaphraseRC", 5), ("SelfRC", 3), (" SelfRC ", 3)],
+    ids=["paraphrase", "self", "padded"],
+)
+def test_size_lookup_matches_the_subset_and_the_split(
+    organization, monkeypatch, subset, num_rows, splits
+):
+    from model_hub.views.datasets.create.huggingface import (
+        CreateDatasetFromHuggingFaceView,
+    )
+
+    _size_reply(monkeypatch, splits)
+
+    info = CreateDatasetFromHuggingFaceView().get_huggingface_dataset_info(
+        REPO, "train", organization.id, subset
+    )
+
+    assert info == {
+        "config": subset.strip(),
+        "split": "train",
+        "num_rows": num_rows,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "subset_args",
+    [(), (None,), ("",), ("  ",)],
+    ids=["omitted", "none", "empty", "spaces"],
+)
+def test_size_lookup_without_a_subset_matches_the_split_only(
+    organization, monkeypatch, subset_args
+):
+    from model_hub.views.datasets.create.huggingface import (
+        CreateDatasetFromHuggingFaceView,
+    )
+
+    _size_reply(monkeypatch, SUBSET_SIZES)
+
+    info = CreateDatasetFromHuggingFaceView().get_huggingface_dataset_info(
+        REPO, "train", organization.id, *subset_args
+    )
+
+    assert info == SUBSET_SIZES[0]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("subset", "split"),
+    [("Unknown", "train"), ("SelfRC", "validation")],
+    ids=["unknown-subset", "split-of-another-subset"],
+)
+def test_size_lookup_never_falls_back_to_another_subset(
+    organization, monkeypatch, subset, split
+):
+    from model_hub.views.datasets.create.huggingface import (
+        CreateDatasetFromHuggingFaceView,
+    )
+
+    other_split = {"config": "ParaphraseRC", "split": "validation", "num_rows": 2}
+    _size_reply(monkeypatch, [*SUBSET_SIZES, other_split])
+
+    response = CreateDatasetFromHuggingFaceView().get_huggingface_dataset_info(
+        REPO, split, organization.id, subset
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "splits",
+    [SUBSET_SIZES, SUBSET_SIZES[::-1]],
+    ids=["larger-first", "smaller-first"],
+)
+@pytest.mark.parametrize(
+    ("subset", "num_rows"),
+    [("ParaphraseRC", 5), ("SelfRC", 3)],
+    ids=["paraphrase", "self"],
+)
+def test_create_without_a_row_count_uses_the_requested_subset(
+    auth_client, import_boundary, monkeypatch, subset, num_rows, splits
+):
+    _size_reply(monkeypatch, splits)
+
+    response = auth_client.post(
+        CREATE_URL,
+        _subset_request(huggingface_dataset_config=subset),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    dataset = Dataset.no_workspace_objects.get(
+        id=response.json()["result"]["dataset_id"]
+    )
+    rows = Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
+    assert rows.count() == num_rows
+    _, usage_kwargs = import_boundary["usage"][0]
+    assert usage_kwargs["config"] == {"total_rows": num_rows}
+    _, args, _ = import_boundary["activity"][0]
+    assert args[1:4] == (REPO, subset, "train")
+    assert args[5] == num_rows
+    assert len(args[7]) == num_rows
+
+
+@pytest.mark.django_db
+def test_create_with_an_unknown_subset_returns_the_lookup_error(
+    auth_client, organization, import_boundary, monkeypatch
+):
+    _size_reply(monkeypatch, SUBSET_SIZES)
+
+    response = auth_client.post(
+        CREATE_URL,
+        _subset_request(huggingface_dataset_config="Unknown"),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert "Unable to load dataset from Hugging Face" in str(response.json())
+    assert import_boundary == {"preview": [], "activity": [], "usage": []}
+    assert not Dataset.no_workspace_objects.filter(organization=organization).exists()
+    assert not Row.no_workspace_objects.filter(
+        dataset__organization=organization
+    ).exists()
+
+
+def _size_failure(monkeypatch, failure):
+    def fake_get(url, headers=None, timeout=None):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(f"{CREATE_MODULE}.requests.get", fake_get)
+
+
+SIZE_LOOKUP_FAILURES = pytest.mark.parametrize(
+    "failure",
+    [
+        requests.exceptions.ConnectionError("size service unreachable"),
+        _http_response(503),
+        _http_response(200, {"size": {"splits": SUBSET_SIZES[:1]}}),
+    ],
+    ids=["unreachable", "server-error", "subset-not-listed"],
+)
+
+
+@pytest.mark.django_db
+@SIZE_LOOKUP_FAILURES
+def test_create_with_a_row_count_continues_when_the_size_lookup_fails(
+    auth_client, import_boundary, monkeypatch, failure
+):
+    _size_failure(monkeypatch, failure)
+
+    response = auth_client.post(CREATE_URL, _subset_request(num_rows=2), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    dataset = Dataset.no_workspace_objects.get(
+        id=response.json()["result"]["dataset_id"]
+    )
+    rows = Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
+    assert rows.count() == 2
+    _, usage_kwargs = import_boundary["usage"][0]
+    assert usage_kwargs["config"] == {"total_rows": 2}
+    _, args, _ = import_boundary["activity"][0]
+    assert args[1:4] == (REPO, "SelfRC", "train")
+    assert args[5] == 2
+    assert len(args[7]) == 2
+
+
+@pytest.mark.django_db
+@SIZE_LOOKUP_FAILURES
+def test_create_without_a_row_count_stops_when_the_size_lookup_fails(
+    auth_client, organization, import_boundary, monkeypatch, failure
+):
+    _size_failure(monkeypatch, failure)
+
+    response = auth_client.post(CREATE_URL, _subset_request(), format="json")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert import_boundary == {"preview": [], "activity": [], "usage": []}
+    assert not Dataset.no_workspace_objects.filter(organization=organization).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("size", [{}, {"num_rows": None}], ids=["omitted", "null"])
+def test_create_without_any_row_count_is_refused(
+    auth_client, organization, import_boundary, monkeypatch, size
+):
+    _size_reply(monkeypatch, [{"config": "SelfRC", "split": "train", **size}])
+
+    response = auth_client.post(CREATE_URL, _subset_request(), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Unable to create dataset from Hugging Face" in str(response.json())
+    assert import_boundary == {"preview": [], "activity": [], "usage": []}
+    assert not Dataset.no_workspace_objects.filter(organization=organization).exists()
+
+
 # --- configuration: one resolved commit -------------------------------------
 
 

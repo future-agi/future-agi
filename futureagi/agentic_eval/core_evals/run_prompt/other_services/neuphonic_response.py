@@ -16,13 +16,17 @@ Authentication: API key via X-API-KEY header
 Endpoint: https://api.neuphonic.com/sse/speak/{lang_code}
 """
 
-import requests
-import time
-import json
 import base64
-import wave
+import binascii
 import io
+import json
+import wave
+
+import requests
 import structlog
+from urllib3.exceptions import ReadTimeoutError
+
+from ._http import read_timeout_error, tts_post
 
 logger = structlog.get_logger(__name__)
 
@@ -159,35 +163,59 @@ def neuphonic_speech_response(run_prompt_instance, start_time, api_key):
     payload = {k: v for k, v in payload.items() if v is not None}
 
     logger.info(
-        f"Neuphonic AI TTS request initiated - voice: {voice_name}, input_length: {len(input_text)}"
+        "Neuphonic AI TTS request initiated",
+        voice=voice_name,
+        input_length=len(input_text),
     )
 
     # Send request to SSE endpoint
-    response = requests.post(url, json=payload, headers=headers, stream=True)
-    response.raise_for_status()
+    with tts_post(
+        url, "Neuphonic", json=payload, headers=headers, stream=True
+    ) as response:
+        response.raise_for_status()
 
-    # Process SSE stream - audio chunks are base64-encoded and sent in 'data:' events
-    audio_content = b""
-    for line in response.iter_lines():
-        if line:
-            decoded_line = line.decode("utf-8")
-            # SSE events start with "data:" prefix
-            if decoded_line.startswith("data:"):
-                try:
-                    data_str = decoded_line[5:].strip()
-                    if not data_str:
-                        continue
+        # Process SSE stream. Audio chunks are base64-encoded data events.
+        audio_content = b""
+        try:
+            for line in response.iter_lines():
+                if line:
+                    decoded_line = line.decode("utf-8")
+                    # SSE events start with "data:" prefix
+                    if decoded_line.startswith("data:"):
+                        try:
+                            data_str = decoded_line[5:].strip()
+                            if not data_str:
+                                continue
 
-                    json_data = json.loads(data_str)
+                            json_data = json.loads(data_str)
 
-                    # Extract base64-encoded audio chunk from nested structure
-                    if "data" in json_data and "audio" in json_data["data"]:
-                        audio_chunk = base64.b64decode(json_data["data"]["audio"])
-                        audio_content += audio_chunk
-                except (json.JSONDecodeError, IndexError, base64.binascii.Error) as e:
-                    logger.warning(
-                        f"Neuphonic SSE: Could not process line: '{decoded_line}', error: {e}"
-                    )
+                            # Extract base64-encoded audio chunk from nested structure
+                            if "data" in json_data and "audio" in json_data["data"]:
+                                audio_chunk = base64.b64decode(
+                                    json_data["data"]["audio"]
+                                )
+                                audio_content += audio_chunk
+                        except (
+                            json.JSONDecodeError,
+                            IndexError,
+                            binascii.Error,
+                        ) as e:
+                            logger.warning(
+                                "Neuphonic SSE could not process line",
+                                line=decoded_line,
+                                error=e,
+                            )
+        except (
+            requests.exceptions.ReadTimeout,
+            requests.exceptions.ConnectionError,
+            ReadTimeoutError,
+        ) as error:
+            if isinstance(error, requests.exceptions.ConnectTimeout):
+                raise
+            clean_error = read_timeout_error("Neuphonic", error)
+            if clean_error is not None:
+                raise clean_error from None
+            raise
 
     if not audio_content:
         raise Exception("No audio data received from Neuphonic API")

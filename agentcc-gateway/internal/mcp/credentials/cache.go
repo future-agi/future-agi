@@ -100,6 +100,7 @@ type Token struct {
 	AccessToken       string
 	ExpiresAt         time.Time
 	CredentialVersion int
+	Metadata          map[string]string
 }
 
 func (t Token) String() string {
@@ -182,15 +183,16 @@ func (c *TokenCache) indexKey(orgID, serverID string) string {
 
 // sealedToken is the sealed payload: the token and the key it belongs to.
 type sealedToken struct {
-	V                 int    `json:"v"`
-	OrgID             string `json:"org_id"`
-	UserID            string `json:"user_id"`
-	EndUserID         string `json:"end_user_id,omitempty"`
-	ServerID          string `json:"server_id"`
-	Shared            bool   `json:"shared,omitempty"`
-	AccessToken       string `json:"access_token"`
-	ExpiresAtMs       int64  `json:"expires_at_ms"`
-	CredentialVersion int    `json:"credential_version"`
+	V                 int               `json:"v"`
+	OrgID             string            `json:"org_id"`
+	UserID            string            `json:"user_id"`
+	EndUserID         string            `json:"end_user_id,omitempty"`
+	ServerID          string            `json:"server_id"`
+	Shared            bool              `json:"shared,omitempty"`
+	AccessToken       string            `json:"access_token"`
+	ExpiresAtMs       int64             `json:"expires_at_ms"`
+	CredentialVersion int               `json:"credential_version"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
 }
 
 // ErrBadKey is an org, user or server id that has no valid shape; it is
@@ -240,7 +242,7 @@ func (c *TokenCache) open(k Key, sealed string) (Token, bool) {
 	if p.OrgID != k.OrgID || p.UserID != k.UserID || p.EndUserID != k.EndUserID || p.ServerID != k.ServerID || p.Shared != k.Shared || p.AccessToken == "" {
 		return Token{}, false
 	}
-	return Token{AccessToken: p.AccessToken, ExpiresAt: time.UnixMilli(p.ExpiresAtMs), CredentialVersion: p.CredentialVersion}, true
+	return Token{AccessToken: p.AccessToken, ExpiresAt: time.UnixMilli(p.ExpiresAtMs), CredentialVersion: p.CredentialVersion, Metadata: p.Metadata}, true
 }
 
 // TTL is how long tok may be cached from now: until RefreshBefore ahead of
@@ -289,7 +291,7 @@ func (c *TokenCache) seal(k Key, tok Token) (string, time.Duration, error) {
 		return "", 0, nil
 	}
 	raw, err := json.Marshal(sealedToken{V: 1, OrgID: k.OrgID, UserID: k.UserID, EndUserID: k.EndUserID, ServerID: k.ServerID, Shared: k.Shared,
-		AccessToken: tok.AccessToken, ExpiresAtMs: tok.ExpiresAt.UnixMilli(), CredentialVersion: tok.CredentialVersion})
+		AccessToken: tok.AccessToken, ExpiresAtMs: tok.ExpiresAt.UnixMilli(), CredentialVersion: tok.CredentialVersion, Metadata: tok.Metadata})
 	if err != nil {
 		return "", 0, err
 	}

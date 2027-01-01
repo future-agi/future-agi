@@ -29,7 +29,7 @@ detect_public_ip() {
 
 print_summary() { # frontend port, backend port
   local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url api_url gateway_port
-  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles
+  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles manage_exec_user
   lan_ip=$(detect_lan_ip)
 
   collector_http_port=$(env_value FI_COLLECTOR_OTLP_HTTP_PORT 4318)
@@ -43,21 +43,16 @@ print_summary() { # frontend port, backend port
   [[ -n "$api_url" ]] || api_url="http://localhost:${backend_port}"
   api_url="${api_url%/}"
   gateway_port=$(env_value AGENTCC_GATEWAY_PORT 8090)
-  if _env_raw FI_UI_BIND; then
-    ui_bind=$(env_value FI_UI_BIND "")
-  else
-    ui_bind="127.0.0.1"
-  fi
-  if _env_raw FI_GATEWAY_BIND; then
-    gateway_bind=$(env_value FI_GATEWAY_BIND "")
-  else
-    gateway_bind="127.0.0.1"
-  fi
+  # Unset or empty: every interface.
+  ui_bind=$(env_value FI_UI_BIND "")
+  gateway_bind=$(env_value FI_GATEWAY_BIND "")
   ui_url="http://localhost:${frontend_port}"
   upgrade_cmd="git pull && ./bin/install"
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then
     upgrade_cmd+=" --from-source"
   fi
+  manage_exec_user=""
+  [[ "$APP_SVC" == app ]] && manage_exec_user="--user 10001 "
   if (( DISTRIBUTED == 1 )); then
     setup_line="Distributed setup: one container per service"
   else
@@ -82,15 +77,16 @@ print_summary() { # frontend port, backend port
   elif [[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" ]]; then
     say "  ${BOLD}${YELLOW}1. Create your account (ACTION REQUIRED)${RESET}"
     say "     The stack is running, but no account was created. Create one with:"
-    say "     ${BOLD}$DC exec ${APP_SVC} python manage.py create_user${RESET}"
+    say "     ${BOLD}$DC exec ${manage_exec_user}${APP_SVC} python manage.py create_user${RESET}"
     say "     or sign up at ${ui_url}"
   else
     say "  ${BOLD}1. Create your account${RESET}"
     say "     ${ui_url}   ${DIM}(a short setup check, then sign-up)${RESET}"
   fi
-  # The UI binds to FI_UI_BIND (127.0.0.1 by default) and calls the API at
-  # VITE_HOST_API (http://localhost:8000 when unset): other devices reach a
-  # working UI only once FI_UI_BIND exposes it and VITE_HOST_API names this host.
+  # The UI binds to FI_UI_BIND (127.0.0.1 in a new install, every interface when
+  # unset) and calls the API at VITE_HOST_API (http://localhost:8000 when unset):
+  # other devices reach a working UI only once FI_UI_BIND exposes it and
+  # VITE_HOST_API names this host.
   host_api=$(env_value VITE_HOST_API "")
   if [[ "$ui_bind" == "127.0.0.1" || "$ui_bind" == "localhost" || "$ui_bind" == "::1" ]]; then
     if [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]]; then

@@ -137,6 +137,7 @@ from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
 from agentcc.services.mcp_credentials import SERVER_ID, origin_of
+from agentcc.services.mcp_shared_oauth import _is_intuit_issuer
 from agentcc.services.mcp_user_credential_lifecycle import lock_identity
 from agentcc.services.org_config_writer import lock_org
 
@@ -145,6 +146,8 @@ logger = structlog.get_logger(__name__)
 Kind = AgentccMCPCredential.Kind
 Scope = AgentccMCPCredential.Scope
 Status = AgentccMCPCredential.Status
+
+NO_PKCE_VERIFIER = "pkce-disabled"
 
 CONNECT_TTL = timedelta(minutes=10)
 CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
@@ -259,6 +262,7 @@ class Discovery:
     # What the authorization server's own metadata lists. It may serve more than
     # this resource, so it is never asked for as a whole (``cap_scopes``).
     issuer_scopes: tuple[str, ...] = ()
+    pkce: bool = True
 
 
 @dataclass(frozen=True)
@@ -1629,11 +1633,12 @@ def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": redirect_uri,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
         "state": state,
         "resource": found.resource,
     }
+    if getattr(found, "pkce", True):
+        query["code_challenge"] = challenge
+        query["code_challenge_method"] = "S256"
     if not found.resource:
         del query["resource"]
     if found.scopes:
@@ -1956,15 +1961,16 @@ def _sign_in_client(
         raise ConnectRefused(refused.code, str(refused), refused.status) from None
     if org_app_result is not None:
         found, client_ref = org_app_result
+        is_org = client_ref.source == connect_clients.ORG
         client = connect_clients.Client(
             client_ref.client_id,
-            connect_clients.ORG,
+            connect_clients.ORG if is_org else connect_clients.PLATFORM,
             connect_clients.auth_method(
                 connect_clients.declared_auth(entry), found.auth_methods
             )
             or connect_clients.POST,
         )
-        return found, client, True, callback_url()
+        return found, client, is_org, callback_url()
     found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
@@ -2131,7 +2137,7 @@ def _begin(
             raise ConnectRefused(
                 "connect_cancelled", "Disconnect cancelled this sign-in", 409
             )
-    verifier = secrets.token_urlsafe(48)
+    verifier = secrets.token_urlsafe(48) if getattr(found, "pkce", True) else None
     state = secrets.token_urlsafe(32)
     cookie = secrets.token_urlsafe(32)
     if mode != AgentccMCPConnectState.Mode.END_USER:
@@ -2148,11 +2154,13 @@ def _begin(
         # The stored hash authenticates the nonce and start binding together.
         # The browser cannot substitute a server binding or app without it.
         cookie = f"{cookie}.{server_binding}.{app_id}"
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-        .rstrip(b"=")
-        .decode()
-    )
+    challenge = ""
+    if verifier is not None:
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
     now = timezone.now()
     if end_user is None:
         AgentccMCPConnectState.objects.filter(
@@ -2174,7 +2182,9 @@ def _begin(
         cookie_hash=_hash(cookie),
         individual_authenticated=end_user is None,
         cancellation_generation=generation,
-        encrypted_verifier=encrypt_token(verifier),
+        # The encrypted field is deliberately non-null and rejects cleartext;
+        # use an encrypted marker for OAuth providers that do not issue PKCE.
+        encrypted_verifier=encrypt_token(verifier or NO_PKCE_VERIFIER),
         issuer=found.issuer,
         token_endpoint=found.token_endpoint,
         client_id=client.client_id,
@@ -2193,11 +2203,12 @@ def _begin(
         "response_type": "code",
         "client_id": client.client_id,
         "redirect_uri": row.redirect_uri,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
         "state": state,
         "resource": found.resource,
     }
+    if getattr(found, "pkce", True):
+        query["code_challenge"] = challenge
+        query["code_challenge_method"] = "S256"
     if not found.resource:
         del query["resource"]  # a declared OAuth 2 server (K2) names no resource
     if found.scopes:
@@ -2348,6 +2359,9 @@ def _complete_consumed(row, params, cookies, name, part):
     code = params.get("code")
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
+    row._callback_metadata = (
+        oauth_callback_metadata(params) if _is_intuit_issuer(row.issuer) else {}
+    )
     org, user = row.organization, row.user
     if hosted:
         return _complete_end_user(row, code, done)
@@ -2612,6 +2626,11 @@ def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": (
+            dict(getattr(row, "_callback_metadata", {}) or {})
+            if _is_intuit_issuer(row.issuer)
+            else {}
+        ),
         "origin": row.origin,
     }
     with transaction.atomic():
@@ -2698,8 +2717,8 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
     if client.confidential:
         entry = server_entry(org.pk, row.server_id) or {}
         org_only = bool(row.org_only)
-        own_token_type = bool(
-            row.org_only and connector_org_app_oauth.is_org_app_server(entry)
+        own_token_type = connector_org_app_oauth.signed_in_as_declared(
+            entry, row.issuer, row.client_id, org_only=org_only
         )
         try:
             issued, ref = connect_clients.issuing(
@@ -2721,9 +2740,11 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": row.redirect_uri,
-            "code_verifier": decrypt_token(row.encrypted_verifier),
             "resource": row.resource,
         }
+        verifier = decrypt_token(row.encrypted_verifier)
+        if verifier and verifier != NO_PKCE_VERIFIER:
+            form["code_verifier"] = verifier
         if not row.resource:
             del form["resource"]
     except Exception as error:  # noqa: BLE001 - boundary exception handling
@@ -2762,11 +2783,24 @@ def _client_error(response) -> str | None:
     return None
 
 
+def oauth_callback_metadata(params) -> dict[str, str]:
+    """Capture non-secret OAuth callback metadata used by provider paths."""
+    if not isinstance(params, Mapping):
+        return {}
+    realm = params.get("realmId")
+    if not isinstance(realm, str):
+        return {}
+    realm = realm.strip()
+    if not realm or len(realm) > 128 or not realm.isascii() or not realm.isalnum():
+        return {}
+    return {"realmId": realm}
+
+
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
     """The tokens of a 200 token response (RFC 6749 5.1), sealed; None for
     anything else. Never raises. The token type is Bearer, or with
-    ``any_token_type`` any non-empty one: a server that signs in only with the
-    organization's own OAuth app (``connector_org_app_oauth``) may name its
+    ``any_token_type`` any non-empty one: a server that signs in only with a
+    client registered in advance (``connector_org_app_oauth``) may name its
     own (Slack's user token method answers ``user``), and the gateway presents
     the token as a bearer token either way."""
     try:
@@ -2818,6 +2852,7 @@ def _store_tokens(
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": dict(getattr(row, "_callback_metadata", {}) or {}),
         "origin": row.origin,
     }
     with transaction.atomic():

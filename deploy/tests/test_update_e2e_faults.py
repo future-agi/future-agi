@@ -2394,7 +2394,7 @@ class FaultOracleSuccessTests(unittest.TestCase):
 
     def backfill_suffix(self):
         exec_words = (
-            "compose", "exec", "-T", "-e", "SERVICE_TYPE=bootstrap",
+            "compose", "exec", "-T", "--user", "10001", "-e", "SERVICE_TYPE=bootstrap",
             "-e", "STARTUP_DB_MUTATION_MODE=operator", "app",
             "python", "manage.py", "harness_versions_backfill", "--auto",
         )

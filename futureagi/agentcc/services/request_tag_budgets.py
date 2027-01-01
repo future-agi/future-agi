@@ -8,7 +8,9 @@ before, until somebody saves it again (AgentccHeldRequestTags). The gateway is t
 never stored in them (agentcc-gateway internal/plugins/budget/request_tags.go).
 """
 
+import math
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -18,13 +20,18 @@ logger = structlog.get_logger(__name__)
 
 REQUEST_TAGS = "request_tags"
 _NAMES = (REQUEST_TAGS, "requestTags")
+# What a gateway of the release before does not know in a budget's entry: the mark, and
+# that model limits hold without a limit above them.
+_NEWER_NAMES = (*_NAMES, "per_model_alone", "perModelAlone")
+_LEVELS = ("teams", "users", "keys", "tags")
 # The page waits for the gateway's count, and shows the rest without it.
 READ_SECONDS = 2.0
 
 OLDER_GATEWAY = (
     "Saved. The gateway is of an older version: it does not count a tag in "
     "x-agentcc-tags or in a request's metadata yet, so tag budgets hold what they "
-    "held before. Update the gateway."
+    "held before. Nor does it apply the model limits of a budget that has no limit of "
+    "its own. Update the gateway."
 )
 _OLDER_GATEWAY_SECONDS = 60 * 60
 
@@ -132,20 +139,33 @@ def _only_warns(entry: Mapping[str, Any]) -> bool:
 
 def without_request_tags(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """The settings as a gateway of the release before takes them. None when they hold
-    nothing that it does not know."""
-    tags = _tags(payload.get("budgets"))
-    plain = {
-        name: _parts(entry)[0] if isinstance(entry, Mapping) else entry
-        for name, entry in tags.items()
-    }
-    if plain == tags:
+    nothing that it does not know: the mark, and ``per_model_alone``. Both go at once,
+    because it names only the first one."""
+    budgets = payload.get("budgets")
+    if not isinstance(budgets, Mapping):
         return None
-    return {**payload, "budgets": {**payload["budgets"], "tags": plain}}
+    plain = {
+        level: {name: _without_newer_names(entry) for name, entry in entries.items()}
+        for level in _LEVELS
+        if isinstance(entries := budgets.get(level), Mapping)
+    }
+    if all(plain[level] == budgets[level] for level in plain):
+        return None
+    return {**payload, "budgets": {**budgets, **plain}}
+
+
+def _without_newer_names(entry: Any) -> Any:
+    if not isinstance(entry, Mapping):
+        return entry
+    return {name: value for name, value in entry.items() if name not in _NEWER_NAMES}
 
 
 def refuses_request_tags(error: Any) -> bool:
-    """Whether a gateway refused the settings for the mark alone."""
-    return getattr(error, "status_code", None) == 400 and REQUEST_TAGS in str(error)
+    """Whether a gateway refused the settings for one of the names that
+    ``without_request_tags`` takes out."""
+    return getattr(error, "status_code", None) == 400 and any(
+        name in str(error) for name in _NEWER_NAMES
+    )
 
 
 def _older_gateway_key(org_id: Any) -> str:
@@ -172,29 +192,64 @@ def older_gateway_note(org_id: Any) -> dict[str, str]:
     return {"gateway_warning": OLDER_GATEWAY} if older else {}
 
 
-def tag_budget_spend(org_id: Any, period: str) -> dict[str, dict[str, Any]]:
-    """What the gateway counted in ``period`` for each tag budget of the organization.
+def gateway_budget_spend(
+    org_id: Any, period: str, *, include_tags: bool = False
+) -> tuple[Decimal | None, dict[str, dict[str, Any]]]:
+    """What the gateway counted in ``period`` for the org budget and, optionally,
+    each tag budget of the organization.
 
-    ``tag_spend`` holds the amounts. ``tag_spend_since`` says for a budget whose spend
-    is not known since when the gateway counts it, where it can say that.
+    Returns ``(org_spend, tag_extra)`` where ``org_spend`` is a ``Decimal`` when the
+    gateway reports a known org spend for ``period`` (or ``None`` otherwise), and
+    ``tag_extra`` holds ``tag_spend`` and ``tag_spend_since`` when ``include_tags``
+    is true.
     """
     from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 
     spend: dict[str, float] = {}
     since: dict[str, str] = {}
+    org_spend: Decimal | None = None
     try:
         answer = get_gateway_client().get_tag_budgets(org_id, timeout=READ_SECONDS)
     except (GatewayClientError, ValueError) as error:
         # An older gateway has no such answer, and one may be away.
         logger.info("tag_budget_spend_unknown", error_class=type(error).__name__)
         answer = None
-    tags = answer.get("tags") if isinstance(answer, Mapping) else None
-    for name, one in (tags if isinstance(tags, Mapping) else {}).items():
-        if not isinstance(one, Mapping) or one.get("period") != period:
-            continue
-        spent = one.get("spent_usd")
-        if isinstance(spent, int | float) and not isinstance(spent, bool):
-            spend[str(name)] = float(spent)
-        elif isinstance(one.get("counts_since"), str):
-            since[str(name)] = one["counts_since"]
-    return {"tag_spend": spend, "tag_spend_since": since}
+    if isinstance(answer, Mapping):
+        org_entry = answer.get("org")
+        if isinstance(org_entry, Mapping) and org_entry.get("period") == period:
+            raw_org = org_entry.get("spent_usd")
+            if (
+                isinstance(raw_org, int | float)
+                and not isinstance(raw_org, bool)
+                and math.isfinite(raw_org)
+                and raw_org >= 0
+            ):
+                org_spend = Decimal(str(raw_org))
+        if include_tags:
+            tags = answer.get("tags")
+            for name, one in (tags if isinstance(tags, Mapping) else {}).items():
+                if not isinstance(one, Mapping) or one.get("period") != period:
+                    continue
+                spent = one.get("spent_usd")
+                if (
+                    isinstance(spent, int | float)
+                    and not isinstance(spent, bool)
+                    and math.isfinite(spent)
+                ):
+                    spend[str(name)] = float(spent)
+                elif isinstance(one.get("counts_since"), str):
+                    since[str(name)] = one["counts_since"]
+    tag_extra: dict[str, dict[str, Any]] = (
+        {"tag_spend": spend, "tag_spend_since": since} if include_tags else {}
+    )
+    return org_spend, tag_extra
+
+
+def tag_budget_spend(org_id: Any, period: str) -> dict[str, dict[str, Any]]:
+    """What the gateway counted in ``period`` for each tag budget of the organization.
+
+    ``tag_spend`` holds the amounts. ``tag_spend_since`` says for a budget whose spend
+    is not known since when the gateway counts it, where it can say that.
+    """
+    _, tag_extra = gateway_budget_spend(org_id, period, include_tags=True)
+    return tag_extra

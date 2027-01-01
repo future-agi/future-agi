@@ -9,6 +9,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// orgBudgetSpend is what the organization budget counted in its current period.
+type orgBudgetSpend struct {
+	Period   string   `json:"period"`
+	SpentUSD *float64 `json:"spent_usd"`
+}
+
 // tagBudgetSpend is what one tag budget counted in its current period: every
 // request that carries the tag, also those the budget is not held to yet.
 type tagBudgetSpend struct {
@@ -27,8 +33,10 @@ func (s *Server) SetTagBudgetSpend(spend func(orgID, key, period string) (usd fl
 }
 
 // adminOrgTagBudgets serves GET /-/orgs/{org_id}/budgets/tags: the spend of each
-// tag budget of one org, by its key. Request logs cannot answer it: they are not
-// always stored, and the gateway holds the budget to its own count.
+// tag budget of one org, by its key, along with the organization budget's live
+// spend in its configured period. Request logs cannot answer either in full:
+// logs are not always stored, and unpriced calls under blocking budgets are
+// counted conservatively only by the gateway.
 func (s *Server) adminOrgTagBudgets(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
@@ -39,8 +47,16 @@ func (s *Server) adminOrgTagBudgets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tags := map[string]tagBudgetSpend{}
+	var orgSpend *orgBudgetSpend
 	if s.TenantStore != nil {
 		if org := s.TenantStore.Get(orgID); org != nil && org.Budgets != nil {
+			orgPeriod := cmp.Or(org.Budgets.OrgPeriod, org.Budgets.DefaultPeriod, "monthly")
+			if s.budgetLevelSpend != nil {
+				if usd, known := s.budgetLevelSpend(orgID, "org", "", orgPeriod); known {
+					usd = models.SpendUSD(usd)
+					orgSpend = &orgBudgetSpend{Period: orgPeriod, SpentUSD: &usd}
+				}
+			}
 			for key, level := range org.Budgets.Tags {
 				if level == nil {
 					continue
@@ -60,7 +76,11 @@ func (s *Server) adminOrgTagBudgets(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	answer := map[string]any{"org_id": orgID, "tags": tags}
+	if orgSpend != nil {
+		answer["org"] = orgSpend
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"org_id": orgID, "tags": tags})
+	_ = json.NewEncoder(w).Encode(answer)
 }

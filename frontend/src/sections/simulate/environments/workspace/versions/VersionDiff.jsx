@@ -165,12 +165,24 @@ const groupByFields = (changed) => {
 
 function SuiteDiff({ diff }) {
   const added = list(diff?.added).map(String);
+  // Added again after an earlier version dropped them; the server lists these
+  // apart from the added ones.
+  const restored = list(diff?.restored).map(String);
   const removed = list(diff?.removed);
   const changed = Object.entries(diff?.changed || {});
   return (
     <Stack spacing={1.5}>
       {added.length > 0 && (
         <ChangeGroup title={COPY.scenariosAdded} change={{ added }} />
+      )}
+      {restored.length > 0 && (
+        <ChangeGroup title={COPY.scenariosRestored}>
+          <NameLine
+            label={COPY.restored}
+            names={restored}
+            tone="status.success.fg"
+          />
+        </ChangeGroup>
       )}
       {removed.length > 0 && (
         <Stack

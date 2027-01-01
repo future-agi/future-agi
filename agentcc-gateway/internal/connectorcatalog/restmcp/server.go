@@ -97,7 +97,8 @@ func New(apps []*App, o Options) (*Server, error) {
 // line, the ones refused before dispatch included.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	app := s.apps[r.URL.Path]
+	served := s.apps[r.URL.Path]
+	app := served.forRequest(r)
 	refuse := func(status int, id json.RawMessage, code int, message, outcome string, data json.RawMessage) {
 		writeError(w, status, id, code, message, data)
 		s.log.Info("connectors request", "app", appID(app), "status", status, "outcome", outcome,
@@ -156,7 +157,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	s.dispatch(w, r, app, msg, era, cred, start)
+	s.dispatch(w, r, app, msg, era, cred, start, served.sharesPath())
 }
 
 // badMessage is a body readMessage refuses.

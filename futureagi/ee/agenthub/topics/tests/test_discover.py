@@ -11,7 +11,6 @@ import json
 import re
 import zlib
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -204,8 +203,6 @@ class World:
         self.cutoff = None
         self.cutoff_asked = []
         self.arrival = lambda i: None
-        # Sessions whose full content the loader could not read.
-        self.unavailable: set[int] = set()
         monkeypatch.setattr(rows, "count_population", self.count_population)
         monkeypatch.setattr(rows, "pick_rows", self.pick_rows)
         monkeypatch.setattr(discover, "_organization_id", self.organization_id)
@@ -260,9 +257,7 @@ class World:
         self.load_options.append(kwargs)
         # Handed back out of order: the sample's order is what counts.
         return {
-            sid: UnitText(unit_id=sid, content_unavailable=True)
-            if int(sid[1:]) in self.unavailable
-            else UnitText(
+            sid: UnitText(
                 unit_id=sid,
                 session_id=sid,
                 content=_content(int(sid[1:])),
@@ -821,6 +816,65 @@ class TestModelErrors:
         assert not unread & set(want)
         assert len(want) == 500 - len(unread)
 
+    @pytest.mark.parametrize("basic_only", [True, False])
+    def test_a_session_that_cannot_be_redacted_is_left_out(
+        self, world, monkeypatch, basic_only
+    ):
+        """One such session made the first sort, and the preview, fail for the
+        whole project. With none that can be redacted, nothing is read."""
+        from tracer.utils import pii_scrubber
+
+        unscannable = ["(case 3)"]
+
+        def scan(text, **kwargs):
+            if any(part in text for part in unscannable):
+                return pii_scrubber.UNSCANNABLE_VALUE
+            return text
+
+        monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: True)
+        monkeypatch.setattr(pii_scrubber, "scrub_pii_in_string", scan)
+        monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
+        settings = {"sample_size": 60, "redact_pii": True, "basic_only": basic_only}
+
+        result = _run(**settings)
+
+        want = _ids(_lens(result, "want"))
+        assert result["summarised"] == 59
+        assert set(want) == set(_all_ids(60)) - {"s003"}
+
+        unscannable.append("(case ")
+        with pytest.raises(InsightModelError, match="could not read these sessions"):
+            _run(**settings)
+
+    def test_without_a_model_nothing_is_kept_as_it_was_written(
+        self, world, monkeypatch
+    ):
+        """No model set up reads in basic mode, by itself: redacted first, and
+        never a whole message as the summary, as when Basic was chosen."""
+        from ee.agenthub.topics import read
+        from tracer.utils import pii_scrubber
+
+        def no_setup():
+            raise InsightModelSetupError("fix it", "model_setup")
+
+        monkeypatch.setattr(discover, "_reader", lambda: read.read_unit)
+        monkeypatch.setattr(read.llm, "check_setup", no_setup)
+        monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: True)
+        monkeypatch.setattr(
+            pii_scrubber,
+            "scrub_pii_in_string",
+            lambda text, **kwargs: text.replace("password", "<HIDDEN>"),
+        )
+        monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
+
+        result = _run(sample_size=60, redact_pii=True, keep=True)
+
+        readings = result["readings"]
+        assert len(readings) == 60
+        for reading in readings.values():
+            assert reading["reading_mode"] == "basic"
+            assert "password" not in str(reading) and "Please" not in str(reading)
+
     def test_nothing_read_is_an_error(self, world):
         world.fail_reading = lambda i: InsightModelError("no")
 
@@ -859,36 +913,6 @@ class TestRetention:
         kept = set(_all_ids()[150:])
         for topic in result["topics"]:
             assert set(topic["session_ids"]) <= kept
-
-    def test_a_session_whose_content_cannot_be_read_is_counted_not_expired(
-        self, world, monkeypatch
-    ):
-        logged: list[tuple[str, dict]] = []
-        monkeypatch.setattr(
-            discover,
-            "logger",
-            SimpleNamespace(
-                info=lambda event, **fields: logged.append((event, fields)),
-                warning=lambda event, **fields: None,
-            ),
-        )
-        world.cutoff = CUTOFF
-        world.arrival = lambda i: END
-        # Lost or corrupt deduplicated items: no text and no arrival.
-        world.unavailable = set(range(10))
-
-        result = _run()
-
-        assert sorted(world.prompts) == list(range(10, 500))
-        assert result["summarised"] == 490
-        [fields] = [f for event, f in logged if event == "topics_discovered"]
-        # Why the sample fell out of summarised, by count and reason.
-        assert fields["sampled"] == 500
-        assert fields["content_unavailable"] == 10
-        assert fields["expired"] == 0
-        assert fields["not_loaded"] == 0 and fields["no_text"] == 0
-        assert fields["summarised"] == 490
-        assert not any("case" in repr(f) for _, f in logged)
 
     def test_without_a_retention_limit_an_unknown_arrival_is_read(self, world):
         result = _run()

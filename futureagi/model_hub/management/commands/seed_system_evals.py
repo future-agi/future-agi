@@ -73,13 +73,27 @@ logger = structlog.get_logger(__name__)
 # 58: add seven pure-Python code-specialist CustomCodeEval templates (283-289).
 # 59: add four hybrid voice CustomCodeEval templates (253-256).
 # 60: add trace-backed tool_call_loop_repetition evaluator (220).
-SYSTEM_EVALS_VERSION = 60
+# 61: latency_check, fleiss_kappa and code_complexity score 0 again when the
+#     graded text cannot be parsed: an error stops an SDK batch and drops the
+#     row from an average. Only audio_signal_metrics still raises (its settings).
+#     tone matches v1.68.0 without choice_scores.
+# 62: list the 43 CUA, simulation, voice, code-specialist and misc code evals
+#     that were hidden, and add 17 judges: reasoning (368-372), healthcare
+#     (373-376), finance (377-380) and sales (381-384).
+# 63: answer_similarity's PhoneticSimilarity comparator uses standard Soundex
+#     (vowels separate repeated codes: Tymczak -> T522, Honeyman -> H555).
+# 64: count repeated actions in order-independent trajectory_match scores.
+SYSTEM_EVALS_VERSION = 64
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
 _SEED_EVALS_LOCK_KEY = 0x5EED_E7A1
 
 SYSTEM_EVALS_DIR = Path(__file__).resolve().parent.parent.parent / "system_evals"
+
+# The libyaml parser builds the same safe types as yaml.safe_load, much faster.
+# PyYAML leaves it out when it was built without libyaml.
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def load_yaml_evals():
@@ -92,7 +106,7 @@ def load_yaml_evals():
         for filepath in sorted(dirpath.glob("*.yaml")):
             try:
                 with open(filepath) as f:
-                    data = yaml.safe_load(f)
+                    data = yaml.load(f, Loader=_YAML_SAFE_LOADER)
                 if data:
                     data["_source_file"] = str(filepath.relative_to(SYSTEM_EVALS_DIR))
                     data["_track"] = subdir
@@ -116,6 +130,9 @@ def seed_evals(dry_run=False, force=False, verbose=False):
 
     from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
+    from tracer.services.eval_tasks.reconciler import (
+        carry_revisions_over_template_refresh,
+    )
 
     with transaction.atomic():
         # Serialise concurrent seeders. pg_advisory_xact_lock releases at
@@ -223,7 +240,10 @@ def seed_evals(dry_run=False, force=False, verbose=False):
                 "allow_copy",
                 "updated_at",
             ]
-            system_templates.bulk_update(to_update, update_fields)
+            # An upgrade is not a user edit: continuous eval tasks keep their
+            # results instead of re-running, and re-billing, their history.
+            with carry_revisions_over_template_refresh([t.pk for t in to_update]):
+                system_templates.bulk_update(to_update, update_fields)
 
         # Update version cache
         try:

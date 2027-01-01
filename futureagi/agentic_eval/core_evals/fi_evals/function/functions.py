@@ -4357,6 +4357,7 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
+    from collections import Counter
 
     def _parse_actions(val):
         if val is None:
@@ -4406,45 +4407,44 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
             "reason": f"Trajectory strict: {common}/{len(exp)} prefix match, score={score:.4f}",
         }
 
-    elif mode == "unordered":
-        actual_set = set(actual)
-        exp_set = set(exp)
-        intersection = actual_set & exp_set
-        union = actual_set | exp_set
-        score = len(intersection) / len(union) if union else 1.0
+    def _key(action):
+        # Keep structured actions distinct from literal strings containing JSON.
+        if isinstance(action, (dict, list)):
+            return (json.dumps(action, sort_keys=True),)
+        return action
+
+    def _describe(counts):
+        # Structured keys can include tool arguments.
+        if any(isinstance(key, tuple) for key in counts):
+            return f"{sum(counts.values())} action(s)"
+        return str(dict(counts))
+
+    actual_counts = Counter(_key(a) for a in actual)
+    expected_counts = Counter(_key(e) for e in exp)
+    if mode == "unordered":
+        matched = sum((actual_counts & expected_counts).values())
+        union = sum((actual_counts | expected_counts).values())
         return {
-            "result": score,
-            "reason": f"Trajectory unordered: {len(intersection)}/{len(union)} matched",
+            "result": matched / union,
+            "reason": f"Unordered: {matched}/{union}",
         }
 
-    elif mode == "subset":
-        exp_set = set(exp)
-        actual_set = set(actual)
-        if exp_set.issubset(actual_set):
-            return {
-                "result": 1.0,
-                "reason": f"All {len(exp_set)} expected actions found in actual",
-            }
-        missing = exp_set - actual_set
-        score = 1.0 - len(missing) / len(exp_set)
+    if mode == "subset":
+        missing = expected_counts - actual_counts
+        if not missing:
+            return {"result": 1.0, "reason": "All expected found"}
         return {
-            "result": score,
-            "reason": f"Subset: {len(exp_set) - len(missing)}/{len(exp_set)} expected found, missing: {missing}",
+            "result": (len(exp) - sum(missing.values())) / len(exp),
+            "reason": f"Subset: missing {_describe(missing)}",
         }
 
-    elif mode == "superset":
-        actual_set = set(actual)
-        exp_set = set(exp)
-        if actual_set.issubset(exp_set):
-            return {
-                "result": 1.0,
-                "reason": f"All {len(actual_set)} actual actions within expected",
-            }
-        extra = actual_set - exp_set
-        score = 1.0 - len(extra) / len(actual_set)
+    if mode == "superset":
+        extra = actual_counts - expected_counts
+        if not extra:
+            return {"result": 1.0, "reason": "All actual within expected"}
         return {
-            "result": score,
-            "reason": f"Superset: {len(extra)} unexpected actions: {extra}",
+            "result": (len(actual) - sum(extra.values())) / len(actual),
+            "reason": f"Superset: extra {_describe(extra)}",
         }
 
     return {"result": 0.0, "reason": f"Unknown trajectory match mode: {mode}"}
@@ -4523,8 +4523,9 @@ def regex_pii_detection(text, detect_types=None, **kwargs):
 
     Args:
         text (str): Text to scan for PII.
-        detect_types (list, optional): Types to detect. Default: all.
-            Options: ssn, credit_card, phone, email, ip_address
+        detect_types (list or str, optional): Types to detect. Default: all.
+            Options: ssn, credit_card, phone, email, ip_address.
+            Unknown or empty selectors fail closed.
 
     Returns:
         dict: {"result": bool (True=no PII found), "reason": str}
@@ -4550,15 +4551,9 @@ def regex_pii_detection(text, detect_types=None, **kwargs):
         ),
     }
 
-    if detect_types:
-        if isinstance(detect_types, str):
-            try:
-                detect_types = json.loads(detect_types)
-            except (json.JSONDecodeError, ValueError):
-                detect_types = [t.strip() for t in detect_types.split(",")]
-        active_patterns = {k: v for k, v in patterns.items() if k in detect_types}
-    else:
-        active_patterns = patterns
+    active_patterns, error = _select_detect_types(detect_types, patterns)
+    if error:
+        return error
 
     found = []
     for pii_type, (pattern, label) in active_patterns.items():

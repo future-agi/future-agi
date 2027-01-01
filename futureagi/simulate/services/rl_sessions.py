@@ -1605,7 +1605,8 @@ def wait_for_boot(
 
 _TOOL_FORMATS = ("ors", "openai", "anthropic", "mcp")
 _TOOLS_CACHE = "rl_sandbox_tools:v1:"
-_TOOLS_NEGATIVE_CACHE = "rl_sandbox_tools_neg:v1:"
+# v2: an entry holds only what is true for every organization that plays the environment.
+_TOOLS_NEGATIVE_CACHE = "rl_sandbox_tools_neg:v2:"
 _TOOLS_INFLIGHT_CACHE = "rl_sandbox_tools_inflight:v1:"
 _TOOLS_CACHE_SECONDS = 7 * 24 * 60 * 60
 _TOOLS_NEGATIVE_SECONDS = 60
@@ -1652,10 +1653,13 @@ def _tools_cache_base(playable: Playable) -> str:
     if playable.lock is not None:
         return f"lock:{playable.lock.id}:{playable.lock.environment_version.hash}"
     if playable.environment_release is not None and playable.suite_release is not None:
-        return (
+        base = (
             f"release:{playable.environment_release.digest}"
             f":{playable.suite_release.digest}"
         )
+        # A ready release is shared; an organization's own release answers for it alone.
+        owner = playable.suite_release.organization_id
+        return base if owner is None else f"{base}:{owner}"
     return f"name:{playable.public_name}"
 
 
@@ -1842,6 +1846,22 @@ def _boot_failure_negative(exc: BaseException) -> dict[str, Any]:
     }
 
 
+_ENDED_SESSION_CODES = frozenset(
+    {"session_closed", "session_expired", "session_cancelled"}
+)
+
+
+def _concerns_only_the_caller(playable: Playable, exc: BaseException) -> bool:
+    """Whether a discovery's error is about the organization that started it and not about
+    the environment: its credits or, on a release, the end of its own session. Such an
+    error is never remembered, as the entry answers everyone who plays the environment."""
+    if not isinstance(exc, HostedHarnessError):
+        return False
+    return exc.code == "out_of_credits" or (
+        playable.lock is None and exc.code in _ENDED_SESSION_CODES
+    )
+
+
 def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] | None:
     cached = _cache_get(_tools_cache_key(playable, fmt))
     if isinstance(cached, (bytes, bytearray)):
@@ -2009,7 +2029,8 @@ def run_tools_discovery(
                     # capacity, a failed boot) is remembered like a timeout, so the next
                     # GET answers with the named error instead of "starting" and does not
                     # boot again (OME-2209).
-                    _set_tools_negative(playable, _boot_failure_negative(exc))
+                    if not _concerns_only_the_caller(playable, exc):
+                        _set_tools_negative(playable, _boot_failure_negative(exc))
                     if not isinstance(exc, HostedHarnessError):
                         logger.exception(
                             "rl_tools_discovery_boot_failed",
@@ -2098,6 +2119,17 @@ def discover_tools(
                 getattr(request, "org_api_key", None) if request is not None else None
             )
             api_key_id = str(api_key.id) if api_key is not None else None
+            if request is not None and organization_id is not None:
+                # The caller's own refusal over credits, answered to the caller only.
+                try:
+                    require_rl_usage(playable.lock, organization_id)
+                except HostedHarnessError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - the discovery checks usage again
+                    logger.warning(
+                        "rl_tools_usage_check_failed",
+                        error_type=type(exc).__name__,
+                    )
             _cache_set(inflight_key, 1, _discovery_lock_timeout())
             try:
                 _start_tools_discovery(
@@ -5695,6 +5727,7 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
     emitted = 0
     base_props = {
         "session_id": str(session.id),
+        "workspace_id": str(getattr(session, "workspace_id", None) or ""),
         "provider_ref": str(getattr(session, "provider_ref", "") or ""),
         "vcpu": vcpu,
         "ram_gib": ram_gib,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -113,6 +114,9 @@ type Metering struct {
 	allowanceOverrides map[string]int64
 	now                func() time.Time // dates a check; its month is the counters' month
 
+	// enforceHardCaps enables Cloud free/developer hard-cap enforcement.
+	enforceHardCaps bool
+
 	failOpenLoggedAt atomic.Int64  // unix nanoseconds of the last fail-open log line
 	failOpenUnlogged atomic.Uint64 // fail-open checks not yet reported in a log line
 }
@@ -148,7 +152,34 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 		log.Warn("metering lua script load failed, the first quota check loads it", "err", err)
 	}
 
-	return &Metering{rdb: rdb, pg: pgRead, log: log, allowanceOverrides: loadEnvAllowanceOverrides(), now: time.Now}
+	return &Metering{
+		rdb:                rdb,
+		pg:                 pgRead,
+		log:                log,
+		allowanceOverrides: loadEnvAllowanceOverrides(),
+		now:                time.Now,
+		enforceHardCaps:    true,
+	}
+}
+
+// SetEnforceHardCaps controls whether Cloud free/developer hard-cap allowances
+// (observe_ingest_gb, storage, tracing_events) are enforced. Call before
+// serving requests; self-hosted collectors turn this off so orgs without a
+// Cloud subscription row never hit Cloud free-tier trace caps.
+func (m *Metering) SetEnforceHardCaps(enabled bool) {
+	if m == nil {
+		return
+	}
+	m.enforceHardCaps = enabled
+}
+
+// EnforceHardCaps reports whether Cloud free/developer hard-cap allowances are
+// enforced by this Metering instance.
+func (m *Metering) EnforceHardCaps() bool {
+	if m == nil {
+		return false
+	}
+	return m.enforceHardCaps
 }
 
 // CheckUsage checks if an org can perform a billable action. A nil Metering
@@ -176,76 +207,105 @@ func (m *Metering) checkUsage(ctx context.Context, orgID, eventType string, amou
 		return CheckResult{Allowed: true}
 	}
 
-	plan, err := m.getCachedPlan(ctx, orgID)
-	if err != nil {
-		if isCounterStoreError(err) {
-			return m.failOpen("plan", orgID, dimension, err)
-		}
-		m.log.Warn("plan lookup failed, refusing", "err", err, "org", orgID)
-		return quotaUnavailable(dimension)
-	}
-
-	if hardCapPlans[plan] {
-		// Honor explicit per-org quota overrides (including strict 0), canonical
-		// PlanEntitlement limits, and non-expiring lifetime counters when present.
-		qMetaCtx, qMetaCancel := context.WithTimeout(ctx, redisRequestTimeout)
-		metaPipe := m.rdb.Pipeline()
-		quotaOverrideCmd := metaPipe.Get(qMetaCtx, fmt.Sprintf("quota:%s:%s", orgID, dimension))
-		lifetimeExistsCmd := metaPipe.Exists(qMetaCtx, LifetimeUsageKey(orgID, dimension))
-		_, metaErr := metaPipe.Exec(qMetaCtx)
-		qMetaCancel()
-		if metaErr != nil && !errors.Is(metaErr, redis.Nil) {
-			return m.failOpen("quota metadata", orgID, dimension, metaErr)
-		}
-		overrideRaw, oErr := quotaOverrideCmd.Result()
-		allowance, hasAllowance, allowErr := m.resolveHardCapAllowance(
-			ctx, orgID, plan, dimension, overrideRaw, oErr == nil && overrideRaw != "",
-		)
-		if allowErr != nil {
-			if isCounterStoreError(allowErr) {
-				return m.failOpen("allowance", orgID, dimension, allowErr)
+	if m.enforceHardCaps {
+		plan, err := m.getCachedPlan(ctx, orgID)
+		if err != nil {
+			if isCounterStoreError(err) {
+				return m.failOpen("plan", orgID, dimension, err)
 			}
-			m.log.Warn("allowance lookup failed, refusing", "err", allowErr, "org", orgID, "dimension", dimension)
+			m.log.Warn("plan lookup failed, refusing", "err", err, "org", orgID)
 			return quotaUnavailable(dimension)
 		}
-		if hasAllowance && allowance >= 0 {
-			now := m.now().UTC()
-			usageKey := ResolveUsageKey(orgID, dimension, now, lifetimeExistsCmd.Val() > 0)
 
-			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
-			var result int64
-			var err error
-			if held != nil && usageKey == ObserveIngestKey(orgID, now) {
-				r := newIngestReservation(m.rdb, usageKey, amount)
-				result, err = r.reserve(quotaCtx, now, allowance, amount)
-				if err != nil || result != -1 {
-					*held = r
+		if hardCapPlans[plan] {
+			// Honor explicit per-org quota overrides (including strict 0), canonical
+			// PlanEntitlement limits, and non-expiring lifetime counters when present.
+			qMetaCtx, qMetaCancel := context.WithTimeout(ctx, redisRequestTimeout)
+			metaPipe := m.rdb.Pipeline()
+			quotaOverrideCmd := metaPipe.Get(qMetaCtx, fmt.Sprintf("quota:%s:%s", orgID, dimension))
+			lifetimeExistsCmd := metaPipe.Exists(qMetaCtx, LifetimeUsageKey(orgID, dimension))
+			_, metaErr := metaPipe.Exec(qMetaCtx)
+			qMetaCancel()
+			if metaErr != nil && !errors.Is(metaErr, redis.Nil) {
+				return m.failOpen("quota metadata", orgID, dimension, metaErr)
+			}
+			overrideRaw, oErr := quotaOverrideCmd.Result()
+			allowance, hasAllowance, allowErr := m.resolveHardCapAllowance(
+				ctx, orgID, plan, dimension, overrideRaw, oErr == nil && overrideRaw != "",
+			)
+			hasLifetime := lifetimeExistsCmd.Val() > 0
+			if allowErr == nil && hasLifetime && hasAllowance && allowance >= 0 {
+				// An organization from before Pricing V2 has monthly allowances, so
+				// its usage since it joined does not count against them.
+				var monthly bool
+				monthly, allowErr = m.isFromBeforePricingV2(ctx, orgID)
+				hasLifetime = !monthly
+			}
+			if allowErr != nil {
+				if isCounterStoreError(allowErr) {
+					return m.failOpen("allowance", orgID, dimension, allowErr)
 				}
-			} else {
-				result, err = checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
-					fmt.Sprintf("%d", allowance),
-					fmt.Sprintf("%d", amount),
-				).Int64()
+				m.log.Warn("allowance lookup failed, refusing", "err", allowErr, "org", orgID, "dimension", dimension)
+				return quotaUnavailable(dimension)
 			}
-			cancel()
-			if err != nil {
-				return m.failOpen("quota script", orgID, dimension, err)
-			}
-			if result == -1 {
-				return CheckResult{
-					Allowed:   false,
-					ErrorCode: "FREE_TIER_LIMIT",
-					Reason:    fmt.Sprintf("Free tier %s limit reached", dimension),
-					Dimension: dimension,
+			if hasAllowance && allowance >= 0 {
+				now := m.now().UTC()
+				usageKey := ResolveUsageKey(orgID, dimension, now, hasLifetime)
+
+				quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+				var result int64
+				var err error
+				if held != nil && usageKey == ObserveIngestKey(orgID, now) {
+					r := newIngestReservation(m.rdb, usageKey, amount)
+					result, err = r.reserve(quotaCtx, now, allowance, amount)
+					if err != nil || result != -1 {
+						*held = r
+					}
+				} else {
+					result, err = checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
+						fmt.Sprintf("%d", allowance),
+						fmt.Sprintf("%d", amount),
+					).Int64()
+				}
+				cancel()
+				if err != nil {
+					return m.failOpen("quota script", orgID, dimension, err)
+				}
+				if result == -1 {
+					return CheckResult{
+						Allowed:   false,
+						ErrorCode: "FREE_TIER_LIMIT",
+						Reason:    fmt.Sprintf("Free tier %s limit reached", dimension),
+						Dimension: dimension,
+					}
 				}
 			}
+		}
+	}
+
+	// Check unpaid-invoice payment pause first. Unlike monthly spend pauses,
+	// a payment pause never auto-clears on UTC month rollover — only on payment.
+	paymentKey := fmt.Sprintf("pause:%s:payment", orgID)
+	payCtx, payCancel := context.WithTimeout(ctx, redisRequestTimeout)
+	payPaused, payErr := m.rdb.Get(payCtx, paymentKey).Result()
+	payCancel()
+	if payErr != nil && !errors.Is(payErr, redis.Nil) {
+		return m.failOpen("pause flag payment", orgID, dimension, payErr)
+	}
+	if payErr == nil && strings.TrimSpace(payPaused) != "" {
+		return CheckResult{
+			Allowed:   false,
+			ErrorCode: "PAYMENT_PAUSED",
+			Reason:    "Usage paused — unpaid invoice requires payment",
+			Dimension: dimension,
 		}
 	}
 
 	// Check budget pause flags (per-dimension and org-wide total_spend).
 	// No key (redis.Nil) means not paused; any other error leaves the flag
-	// unknown, so the action is allowed unchecked (fail open). A flag that is
-	// read and set always refuses.
+	// unknown, so the action is allowed unchecked (fail open). A "YYYY-MM"
+	// flag from an earlier UTC month is stale and does not block.
+	currentPeriod := m.now().UTC().Format("2006-01")
 	for _, pauseDim := range []string{dimension, "total_spend"} {
 		pauseKey := fmt.Sprintf("pause:%s:%s", orgID, pauseDim)
 		pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
@@ -254,7 +314,7 @@ func (m *Metering) checkUsage(ctx context.Context, orgID, eventType string, amou
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return m.failOpen("pause flag "+pauseDim, orgID, dimension, err)
 		}
-		if err == nil && paused != "" {
+		if err == nil && isMonthlyPauseActive(paused, currentPeriod) {
 			return CheckResult{
 				Allowed:   false,
 				ErrorCode: "BUDGET_PAUSED",
@@ -364,7 +424,7 @@ func (m *Metering) getCachedTracingBillingMode(ctx context.Context, orgID string
 		return "storage", nil
 	}
 
-	if m.pg == nil {
+	if m.pg == nil || !m.enforceHardCaps {
 		return "storage", nil
 	}
 
@@ -468,4 +528,35 @@ func (m *Metering) getCachedPlan(ctx context.Context, orgID string) (string, err
 	setCancel()
 
 	return plan, nil
+}
+
+// isYearMonth reports whether s has the exact "YYYY-MM" format.
+func isYearMonth(s string) bool {
+	if len(s) != 7 || s[4] != '-' {
+		return false
+	}
+	for i, c := range s {
+		if i == 4 {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isMonthlyPauseActive reports whether a monthly pause key value is active for
+// currentPeriod ("YYYY-MM"). A "YYYY-MM" value from an earlier UTC month is a
+// stale flag left behind before month-close and does not block. Legacy values
+// (such as "1") remain active.
+func isMonthlyPauseActive(val, currentPeriod string) bool {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		return false
+	}
+	if isYearMonth(v) && v < currentPeriod {
+		return false
+	}
+	return true
 }

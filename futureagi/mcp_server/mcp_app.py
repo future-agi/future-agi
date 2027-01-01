@@ -277,6 +277,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         decrypt_oauth_token,
         is_canonical_oauth_token,
         session_hash_matches,
+        widen_pre_split_scopes,
     )
     from mcp_server.refresh_tokens import refresh_family_revocation_reason
 
@@ -381,12 +382,15 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
+    oauth_scopes = _parse_oauth_scopes(payload.get("scope"))
+    if payload.get("scope_version") is None:
+        oauth_scopes = frozenset(widen_pre_split_scopes(oauth_scopes))
     return _bind_context(
         MCPRequestContext(
             user=user,
             organization=organization,
             workspace=workspace,
-            oauth_scopes=_parse_oauth_scopes(payload.get("scope")),
+            oauth_scopes=oauth_scopes,
         )
     )
 
@@ -596,6 +600,9 @@ async def call_generated_tool(name: str, arguments: dict):
         result = _error_result(str(exc), code="INTERNAL_ERROR")
 
     latency_ms = int((time.time() - started_at) * 1000)
+    # Bookkeeping must never turn a finished tool call into an error, and
+    # each piece is guarded separately (as in views/transport.py) so a
+    # usage-recording failure does not also drop the session counters.
     try:
         await sync_to_async(record_usage)(
             session=session,
@@ -606,9 +613,12 @@ async def call_generated_tool(name: str, arguments: dict):
             error_msg=error_message,
             latency_ms=latency_ms,
         )
-        await sync_to_async(update_session_counters)(session, is_error)
     except Exception:
         logger.exception("usage_recording_failed", tool=name)
+    try:
+        await sync_to_async(update_session_counters)(session, is_error)
+    except Exception:
+        logger.exception("mcp_session_counter_update_failed", tool=name)
     return result
 
 

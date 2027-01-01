@@ -361,6 +361,9 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		} else {
 			opts.HourWriteTokens = usage.HalfDayWriteTokens
 		}
+		if !longWritePriced(rc, usage.CacheCreation != nil) {
+			opts.HourWriteTokens = 0
+		}
 	}
 	return p.priceBYOKTokens(rc, a, usage.PromptTokens, usage.CompletionTokens, opts, card, source)
 }
@@ -368,7 +371,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 // priceBYOKTokens is priceBYOKModelDBOrOrg for these token counts. The price before a
 // call comes from it too (Admission.Written), so the two cannot differ.
 func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, prompt, completion int, opts modeldb.CostOptions, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
-	db := p.listFor(rc, a, p.modelDB())
+	db := p.listFor(rc, a, p.modelDBFor(rc))
 	if db == nil || card.Request > 0 || (card.Image > 0 && !card.InputImage) || card.WebSearch > 0 || card.Reasoning > 0 {
 		return 0, false, false
 	}
@@ -504,6 +507,8 @@ func implicitAttempt(rc *models.RequestContext) models.Attempt {
 		credType = models.CredentialManaged
 		if rc.Request != nil && rc.Request.Model != "" {
 			model = rc.Request.Model
+		} else if rc.DecisionRequest != nil && rc.DecisionRequest.UpstreamModel != "" {
+			model = rc.DecisionRequest.UpstreamModel
 		}
 	}
 	return models.Attempt{

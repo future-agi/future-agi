@@ -123,13 +123,27 @@ Cloud builds mount the private `ee-billing-v2` package at
 `futureagi/ee/cloud`, where it is imported as `ee.cloud`. Open and self-hosted
 builds do not include it, and these features need it:
 
-- Automatic data-retention deletion. Without `ee.cloud`, the Temporal schedules
-  `retention-soft-delete` and `retention-hard-delete` log a WARNING
-  (`soft_delete_activity_skipped` / `hard_delete_activity_skipped`) and do not
-  delete anything. Importing `ee.usage.tasks.retention` logs
-  `retention_tasks_unavailable`. Django admin refuses to save `retention_*`
-  plan entitlements (plan defaults or per-org overrides), because nothing
-  would enforce them.
+- Automatic retention of traces, and windows that come from a billing plan.
+  Without `ee.cloud`, the Temporal schedules `retention-soft-delete` and
+  `retention-hard-delete` log a WARNING (`soft_delete_activity_skipped` /
+  `hard_delete_activity_skipped`) and do not delete anything. Importing
+  `ee.usage.tasks.retention` logs `retention_tasks_unavailable`. Django admin
+  refuses to save `retention_*` plan entitlements (plan defaults or per-org
+  overrides), because nothing would enforce them. With `ee.cloud`,
+  `retention-soft-delete` hides expired rows only where
+  `RETENTION_DELETES_DATA=true`; otherwise it logs `soft_delete_activity_skipped`
+  and only starts the shorter windows that are due. With
+  `RETENTION_DRY_RUN_ENABLED=true` it counts expired rows
+  (`soft_delete_dry_run`) and changes nothing, whatever the switch says.
+
+  Two other daily schedules run in these builds too, and act only on a window an
+  organization chose. `agentcc-log-retention` deletes expired gateway request logs
+  for good past a saved retention policy or the gateway setting
+  `privacy.retention.request_log_days` (their cost stays in the spend ledger),
+  which cannot be undone. Days saved before the update count once somebody saves
+  them again. `org-data-retention-enforcement` applies a saved retention policy:
+  it marks expired eval results deleted, and it deletes the audio files of
+  expired simulation recordings, which cannot be restored.
 - The Stripe management commands `analyze_billing_liability`,
   `backfill_payg_metered_subscriptions` and `switch_stripe_collection_method`.
   Without `ee.cloud` they exit with a "cloud-only" `CommandError`.

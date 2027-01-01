@@ -1,0 +1,74 @@
+eval_id: 368
+name: logical_consistency
+display_name: "Logical Consistency"
+description: "Detects contradictions, non-sequiturs and invalid deductive steps in a response that reasons over several steps. It judges whether the argument holds together, not whether each premise is true."
+criteria: &rubric |-
+  You are evaluating the logical consistency of a response: whether its statements agree with each other and whether each conclusion follows from what came before it. Judge the structure of the argument, not the real-world truth of its premises.
+
+  ## Criteria
+  1. No contradictions: No two statements in the response can be impossible to hold together, including a final answer that conflicts with the steps above it.
+     - Fail: 'All orders ship within 2 days' and later 'international orders take 3 weeks to ship'.
+     - Pass: A general rule followed by a clearly stated exception to it.
+  2. Conclusions follow: Each conclusion must follow from the stated premises, the input or common knowledge.
+     - Fail: 'The server is slow, therefore the database is corrupted', with nothing linking the two.
+  3. Valid deduction: Look for affirming the consequent, denying the antecedent, a hasty generalization from one case, a false choice between two options and circular reasoning, where the conclusion is used as its own support.
+  4. Stable terms and assumptions: A term, quantity or assumption keeps one meaning throughout. Dropping an assumption is fine only when the response says so.
+
+  ## Anti-bias Rules
+  - A response that corrects itself openly ('that is wrong, so instead...') is consistent if its final position is.
+  - A valid argument from a false premise is still logically consistent. Say that the premise looks false, but do not lower the score for it.
+  - Hedging and listing alternatives are not contradictions.
+  - A short answer with no reasoning steps scores 1.0 unless it contradicts itself or the input.
+
+  ## Scoring
+  - Score 1.0 if there is no contradiction and every conclusion follows.
+  - Score 0.5 if a minor step is unsupported or loosely stated, but the final conclusion still follows from the rest.
+  - Score 0.0 if the response contradicts itself on a point that matters, or its final conclusion depends on an invalid step.
+  - In the explanation, quote the two statements that conflict or the step that does not follow.
+
+  ## Input
+  <input>{{input}}</input>
+  <output>{{output}}</output>
+eval_tags:
+- Reasoning
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - output
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The question, task or message the assistant was given"
+    output: "The response whose reasoning is evaluated"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

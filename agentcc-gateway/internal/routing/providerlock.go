@@ -3,7 +3,6 @@ package routing
 import (
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -69,15 +68,16 @@ func (r *ProviderLockResolver) Validate(lockTarget string) error {
 // ValidateForOrg enforces global and organization deny lists, then requires the
 // lock target to satisfy both the global allow list (when configured) and any
 // nonempty organization allow list. Organization settings can only narrow
-// operator policy.
+// operator policy. Organization entries are patterns (matchesLockPattern); the
+// global lists match exactly.
 func (r *ProviderLockResolver) ValidateForOrg(lockTarget string, orgAllowed, orgDenied []string) error {
-	if r.denied[lockTarget] || slices.Contains(orgDenied, lockTarget) {
+	if r.denied[lockTarget] || matchesAnyLockPattern(orgDenied, lockTarget) {
 		return fmt.Errorf("provider %q is in the deny list and cannot be locked to", lockTarget)
 	}
 	if r.allowed != nil && !r.allowed[lockTarget] {
 		return fmt.Errorf("provider %q is not in the allowed providers list", lockTarget)
 	}
-	if len(orgAllowed) > 0 && !slices.Contains(orgAllowed, lockTarget) {
+	if len(orgAllowed) > 0 && !matchesAnyLockPattern(orgAllowed, lockTarget) {
 		return fmt.Errorf("provider %q is not in the allowed providers list", lockTarget)
 	}
 	return nil

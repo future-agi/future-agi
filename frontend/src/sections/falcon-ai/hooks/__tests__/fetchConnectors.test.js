@@ -64,6 +64,30 @@ describe("fetchConnectors catalog resilience", () => {
     expect(result.results).toEqual([]);
   });
 
+  it("reads a catalog that is switched off on the deployment as complete, not as a failed source", async () => {
+    mocks.endpoints.gateway.connectorCatalog = "/gateway/connector-catalog";
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/connector-catalog") {
+        // What src/utils/axios rejects with for this answer of the server.
+        return Promise.reject({
+          status: false,
+          code: "mcp_catalog_disabled",
+          message: "The MCP catalogue is off on this deployment.",
+          statusCode: 404,
+        });
+      }
+      if (url === "/falcon/connectors") {
+        return Promise.resolve({ data: { results: [] } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const result = await fetchConnectors();
+    expect(result.partial).toBe(false);
+    expect(result.legacyFailed).toBe(false);
+    expect(result.results).toEqual([]);
+  });
+
   it("lists Gateway catalog and active org-config custom servers without calling Falcon connectors when includeLegacy=false", async () => {
     mocks.endpoints.gateway.connectorCatalog = "/gateway/connector-catalog";
     mocks.get.mockImplementation((url) => {
@@ -117,7 +141,7 @@ describe("fetchConnectors catalog resilience", () => {
     expect(result.byId["disabled-srv"]).toBeUndefined();
   });
 
-  it("omits org-config custom servers when org MCP is disabled and preserves legacy byId on name overlap", async () => {
+  it("omits org-config custom servers when org MCP is disabled and lists a Falcon connector next to the gateway's of the same name", async () => {
     mocks.endpoints.gateway.connectorCatalog = "/gateway/connector-catalog";
     mocks.get.mockImplementation((url) => {
       if (url === "/gateway/connector-catalog") {
@@ -163,12 +187,40 @@ describe("fetchConnectors catalog resilience", () => {
 
     const result = await fetchConnectors();
     expect(result.partial).toBe(false);
-    expect(result.results.map((c) => c.id)).toEqual([
-      "slack-gw",
-      "saved-falcon-jira",
+    // Chat uses both, so both are listed and can be told apart.
+    expect(result.results.map((c) => [c.id, c.name])).toEqual([
+      ["slack-gw", "Slack (AI Gateway)"],
+      ["saved-falcon-slack", "Slack"],
+      ["saved-falcon-jira", "Jira"],
     ]);
     expect(result.byId["saved-falcon-slack"]?.name).toBe("Slack");
     expect(result.byId["disabled-org-srv"]).toBeUndefined();
+  });
+
+  it("keeps a Falcon connector listed when a server saved in the org config has its name", async () => {
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({
+          data: {
+            result: {
+              mcp: { enabled: true, servers: { linear: { enabled: true } } },
+            },
+          },
+        });
+      }
+      if (url === "/falcon/connectors") {
+        return Promise.resolve({
+          data: { results: [{ id: "saved-falcon-linear", name: "Linear" }] },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors();
+    expect(result.results.map((c) => [c.id, c.name])).toEqual([
+      ["linear", "linear (AI Gateway)"],
+      ["saved-falcon-linear", "Linear"],
+    ]);
   });
 
   it("omits org-config custom servers when mcp.enabled is omitted (matches backend mcp.enabled === true)", async () => {

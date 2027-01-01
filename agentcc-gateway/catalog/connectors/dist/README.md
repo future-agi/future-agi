@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.30.2, sha256 `8f860725331ef666c1fc2a5ba42a4c9fcbc1c51005e8408c86a0d62f551c2c4f`, built from commit `69a43e3ac5a1ff18c9dca850881c18da9bd73228`.
+This generation is bundle version 2027.01.01.0, sha256 `830611b00ed73c5c39cb13895302526bcc0e108c8cd6deb1d7808d8534b0d610`, built from commit `931c2384056e05212d7192531890b8f4d879e635`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -43,9 +43,9 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `algolia` | `algolia/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `amplitude` | `amplitude/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `asana` | `asana/mcp@1.0.1` | preregistered | no | `oauth_public_client_not_proven` |
-| `ashby` | `ashby/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `ashby` | `ashby/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `atlassian-rovo-mcp` | `atlassian/rovo-mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
-| `attio` | `attio/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `attio` | `attio/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `bigcommerce` | `bigcommerce/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `box` | `box/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `canva` | `canva/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
@@ -60,15 +60,15 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `fireflies` | `fireflies/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `folk` | `folk/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `front` | `front/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
-| `gamma` | `gamma/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `gitguardian` | `gitguardian/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `gamma` | `gamma/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
+| `gitguardian` | `gitguardian/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `google-analytics` | `google-analytics/mcp@1.1.0` | preregistered | not stated | `oauth_public_client_not_proven` |
-| `google-bigquery` | `google-bigquery/mcp@1.0.2` | preregistered | no | `oauth_public_client_not_proven` |
+| `google-bigquery` | `google-bigquery/mcp@1.1.0` | preregistered | no | `oauth_public_client_not_proven` |
 | `gorgias` | `gorgias/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gusto` | `gusto/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `heygen` | `heygen/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `heygen` | `heygen/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hibob` | `hibob/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `highlevel` | `highlevel/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
+| `highlevel` | `highlevel/mcp@1.0.1` | none declared | not stated | `oauth_public_client_not_proven` |
 | `honeybadger` | `honeybadger/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hootsuite` | `hootsuite/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hubspot` | `hubspot/mcp@1.0.1` | preregistered | no | `oauth_public_client_not_proven` |
@@ -78,7 +78,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `llamaindex` | `llamaindex/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `lucid` | `lucid/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `mailerlite` | `mailerlite/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
-| `mercury` | `mercury/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
+| `mercury` | `mercury/mcp@1.1.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `monte-carlo` | `monte-carlo/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `neon-mcp` | `neon/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `netlify` | `netlify/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
@@ -86,15 +86,15 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `pipedrive` | `pipedrive/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `postman` | `postman/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `prisma` | `prisma/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `qdrant` | `qdrant/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `ramp` | `ramp/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
-| `rudderstack` | `rudderstack/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `qdrant` | `qdrant/mcp@1.0.1` | cimd | not stated | `oauth_client_self_registration_only` |
+| `ramp` | `ramp/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
+| `rudderstack` | `rudderstack/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `sentry-remote` | `sentry/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `shortcut` | `shortcut/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `similarweb` | `similarweb/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `slack` | `slack/mcp@1.2.0` | preregistered | no | `oauth_public_client_not_proven` |
 | `socket` | `socket/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
-| `square` | `square/mcp@1.1.0` | dcr, preregistered | not stated | `oauth_public_client_not_proven` |
+| `square` | `square/mcp@1.1.1` | dcr, preregistered | not stated | `oauth_public_client_not_proven` |
 | `supabase` | `supabase/mcp@1.0.1` | preregistered, dcr | no | `oauth_public_client_not_proven` |
 | `thoughtspot` | `thoughtspot/mcp@1.0.1` | none declared | no | `oauth_public_client_not_proven` |
 | `todoist` | `todoist/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
@@ -104,7 +104,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `vanta` | `vanta/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `webex` | `webex/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `webflow` | `webflow/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `whatsapp-business` | `whatsapp-business/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `whatsapp-business` | `whatsapp-business/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `whimsical` | `whimsical/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `wise` | `wise/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `wix` | `wix/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
@@ -112,7 +112,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `workable` | `workable/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `workos` | `workos/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `zendesk` | `zendesk/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
-| `zoominfo` | `zoominfo/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `zoominfo` | `zoominfo/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 
 ## Servers left out of `emit/server-json`
 
@@ -247,7 +247,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/azure-cache-redis` | `azure-cache-redis/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-container-apps` | `azure-container-apps/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-cosmos-db` | `azure-cosmos-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/azure-devops` | `azure-devops/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/azure-devops` | `azure-devops/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-front-door` | `azure-front-door/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-functions` | `azure-functions/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-sql-db` | `azure-sql-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -464,6 +464,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/dify-ai` | `dify-ai/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/disco-ediscovery` | `disco-ediscovery/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/discord` | `discord/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/discord` | `discord/oauth@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/discourse` | `discourse/futureagi-rest@1.0.3` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/dixa` | `dixa/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/dlocal` | `dlocal/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -603,9 +604,9 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/gcp-bigtable` | `gcp-bigtable/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-cloud-sql` | `gcp-cloud-sql/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-firestore` | `gcp-firestore/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gcp-gcs` | `gcp-gcs/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gcp-gcs` | `gcp-gcs/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-memorystore` | `gcp-memorystore/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gcp-pubsub` | `gcp-pubsub/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gcp-pubsub` | `gcp-pubsub/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-spanner` | `gcp-spanner/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/geckoboard` | `geckoboard/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gem-recruiting` | `gem-recruiting/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -627,25 +628,25 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/golioth` | `golioth/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodhire` | `goodhire/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodtime-hire` | `goodtime-hire/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-admin` | `google-admin/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-admin` | `google-admin/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-ads` | `google-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-calendar` | `google-calendar/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-chat` | `google-chat/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-chat` | `google-chat/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-classroom` | `google-classroom/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-cloud-run` | `google-cloud-run/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-compute-engine` | `google-compute-engine/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-contacts` | `google-contacts/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-contacts` | `google-contacts/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-docs` | `google-docs/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-drive` | `google-drive/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-forms` | `google-forms/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-forms` | `google-forms/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-gemini` | `google-gemini/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-gke` | `google-gke/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-maps` | `google-maps/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-meet` | `google-meet/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-meet` | `google-meet/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-secops` | `google-secops/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-sheets` | `google-sheets/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-slides` | `google-slides/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-tasks` | `google-tasks/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-tasks` | `google-tasks/futureagi-rest@1.2.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gooten` | `gooten/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goto-connect` | `goto-connect/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/grafana-k6` | `grafana-k6/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -798,7 +799,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/lightspeed-retail` | `lightspeed-retail/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/lindy-ai` | `lindy-ai/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/line` | `line/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/linkedin` | `linkedin/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/linkedin` | `linkedin/futureagi-rest@3.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/linkedin-ads` | `linkedin-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/linksquares` | `linksquares/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/linnworks` | `linnworks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -863,15 +864,15 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/mezmo` | `mezmo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/microsoft-ads` | `microsoft-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/microsoft-defender` | `microsoft-defender/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-excel` | `microsoft-excel/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-onedrive` | `microsoft-onedrive/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-onenote` | `microsoft-onenote/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-outlook` | `microsoft-outlook/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-planner` | `microsoft-planner/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-excel` | `microsoft-excel/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-onedrive` | `microsoft-onedrive/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-onenote` | `microsoft-onenote/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-outlook` | `microsoft-outlook/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-planner` | `microsoft-planner/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/microsoft-sentinel` | `microsoft-sentinel/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-sharepoint` | `microsoft-sharepoint/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-teams` | `microsoft-teams/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-todo` | `microsoft-todo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-sharepoint` | `microsoft-sharepoint/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-teams` | `microsoft-teams/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-todo` | `microsoft-todo/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/middesk` | `middesk/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/mighty-networks` | `mighty-networks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/mimecast` | `mimecast/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -971,7 +972,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/outbrain` | `outbrain/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/outline-wiki` | `outline-wiki/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/outplay` | `outplay/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/outreach` | `outreach/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/outreach` | `outreach/futureagi-rest@1.1.3` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/ovhcloud` | `ovhcloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/oyster-hr` | `oyster-hr/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/pabbly-connect` | `pabbly-connect/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1046,7 +1047,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/prestashop` | `prestashop/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/primer-io` | `primer-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/printful` | `printful/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/printify` | `printify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/printify` | `printify/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/prisma-cloud` | `prisma-cloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/prismatic` | `prismatic/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/prismic` | `prismic/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1070,7 +1071,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/qualys` | `qualys/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/quartzy` | `quartzy/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/quay-io` | `quay-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/quickbooks` | `quickbooks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/quickbooks` | `quickbooks/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/quip` | `quip/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/qwilr` | `qwilr/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/radar-geo` | `radar-geo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1089,7 +1090,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/recraft` | `recraft/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/recruitee` | `recruitee/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/recurly` | `recurly/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/reddit` | `reddit/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/reddit` | `reddit/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/reddit-ads` | `reddit-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/redis-cloud` | `redis-cloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/redox` | `redox/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1131,7 +1132,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/sailpoint` | `sailpoint/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sailthru` | `sailthru/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/salesflare` | `salesflare/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/salesloft` | `salesloft/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/salesloft` | `salesloft/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/salsify` | `salsify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sam-gov` | `sam-gov/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sambanova` | `sambanova/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1173,7 +1174,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/shipengine` | `shipengine/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shiphero` | `shiphero/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shipstation` | `shipstation/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/shopify` | `shopify/futureagi-rest@1.1.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/shopify` | `shopify/futureagi-rest@1.2.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shopware` | `shopware/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/short-io` | `short-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/shotstack` | `shotstack/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1232,7 +1233,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/splunk-observability` | `splunk-observability/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/splunk-oncall` | `splunk-oncall/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/spotdraft` | `spotdraft/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/spotify` | `spotify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/spotify` | `spotify/futureagi-rest@3.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/spotnana` | `spotnana/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/spreedly` | `spreedly/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sprinklr-service` | `sprinklr-service/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1333,7 +1334,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/tuya-iot` | `tuya-iot/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twelve-data` | `twelve-data/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twenty-crm` | `twenty-crm/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/twilio` | `twilio/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/twilio` | `twilio/futureagi-rest@1.2.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twist-bioscience` | `twist-bioscience/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twitch` | `twitch/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/uber-direct` | `uber-direct/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1387,7 +1388,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/wistia` | `wistia/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/withings` | `withings/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/wiz` | `wiz/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/woocommerce` | `woocommerce/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/woocommerce` | `woocommerce/futureagi-rest@2.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/woodpecker` | `woodpecker/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/woodpecker-ci` | `woodpecker-ci/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/workato` | `workato/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1403,7 +1404,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/yapily` | `yapily/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/yotpo` | `yotpo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/yousign` | `yousign/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/youtube` | `youtube/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/youtube` | `youtube/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/yugabytedb-aeon` | `yugabytedb-aeon/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zalando` | `zalando/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zeabur` | `zeabur/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1416,8 +1417,8 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/zocdoc` | `zocdoc/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-bookings` | `zoho-bookings/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-books` | `zoho-books/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/zoho-crm` | `zoho-crm/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/zoho-desk` | `zoho-desk/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/zoho-crm` | `zoho-crm/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/zoho-desk` | `zoho-desk/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-people` | `zoho-people/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-sign` | `zoho-sign/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zscaler` | `zscaler/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

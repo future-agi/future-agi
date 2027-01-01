@@ -6,10 +6,11 @@ import {
 } from "src/launch/launchSwitch";
 import { sanitizeLaunchSearch } from "src/launch/launchSearch";
 
+const PILLS = "dataset.filtersSystem.pills";
 const state = (claimed) => ({
   launch: true,
   experimentsBasic: false,
-  madeReal: new Set(claimed ? ["dataset.filtersSystem.pills"] : []),
+  madeReal: new Set(claimed ? [PILLS] : []),
 });
 
 // The gates read the show-unreleased switch from the override; these cases
@@ -19,30 +20,28 @@ afterEach(() => setLaunchOverrideForTest(null));
 
 describe("failed-filter capability isolation", () => {
   it("registers the proven pill in the grid slot", () => {
-    expect(MADE_REAL.GRID).toContain("dataset.filtersSystem.pills");
+    expect(MADE_REAL.GRID).toContain(PILLS);
     expect(
-      surfaceShownIn("dataset.filtersSystem.pills", {
+      surfaceShownIn(PILLS, {
         ...state(false),
         madeReal: madeRealSurfaceIds(),
       }),
     ).toBe(true);
   });
 
-  it("shows expressions, versions, splits and saved views with or without the claim", () => {
-    for (const claimed of [false, true]) {
+  it("shows pills, expressions, versions, splits and saved views, claimed or not", () => {
+    for (const claimed of [false, true])
       for (const id of [
-        "dataset.filtersSystem.pills",
+        PILLS,
         "dataset.filtersSystem.expressions",
         "dataset.versions",
         "dataset.splits",
         "dataset.savedViews",
-      ]) {
+      ])
         expect(surfaceShownIn(id, state(claimed)), id).toBe(true);
-      }
-    }
   });
 
-  it("retains failed-filter links with every parameter, with or without the claim", () => {
+  it("keeps a link's filters with every parameter, claimed or not", () => {
     const query =
       "?failed=1&fevals=quality&expr=value&splits=training&version=1";
     const path = "/dashboard/develop/filter-dataset";

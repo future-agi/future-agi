@@ -505,8 +505,10 @@ func (r *Registry) KnowsModel(id, model string, known func(providerID, model str
 }
 
 func modelNotFound(model string) error {
-	return models.ErrNotFound("model_not_found",
+	apiErr := models.ErrNotFound("model_not_found",
 		fmt.Sprintf("model %q not found in any configured provider. Configure model_map or use 'provider/model' format.", model))
+	apiErr.NotServed = true
+	return apiErr
 }
 
 func (r *Registry) resolveWithRouting(model, preferredProvider string, knownOnly bool, known func(providerID, model string) bool) (*ResolveResult, error) {

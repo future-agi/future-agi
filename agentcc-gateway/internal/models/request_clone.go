@@ -74,11 +74,11 @@ func (r *ChatCompletionRequest) cloneJSON() (*ChatCompletionRequest, error) {
 	return &out, nil
 }
 
-// Clone is a copy of the answer that shares no memory with it: the answer as
-// encoding and decoding it gives it. A content that is one text is copied
-// by itself (cloneText), because it can be long and JSON reads it many times. All
-// other fields go through JSON, so a new field cannot be forgotten here.
-// Choice.MessageTexts, which no JSON has, are copied too.
+// Clone is a copy of the answer for a check: the answer as encoding and decoding it
+// gives it. A content that is one text can be long, so the copy has the same bytes
+// (encodedText): nobody writes into a content, a new one takes its place. All other
+// fields share no memory with the answer. They go through JSON, so a new field cannot be
+// forgotten here. Choice.MessageTexts, which no JSON has, are copied too.
 func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
 	if r == nil {
 		return nil, nil
@@ -92,7 +92,7 @@ func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
 				continue
 			}
 			var err error
-			if texts[i], err = cloneText(*content); err != nil {
+			if texts[i], err = encodedText(*content); err != nil {
 				return nil, err
 			}
 			*content = nil
@@ -115,11 +115,11 @@ func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
 	return &out, nil
 }
 
-// cloneText is a copy of content, which begins like a text, with the bytes that encoding
-// gives it.
-func cloneText(content json.RawMessage) (json.RawMessage, error) {
+// encodedText is content, which begins like a text, with the bytes that encoding gives it.
+// That is content itself when encoding changes nothing, without room to append to it.
+func encodedText(content json.RawMessage) (json.RawMessage, error) {
 	if isEncodedText(content) {
-		return slices.Clone(content), nil
+		return slices.Clip(content), nil
 	}
 	return json.Marshal(content)
 }

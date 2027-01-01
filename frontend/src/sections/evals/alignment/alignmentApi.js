@@ -8,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { customPricesOf } from "src/sections/develop-detail/Experiment/estimateInputs";
 import { COPY_INSTRUCTIONS, copyNameOf } from "./editableCopy";
 
@@ -36,9 +37,42 @@ export function useAgreement(
     select: (res) => res?.data?.result ?? null,
     enabled: Boolean(enabled && templateId && hasAlignmentRoutes()),
     staleTime: 30_000,
+    // A comparison whose rows are being scored is read until the last one.
+    refetchInterval: (query) =>
+      query.state.data?.data?.result?.report?.compare?.coverage?.running > 0
+        ? COMPARE_POLL_MS
+        : false,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
   });
 }
+
+export const COMPARE_POLL_MS = 5000;
+
+/**
+ * POST …/agreement/: score the source's labelled rows with another judge
+ * model. Its judge calls are charged like any evaluation run (Improve judge's
+ * are too); the scores are stored as an evaluation on the same dataset.
+ */
+export function useScoreJudge(templateId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios
+        .post(w7().agreement(templateId), body)
+        .then((res) => res?.data?.result ?? null),
+    // The comparison now has running rows, and the dataset a new evaluation.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ["w7-agreement"] }),
+  });
+}
+
+/** The server's own sentence for a refused scoring, else a plain one. */
+export const scoreErrorOf = (error) => {
+  const sent = [error?.result, error?.detail, error?.message].find(
+    (text) => typeof text === "string" && text,
+  );
+  return sent ?? "The rows could not be scored. Try again.";
+};
 
 /**
  * Re-read the agreement answers after an editable copy or a version was
@@ -63,10 +97,8 @@ export function useRefreshAgreement() {
  */
 export function useCustomPrices() {
   const q = useQuery({
-    queryKey: ["w7-custom-prices"],
-    queryFn: () => axios.get(endpoints.model.list),
-    select: (res) =>
-      customPricesOf(res?.data?.results ?? res?.data?.result?.results ?? []),
+    ...customModelsQuery,
+    select: (data) => customPricesOf(data?.results),
     staleTime: 0,
   });
   return {

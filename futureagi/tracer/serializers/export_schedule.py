@@ -1,8 +1,9 @@
 import ipaddress
 import json
+from datetime import datetime
 from urllib.parse import urlsplit
-from uuid import UUID
 
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from integrations.services.credentials import CredentialManager
@@ -405,17 +406,14 @@ class ExportConnectionResultSerializer(serializers.Serializer):
 
 
 class ExportScheduleReadSerializer(serializers.ModelSerializer):
+    """``last_run_at`` moves only when a window was exported. ``last_status`` and
+    ``last_error`` are the newest attempt's, so a schedule that keeps failing is
+    told apart from one that is not due; the views annotate them."""
+
     destination = ExportDestinationReadSerializer(read_only=True)
     last_status = serializers.SerializerMethodField()
-
-    def get_last_status(self, schedule) -> str | None:
-        """The newest run's status; never its error text."""
-        statuses: dict[UUID, str] | None = self.context.get("last_statuses")
-        if statuses is not None:
-            return statuses.get(schedule.id)
-        from tracer.services.export_schedule import last_run_status
-
-        return last_run_status(schedule.id)
+    last_error = serializers.SerializerMethodField()
+    next_run_at = serializers.SerializerMethodField()
 
     class Meta:
         model = ExportSchedule
@@ -431,11 +429,27 @@ class ExportScheduleReadSerializer(serializers.ModelSerializer):
             "interval",
             "last_run_at",
             "last_status",
+            "last_error",
+            "next_run_at",
             "enabled",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    @swagger_serializer_method(serializers.CharField(allow_null=True))
+    def get_last_status(self, schedule) -> str | None:
+        return getattr(schedule, "last_status", None) or None
+
+    @swagger_serializer_method(serializers.CharField(allow_null=True))
+    def get_last_error(self, schedule) -> str | None:
+        return getattr(schedule, "last_error", None) or None
+
+    @swagger_serializer_method(serializers.DateTimeField(allow_null=True))
+    def get_next_run_at(self, schedule) -> datetime | None:
+        from tracer.services.export_schedule import next_run_at
+
+        return next_run_at(schedule)
 
 
 class ExportScheduleListQuerySerializer(StrictInputSerializer):

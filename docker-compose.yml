@@ -13,12 +13,26 @@
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
 #   (The Omega gateway is a separate overlay: deploy/docker-compose.omega.standalone.yml.)
 #
-#   ./bin/install        or        docker compose up -d
+#   ./bin/install
+#
+# It writes the secrets to .env and, on Linux with AppArmor, loads the profile
+# code-executor starts under. To start with `docker compose up -d` instead, do
+# both first: INSTALLATION.md, "Without the installer".
 #
 # docker-compose.distributed.yml is the Distributed setup: one container per
 # service, PeerDB CDC, Kafka-backed observed attributes, per-queue workers.
 # ============================================================================
 name: futureagi
+
+# Bound container stdout/stderr logs so idle and busy installs cannot fill the
+# host disk. Override driver/size/count via .env (json-file and local accept
+# max-size and max-file; for journald, syslog, or other drivers, clear
+# logging.options in a local Compose override file).
+x-logging: &default-logging
+  driver: ${DOCKER_LOG_DRIVER:-json-file}
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-50m}"
+    max-file: "${DOCKER_LOG_MAX_FILE:-3}"
 
 services:
   app:
@@ -27,7 +41,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.0}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.3}
     # x-release-please-end
     env_file:
       - path: .env
@@ -61,7 +75,7 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.0}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.3}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -240,10 +254,6 @@ services:
       FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
       FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
       FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
-      # Trajectory store dedup (off, canary, on). Off in this release: the
-      # collector refuses to start otherwise. The one collector here keeps
-      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
-      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
@@ -321,13 +331,13 @@ services:
       # passes them. The web app's VITE_* switches are separate;
       # deploy/env-reference.toml says what each one does. An empty TOPICS_MAP is
       # passed as it is: the backend reads it as off.
-      TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      TOPICS_LIVE: ${TOPICS_LIVE:-on}
       TOPICS_MAX_UNITS_PER_DAY: ${TOPICS_MAX_UNITS_PER_DAY:-20000}
       TOPICS_MAP: ${TOPICS_MAP-on}
-      TOPICS_EXPLORE: ${TOPICS_EXPLORE:-off}
-      INSIGHTS_HUB: ${INSIGHTS_HUB:-off}
-      WHY_EXPLAINER: ${WHY_EXPLAINER:-off}
-      ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-off}
+      TOPICS_EXPLORE: ${TOPICS_EXPLORE:-on}
+      INSIGHTS_HUB: ${INSIGHTS_HUB:-on}
+      WHY_EXPLAINER: ${WHY_EXPLAINER:-on}
+      ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-on}
 
       # --- hosted agent harness (same defaults as the distributed topology) --------
       ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
@@ -405,16 +415,20 @@ services:
       # 1/true -> force on, 0/false -> force off) and optional Console URL.
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Set to 1 to show "Run in Omega Console" on Skills; off while empty.
+      VITE_OMEGA_CONSOLE_SKILLS: ${VITE_OMEGA_CONSOLE_SKILLS:-}
       # Optional nginx upstreams for /omega/api/ and /omega/console/ (automatically
       # set when layering deploy/docker-compose.omega.standalone.yml).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
+    # The UI and the LLM gateway listen on every interface while their bind is
+    # unset, as they always have; the installer writes 127.0.0.1 for a new install.
     ports:
-      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
+      - "${FI_UI_BIND-}:${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_PORT:-4317}:4317"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
-      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
       - "127.0.0.1:${MINIO_API_PORT:-9005}:9005"
     volumes:
       # Temporal (SQLite), object storage and the collector's dead-letter file.
@@ -461,6 +475,7 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+    logging: *default-logging
 
   postgres:
     # Same image as docker-compose.distributed.yml, so a volume works with either
@@ -500,6 +515,7 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *default-logging
 
   clickhouse:
     # 25.3 is the floor for the v2 spans schema (typed-JSON columns).
@@ -531,12 +547,13 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *default-logging
 
   # --profile ml: embedding model server for embedding-based evals and
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.3}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
@@ -546,6 +563,7 @@ services:
       # No collector in this container to export traces to.
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
     restart: unless-stopped
+    logging: *default-logging
 
   # nsjail-isolated code evals (unprivileged: uid 65534, NET_ADMIN only for init
   # egress setup, read-only root, seccomp and AppArmor profiles). Outbound eval
@@ -553,7 +571,7 @@ services:
   # filtered public egress on CODE_EXECUTOR_EGRESS_PORTS).
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.3}
     # x-release-please-end
     # Network administration is available only during policy initialization.
     cap_drop: [ALL]
@@ -567,6 +585,7 @@ services:
       - /tmp:rw,nosuid,nodev,mode=1777
       - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     environment:
+      CODE_EXECUTOR_ALLOW_NETWORK: ${CODE_EXECUTOR_ALLOW_NETWORK:-}
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}
@@ -581,6 +600,7 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
+    logging: *default-logging
 
 volumes:
   app-data:

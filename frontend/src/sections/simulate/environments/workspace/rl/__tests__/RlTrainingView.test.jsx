@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
@@ -79,7 +79,11 @@ const view = ({ search = "", ...props } = {}) => (
 );
 const renderView = (props = {}) => render(view(props));
 
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   reads.access = ok({
     locked: true,
     trainerKey: { maskedApiKey: "a1b2****c3d4" },
@@ -103,6 +107,8 @@ beforeEach(() => {
     },
   ]);
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe("RlTrainingView", () => {
   it("renders every held-out state and status the runs send, with no button to start one", () => {
@@ -128,6 +134,23 @@ describe("RlTrainingView", () => {
     const live = screen.getByText("rebook-ppo-1").closest("tr");
     expect(live).toHaveTextContent("partial");
     expect(live).toHaveTextContent("Running");
+  });
+
+  it("shows a run's small charge, never as 0, and what the figure counts", async () => {
+    const [untagged, first] = runsFixture.full.results;
+    reads.body = {
+      ...runsFixture.full,
+      // The server's decimal text of 3,456 tokens at $2 a million.
+      results: [untagged, { ...first, credits: "0.0069120000" }],
+    };
+    renderView();
+    expect(
+      screen.getByText("rebook-ppo-1").closest("tr").cells[8],
+    ).toHaveTextContent("partial0.0069");
+    await userEvent.hover(screen.getByText("Credits"));
+    expect(
+      await screen.findByText(/Sandbox time isn't included/),
+    ).toBeInTheDocument();
   });
 
   it("names the reward versions a run was scored with, when it has any", () => {

@@ -47,8 +47,6 @@ func withClientSources(t *testing.T, cat *manifest.Catalog, sources []string) *m
 	return &out
 }
 
-var googlePlatformPilots = map[string]bool{"google-docs": true, "google-drive": true, "google-sheets": true, "google-slides": true}
-
 // Uses the real Registry -> Resolver -> synthetic token channel -> loopback
 // MCP path. It needs TEST_REDIS_ADDR; no live provider is involved.
 func TestK2ServedSetTokenBoundary(t *testing.T) {
@@ -58,18 +56,14 @@ func TestK2ServedSetTokenBoundary(t *testing.T) {
 		{"google-slides", "google"}, {"microsoft-excel", "microsoft"},
 		{"microsoft-onedrive", "microsoft"}, {"microsoft-sharepoint", "microsoft"},
 	} {
-		// A platform client is admitted only for the Google pilot records
-		// (docs, drive, sheets, slides here); every other record, Microsoft and
-		// google-meet included, keeps refusing a declaration that names it.
-		pilot := googlePlatformPilots[item.app]
 		for _, tc := range []struct {
 			name    string
 			sources []string
 			admit   bool
 		}{
 			{"org", []string{"org"}, true},
-			{"platform-only", []string{"platform"}, pilot},
-			{"org-and-platform", []string{"org", "platform"}, pilot},
+			{"platform-only", []string{"platform"}, true},
+			{"org-and-platform", []string{"org", "platform"}, true},
 			{"missing", nil, false},
 			{"unknown", []string{"org", "unknown"}, false},
 		} {

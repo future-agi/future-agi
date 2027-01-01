@@ -250,3 +250,13 @@ class AgentccWebhookEventSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         data["last_error"] = shown_delivery_error(data["last_error"])
         return data
+
+
+class AgentccWebhookListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccWebhookSerializer(many=True)
+
+
+class AgentccWebhookEventListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccWebhookEventSerializer(many=True)

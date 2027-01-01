@@ -252,6 +252,9 @@ func convertMessage(am AnthropicMsg) ([]models.Message, error) {
 	if err := json.Unmarshal(am.Content, &blocks); err != nil {
 		return nil, fmt.Errorf("content must be string or []ContentBlock: %w", err)
 	}
+	if err := refuseContainerUpload(am.Content); err != nil {
+		return nil, err
+	}
 
 	switch am.Role {
 	case "user":
@@ -264,6 +267,24 @@ func convertMessage(am AnthropicMsg) ([]models.Message, error) {
 		content, _ := json.Marshal(text)
 		return []models.Message{{Role: am.Role, Content: content}}, nil
 	}
+}
+
+// refuseContainerUpload is the error of a container_upload block in a list of content
+// blocks. It names a file in an Anthropic account, and leaving it out would send the turn
+// without the file. Only the types are read: a block beside it that ContentBlock does not
+// decode, such as a search_result, must not hide it.
+// The Messages handler refuses such a request before it is translated.
+func refuseContainerUpload(content json.RawMessage) error {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(content, &blocks) // a text has no blocks
+	for _, block := range blocks {
+		if block.Type == "container_upload" {
+			return fmt.Errorf("container_upload blocks reference an Anthropic file and cannot be translated")
+		}
+	}
+	return nil
 }
 
 // convertUserMessage handles role:"user" turns. It:
@@ -322,6 +343,9 @@ func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message,
 	var pictures bool
 	for _, r := range results {
 		msg.IsError = msg.IsError || r.IsError
+		if err := refuseContainerUpload(r.Content); err != nil {
+			return models.Message{}, err
+		}
 		text, nested := toolResultBlocks(r)
 		texts = append(texts, text)
 		blocks = append(blocks, nested...)

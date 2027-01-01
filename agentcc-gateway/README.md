@@ -88,19 +88,23 @@ Reproduce: `GOMAXPROCS=4 go test ./internal/server -run '^$' -bench '^BenchmarkC
 #    published tag: https://hub.docker.com/r/futureagi/agentcc-gateway/tags).
 #    The clone checks out the same tag, so the example config is that
 #    release's. The image reads its config from /app/config.yaml, so mount
-#    one: the example config serves OpenAI with your OPENAI_API_KEY.
+#    one: the example config serves OpenAI with your OPENAI_API_KEY. Callers
+#    send the key you give the gateway in AGENTCC_INTERNAL_API_KEY; print one
+#    with: openssl rand -hex 32
 VERSION=vX.Y.Z
 git clone --depth 1 --branch "$VERSION" https://github.com/future-agi/future-agi.git
 cd future-agi/agentcc-gateway
 docker run -p 8080:8080 \
   -e OPENAI_API_KEY=sk-... \
+  -e AGENTCC_INTERNAL_API_KEY=YOUR_GATEWAY_KEY \
   -v "$PWD/config.example.yaml:/app/config.yaml:ro" \
   "futureagi/agentcc-gateway:$VERSION"
-# The alternative is futureagi/agentcc-gateway:latest, which moves to each
-# new release.
+# Do not use futureagi/agentcc-gateway:latest for this: it stays on v1.68 and
+# does not move to new releases.
 
 # 2. Call any model through the OpenAI-compatible endpoint
 curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer YOUR_GATEWAY_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -115,6 +119,7 @@ git clone https://github.com/future-agi/future-agi.git
 cd future-agi/agentcc-gateway
 cp config.example.yaml config.yaml
 # Set OPENAI_API_KEY in your environment, or configure another provider in config.yaml.
+# Set AGENTCC_INTERNAL_API_KEY too: the key that callers send, as in the call above.
 go run ./cmd/agentcc --config config.yaml
 ```
 
@@ -861,9 +866,9 @@ the path prefix.
 
 ### 💾 Response cache
 
-The exact tier keys an entry by the whole request, as the checks on the request left it, and by the caller's organization. A field the gateway does not know is in the key too, and so are a provider named in the model (`openai/gpt-4o`), the routing fields (`provider`, `models`, `route`, `plugins`, `transforms`), a provider lock (`x-agentcc-provider-lock`), the provider that a conditional route chose and the `fallback` section of `x-agentcc-config`. Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and `prompt_cache_key` are left out: they do not change what a provider answers. A caller's own key (`x-agentcc-cache-key`) replaces this key: the request is not mixed into it, so requests that send the same key share an entry even when they ask different things (except a `/v1/completions` request without `max_tokens`, see below). A cost cap can lower the output limit of a call (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's own limit for the model can also set one on a call that has none. The answer is then stored only when every choice ended with `stop`: the limit can have cut any other answer. Known limit: when an organization lowers its output limit for a model, longer answers stored before the change are served until they expire.
+The exact tier keys an entry by the whole request, as the checks on the request left it, and by the caller's organization. A field the gateway does not know is in the key too, and so are a provider named in the model (`openai/gpt-4o`, unless `gpt-4o` can only go to that provider too), the routing fields (`provider`, `models`, `route`, `plugins`, `transforms`), a provider lock (`x-agentcc-provider-lock`), the provider that a conditional route chose and the `fallback` section of `x-agentcc-config`. Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier`, `prompt_cache_key`, `prompt_cache_retention`, `store`, `trace_id`, `trace`, `request_id`, `x_request_id`, `conversation_id`, `tags`, `caller_ref`, `litellm_metadata` and a `service_tier` of `auto` or `default` are left out: they do not change what a provider answers. A caller's own key (`x-agentcc-cache-key`) replaces this key: the request is not mixed into it, so requests that send the same key share an entry even when they ask different things (except a `/v1/completions` request without `max_tokens`, see below). A cost cap can lower the output limit of a call (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's own limit for the model can also set one on a call that has none. The answer is then stored only when every choice ended with `stop`: the limit can have cut any other answer. Known limit: when an organization lowers its output limit for a model, longer answers stored before the change are served until they expire.
 
-A self-hosted gateway can add a semantic tier in its config file (`cache.semantic`). It compares no meanings and calls no embedding model: it answers a prompt from a stored one only when the last user message has the same words in the same order and everything else in the request is equal. It ignores letter case ("US" and "us" match), runs of spaces (so the same code indented by two and by four spaces matches), and one `.`, `,`, `;` or `:` directly after a word. Every other character counts, `?` and `!` included. A message without a letter or a digit gets only an exact match. `cache.semantic.threshold` is still accepted and has no effect. The tier's backend and vector dimensions are settings of the whole gateway. An organization decides only whether it uses the tier, with `cache.semantic.enabled` in its own config: it is off until the organization turns it on. The other settings in that subsection are not applied.
+A self-hosted gateway can add a semantic tier in its config file (`cache.semantic`). It compares no meanings and calls no embedding model: it answers a prompt from a stored one only when the last user message has the same words in the same order and everything else in the request is equal. It ignores letter case ("US" and "us" match), runs of spaces (so the same code indented by two and by four spaces matches), one `.`, `,`, `;` or `:` directly after a word, and one `?` or `!` directly after the last word (`5!` and `n!` keep theirs). Every other character counts. A message without a letter or a digit gets only an exact match. `cache.semantic.threshold` is still accepted and has no effect; the gateway says so at start. The tier's backend and vector dimensions are gateway-wide settings, not settings an organization can change. An organization uses the tier like the exact one, unless its own `cache.semantic.enabled` is `false`.
 
 An organization's `cache.enabled` and `cache.default_ttl` govern both tiers when the gateway's `cache.enabled` is on. Disabling the org cache bypasses exact and semantic reads and writes. The resolved TTL applies to entries in both tiers: a per-request TTL overrides the org's default TTL, which overrides the gateway's default. Semantic entries are partitioned by organization too.
 
@@ -1069,6 +1074,8 @@ global allow list, when configured, and any nonempty organization allow list).
 Organization `allowed_providers` and `deny_providers` apply only when the
 organization's `provider_lock.enabled` is true. When they, or the organization's
 data policy, refuse one provider of a model, the call goes to another that lists it and that the rules allow.
+These two rules hold on chat completions and Messages. With the organization's
+`routing.provider_rules_all_endpoints: true` they hold on every call that reaches a provider.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 
@@ -1135,7 +1142,7 @@ Combines with provider-key rotation (`POST /-/admin/providers/{id}/rotate` · `/
 
 | Target                         | Single-binary |                    Size |         HA          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | :-----------: | ----------------------: | :-----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 🐳 Docker                      |      ✅       |           30.8 MB image |          —          | `futureagi/agentcc-gateway:vX.Y.Z` on Docker Hub, one tag per release (also `vX.Y`, and `latest` for the newest; [all tags](https://hub.docker.com/r/futureagi/agentcc-gateway/tags)); mount a config at `/app/config.yaml`                                                                                                                                                                                                                                                                                                                                              |
+| 🐳 Docker                      |      ✅       |           30.8 MB image |          —          | `futureagi/agentcc-gateway:vX.Y.Z` on Docker Hub, one tag per release (also `vX.Y`; `latest` stays on v1.68; [all tags](https://hub.docker.com/r/futureagi/agentcc-gateway/tags)); mount a config at `/app/config.yaml`                                                                                                                                                                                                                                                                                                                                                  |
 | ☸️ Kubernetes (Helm)           |      ✅       |                       — | ✅ replicas + Redis | HPA-ready, rolling upgrades, PDBs, liveness/readiness probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ⚡ Bare metal                  |      ✅       |          28.6 MB binary |         ✅          | single binary + YAML config                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ☁️ AWS                         |      ✅       |                       — |         ✅          | Fargate · EKS · EC2; SigV4 native for Bedrock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -1212,10 +1219,13 @@ Response headers:
 Retry, failover and circuit-breaker status lists (`routing.retry.on_status_codes`, `routing.failover.on_status_codes`,
 `routing.circuit_breaker.on_status_codes`) match the status the client gets (a provider's 5xx is answered as 502) or
 the provider's own status, so `[503]` matches a provider outage and `[502]` still matches every provider 5xx.
-The failover list judges a provider's 4xx by that status alone; with no list set it is 401, 402, 403, 404, 429, 500, 502,
-503 and 504. The gateway's own 401, 402, 403 and 404, and a provider's 403 for content moderation, never fail over.
-`on_timeout` retries or fails over a provider timeout. A circuit breaker counts a provider timeout (504, or a
-provider's 408 or 504) as a failure whatever its list.
+A provider's 4xx that the gateway answers with 502, because it cannot read the error or does not know its type, matches
+`[502]` too. The failover list also counts a 4xx as 502 when the client gets its status from another form than the
+error object of the provider's API, such as a model server's `{"detail": ...}`. With no list set, the failover list is
+401, 402, 403, 404, 429, 500, 502, 503 and 504, and a provider's 403 for content moderation does not fail over. With a
+list that names 403 it does, and with one that names 502 when the client gets it as a 502, as inside a stream. The
+gateway's own 401, 402, 403 and 404 never fail over. `on_timeout` retries or fails over a provider timeout. A circuit
+breaker counts a provider timeout (504, or a provider's 408 or 504) as a failure whatever its list.
 
 ---
 
@@ -1253,10 +1263,9 @@ cache:
   default_ttl: 5m
   redis:
     address: "redis:6379"
-  semantic: # self-hosted tier, for each org that turns on its own cache.semantic.enabled
+  semantic: # self-hosted tier; an org uses it like the exact one unless its own cache.semantic.enabled is false
     enabled: true
     backend: qdrant
-    threshold: 0.85
     qdrant:
       url: "http://qdrant:6333"
       collection: "agentcc-cache"

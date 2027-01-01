@@ -16,9 +16,11 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from model_hub.models.annotation_queues import QueueItem
+from model_hub.models.annotation_queues import (
+    QueueItem,
+    user_has_annotation_queue_admin_access,
+)
 from model_hub.models.choices import (
-    AnnotationQueueStatusChoices,
     AnnotationTypeChoices,
     AnnotatorRole,
     QueueItemStatus,
@@ -42,6 +44,12 @@ from model_hub.serializers.scores import (
     SubmitFeedbackSerializer,
     UpdateScoreSerializer,
 )
+from model_hub.services.annotation_review_reopen import (
+    is_changed_answer as _is_changed_answer,
+)
+from model_hub.services.annotation_review_reopen import (
+    reopen_approved_item as _reopen_approved_item,
+)
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     MADE_BY_ANSWER,
@@ -55,6 +63,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     resolve_source_organization_and_workspace,
     source_project,
+    source_read_project_ids,
     span_source_trace_id,
     tracer_project_id_for_source,
 )
@@ -147,37 +156,24 @@ class QueueItemAccessError(Exception):
 
 
 def _check_explicit_queue_item_access(queue_item, user) -> None:
-    """Enforce queue archive, status, role, and rework checks on explicit items."""
+    """Enforce queue role and rework checks on explicit items.
+
+    An item takes scores in every status of its queue, and also while the
+    queue is archived; the queue then keeps its status and stays archived.
+    """
     from model_hub.views.annotation_queues import (
         _has_queue_role,
         _targeted_rework_denies_user,
     )
 
     queue = queue_item.queue
-    if queue.deleted:
-        if queue.is_default:
-            raise DefaultQueueArchived()
-        raise QueueItemAccessError(status.HTTP_404_NOT_FOUND, "Queue not found.")
     if queue.is_default:
         return
 
-    is_completed_skipped_retry = (
-        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
-        and queue_item.status == QueueItemStatus.SKIPPED.value
-    )
-    is_completed_item_edit = (
-        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
-        and queue_item.status == QueueItemStatus.COMPLETED.value
-    )
-    if (
-        queue.status != AnnotationQueueStatusChoices.ACTIVE.value
-        and not is_completed_skipped_retry
-        and not is_completed_item_edit
-    ):
-        raise QueueItemAccessError(
-            status.HTTP_400_BAD_REQUEST,
-            "Annotations can only be submitted when the queue is active.",
-        )
+    # Admins count as managers of the queue. Asked on the loaded row, because
+    # _has_queue_role knows them only while the queue is not archived.
+    if user_has_annotation_queue_admin_access(queue, user):
+        return
 
     if not _has_queue_role(
         queue.id,
@@ -290,20 +286,15 @@ def _check_score_edit(score: Score, user) -> None:
         _check_item_assignment(queue_item, annotator, user)
 
 
-def _is_changed_answer(own_values: list[Any], value: Any) -> bool:
-    """Whether ``value`` differs from the current one (see _own_values)."""
-    if not own_values:
-        return True
-    current = own_values[0]
-    return bool(current != value) or type(current) is not type(value)
-
-
-def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
+def _resolve_queue_item(
+    queue_item_id, source_type, source_obj, organization, user, *, request=None
+):
     """Return a ``QueueItem`` to attribute a score to.
 
     If the request includes ``queue_item_id``, validate and return it.
     Otherwise fall back to the source's default queue, creating both the
-    queue and the item if necessary.
+    queue and the item if necessary, or restoring an archived default queue
+    when *request* comes from a workspace writer.
     """
     if queue_item_id:
         try:
@@ -329,7 +320,7 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
             ).exists():
                 return None
             return resolve_default_queue_item_for_source(
-                source_type, source_obj, organization, user
+                source_type, source_obj, organization, user, request=request
             )
         fk_field = SCORE_SOURCE_FK_MAP.get(source_type)
         queue_item_source_id = (
@@ -350,12 +341,12 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
         _check_explicit_queue_item_access(queue_item, user)
         return queue_item
     return resolve_default_queue_item_for_source(
-        source_type, source_obj, organization, user
+        source_type, source_obj, organization, user, request=request
     )
 
 
 def _resolve_and_hold_queue_item(
-    queue_item_id, source_type, source_obj, organization, user
+    queue_item_id, source_type, source_obj, organization, user, *, request=None
 ):
     """``_resolve_queue_item`` for a save, inside its transaction.
 
@@ -365,7 +356,12 @@ def _resolve_and_hold_queue_item(
     """
     while True:
         queue_item = _resolve_queue_item(
-            queue_item_id, source_type, source_obj, organization, user
+            queue_item_id,
+            source_type,
+            source_obj,
+            organization,
+            user,
+            request=request,
         )
         if queue_item is None or not queue_item.queue.is_default:
             return queue_item
@@ -497,11 +493,12 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     if source_pk is None:
         return
 
-    # Find queue items pointing to this source that are not yet completed
+    # Find queue items pointing to this source that are not yet completed.
+    # Items of an archived queue count too, so they are up to date when the
+    # queue is restored.
     queue_items = QueueItem.objects.filter(
         **{f"{fk_field}_id": source_pk},
         deleted=False,
-        queue__deleted=False,
         status__in=[QueueItemStatus.PENDING.value, QueueItemStatus.IN_PROGRESS.value],
     ).select_related("queue")
 
@@ -549,7 +546,7 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
                     annotator,
                     AnnotatorRole.ANNOTATOR.value,
                     AnnotatorRole.MANAGER.value,
-                )
+                ) or user_has_annotation_queue_admin_access(qi.queue, annotator)
                 role_cache[qi.queue_id] = can_annotate
             if not can_annotate:
                 continue
@@ -651,44 +648,6 @@ def _settle_queue_item(queue_item_id):
         item.reviewed_at = None
         update_fields += ["review_status", "reviewed_by", "reviewed_at"]
     item.save(update_fields=update_fields)
-
-
-def _reopen_approved_item(queue_item) -> None:
-    """Take back an approval once an answer it covered has changed.
-
-    The item goes to the reviewers again if it still has all its answers, as
-    when an annotator completes it. Else it is work to do, as after a DELETE.
-    """
-    from model_hub.views.annotation_queues import (
-        _item_has_required_label_coverage,
-        _scores_for_queue_item,
-    )
-
-    if queue_item.review_status != "approved":
-        return
-    queue = queue_item.queue
-    annotators = (
-        _scores_for_queue_item(queue_item).values("annotator").distinct().count()
-    )
-    required = max(int(queue.annotations_required or 1), 1)
-    has_coverage = _item_has_required_label_coverage(queue_item)
-    is_answered = annotators >= required and has_coverage
-    if queue.requires_review or not is_answered:
-        queue_item.status = QueueItemStatus.IN_PROGRESS.value
-    queue_item.review_status = (
-        "pending_review" if queue.requires_review and is_answered else None
-    )
-    queue_item.reviewed_by = None
-    queue_item.reviewed_at = None
-    queue_item.save(
-        update_fields=[
-            "status",
-            "review_status",
-            "reviewed_by",
-            "reviewed_at",
-            "updated_at",
-        ]
-    )
 
 
 def _auto_create_queue_items_for_default_queues(
@@ -940,7 +899,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     )
                 )
                 item = _resolve_and_hold_queue_item(
-                    None, source_type, source, organization, request.user
+                    None,
+                    source_type,
+                    source,
+                    organization,
+                    request.user,
+                    request=request,
                 )
                 if item is None or str(item.project_id) != str(project.pk):
                     raise ValidationError("No feedback queue for this project.")
@@ -1182,6 +1146,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     source_obj,
                     request.organization,
                     request.user,
+                    request=request,
                 )
                 if queue_item is not None:
                     _check_new_answers(queue_item, request.user)
@@ -1394,6 +1359,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     source_obj,
                     request.organization,
                     request.user,
+                    request=request,
                 )
                 if queue_item is not None:
                     _check_new_answers(
@@ -1824,9 +1790,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # FK that's still in PG). Read the lean ``scope_by_ids`` projection
             # (project_id + trace_id only): pulling the full span row here blows
             # the shared ClickHouse memory limit (code 241) on fat voice spans.
+            read_project_ids = source_read_project_ids(
+                pinned_project_ids,
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None),
+            )
             with get_reader() as reader:
                 span_scope = reader.scope_by_ids(
-                    [str(source_id)], project_ids=pinned_project_ids
+                    [str(source_id)], project_ids=read_project_ids
                 ).get(str(source_id))
             span_belongs_to_org = False
             trace_id = None

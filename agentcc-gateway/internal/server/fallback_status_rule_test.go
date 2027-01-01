@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,8 +25,11 @@ import (
 )
 
 // With no status list set, a chain moves on when the provider answers 401,
-// 402, 403 or 404 and stays on a 400, through each adapter and whether or not
-// the adapter can read the error body.
+// 402, 403 or 404, through each adapter and whether or not the adapter can read
+// the error body. It stays on a 400 in the error object of the provider's API, and
+// moves on from a refusal in another form, whether the caller would get it as a 502
+// or with its own status. The refusals that move it without the default list also
+// move it with a list that names only 429 and 5xx codes.
 func TestModelFallbackFollowsTheProvidersOwnStatus(t *testing.T) {
 	var answer atomic.Value // func(http.ResponseWriter)
 	var fallbackCalls atomic.Int32
@@ -56,13 +60,21 @@ func TestModelFallbackFollowsTheProvidersOwnStatus(t *testing.T) {
 	const flagged = `{"error":{"code":403,"message":"Your chosen model requires moderation and your input was flagged","metadata":{"reasons":["violence"],"flagged_input":"hi","provider_name":"p","model_slug":"m"}}}`
 	const refusedKey = `{"error":{"code":403,"message":"Key limit exceeded","metadata":{"provider_name":"p"}}}`
 	var refusals []refusal
-	for _, status := range []int{400, 401, 402, 403, 404} {
+	for _, status := range []int{401, 402, 403, 404} {
 		for name, body := range map[string]string{"readable": readable, "text": "refused"} {
-			refusals = append(refusals, refusal{fmt.Sprintf("%d %s", status, name), body, status, status != 400})
+			refusals = append(refusals, refusal{fmt.Sprintf("%d %s", status, name), body, status, true})
 		}
 	}
+	refusals = append(refusals,
+		refusal{"400 of the caller", `{"message":"refused","error":{"message":"refused","type":"invalid_request_error","status":"INVALID_ARGUMENT"}}`, 400, false},
+		refusal{"400 text", "refused", 400, true},
+		refusal{"413 text", "refused", 413, true},
+		refusal{"400 text about a content filter", "blocked by content filter", 400, true},
+		refusal{"403 text about a content filter", "blocked by content filter", 403, true},
+		refusal{"403 page about a content filter", "<html><body>Blocked by content filter</body></html>", 403, true},
+		refusal{"400 in an array", `[{"error":{"code":400,"message":"refused","status":"INVALID_ARGUMENT"}}]`, 400, true})
 
-	for _, mode := range []string{"chain", "chain and provider failover", "models"} {
+	for _, mode := range []string{"chain", "chain and provider failover", "chain and a list of 429 and 5xx", "chain and a list with 403", "models"} {
 		t.Run(mode, func(t *testing.T) {
 			org := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
 				"spare": {Enabled: true, APIKey: "sk-spare", APIFormat: "openai", Models: []string{"spare"}},
@@ -75,11 +87,20 @@ func TestModelFallbackFollowsTheProvidersOwnStatus(t *testing.T) {
 				chains["m-"+format] = []string{"spare"}
 			}
 			extra := ""
+			// The default list does not cover a 403 for content moderation. The caller's own
+			// models do, and a saved list that names 403, even with the codes of the default
+			// one. Any saved list that names 502 covers one that the caller gets as a 502.
+			named403 := mode == "models" || mode == "chain and a list with 403"
+			ownList := named403 || mode == "chain and a list of 429 and 5xx"
 			switch mode {
 			case "chain":
 				org.Routing = &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: chains}
+			case "chain and a list with 403":
+				org.Routing = &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: chains, FallbackStatusCodes: slices.Clone(routing.DefaultFailoverStatusCodes)}
 			case "chain and provider failover":
 				org.Routing = &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: chains, Failover: &tenant.FailoverConfig{Enabled: true}}
+			case "chain and a list of 429 and 5xx":
+				org.Routing = &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: chains, Failover: &tenant.FailoverConfig{Enabled: true, OnStatusCodes: []int{429, 500, 502, 503, 504}}}
 			case "models":
 				extra = `,"models":["spare"]`
 			}
@@ -98,18 +119,46 @@ func TestModelFallbackFollowsTheProvidersOwnStatus(t *testing.T) {
 
 			for _, format := range formats {
 				cases := refusals
+				if format == "cohere" { // its JSON is read, so the caller gets the 403
+					cases = append(cases[:len(cases):len(cases)],
+						refusal{"403 message about a content filter", `{"message":"blocked by content filter"}`, 403, named403})
+				}
 				if format == "openai" {
 					cases = append(cases[:len(cases):len(cases)],
-						refusal{"403 content moderation", `{"error":{"message":"refused","code":"moderation_blocked"}}`, 403, false},
-						refusal{"403 flagged input", flagged, 403, false},
+						refusal{"403 content moderation", `{"error":{"message":"refused","code":"moderation_blocked"}}`, 403, named403},
+						refusal{"403 content filter", `{"error":{"message":"refused","code":"content_filter"}}`, 403, named403},
+						refusal{"403 blocked content", `{"error":{"message":"refused","code":"content_blocked"}}`, 403, mode == "chain and a list with 403"},
+						refusal{"403 flagged input", flagged, 403, named403},
 						refusal{"403 refused key with metadata", refusedKey, 403, true},
-						refusal{"flagged input in the stream", "data: " + flagged + "\n\n", 200, false},
+						refusal{"flagged input in the stream", "data: " + flagged + "\n\n", 200, ownList},
 						refusal{"refused key in the stream", "data: " + refusedKey + "\n\n", 200, true})
+				}
+				if format == "openai" || format == "azure" { // forms of model servers, whose status the caller gets
+					cases = append(cases[:len(cases):len(cases)],
+						refusal{"400 detail", `{"detail":"this model takes at most 8192 tokens"}`, 400, true},
+						refusal{"422 detail", `{"detail":[{"loc":["body"],"msg":"field required"}]}`, 422, true},
+						refusal{"400 message", `{"object":"error","message":"maximum length is 8192","type":"BadRequestError","code":400}`, 400, true},
+						refusal{"413 error text", `{"error":"payload too large"}`, 413, true},
+						refusal{"429 message", `{"object":"error","message":"too many requests","code":"1300"}`, 429, true},
+						refusal{"400 in place of the stream", `data: {"error":{"message":"refused","type":"invalid_request_error","code":400}}` + "\n\n", 200, true})
+				}
+				if format == "azure" { // Azure's own codes are text
+					cases = append(cases[:len(cases):len(cases)],
+						refusal{"400 with a number for a code", `{"error":{"message":"refused","type":"invalid_request_error","code":400}}`, 400, true},
+						refusal{"400 with a text for a code", `{"error":{"message":"refused","type":"invalid_request_error","code":"BadRequest"}}`, 400, false})
+				}
+				if format == "anthropic" || format == "gemini" { // their error types, and not the status, make the caller's
+					cases = append(cases[:len(cases):len(cases)],
+						refusal{"400 of another type", `{"error":{"message":"refused","type":"some_error","status":"FAILED_PRECONDITION"}}`, 400, true},
+						refusal{"413 of another type", `{"error":{"message":"refused","type":"request_too_large"}}`, 413, true})
 				}
 				for _, tc := range cases {
 					for _, stream := range []bool{false, true} {
 						if tc.status == http.StatusOK && !stream {
 							continue
+						}
+						if mode == "chain and a list of 429 and 5xx" && tc.moves && (tc.body == readable || tc.body == refusedKey) && slices.Contains([]int{401, 402, 403, 404}, tc.status) {
+							continue // the default list names their status, this one does not
 						}
 						answer.Store(func(w http.ResponseWriter) {
 							if tc.status == http.StatusOK {
@@ -297,9 +346,8 @@ func TestInspectedResponsesKeepFlaggedInputAtItsProvider(t *testing.T) {
 	}
 }
 
-// The caller's own status list follows the provider's own status too, and never
-// moves the request on moderation or on a refusal of the gateway's own, even
-// when the list names the status the client gets.
+// The caller's own status list matches the status that the client gets too, also of a
+// refusal for moderation. It never moves the request on a refusal of the gateway's own.
 func TestTheCallersStatusListFollowsTheProvidersOwnStatus(t *testing.T) {
 	providerErr := func(status int, body string) error {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -321,10 +369,11 @@ func TestTheCallersStatusListFollowsTheProvidersOwnStatus(t *testing.T) {
 		name   string
 		err    error
 		status int // what the client gets, and the only code in the list
+		moves  bool
 	}{
-		{"a provider's 403 for moderation", providerErr(http.StatusForbidden, `{"error":{"message":"refused","code":"moderation_blocked"}}`), http.StatusForbidden},
-		{"the gateway's own 403 for a blocked base_url", orgProviderError("m", "p", blockedErr), http.StatusForbidden},
-		{"a provider's 400 that the adapter cannot read", providerErr(http.StatusBadRequest, "refused"), http.StatusBadGateway},
+		{"a provider's 403 for moderation", providerErr(http.StatusForbidden, `{"error":{"message":"refused","code":"moderation_blocked"}}`), http.StatusForbidden, true},
+		{"the gateway's own 403 for a blocked base_url", orgProviderError("m", "p", blockedErr), http.StatusForbidden, false},
+		{"a provider's 400 that the adapter cannot read", providerErr(http.StatusBadRequest, "refused"), http.StatusBadGateway, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var apiErr *models.APIError
@@ -333,8 +382,8 @@ func TestTheCallersStatusListFollowsTheProvidersOwnStatus(t *testing.T) {
 			}
 			rc := models.AcquireRequestContext()
 			rc.Routing.FallbackPolicy = &models.RequestFallbackPolicy{StatusCodesSet: true, OnStatusCodes: []int{tc.status}}
-			if trigger, decided := requestFallbackDecision(rc, nil, tc.err); trigger || !decided {
-				t.Errorf("list [%d]: fallback %t (decided %t), want none", tc.status, trigger, decided)
+			if trigger, decided := requestFallbackDecision(rc, nil, tc.err); trigger != tc.moves || !decided {
+				t.Errorf("list [%d]: fallback %t (decided %t), want %t", tc.status, trigger, decided, tc.moves)
 			}
 		})
 	}

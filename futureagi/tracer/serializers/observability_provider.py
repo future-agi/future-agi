@@ -109,3 +109,21 @@ class VerifyResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField(default=True)
     result = serializers.CharField()
+
+
+class ObservabilityProviderListMetadataSerializer(serializers.Serializer):
+    total_count = serializers.IntegerField()
+    current_page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    total_pages = serializers.IntegerField()
+    next_page = serializers.IntegerField(allow_null=True)
+
+
+class ObservabilityProviderListResultSerializer(serializers.Serializer):
+    metadata = ObservabilityProviderListMetadataSerializer()
+    providers = ObservabilityProviderSerializer(many=True)
+
+
+class ObservabilityProviderListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ObservabilityProviderListResultSerializer()

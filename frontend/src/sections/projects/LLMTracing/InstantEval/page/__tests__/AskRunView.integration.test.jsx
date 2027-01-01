@@ -246,7 +246,7 @@ describe("the live rows table with real paging and handoff", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("where")).toHaveTextContent(
-        "/dashboard/observe/project-1/insights",
+        "/dashboard/insights/project-1/reports",
       ),
     );
     const url = new URL(

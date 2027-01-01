@@ -334,6 +334,17 @@ describe("CustomContractAndCreditsCard", () => {
         within(panel).getByRole("link", { name: "See what is left" }),
       ).toBeInTheDocument();
       expect(panel.textContent).not.toMatch(/month/i);
+      const banner = screen.getByTestId("pricing-custom-contract-banner");
+      expect(within(banner).getByText("Startup Program")).toBeInTheDocument();
+      expect(banner.textContent).not.toMatch(/Monthly/i);
+    });
+
+    it("does not show Monthly in the card header for a one-time startup credit", () => {
+      show(911);
+      const card = screen.getByTestId("billing-custom-contract-card");
+      expect(within(card).getByText("Startup Program")).toBeInTheDocument();
+      expect(card.textContent).not.toMatch(/Monthly\s*·\s*Startup Program/i);
+      expect(card.textContent).not.toMatch(/\bMonthly\b/);
     });
   });
 

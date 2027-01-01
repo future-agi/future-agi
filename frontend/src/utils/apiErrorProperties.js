@@ -1,5 +1,8 @@
 import { LOGIN_ERROR_CODES } from "./constants";
-import { apiRouteTemplate, currentApiErrorPageTemplate } from "./apiErrorTemplates";
+import {
+  apiRouteTemplate,
+  currentApiErrorPageTemplate,
+} from "./apiErrorTemplates";
 
 // Only these declared backend codes are distinguished in analytics. New codes
 // remain "other" until added here; a response value is not a declaration.
@@ -33,7 +36,9 @@ const BACKEND_ERROR_CODES = new Set([
   "INSTANT_EVAL_PAUSED",
   "INSTANT_EVAL_SAMPLE_TOO_LARGE",
   "INSTANT_EVAL_STILL_ANSWERING",
+  "JEV_CREDITS_EXHAUSTED",
   "JEV_KEY_MISSING",
+  "JEV_MANAGED_DENIED",
   // simulate/views/run_test.py and simulate/services/harness_usage.py.
   "API_KEY_AND_ASSISTANT_ID_REQUIRED",
   "RUN_CREDIT_LIMIT",
@@ -43,12 +48,19 @@ export const declaredApiErrorCode = (value) =>
   BACKEND_ERROR_CODES.has(value) ? value : "other";
 
 const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
-const TRANSPORT_CODES = new Set(["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT", "none"]);
+const TRANSPORT_CODES = new Set([
+  "ERR_NETWORK",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "none",
+]);
 const TEMPLATE = /^(?:\/|(?:\/(?:[\w.~-]+|\{id\}))+\/?)$/;
 
 // Even a literal used elsewhere in the catalogue cannot stand in for {id}.
 const templateValue = (value, templateFor) =>
-  typeof value === "string" && TEMPLATE.test(value) && templateFor(value) === value
+  typeof value === "string" &&
+  TEMPLATE.test(value) &&
+  templateFor(value) === value
     ? value
     : "unmatched";
 
@@ -73,8 +85,11 @@ export function apiErrorEventProperties(properties) {
     route: templateValue(route, apiRouteTemplate),
     method: METHODS.has(method) ? method : "other",
     ...(inRange(status_code, 599) && { status_code }),
-    transport_code: TRANSPORT_CODES.has(transport_code) ? transport_code : "other",
-    error_code: error_code === "none" ? "none" : declaredApiErrorCode(error_code),
+    transport_code: TRANSPORT_CODES.has(transport_code)
+      ? transport_code
+      : "other",
+    error_code:
+      error_code === "none" ? "none" : declaredApiErrorCode(error_code),
     ...(inRange(duration_ms, Number.MAX_SAFE_INTEGER) && { duration_ms }),
     page: templateValue(page, currentApiErrorPageTemplate),
     ...((sample_rate === 0.25 || sample_rate === 1) && { sample_rate }),

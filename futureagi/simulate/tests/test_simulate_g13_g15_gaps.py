@@ -11,6 +11,9 @@ from uuid import uuid4
 
 import pytest
 
+from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.models.run_prompt import PromptTemplate
+from simulate.models import RunTest, Scenarios
 from simulate.serializers.response.run_test import RunTestExecutionResponseSerializer
 from simulate.services import hosted_harness_diagnostics as diagnostics
 from simulate.services.test_executor import TestExecutor
@@ -220,6 +223,100 @@ class TestSkippedSavedDatasetRows:
 
         assert available == {str(live_row)}
         assert skipped == 2
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("saved", "expected"),
+        [
+            # Ids that never named a row of the scenario: every row runs.
+            ("source rows", (set(), 0)),
+            ("no row ids", (set(), 0)),
+            # Chosen rows, some or all of them deleted since.
+            ("one of two deleted", ({"kept"}, 1)),
+            ("all deleted", (set(), 1)),
+        ],
+    )
+    def test_saved_row_selection_is_empty_only_when_chosen_rows_were_deleted(
+        self, organization, workspace, user, saved, expected
+    ):
+        def dataset(name):
+            return Dataset.no_workspace_objects.create(
+                name=name, organization=organization, workspace=workspace, user=user
+            )
+
+        source_row = Row.objects.create(dataset=dataset("Source"), order=0)
+        copy = dataset("Scenario copy")
+        kept = Row.objects.create(dataset=copy, order=0)
+        removed = Row.objects.create(dataset=copy, order=1)
+        removed.delete()
+        scenario = Scenarios.objects.create(
+            name="Copied rows",
+            source="synthetic",
+            organization=organization,
+            workspace=workspace,
+            dataset=copy,
+        )
+        run_test = RunTest.objects.create(
+            name="Prompt simulation",
+            source_type="prompt",
+            organization=organization,
+            workspace=workspace,
+            dataset_row_ids={
+                "source rows": [str(source_row.id)],
+                "no row ids": ["row-1"],
+                "one of two deleted": [str(kept.id), str(removed.id)],
+                "all deleted": [str(removed.id)],
+            }[saved],
+        )
+        run_test.scenarios.add(scenario)
+
+        rows, skipped = TestExecutor(
+            initialize_voice_service=False
+        )._saved_row_selection(run_test)
+
+        names = {str(kept.id): "kept", str(removed.id): "removed"}
+        assert ({names[row] for row in rows}, skipped) == expected
+
+    @pytest.mark.django_db
+    def test_prompt_simulation_with_ids_of_the_source_dataset_runs_every_row(
+        self, organization, workspace, user
+    ):
+        copy = Dataset.no_workspace_objects.create(
+            name="Scenario copy",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        for order in range(2):
+            Row.objects.create(dataset=copy, order=order)
+        scenario = Scenarios.objects.create(
+            name="Copied rows",
+            source="synthetic",
+            organization=organization,
+            workspace=workspace,
+            dataset=copy,
+        )
+        run_test = RunTest.objects.create(
+            name="Prompt simulation",
+            source_type="prompt",
+            prompt_template=PromptTemplate.objects.create(
+                name="Prompt", organization=organization, workspace=workspace
+            ),
+            organization=organization,
+            workspace=workspace,
+            dataset_row_ids=[str(uuid4())],
+        )
+        run_test.scenarios.add(scenario)
+
+        result = TestExecutor(initialize_voice_service=False).execute_test(
+            run_test_id=str(run_test.id),
+            user_id=str(user.id),
+            scenario_ids=[str(scenario.id)],
+        )
+
+        assert result["success"] is True, result
+        assert result["total_calls"] == 2
+        assert not result.get("skipped_dataset_row_count")
 
     def test_execution_response_serializer_exposes_skipped_dataset_row_count(self):
         payload = {

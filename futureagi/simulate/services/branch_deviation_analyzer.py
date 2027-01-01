@@ -26,6 +26,7 @@ except ImportError:
 from simulate.models import ChatMessageModel
 from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.test_execution import CallExecution, CallTranscript
+from simulate.utils.owned_relations import workspace_admits
 
 logger = structlog.get_logger(__name__)
 
@@ -198,6 +199,9 @@ class BranchDeviationAnalyzer:
                         f"simulate:branch_analysis:{call_id}:{input_fingerprint}",
                     )
                 )
+            run_test = getattr(
+                getattr(call_execution, "test_execution", None), "run_test", None
+            )
             emit(
                 UsageEvent(
                     **event_id_kwargs,
@@ -207,6 +211,9 @@ class BranchDeviationAnalyzer:
                     properties={
                         "source": "simulate_branch_analysis",
                         "source_id": call_id,
+                        "workspace_id": str(
+                            getattr(run_test, "workspace_id", None) or ""
+                        ),
                         "raw_cost_usd": str(actual_cost),
                         **cost_flag,
                         **llm_usage_properties(self._sda),
@@ -357,27 +364,26 @@ class BranchDeviationAnalyzer:
                 f"Looking for scenario graph for scenario: {call_execution.scenario.id}"
             )
 
+            # The run must own the scenario; a missing workspace on either side
+            # stands for the organization's default one.
+            scenario = call_execution.scenario
+            run_test = call_execution.test_execution.run_test
+            if (
+                run_test.organization_id != scenario.organization_id
+                or not workspace_admits(
+                    run_test.workspace_id,
+                    scenario.workspace_id,
+                    organization_id=scenario.organization_id,
+                    cache={},
+                )
+            ):
+                return None
+
             # Find scenario graph for this scenario
-            workspace_filter: dict[str, Any] = (
-                {
-                    "scenario__call_executions__test_execution__run_test__workspace_id": (
-                        call_execution.scenario.workspace_id
-                    )
-                }
-                if call_execution.scenario.workspace_id is not None
-                else {
-                    "scenario__call_executions__test_execution__run_test__workspace__isnull": True
-                }
-            )
             scenario_graph = ScenarioGraph.objects.filter(
-                scenario=call_execution.scenario,
-                organization_id=call_execution.scenario.organization_id,
-                scenario__call_executions__id=call_execution.id,
-                scenario__call_executions__test_execution__run_test__organization_id=(
-                    call_execution.scenario.organization_id
-                ),
+                scenario=scenario,
+                organization_id=scenario.organization_id,
                 is_active=True,
-                **workspace_filter,
             ).first()
 
             if scenario_graph:

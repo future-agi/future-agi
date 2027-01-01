@@ -548,6 +548,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, common.StreamBuffer), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
+		var end common.StreamEnd
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -580,6 +581,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 				)
 				continue
 			}
+			end.SeesCompletion(&chunk)
 			for _, c := range chunk.Choices {
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true
@@ -597,7 +599,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if end.ReadFailed(ctx, err) {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {
@@ -1760,13 +1762,13 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		} `json:"error"`
 	}
 	var errResp openAIErrorEnvelope
-	parsed := false
+	parsed, inArray := false, false
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var arr []openAIErrorEnvelope
 		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
 			errResp = arr[0]
-			parsed = true
+			parsed, inArray = true, true
 		}
 	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
 		parsed = true
@@ -1817,6 +1819,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			UpstreamStatus:   status,
 			ProviderStatus:   status,
 			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
+			FailoverAs502:    inArray,
 		}
 		if errResp.Error.Param != nil {
 			e.ProviderParam = *errResp.Error.Param
@@ -1857,9 +1860,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
 	if common.IsRefusedRequest(status, body) {
-		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeInvalidRequest, true
 	} else if common.IsRateLimited(status, body) {
-		e.Status, e.Type = http.StatusTooManyRequests, models.ErrTypeRateLimit
+		e.Status, e.Type, e.FailoverAs502 = http.StatusTooManyRequests, models.ErrTypeRateLimit, true
 	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e

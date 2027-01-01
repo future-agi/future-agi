@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
 from simulate.models import SimulationRunPolicy
+from simulate.selectors.build_cost import build_estimate_unavailable, estimate_build
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.run_policy import (
     SimulationRunPolicySerializer,
@@ -17,7 +18,10 @@ from simulate.serializers.run_policy import (
 from simulate.services.credit_cap_migration import effective_dollar_cap
 from simulate.services.harness_usage import is_cloud_billing_active
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
 from tfc.settings import settings as app_settings
 from tfc.utils.api_contracts import validated_request
@@ -53,7 +57,7 @@ def _limited_runs() -> list[str]:
     return ["environment"] if hosted_voice else ["environment", "voice"]
 
 
-class SimulationRunPolicyView(APIView):
+class SimulationRunPolicyView(CallersCreditUnitMixin, APIView):
     """Read or update the workspace's per-run simulation credit ceiling.
 
     Any authenticated workspace member may read; only organization or workspace
@@ -93,6 +97,7 @@ class SimulationRunPolicyView(APIView):
                     "can_edit": can_edit,
                     "billing_active": False,
                     "limited_runs": [],
+                    "build_estimate": build_estimate_unavailable("billing_off"),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -114,6 +119,7 @@ class SimulationRunPolicyView(APIView):
                 "can_edit": can_edit,
                 "billing_active": True,
                 "limited_runs": _limited_runs(),
+                "build_estimate": estimate_build(organization.id, workspace.id),
             },
             status=status.HTTP_200_OK,
         )
@@ -127,6 +133,7 @@ class SimulationRunPolicyView(APIView):
             422: RunLimitRefusalSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     def put(self, request):
         """Set or clear the current workspace's per-run simulation credit ceiling."""
@@ -140,13 +147,13 @@ class SimulationRunPolicyView(APIView):
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
         max_run_credits = request.validated_data["max_run_credits"]
-        refuse_limit_from_outdated_page(request, max_run_credits)
         policy, _ = SimulationRunPolicy.no_workspace_objects.update_or_create(
             workspace=workspace,
             defaults={
                 "organization": organization,
                 "max_run_credits": max_run_credits,
-                # The request is in $1.00 credits, whatever the row held before.
+                # The serializer read the request in $1.00 credits, whatever unit the
+                # caller sent it in and the row held before.
                 "credit_unit_migrated": True,
                 "updated_by": request.user,
             },
@@ -158,6 +165,7 @@ class SimulationRunPolicyView(APIView):
                 "can_edit": True,
                 "billing_active": True,
                 "limited_runs": _limited_runs(),
+                "build_estimate": estimate_build(organization.id, workspace.id),
             },
             status=status.HTTP_200_OK,
         )

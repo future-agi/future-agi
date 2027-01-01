@@ -1,5 +1,6 @@
 // The Run details `Source` block (R2-SPEC §5.3.7): one line per fact, for
 // all seven run kinds, plus the all-runs traces line. Pure.
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
 import { runKindOf } from "src/sections/common/Runs/runKind";
 import { tracingWord } from "src/sections/common/Runs/runTracing";
 import { runModelOf, sandboxText } from "src/sections/common/Runs/runWhere";
@@ -159,18 +160,23 @@ const isVoiceRun = (run) => {
 };
 
 function kindSourceLine(run, ctx = {}) {
-  const c = run?.config ?? {};
-  const kind = runKindOf(run);
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
+  const t = r?.target ?? {};
+  const kind = runKindOf(r);
   switch (kind) {
     case "prompt": {
       const tools = c.tools ?? [];
       return join([
         tools.length ? "Prompt + tools" : "Prompt",
         [
-          [c.prompt?.name ?? run?.target?.prompt_name, c.prompt?.version]
+          [
+            c.prompt?.name ?? t.prompt_name,
+            c.prompt?.version ?? t.prompt_version_name,
+          ]
             .filter(Boolean)
             .join(" "),
-          c.model?.id ?? run?.target?.model,
+          c.model?.id ?? c.model?.name ?? t.model,
         ]
           .filter(Boolean)
           .join(" × "),
@@ -187,10 +193,7 @@ function kindSourceLine(run, ctx = {}) {
       const mode = (c.tools ?? [])[0]?.mode;
       return join([
         "Agent",
-        [
-          a.name ?? run?.target?.graph_name,
-          a.version ?? run?.target?.version_name,
-        ]
+        [a.name ?? t.graph_name, a.version ?? t.version_name]
           .filter(Boolean)
           .join(" ") + (a.status ? ` (${a.status})` : ""),
         a.nodes?.length ? `${a.nodes.length} nodes` : null,

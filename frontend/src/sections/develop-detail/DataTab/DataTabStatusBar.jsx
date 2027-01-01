@@ -14,7 +14,10 @@ import {
   useDatasetVersions,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
-import { versionedQueryOptions } from "./Versions/versionedSource";
+import {
+  useSavedRowsShown,
+  versionedQueryOptions,
+} from "./Versions/versionedSource";
 import { asOfFooterCounts } from "./asOfFooterCounts";
 import { summarizeRunningColumns } from "./runningColumnStatus";
 import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
@@ -28,6 +31,11 @@ import { fmtCount } from "src/sections/common/format/fmt";
 import { statusColors } from "src/utils/runStatus";
 import Term from "src/sections/common/ux/Term";
 import CollabFooterLinks from "src/sections/common/Collab/CollabFooterLinks";
+import { useBeforeUnload } from "src/hooks/useBeforeUnload";
+import {
+  retryFailedCellWrites,
+  useCellWriteQueueStatus,
+} from "./cellWriteQueue";
 
 const RunningColumnsStatusBadge = ({ runningStatus }) => {
   if (!runningStatus) return null;
@@ -99,6 +107,121 @@ RunningColumnsStatusBadge.propTypes = {
   }),
 };
 
+const editWord = (n) => `${n} edit${n === 1 ? "" : "s"}`;
+
+const CellSaveStatusBadge = ({ datasetId, saveStatus }) => {
+  const {
+    pendingCount,
+    queuedCount,
+    retryingCount,
+    failedCount,
+    rateLimited,
+  } = saveStatus;
+
+  const showBadge =
+    failedCount > 0 ||
+    rateLimited ||
+    retryingCount > 0 ||
+    queuedCount > 0 ||
+    pendingCount > 1;
+  if (!showBadge) return null;
+
+  const role =
+    failedCount > 0
+      ? "danger"
+      : rateLimited || retryingCount > 0
+        ? "warning"
+        : "info";
+
+  let label;
+  let tooltip;
+  if (failedCount > 0) {
+    label = `${editWord(failedCount)} not saved`;
+    tooltip =
+      "Your typed values were kept in the grid. Click Retry to save them.";
+  } else if (rateLimited) {
+    label = `Rate limited · retrying ${editWord(pendingCount)}`;
+    tooltip =
+      "Saving is paused briefly to stay under rate limits. Your edits are kept and will retry automatically.";
+  } else if (retryingCount > 0) {
+    label = `Retrying ${editWord(pendingCount)}`;
+    tooltip =
+      "Temporary save error. Your edits are kept and will retry automatically.";
+  } else {
+    label = `Saving ${editWord(pendingCount)}`;
+    tooltip = "Edits are queued and saved at a safe pace.";
+  }
+
+  return (
+    <Tooltip title={tooltip} arrow>
+      <Box
+        component="span"
+        role="status"
+        aria-live="polite"
+        data-testid="dataset-cell-save-status"
+        sx={(theme) => {
+          const colors = statusColors(theme, role);
+          return {
+            ml: 1,
+            px: 0.75,
+            py: 0.125,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            flexShrink: 0,
+            borderRadius: 1,
+            border: "1px solid",
+            borderColor: colors.border,
+            bgcolor: colors.bg,
+            color: colors.fg,
+          };
+        }}
+      >
+        {failedCount === 0 ? (
+          <CircularProgress
+            size={11}
+            thickness={5}
+            aria-hidden="true"
+            sx={{ color: "inherit", flexShrink: 0 }}
+          />
+        ) : null}
+        <Typography
+          component="span"
+          typography="s2"
+          noWrap
+          sx={{ color: "inherit", fontVariantNumeric: "tabular-nums" }}
+        >
+          {label}
+        </Typography>
+        {failedCount > 0 ? (
+          <Link
+            component="button"
+            type="button"
+            typography="s2"
+            color="inherit"
+            underline="always"
+            onClick={() => retryFailedCellWrites(datasetId)}
+            sx={{ verticalAlign: "baseline", fontWeight: 600 }}
+          >
+            Retry
+          </Link>
+        ) : null}
+      </Box>
+    </Tooltip>
+  );
+};
+
+CellSaveStatusBadge.propTypes = {
+  datasetId: PropTypes.string,
+  saveStatus: PropTypes.shape({
+    pendingCount: PropTypes.number,
+    queuedCount: PropTypes.number,
+    retryingCount: PropTypes.number,
+    failedCount: PropTypes.number,
+    rateLimited: PropTypes.bool,
+  }).isRequired,
+};
+
 /**
  * AG Grid sizes a status-bar section to its content and clips whatever
  * spills past the bar. Bounding the footer by the bar lets the summary on
@@ -143,6 +266,8 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   const [filteredRows, setFilteredRows] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [fitRef, fitWidth] = useFitToStatusBar();
+  const saveStatus = useCellWriteQueueStatus(datasetId);
+  useBeforeUnload(saveStatus.pendingCount > 0 || saveStatus.failedCount > 0);
   const queryClient = useQueryClient();
   // Passive cache subscription to page-0 dataset detail so live running
   // prompt/eval column status updates immediately as polling writes updates.
@@ -153,6 +278,10 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   // `?version=5` (read-only as-of view) labels the bar with that version.
   const [searchParams] = useSearchParams();
   const asOfVersion = Number(searchParams.get("version")) || null;
+  const savedRowsShown = useSavedRowsShown(
+    datasetId,
+    searchParams.get("version"),
+  );
   // Latest from the versions list (refetched after Save version); the
   // page-0 table read below can be an idle, stale cache entry.
   const { data: versions } = useDatasetVersions(
@@ -226,7 +355,13 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
     };
   }, [api, getVisibleRowCount, updateRowCount]);
 
-  if (isLoading) return <Box sx={{ padding: 1 }} />;
+  if (isLoading) {
+    return (
+      <Box sx={{ padding: 1, display: "flex", alignItems: "center", gap: 1 }}>
+        <CellSaveStatusBadge datasetId={datasetId} saveStatus={saveStatus} />
+      </Box>
+    );
+  }
 
   // Unfiltered size and version come from the page-0 table read (no filters).
   const baseResult =
@@ -244,6 +379,7 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
           Showing Rows: {loadedRows} / Total Rows: {totalRows || 0}
         </span>
         <RunningColumnsStatusBadge runningStatus={runningStatus} />
+        <CellSaveStatusBadge datasetId={datasetId} saveStatus={saveStatus} />
       </Box>
     );
   }
@@ -282,10 +418,10 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
     rowsTotal: source?.metadata?.total_rows,
     edits: asOfVersion ? [] : pendingEdits,
     // The failed count describes the saved rows of latest; hide it while
-    // Failed only is already on (the grid shows exactly those) and as of
-    // an older version (its generated columns are not shown).
+    // Failed only is already on (the grid shows exactly those) and over the
+    // rows a version saved (they hold no results to filter by).
     failedRows:
-      gridView.failedOnly || asOfVersion ? null : base?.counts?.failed_rows,
+      gridView.failedOnly || savedRowsShown ? null : base?.counts?.failed_rows,
     selected,
     version: asOfVersion ?? latestOf(versions)?.number ?? base?.version?.number,
     added: asOfVersion ? 0 : added,
@@ -354,9 +490,11 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
         ) : null}
       </Typography>
       <RunningColumnsStatusBadge runningStatus={runningStatus} />
+      <CellSaveStatusBadge datasetId={datasetId} saveStatus={saveStatus} />
       <CollabFooterLinks
         datasetId={datasetId}
-        gridView={gridView}
+        // Saved rows can be narrowed to the rows named now, not to a live view.
+        gridView={savedRowsShown ? { setRowIds: gridView.setRowIds } : gridView}
         selection={{ selectAll, toggledNodes, count: selected, api }}
       />
     </Box>

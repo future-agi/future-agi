@@ -32,6 +32,11 @@ DELETED = "agentcc.siem_destination_deleted"
 RETRIED = "agentcc.siem_delivery_retried"
 DISCARDED = "agentcc.siem_delivery_discarded"
 
+SECRET_REQUIRED = (
+    "Enter the token or the auth header value again: the saved one is only sent "
+    "to the URL it was saved for."
+)
+
 Kind = AgentccSIEMDestination.Kind
 Status = AgentccSIEMDelivery.Status
 
@@ -233,6 +238,7 @@ def update(destination, actor, data):
     }
     if "name" in data:
         destination.name = _name(data["name"])
+    old_url = destination.url
     if "url" in data:
         destination.url = _url(destination.kind, data["url"])
     if "streams" in data:
@@ -269,6 +275,15 @@ def update(destination, actor, data):
         and (not destination.encrypted_secret)
     ):
         raise DestinationError("An auth header needs its value.")
+    # A webhook's secret signs the request and is never in it. The others are
+    # sent with every request, so they do not follow the URL.
+    if (
+        destination.url != old_url
+        and destination.kind != Kind.WEBHOOK
+        and destination.encrypted_secret
+        and not value_changed
+    ):
+        raise DestinationError(SECRET_REQUIRED, code="secret_required")
     enabled = data.get("enabled", destination.enabled)
     if not isinstance(enabled, bool):
         raise DestinationError("enabled is true or false.")

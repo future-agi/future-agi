@@ -592,6 +592,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         "attrs_bool": dict(row["attrs_bool"]),
         # The span metadata, as JSON text, read for the simulation call link.
         "metadata": row["metadata_json"],
+        # The voice list projects trace tags as JSON text, even when no tags
+        # were ingested for this baseline call.
+        "trace_tags": "[]",
         # One flag per row from the resource paths (never the values): 0 here,
         # as the recorded call's resource carries no simulation mark or link key.
         "has_resource_mark": 0,
@@ -739,20 +742,11 @@ def baseline():
         detail = _run_detail(
             patch, copy.deepcopy(row), start_us=readable.start_time // 1000
         )
-        # The recording is the dev (pre-040) list row: pin that read state, so
-        # the content replay never depends on a schema probe (an unknown
-        # state is refused with a 503, not read as dev).
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryReadState,
-            pinned_read_state,
+        list_row = _run_list_row(
+            patch,
+            copy.deepcopy(row),
+            service_name=readable.resource.attributes["service.name"],
         )
-
-        with pinned_read_state(TrajectoryReadState.NOT_READY):
-            list_row = _run_list_row(
-                patch,
-                copy.deepcopy(row),
-                service_name=readable.resource.attributes["service.name"],
-            )
     assert opened == [], f"database connections attempted: {opened}"
     return SimpleNamespace(
         call=call, top_span=top_span, row=row, detail=detail, list_row=list_row

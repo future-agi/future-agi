@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 
 from django.core.serializers.json import DjangoJSONEncoder
 
@@ -28,6 +29,40 @@ class BoardInvalid(ValueError):
         super().__init__(message)
 
 
+def tell_apart(definitions, carriers, runs):
+    """Say where evaluators of one name ran (``ran_in``); others stay as they are.
+
+    Every experiment keeps evaluators of its own, so several of one name are
+    normal on a board. The experiment's name tells them apart, then the
+    dataset's where the runs come from several (each has experiment names and
+    run numbers of its own), then the run number. The editor names its options
+    by the same rule (leaderboardModel.js, tellApart).
+    """
+    by_id = {run["run_id"]: run for run in runs}
+    evals = {k: d for k, d in definitions.items() if d["kind"] == "eval"}
+    for field in ("experiment_name", "dataset", "label"):
+        if field == "dataset" and len({run.get(field) for run in runs}) < 2:
+            continue
+        titles = {
+            key: (
+                re.sub(r"[\W_]+", " ", d.get("name") or "").strip().casefold(),
+                d.get("ran_in"),
+            )
+            for key, d in evals.items()
+        }
+        counts = Counter(titles.values())
+        for key, definition in evals.items():
+            if counts[titles[key]] < 2:
+                continue
+            names = [by_id.get(i, {}).get(field) for i in carriers[key]]
+            names = list(dict.fromkeys(name for name in names if name))
+            if not names:
+                continue
+            more = f" and {len(names) - 1} more" if len(names) > 1 else ""
+            before = f"{definition['ran_in']}, " if definition.get("ran_in") else ""
+            definition["ran_in"] = f"{before}{names[0]}{more}"
+
+
 def read_sources(request, ids, *, allow_missing=False):
     ids = list(dict.fromkeys(str(value) for value in ids))
     datasets = {
@@ -40,6 +75,7 @@ def read_sources(request, ids, *, allow_missing=False):
         d["key"]: {**d, "kind": "system", "label": d["name"], "higher_is_better": False}
         for d in SYSTEM
     }
+    carriers: dict[str, list[str]] = {}
     for dataset_id in ids:
         if dataset_id not in datasets:
             continue
@@ -60,6 +96,7 @@ def read_sources(request, ids, *, allow_missing=False):
                 raise ResultsReadError("Runs changed while loading; retry", 409)
             for definition in page["metric_defs"]:
                 key = definition["key"]
+                carriers.setdefault(key, []).extend(definition.get("runs") or [])
                 definitions.setdefault(
                     key,
                     {
@@ -91,6 +128,7 @@ def read_sources(request, ids, *, allow_missing=False):
             if not page["results"] or page["next"] != offset + len(page["results"]):
                 raise ResultsReadError("Run catalog did not advance", 409)
             offset = page["next"]
+    tell_apart(definitions, carriers, runs)
     tags = {}
     for experiment_id, name in (
         ExperimentTag.objects.filter(
@@ -246,6 +284,46 @@ def page_info(count, query):
     }
 
 
+def _leaderboard_run_name(run):
+    raw = run.get("name")
+    text = raw.strip() if isinstance(raw, str) else ""
+    label = run.get("label")
+    recorded = run.get("recorded_target")
+    if not isinstance(recorded, dict):
+        return raw
+    target_type = recorded.get("target_type")
+    target = recorded.get("target")
+    if not isinstance(target, dict):
+        return raw
+    if target_type == "prompt":
+        prompt_label = " ".join(
+            part
+            for part in (
+                target.get("prompt_name"),
+                target.get("prompt_version_name"),
+            )
+            if part
+        )
+        model = target.get("model") or ""
+        if not prompt_label:
+            return raw
+        if (
+            not text
+            or text == label
+            or (model and text.casefold() == str(model).strip().casefold())
+        ):
+            return f"{model} · {prompt_label}" if model else prompt_label
+    elif target_type == "agent":
+        agent_label = " ".join(
+            part
+            for part in (target.get("graph_name"), target.get("version_name"))
+            if part
+        )
+        if agent_label and (not text or text == label):
+            return agent_label
+    return raw
+
+
 def read_board(board, sources, query):
     datasets, runs, definitions = sources
     definition, unavailable = visible_definition(definition_of(board), datasets)
@@ -280,11 +358,18 @@ def read_board(board, sources, query):
         matched = [r for r in runs if predicate(filter_fields(r, definitions))]
     except ValueError as exc:
         matched, error = [], str(exc)
-    rows, unranked, unfinished = [], [], 0
+    rows, unranked = [], []
+    left_out = {"no_value": 0, "not_finished": 0, "failed": 0, "stopped": 0}
     key = definition["sort"]["column"]
     for run in matched:
-        if status_of(run) not in {"Completed", "PartialCompleted"}:
-            unfinished += 1
+        run_status = status_of(run)
+        if run_status not in {"Completed", "PartialCompleted"}:
+            if run_status == "Failed":
+                left_out["failed"] += 1
+            elif run_status in {"Cancelled", "Stopped"}:
+                left_out["stopped"] += 1
+            else:
+                left_out["not_finished"] += 1
             continue
         row = {
             field: run.get(field)
@@ -301,6 +386,7 @@ def read_board(board, sources, query):
                 "created_at",
             )
         }
+        row["name"] = _leaderboard_run_name(run)
         row.update(rank=None, values={}, n={})
         for col in columns:
             row["values"][col["key"]], row["n"][col["key"]] = metric(run, col["key"])
@@ -326,6 +412,7 @@ def read_board(board, sources, query):
             current_rank = position
             last_value = value
         row["rank"] = current_rank
+    left_out["no_value"] = len(unranked)
     snapshot = revision(
         [
             definition,
@@ -333,7 +420,9 @@ def read_board(board, sources, query):
             columns,
             rows,
             unranked,
-            unfinished,
+            left_out["not_finished"],
+            left_out["failed"],
+            left_out["stopped"],
             len(matched),
             error,
         ],
@@ -347,7 +436,7 @@ def read_board(board, sources, query):
         "columns": columns,
         "rows": [r for r in page if r["rank"] is not None],
         "unranked": [r for r in page if r["rank"] is None],
-        "left_out": {"no_value": len(unranked), "not_finished": unfinished},
+        "left_out": left_out,
         "matched": len(matched),
         "filter_error": error,
         **info,

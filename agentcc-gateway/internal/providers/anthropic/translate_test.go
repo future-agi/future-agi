@@ -1272,7 +1272,7 @@ func TestTranslateVisionContent_WithImages(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks == nil {
 		t.Fatal("expected non-nil blocks for content with images")
 	}
@@ -1310,7 +1310,7 @@ func TestTranslateVisionContent_NoImages(t *testing.T) {
 	// Content array with only text parts should return nil (falls through to text extraction).
 	content := json.RawMessage(`[{"type":"text","text":"Just text, no images"}]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks != nil {
 		t.Errorf("expected nil for text-only content array, got %d blocks", len(blocks))
 	}
@@ -1321,7 +1321,7 @@ func TestTranslateVisionContent_DataURI(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/4AAQSkZJRg=="}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks == nil {
 		t.Fatal("expected non-nil blocks")
 	}
@@ -1350,7 +1350,7 @@ func TestTranslateVisionContent_HTTPURL(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"https://example.com/image.png"}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks == nil {
 		t.Fatal("expected non-nil blocks")
 	}
@@ -1372,19 +1372,19 @@ func TestTranslateVisionContent_HTTPURL(t *testing.T) {
 }
 
 func TestTranslateVisionContent_EmptyContent(t *testing.T) {
-	blocks := translateVisionContent(nil)
+	blocks, _ := translateVisionContent(nil)
 	if blocks != nil {
 		t.Errorf("expected nil for nil content, got %d blocks", len(blocks))
 	}
 
-	blocks = translateVisionContent(json.RawMessage(""))
+	blocks, _ = translateVisionContent(json.RawMessage(""))
 	if blocks != nil {
 		t.Errorf("expected nil for empty content, got %d blocks", len(blocks))
 	}
 }
 
 func TestTranslateVisionContent_InvalidJSON(t *testing.T) {
-	blocks := translateVisionContent(json.RawMessage(`{not valid`))
+	blocks, _ := translateVisionContent(json.RawMessage(`{not valid`))
 	if blocks != nil {
 		t.Errorf("expected nil for invalid JSON, got %d blocks", len(blocks))
 	}
@@ -1398,7 +1398,7 @@ func TestTranslateVisionContent_NilImageURL(t *testing.T) {
 	]`)
 
 	// No valid image_url parts, so should return nil (hasImage is false).
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks != nil {
 		t.Errorf("expected nil for content with null image_url, got %d blocks", len(blocks))
 	}
@@ -2057,7 +2057,7 @@ func TestTranslateVisionContent_FileDataPDF(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x","filename":"sample.pdf"}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 2 {
 		t.Fatalf("blocks length = %d, want 2", len(blocks))
 	}
@@ -2079,7 +2079,7 @@ func TestTranslateVisionContent_FileDataImageMime(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:image/png;base64,iVBORw0KGgo="}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 1 || blocks[0].Type != "image" {
 		t.Fatalf("blocks = %+v, want a single image block", blocks)
 	}
@@ -2095,7 +2095,7 @@ func TestTranslateVisionContent_MixedTextImageFilePreserved(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x"}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 3 {
 		t.Fatalf("blocks length = %d, want 3", len(blocks))
 	}
@@ -2116,7 +2116,7 @@ func TestTranslateVisionContent_UnusableFileDataKeepsFileID(t *testing.T) {
 			content := json.RawMessage(`[
 				{"type":"file","file":{"file_data":"` + fileData + `","file_id":"https://example.com/doc.pdf","format":"application/pdf"}}
 			]`)
-			blocks := translateVisionContent(content)
+			blocks, _ := translateVisionContent(content)
 			if len(blocks) != 1 || blocks[0].Source == nil {
 				t.Fatalf("blocks = %+v, want the file_id block", blocks)
 			}
@@ -2134,7 +2134,7 @@ func TestTranslateVisionContent_InlineFileOtherThanPDFOrImageIsNotADocument(t *t
 		{"type":"text","text":"Read this"},
 		{"type":"file","file":{"file_data":"data:text/plain;base64,aGVsbG8="}}
 	]`)
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 1 || blocks[0].Type != "text" {
 		t.Fatalf("blocks = %+v, want only the text block", blocks)
 	}
@@ -2145,7 +2145,7 @@ func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *te
 	upper := json.RawMessage(`[
 		{"type":"file","file":{"file_data":"DATA:APPLICATION/PDF;BASE64,JVBERi0x"}}
 	]`)
-	blocks := translateVisionContent(upper)
+	blocks, _ := translateVisionContent(upper)
 	if len(blocks) != 1 || blocks[0].Type != "document" || blocks[0].Source == nil || blocks[0].Source.MediaType != "application/pdf" {
 		t.Fatalf("expected normalized document block, got %+v", blocks)
 	}

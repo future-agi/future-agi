@@ -1,5 +1,8 @@
+from collections.abc import Mapping
+
 import structlog
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -32,9 +35,11 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyRotateSecretResponseSerializer,
     AgentccAPIKeyRotateSecretResultSerializer,
     AgentccAPIKeyRotateSecretSerializer,
+    AgentccAPIKeyRotationSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
+    key_user_membership,
 )
 from agentcc.services import (
     auth_bridge,
@@ -61,6 +66,7 @@ from agentcc.services.key_metadata import (
     key_allowed_ips,
     with_new_limits,
 )
+from agentcc.services.managed_models_default import ensure_first_org_config
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
@@ -86,6 +92,9 @@ ADMIN_ONLY_KEY_FIELDS = frozenset(
         *KEY_LIMITS,
     }
 )
+
+# A create request with either field is a rotation, and never makes a new key.
+KEY_ROTATION_FIELDS = ("rotates_key_id", "revoke_rotated_key")
 
 
 def _key_field_value(api_key, field):
@@ -162,7 +171,9 @@ class AgentccAPIKeyViewSet(
         A key with no workspace (and no workspace-scoped project) is
         organization-level and readable from any workspace in the organization.
         A key tagged with a workspace, or linked to a workspace-scoped project,
-        is readable only from that workspace. A request with no workspace
+        is readable only from that workspace. When that workspace was deleted,
+        an organization Admin or Owner, and the key's own person, read a key
+        that is still active from any workspace. A request with no workspace
         follows the base viewset's no-workspace rule
         (``_no_workspace_read_allowed``): an organization Admin or Owner reads
         every key of the organization, and anyone else reads none.
@@ -177,7 +188,11 @@ class AgentccAPIKeyViewSet(
             request,
             no_workspace_read_allowed=self._no_workspace_read_allowed,
         )
-        return qs.select_related("project", "user")
+        return qs.select_related("project", "user").annotate(
+            user_in_organization=Exists(
+                key_user_membership(OuterRef("user_id"), OuterRef("organization_id"))
+            )
+        )
 
     @swagger_auto_schema(responses={200: AgentccAPIKeyListResponseSerializer})
     def list(self, request, *args, **kwargs):
@@ -227,6 +242,10 @@ class AgentccAPIKeyViewSet(
 
     def create(self, request, *args, **kwargs):
         try:
+            if isinstance(request.data, Mapping) and any(
+                field in request.data for field in KEY_ROTATION_FIELDS
+            ):
+                return self._rotate_named_key(request)
             serializer = AgentccAPIKeyCreateSerializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(self._format_errors(serializer.errors))
@@ -449,6 +468,11 @@ class AgentccAPIKeyViewSet(
                     actor=request.user,
                 )
 
+            # A new org's first key works without a switch where the
+            # deployment offers Future AGI models: its first org config turns
+            # them on (best effort; never fails the key).
+            ensure_first_org_config(org, user=request.user)
+
             result = AgentccAPIKeySerializer(api_key).data
             result["key"] = raw_key  # Only returned on creation.
             if source_key is not None:
@@ -529,6 +553,50 @@ class AgentccAPIKeyViewSet(
             )
         return self._gm.bad_request(f"Gateway error: {error}")
 
+    def _rotate_named_key(self, request):
+        """Give the key ``rotates_key_id`` names a new secret and end the old one.
+
+        The key keeps its row, so its limits, tags, owner, expiry, spend and
+        every budget and policy that names it stay. The old secret gets no
+        grace period, and one still running from an earlier rotation ends too.
+        """
+        serializer = AgentccAPIKeyRotationSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self._gm.bad_request(self._format_errors(serializer.errors))
+        grace = "none"
+        try:
+            api_key = self.get_queryset().get(
+                pk=serializer.validated_data["rotates_key_id"]
+            )
+            if refusal := self._refuse_rotation(request, api_key):
+                return refusal
+            api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(
+                api_key, grace=grace
+            )
+        except AgentccAPIKey.DoesNotExist:
+            return self._gm.not_found("API key not found")
+        except SecretRotationRefused as e:
+            return self._gm.bad_request(str(e))
+        except Exception as e:
+            logger.exception("api_key_rotate_error", error=str(e))
+            return self._gm.bad_request(str(e))
+        # The new secret is committed: as in rotate_secret, nothing below may
+        # turn this into an error.
+        result = dict(
+            self._rotated_secret_result(
+                request, api_key, raw_key, grace, gateway_failed
+            )
+        )
+        result["rotation"] = {
+            "status": "revoked",
+            # The expiry is the key's own and did not change.
+            "expiry_copied": True,
+            "gateway_revocation_confirmed": not gateway_failed,
+        }
+        if gateway_failed:
+            result["rotation"]["warning"] = result.get("warning", "")
+        return self._gm.create_response(result)
+
     def _end_replaced_key(
         self, org: Organization, source_key: AgentccAPIKey
     ) -> tuple[AgentccAPIKey, tuple[int, str, str | None] | None]:
@@ -598,6 +666,22 @@ class AgentccAPIKeyViewSet(
                 "key's limits."
             )
         return None
+
+    def _refuse_rotation(self, request, api_key):
+        """Return a 403 response when the caller may not rotate ``api_key``.
+
+        A key acts as the person it belongs to, so only that person gets a new
+        secret for it. A key that belongs to no one is rotated by an
+        organization Owner or Admin, who can also revoke every key.
+        """
+        if refusal := self._refuse_key_change(request, api_key):
+            return refusal
+        if api_key.user_id is None or api_key.user_id == request.user.pk:
+            return None
+        return self._gm.forbidden_response(
+            "Only the person this key belongs to can rotate its secret. You can "
+            "revoke the key and create a new one."
+        )
 
     def _refuse_expiry_change(self, api_key, expires_at):
         """Return a 400 response when ``api_key`` may not take ``expires_at``."""
@@ -794,7 +878,7 @@ class AgentccAPIKeyViewSet(
         """
         try:
             api_key = self.get_object()
-            if refusal := self._refuse_key_change(request, api_key):
+            if refusal := self._refuse_rotation(request, api_key):
                 return refusal
             grace = request.validated_data["grace_period"]
             api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(
@@ -842,6 +926,7 @@ class AgentccAPIKeyViewSet(
             result = {
                 "id": str(api_key.id),
                 "key": raw_key,
+                "status": api_key.status,
                 "grace_period": grace,
                 "key_prefix": api_key.key_prefix,
             }

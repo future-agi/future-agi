@@ -20,6 +20,7 @@ Three layers use the helpers here:
 """
 
 import json
+import os
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,7 +31,12 @@ from model_hub.utils.azure_endpoints import (
     is_valid_azure_api_base,
     is_valid_saved_azure_base,
 )
-from tfc.utils.ssrf_guard import EndpointPolicy, SsrfBlocked, model_endpoint_policy
+from tfc.utils.api_call_policy import is_managed_cloud_deployment
+from tfc.utils.ssrf_guard import (
+    DENY_PRIVATE_MODEL_ENDPOINTS_ENV,
+    SsrfBlocked,
+    _env_proxy_for,
+)
 from tfc.utils.ssrf_httpx import check_outbound_url
 
 logger = structlog.get_logger(__name__)
@@ -45,6 +51,11 @@ VERTEX_CREDENTIALS_REQUIRED = (
     "private_key and client_email."
 )
 CREDENTIALS_NOT_AN_OBJECT = "Model credentials must be a JSON object."
+API_KEY_IS_JSON_TEXT = (
+    "The API key looks like JSON, not like a key. Enter the key on its own, or "
+    "correct the JSON (commas, quotes and brackets) and send it as the credentials."
+)
+OPENAI_BASE_URL_MISSPELLED = "Write the base URL as api_base, not apiBase."
 DISALLOWED_CREDENTIAL_FIELDS = (
     "These credentials contain settings that are not supported: an AWS "
     "profile, role, web identity, STS or runtime endpoint, a value read from "
@@ -53,6 +64,10 @@ DISALLOWED_CREDENTIAL_FIELDS = (
 )
 CUSTOM_ENDPOINT_NOT_SUPPORTED = (
     "Custom endpoint models can only be called through their own endpoint."
+)
+CUSTOM_BASE_URL_NOT_SUPPORTED = (
+    "This provider's key is saved with a custom base URL, which this feature "
+    "can't use. Add a key for the provider's own address in Settings > AI Providers."
 )
 BEDROCK_API_KEY_REQUIRED = (
     "Bedrock API keys need a non-blank key and region, or use AWS access keys."
@@ -72,6 +87,21 @@ VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
 )
 API_BASE_NOT_ALLOWED = "API base URL must be a valid public http(s) address."
+# Host names only Microsoft can point at an address.
+AZURE_IMAGE_HOST_SUFFIXES = (
+    ".openai.azure.com",
+    ".cognitiveservices.azure.com",
+    ".services.ai.azure.com",
+    ".openai.azure.us",
+    ".cognitiveservices.azure.us",
+    ".openai.azure.cn",
+    ".cognitiveservices.azure.cn",
+)
+AZURE_IMAGE_API_BASE_NOT_ALLOWED = (
+    "Azure image generation needs an https API base URL on the default port "
+    "with a host that ends with one of: "
+    f"{', '.join(AZURE_IMAGE_HOST_SUFFIXES)}."
+)
 MODEL_VALIDATION_FAILED = (
     "Model validation failed. Please verify your model configuration and credentials."
 )
@@ -259,15 +289,28 @@ def is_filled_secret(value):
 
 
 def private_model_endpoints_allowed() -> bool:
-    """True when this deployment's model endpoint policy admits private hosts.
+    """True when a custom model's API base may be on a private network.
 
-    ``model_endpoint_policy`` is public-only on a hosted deployment. A
-    self-hosted operator can admit private addresses (a model server on
-    their own network); ``CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS`` turns that
-    back off. Loopback, metadata and link-local addresses stay refused under
-    either policy.
+    Always False on a managed cloud deployment. A self-hosted install often
+    runs its model server on its own network, so private addresses are
+    allowed there unless ``CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS`` is set to a
+    true value. Loopback, metadata and link-local addresses stay refused
+    either way. ``ssrf_guard.model_endpoint_policy`` is not used here: MCP
+    connectors share it and stay public-only until their operator opts in.
     """
-    return model_endpoint_policy() is EndpointPolicy.PRIVATE_ALLOWED
+    if is_managed_cloud_deployment():
+        return False
+    denied = os.environ.get(DENY_PRIVATE_MODEL_ENDPOINTS_ENV, "")
+    return denied.strip().lower() not in ("1", "t", "true", "y", "yes", "on")
+
+
+def model_endpoint_proxy(url: str) -> str | None:
+    """The proxy a self-hosted install's operator set for calls to ``url``
+    (``HTTP_PROXY``, ``HTTPS_PROXY`` or ``ALL_PROXY``, less ``NO_PROXY``), else
+    None. Always None on a managed cloud deployment."""
+    if is_managed_cloud_deployment():
+        return None
+    return _env_proxy_for(url)
 
 
 def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str | None:
@@ -276,7 +319,9 @@ def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str |
     Checks scheme, host, port, credentials, fragments, control/whitespace
     characters, internal names, non-public IP literals, and DNS answers via
     ``check_outbound_url``. Private names and addresses pass only when
-    ``private_model_endpoints_allowed``.
+    ``private_model_endpoints_allowed``. Then a name that does not resolve here
+    also passes when calls to it go through the operator's proxy
+    (``model_endpoint_proxy``), which looks the name up itself.
     """
     if not isinstance(url, str):
         return API_BASE_NOT_ALLOWED
@@ -289,11 +334,13 @@ def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str |
         return API_BASE_NOT_ALLOWED
     if parsed.fragment:
         return API_BASE_NOT_ALLOWED
+    allow_private = private_model_endpoints_allowed()
     try:
         check_outbound_url(
             stripped,
-            allow_private=private_model_endpoints_allowed(),
-            allow_unresolvable=allow_unresolvable,
+            allow_private=allow_private,
+            allow_unresolvable=allow_unresolvable
+            or (allow_private and model_endpoint_proxy(stripped) is not None),
         )
     except SsrfBlocked:
         return API_BASE_NOT_ALLOWED
@@ -435,6 +482,35 @@ def is_secret_reference(value):
     if not isinstance(value, str):
         return False
     return value.strip().lower().startswith(_SECRET_REFERENCES)
+
+
+def api_key_is_json_text(config):
+    """True when a config's API key is JSON text, such as pasted credentials
+    with a typing mistake.
+
+    Its ``api_base`` is then only text inside the key, so the key of a private
+    server would go to the provider's own address. Checked when a config is
+    saved, never at run time.
+    """
+    return any(
+        isinstance(key, str) and key.lstrip().startswith(("{", "["))
+        for key in (config.get("key"), config.get("api_key"))
+    )
+
+
+def openai_base_url_is_misspelled(provider, config):
+    """True when an OpenAI config names its address ``apiBase``.
+
+    Only Azure credentials accept that spelling. An OpenAI call reads
+    ``api_base``, so a private server's key would go to OpenAI's own address.
+    Checked when a config is saved, before its address is, never at run time.
+    """
+    return bool(
+        isinstance(config, Mapping)
+        and _provider_family(provider) == "openai"
+        and config.get("apiBase")
+        and not config.get("api_base")
+    )
 
 
 def plain_key_credential_error(provider, key):

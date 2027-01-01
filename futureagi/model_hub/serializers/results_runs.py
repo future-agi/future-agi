@@ -50,6 +50,7 @@ class ResultsRunsQuerySerializer(StrictQuerySerializer):
             "config",
             "lineage",
             "quick_tests",
+            "target",
         }:
             raise serializers.ValidationError("Unsupported include token.")
         return parts
@@ -112,8 +113,10 @@ class CanonicalRunSerializer(serializers.Serializer):
     metrics = serializers.JSONField()
     eval_versions = serializers.ListField(child=serializers.DictField())
     config = serializers.JSONField(required=False, allow_null=True)
+    recorded_target = serializers.JSONField(required=False, allow_null=True)
     source = serializers.JSONField(required=False, allow_null=True)
     output_column_id = serializers.UUIDField(required=False, allow_null=True)
+    native_variant_id = serializers.UUIDField(required=False, allow_null=True)
     prompt_config_id = serializers.UUIDField(required=False, allow_null=True)
     agent_config_id = serializers.UUIDField(required=False, allow_null=True)
     splits = serializers.JSONField(required=False, allow_null=True)

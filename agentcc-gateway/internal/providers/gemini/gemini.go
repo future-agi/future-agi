@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
@@ -36,6 +37,9 @@ type Provider struct {
 	httpClient    *http.Client
 	slots         *admission.Limiter
 	headers       map[string]string
+	// refusedModelTurn names the models that do not take a chat that ends with a
+	// turn of the assistant (model_turn.go).
+	refusedModelTurn sync.Map
 	// partners serve the models of Vertex AI that are not Gemini
 	// (vertex_partner.go).
 	partners map[vertexAPI]PartnerAdapter
@@ -505,9 +509,23 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore(ctx)
 
-	gr, model := translateRequest(req)
+	gr, model, err := translateRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	fitThinking(gr, model, p.vertexAI)
+	logToolPolicyDrops(req)
 
+	var resp *models.ChatCompletionResponse
+	err = p.withUserTurn(ctx, gr, model, func(ctx context.Context) (err error) {
+		resp, err = p.generate(ctx, gr, model)
+		return err
+	})
+	return resp, err
+}
+
+// generate sends one request that is not streamed.
+func (p *Provider) generate(ctx context.Context, gr *geminiRequest, model string) (*models.ChatCompletionResponse, error) {
 	body, err := json.Marshal(gr)
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("gemini: marshaling request: %v", err))
@@ -530,7 +548,6 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	sentSecret := sentToken(httpReq)
 
-	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
@@ -608,6 +625,59 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 	return event, answer.Check(event)
 }
 
+// openStream sends one streamed request. It returns the answer, whose body the caller
+// closes, and the token that the request was sent with.
+func (p *Provider) openStream(ctx context.Context, gr *geminiRequest, model string) (*http.Response, string, error) {
+	body, err := json.Marshal(gr)
+	if err != nil {
+		return nil, "", models.ErrInternal(fmt.Sprintf("gemini: marshaling request: %v", err))
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", buildURL(p.baseURL, model, true), bytes.NewReader(body))
+	if err != nil {
+		return nil, "", models.ErrInternal("gemini: creating request: " + withoutURL(err))
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	p.setAPIKey(httpReq)
+	for k, v := range p.headers {
+		if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+			continue
+		}
+		httpReq.Header.Set(k, v)
+	}
+	sentSecret := sentToken(httpReq)
+
+	resp, err := common.DoStream(p.httpClient, httpReq)
+	if err != nil {
+		if common.TimedOut(ctx, err) {
+			return nil, "", models.ErrGatewayTimeout("gemini: request timed out")
+		}
+		return nil, "", models.ErrUpstreamProvider(0, "gemini: request failed: "+transportFailure(err))
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp, sentSecret, nil
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+		p.tokenProvider.Invalidate(sentToken(httpReq))
+	}
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+	if readErr != nil {
+		return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
+			fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
+	}
+	apiErr := p.parseError(resp.StatusCode, respBody, sentSecret)
+	if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+			apiErr.RetryAfter = ra
+		}
+	}
+	return nil, "", apiErr
+}
+
 // StreamChatCompletion sends a streaming request to Gemini.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	if api, model := p.modelTarget(req.Model); api != vertexGemini {
@@ -641,67 +711,27 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore(ctx)
 
-		gr, model := translateRequest(req)
-		fitThinking(gr, model, p.vertexAI)
-
-		body, err := json.Marshal(gr)
+		gr, model, err := translateRequest(req)
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("gemini: marshaling request: %v", err))
+			errs <- err
 			return
 		}
-
-		url := buildURL(p.baseURL, model, true)
+		fitThinking(gr, model, p.vertexAI)
+		logToolPolicyDrops(req)
 
 		upstreamCtx, cancelUpstream := context.WithCancel(ctx)
 		defer cancelUpstream()
-		httpReq, err := http.NewRequestWithContext(upstreamCtx, "POST", url, bytes.NewReader(body))
+		var resp *http.Response
+		var sentSecret string
+		err = p.withUserTurn(upstreamCtx, gr, model, func(ctx context.Context) (err error) {
+			resp, sentSecret, err = p.openStream(ctx, gr, model)
+			return err
+		})
 		if err != nil {
-			errs <- models.ErrInternal("gemini: creating request: " + withoutURL(err))
-			return
-		}
-
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		p.setAPIKey(httpReq)
-		for k, v := range p.headers {
-			if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
-				continue
-			}
-			httpReq.Header.Set(k, v)
-		}
-		sentSecret := sentToken(httpReq)
-
-		logToolPolicyDrops(req)
-		resp, err := common.DoStream(p.httpClient, httpReq)
-		if err != nil {
-			if common.TimedOut(ctx, err) {
-				errs <- models.ErrGatewayTimeout("gemini: request timed out")
-				return
-			}
-			errs <- models.ErrUpstreamProvider(0, "gemini: request failed: "+transportFailure(err))
+			errs <- err
 			return
 		}
 		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
-				p.tokenProvider.Invalidate(sentToken(httpReq))
-			}
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			if readErr != nil {
-				errs <- models.ErrUpstreamProvider(resp.StatusCode,
-					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
-				return
-			}
-			apiErr := p.parseError(resp.StatusCode, respBody, sentSecret)
-			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
-				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
-					apiErr.RetryAfter = ra
-				}
-			}
-			errs <- apiErr
-			return
-		}
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)

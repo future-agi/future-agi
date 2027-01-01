@@ -25,14 +25,19 @@ with that transaction, so nothing reaches the pool.
   value that is not a whole number of milliseconds fails the migration before
   it changes anything.
 
-Not covered: non-atomic migrations (``atomic = False``, such as concurrent
-index builds) have no transaction to scope ``SET LOCAL`` to and keep the
+A non-atomic migration (``atomic = False``) has no transaction of its own. Each
+of its ``RunSQL`` operations gets one here, with the same limits: the operation
+applies whole, or it stops at the limit and nothing of it stays. SQL that cannot
+run inside a transaction, such as a concurrent index build, runs as it is.
+
+Not covered: every other operation of a non-atomic migration keeps the
 connection's settings, and databases other than PostgreSQL are left alone.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 from contextvars import ContextVar
@@ -52,6 +57,8 @@ _running_migration: ContextVar[dict[str, int] | None] = ContextVar(
     "migration_timeouts_running_migration", default=None
 )
 _LOCK = threading.Lock()
+# PostgreSQL refuses these inside a transaction, or they end one themselves.
+_NEEDS_NO_TRANSACTION = re.compile(r"\b(?:CONCURRENTLY|VACUUM|REINDEX|COMMIT)\b", re.I)
 
 
 def _milliseconds(name: str, default: int) -> int:
@@ -91,8 +98,10 @@ def set_local_timeouts(
         or not connection.in_atomic_block
     ):
         return {}
-    if limits is None:
-        limits = migration_timeouts()
+    return _set_local(connection, migration_timeouts() if limits is None else limits)
+
+
+def _set_local(connection: Any, limits: dict[str, int]) -> dict[str, int]:
     limits = {name: ms for name, ms in limits.items() if ms}
     if limits:
         with connection.cursor() as cursor:
@@ -135,15 +144,52 @@ def _bounded_enter(enter: Any) -> Any:
     return run
 
 
+def _fits_a_transaction(sqls: Any) -> bool:
+    """Whether ``sqls`` (text, or a list of texts and ``(text, params)``) may run
+    inside a transaction; ``RunSQL.noop`` needs none."""
+    statements = [
+        item if isinstance(item, str) else item[0]
+        for item in ([sqls] if isinstance(sqls, str) else sqls)
+    ]
+    return any(statements) and not any(map(_NEEDS_NO_TRANSACTION.search, statements))
+
+
+def _bounded_run_sql(run_sql: Any) -> Any:
+    @wraps(run_sql)
+    def run(self: Any, schema_editor: Any, sqls: Any) -> Any:
+        from django.db import transaction
+
+        connection = schema_editor.connection
+        limits = _running_migration.get()
+        if (
+            limits is None
+            or connection.vendor != "postgresql"
+            or schema_editor.atomic_migration
+            or getattr(schema_editor, "collect_sql", False)
+            or connection.in_atomic_block
+            or not _fits_a_transaction(sqls)
+        ):
+            return run_sql(self, schema_editor, sqls)
+        with transaction.atomic(using=connection.alias):
+            _set_local(connection, limits)
+            return run_sql(self, schema_editor, sqls)
+
+    setattr(run, _MARK, True)
+    return run
+
+
 def install_migration_timeouts() -> bool:
-    """Wrap Django's executor and schema editor once (idempotent)."""
+    """Wrap Django's executor, schema editor and ``RunSQL`` once (idempotent)."""
     from django.db.backends.base.schema import BaseDatabaseSchemaEditor
     from django.db.migrations.executor import MigrationExecutor
+    from django.db.migrations.operations import RunSQL
 
     targets = (
         (MigrationExecutor, "apply_migration", _during_migration),
         (MigrationExecutor, "unapply_migration", _during_migration),
         (BaseDatabaseSchemaEditor, "__enter__", _bounded_enter),
+        # Both directions of the operation run through it.
+        (RunSQL, "_run_sql", _bounded_run_sql),
     )
     with _LOCK:
         for owner, name, wrap in targets:

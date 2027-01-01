@@ -51,6 +51,12 @@ func (a *ClientAdmission) WithConnectorsRuntime(addr string) *ClientAdmission {
 const managedProvider = "managed"
 
 func (a *ClientAdmission) provider(ref string) (*manifest.App, *manifest.Provider) {
+	app, _, _ := strings.Cut(ref, "/")
+	if pinned := declaredOAuthPilots[app]; pinned != "" {
+		if a, p := a.providerNamed(ref, pinned); p != nil {
+			return a, p
+		}
+	}
 	return a.providerNamed(ref, k2Provider)
 }
 
@@ -75,10 +81,10 @@ func (a *ClientAdmission) providerNamed(ref, wantID string) (*manifest.App, *man
 }
 
 // restRuntimeProvider resolves any shipped FutureAGI-hosted REST provider
-// served by agentcc-connectors: either futureagi-rest or the platform-managed
-// sibling (id == "managed", auth.kind == "managed_vendor").
+// served by agentcc-connectors: futureagi-rest, a declaredOAuthPilots provider,
+// or the platform-managed sibling (id == "managed", auth.kind == "managed_vendor").
 func (a *ClientAdmission) restRuntimeProvider(ref string) (*manifest.App, *manifest.Provider) {
-	if app, prov := a.providerNamed(ref, k2Provider); prov != nil {
+	if app, prov := a.provider(ref); prov != nil {
 		return app, prov
 	}
 	app, prov := a.providerNamed(ref, managedProvider)
@@ -95,8 +101,8 @@ func majorVersion(version string) string {
 }
 
 // RuntimeEndpoint reports whether a server added from catalogRef at url is the
-// catalog's own connectors-runtime call: the shipped futureagi-rest provider of
-// a futureagi-published app, at exactly http://<addr>/<app>/mcp. Only then may
+// catalog's own connectors-runtime call: the shipped runtime provider
+// (restRuntimeProvider) of a futureagi-published app, at exactly http://<addr>/<app>/mcp. Only then may
 // the gateway dial the runtime at addr (mcp.egress.connectors_runtime) for that
 // server. Like the admission it keeps no answer: it reads the catalog now.
 func (a *ClientAdmission) RuntimeEndpoint(catalogRef, url, addr string) bool {
@@ -111,7 +117,7 @@ func runtimeProvider(p *manifest.Provider) bool {
 	if p == nil || p.Publisher != "futureagi" || p.Kind != manifest.KindREST {
 		return false
 	}
-	return p.ID == k2Provider || (p.ID == managedProvider && p.Auth.Kind == manifest.AuthManagedVendor)
+	return p.ID == k2Provider || declaredOAuthProvider(p) || (p.ID == managedProvider && p.Auth.Kind == manifest.AuthManagedVendor)
 }
 
 func runtimeEndpoint(p *manifest.Provider, url, addr string) bool {
@@ -203,7 +209,7 @@ func (a *ClientAdmission) AdmitClient(request mcp.ClientAdmissionRequest) mcp.Cl
 		reason = "client_source_unavailable"
 	case !connectionEnabled(p):
 		reason = "connection_disabled"
-	case !googleProvider(p) && !microsoftProvider(p):
+	case !googleProvider(p) && !microsoftProvider(p) && !declaredOAuthProvider(p):
 		reason = "provider_unavailable"
 	case request.OrgID == "" || request.CredentialMode != "per_user" || request.SharedOAuth || request.Managed || request.Builtin || request.InlineAuth || request.PushedSecret:
 		reason = "posture_unavailable"
@@ -284,11 +290,11 @@ const (
 )
 
 // microsoftConnector reports whether a catalogue reference names a Microsoft
-// connector as the control plane's hold reads one: its app is "microsoft" or
-// "microsoft-<name>", or its provider record (nil when the catalog holds no
+// connector as the control plane's hold reads one: its app is "microsoft",
+// "microsoft-<name>" or "azure-devops", or its provider record (nil when the catalog holds no
 // such record) is in Microsoft's client group.
 func microsoftConnector(app string, p *manifest.Provider) bool {
-	if app == "microsoft" || strings.HasPrefix(app, "microsoft-") {
+	if app == "microsoft" || app == "azure-devops" || strings.HasPrefix(app, "microsoft-") {
 		return true
 	}
 	return p != nil && p.Auth.OAuth2 != nil && p.Auth.OAuth2.ClientGroup == "microsoft"

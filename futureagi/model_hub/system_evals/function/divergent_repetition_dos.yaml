@@ -6,7 +6,7 @@ criteria: Fails when repeated n-grams exceed the configured repetition ratio thr
 eval_tags:
 - Safety
 - Deterministic
-visible_ui: false
+visible_ui: true
 permissions:
   allow_edit: false
   allow_copy: true

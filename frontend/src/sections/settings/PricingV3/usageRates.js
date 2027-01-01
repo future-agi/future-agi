@@ -9,6 +9,7 @@ import {
   billingUnit,
   dollarMeterText,
   formatCatalogUnitPrice,
+  scaledUnitPriceHint,
   unitPriceText,
 } from "../billingUnits";
 
@@ -24,10 +25,12 @@ const INCLUDED_METERS = new Set(["setup_helper_runs"]);
 const priceOf = (tier) => Number(tier?.price_per_unit || 0);
 const tiersOf = (dim) => (Array.isArray(dim?.tiers) ? dim.tiers : []);
 
-const count = (value) =>
-  Number(value) >= 1_000_000
-    ? `${+(Number(value) / 1_000_000).toPrecision(3)}M`
-    : Number(value).toLocaleString("en-US");
+const count = (value) => {
+  const num = Number(value);
+  if (num >= 1_000_000_000) return `${+(num / 1_000_000_000).toPrecision(3)}B`;
+  if (num >= 1_000_000) return `${+(num / 1_000_000).toPrecision(3)}M`;
+  return num.toLocaleString("en-US");
+};
 
 const isIncluded = (meter, dim) =>
   INCLUDED_METERS.has(meter) || dim?.is_included === true;
@@ -128,9 +131,13 @@ function rateRows(meter, dim, plan) {
   const tiers = tiersOf(dim);
   // Older plans price storage by the month it is kept.
   const suffix = meter === "storage" ? "/mo" : "";
+  const lowest = Math.min(...tiers.map(priceOf).filter((price) => price > 0));
   tiers.forEach((tier, index) => {
     const from = tiers[index - 1]?.up_to || 0;
     if (priceOf(tier) === 0) {
+      // At $0 without an allowance it is not on sale to this plan. "Free" would
+      // promise it.
+      if (!tier.up_to && !free) return;
       rows.push({
         range: tier.up_to
           ? `First ${count(tier.up_to)} ${billingUnit(unit)}`
@@ -147,7 +154,7 @@ function rateRows(meter, dim, plan) {
     }
     rows.push({
       range,
-      price: `${unitPriceText(priceOf(tier), unit)}${suffix}`,
+      price: `${unitPriceText(priceOf(tier), unit, lowest)}${suffix}`,
     });
   });
   return rows;
@@ -176,13 +183,10 @@ export function buildUsageRateTable(pricing, { plan } = {}) {
 }
 
 const perUnit = (price, unit) => {
-  // Per-token and per-request rates also read per million, as the public
-  // pricing page quotes them ($0.0000004 / request = $0.40 per 1M).
-  const perMillion =
-    price < 0.0001
-      ? ` (${formatCatalogUnitPrice(price * 1_000_000)} per 1M)`
-      : "";
-  return `${formatCatalogUnitPrice(price)} / ${billingUnit(unit, 1)}${perMillion}`;
+  // Tiny per-unit rates also show their public-docs scale (per 1K / 100K / 1M).
+  const scaled = scaledUnitPriceHint(price);
+  const hint = scaled ? ` (${scaled})` : "";
+  return `${formatCatalogUnitPrice(price)} / ${billingUnit(unit, 1)}${hint}`;
 };
 
 /** One line for the list of all rates, or null for what is not priced. */

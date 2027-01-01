@@ -12,6 +12,9 @@ import Actions from "src/sections/develop-detail/Common/ConfigureKeys/Actions";
 import { ShowComponent } from "../show";
 import { LOGO_WITH_BLACK_BACKGROUND } from "./common";
 import ProviderConfigurationNotice from "./ProviderConfigurationNotice";
+import GatewayConnectedNotice from "./GatewayConnectedNotice";
+import { decisionModelsQueryKey } from "src/api/evaluations/decision-models";
+import { invalidateTopicsPricing } from "src/sections/topics/explore/api/topicsKeys";
 
 const CloudProviderCardComponent = ({
   provider,
@@ -44,6 +47,9 @@ const CloudProviderCardComponent = ({
       enqueueSnackbar("Config saved successfully", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: ["model-list"] });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
+      invalidateTopicsPricing(queryClient);
       setOpenModal(false);
     },
     meta: { errorHandled: true },
@@ -194,6 +200,7 @@ const CloudProviderCardComponent = ({
         </Box>
 
         <ProviderConfigurationNotice message={provider.configurationError} />
+        <GatewayConnectedNotice provider={provider} />
 
         {/* API Key Form (if key exists) */}
         <APIKeyReadOnlyView
