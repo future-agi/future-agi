@@ -236,7 +236,15 @@ export default function AlertsListView({ isMainPage, projectId }) {
   }, [refreshFn, setRefreshFn]);
 
   // Fetch data
-  const { data, isLoading, isError, isFetching, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isError,
+    isFetching,
+    isFetchedAfterMount,
+    isStale,
+    refetch,
+  } = useQuery({
     queryKey: [
       "alerts-list",
       page,
@@ -321,7 +329,17 @@ export default function AlertsListView({ isMainPage, projectId }) {
     if (data) {
       setTotalRows(total);
       setCurrentPageAlertList(items);
-      setHasData(total > 0 || !!debouncedSearchTerm || !!extractedFilterObject);
+      const nextHasData =
+        total > 0 || !!debouncedSearchTerm || !!extractedFilterObject;
+      // Never unmount the list on a stale cached empty page while a refetch is
+      // in flight, pending on mount, or errored; doing so aborts the active
+      // AbortSignal query or hides the retryable error state behind empty UI.
+      if (
+        nextHasData ||
+        (!isFetching && !isError && (isFetchedAfterMount || !isStale))
+      ) {
+        setHasData(nextHasData);
+      }
       // Set column config from server
       const excludedKeys = ["created_at", "updated_at"];
       const filteredColumns = data?.column_config?.filter(
@@ -337,6 +355,10 @@ export default function AlertsListView({ isMainPage, projectId }) {
     total,
     debouncedSearchTerm,
     extractedFilterObject,
+    isError,
+    isFetching,
+    isFetchedAfterMount,
+    isStale,
     setTotalRows,
     setCurrentPageAlertList,
     setHasData,
@@ -612,7 +634,7 @@ export default function AlertsListView({ isMainPage, projectId }) {
           </Typography>
         )}
 
-        {isError && !data ? (
+        {isError && (!data || items.length === 0) ? (
           <ErrorState
             role="alert"
             title="Couldn't load alerts"
