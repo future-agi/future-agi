@@ -1,8 +1,12 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Divider, IconButton, Typography, Tooltip } from "@mui/material";
 import { useFormContext, Controller } from "react-hook-form";
 import CustomModelDropdown from "src/components/custom-model-dropdown/CustomModelDropdown";
+import {
+  ThinkingLevelPill,
+  resolveModelReasoningCapabilities,
+} from "src/components/model-picker";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 
@@ -12,15 +16,29 @@ export default function ModelSelectionRow({
   onModelChange,
   onParamsClick,
   disabled,
+  reasoningEffort = null,
+  reasoningLevels,
+  onReasoningEffortChange,
 }) {
   const { control, formState } = useFormContext();
   const [openSelectModel, setOpenSelectModel] = useState(false);
   const modelContainerRef = useRef(null);
   const modelError = formState.errors?.modelConfig?.model;
 
+  const reasoningCaps = useMemo(
+    () =>
+      resolveModelReasoningCapabilities(
+        modelConfig?.modelDetail?.model_name
+          ? modelConfig.modelDetail
+          : modelConfig?.model,
+        { explicitLevels: reasoningLevels },
+      ),
+    [modelConfig?.model, modelConfig?.modelDetail, reasoningLevels],
+  );
+
   return (
     <Box display="flex" flexDirection="column" sx={{ width: "100%" }}>
-      <Box display="flex" sx={{ alignItems: "center" }}>
+      <Box display="flex" sx={{ alignItems: "center", gap: 0.75 }}>
         <Box
           display="flex"
           flexDirection="row"
@@ -33,7 +51,8 @@ export default function ModelSelectionRow({
             height: "32px",
             display: "flex",
             alignItems: "center",
-            width: "100%",
+            flex: 1,
+            minWidth: 0,
             borderRadius: (theme) =>
               openSelectModel
                 ? theme.spacing(0.5, 0.5, 0, 0)
@@ -58,8 +77,7 @@ export default function ModelSelectionRow({
                   buttonIcon={
                     <Iconify
                       icon="solar:graph-linear"
-                      width="14px"
-                      height="14px"
+                      width={14}
                       sx={{ cursor: "pointer", color: "text.primary" }}
                     />
                   }
@@ -67,14 +85,12 @@ export default function ModelSelectionRow({
                   modelDetail={currentModelDetail}
                   onChange={(e) => {
                     const value = e.target.value;
-                    // Update both model and modelDetail in the form
                     field.onChange({
                       ...field.value,
                       model: value.model_name,
                       modelDetail: value,
                       maxTokens: 1000,
                     });
-                    // Call the original onChange handler if provided
                     onModelChange?.(e);
                   }}
                   modelContainerRef={modelContainerRef}
@@ -97,14 +113,6 @@ export default function ModelSelectionRow({
             title={!isModelSelected ? "Select model first" : ""}
             placement="top"
             arrow
-            componentsProps={{
-              tooltip: {
-                sx: {},
-              },
-              arrow: {
-                sx: {},
-              },
-            }}
           >
             <span>
               <IconButton
@@ -132,6 +140,19 @@ export default function ModelSelectionRow({
             </span>
           </Tooltip>
         </Box>
+
+        {isModelSelected && onReasoningEffortChange && (
+          <ThinkingLevelPill
+            compact
+            value={reasoningEffort}
+            onChange={onReasoningEffortChange}
+            levels={reasoningCaps.levels}
+            supportsReasoning={reasoningCaps.supportsReasoning}
+            modelName={modelConfig?.model || ""}
+            disabled={disabled}
+            testId="agent-node-thinking-level-pill"
+          />
+        )}
       </Box>
       {modelError && (
         <Typography
@@ -158,4 +179,7 @@ ModelSelectionRow.propTypes = {
   onModelChange: PropTypes.func.isRequired,
   onParamsClick: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
+  reasoningEffort: PropTypes.string,
+  reasoningLevels: PropTypes.arrayOf(PropTypes.string),
+  onReasoningEffortChange: PropTypes.func,
 };

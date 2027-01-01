@@ -62,6 +62,8 @@ const LLMPromptEditor = ({
   excludeModels = null,
   modelParams,
   onModelParamsChange,
+  reasoningEffort,
+  onReasoningEffortChange,
 }) => {
   const { enqueueSnackbar } = useSnackbar();
   const [aiOpen, setAiOpen] = useState(false);
@@ -432,6 +434,22 @@ const LLMPromptEditor = ({
         templateFormat={templateFormat}
         model={model}
         onModelChange={onModelChange}
+        reasoningEffort={
+          reasoningEffort !== undefined
+            ? reasoningEffort
+            : modelParams?.reasoning_effort ?? null
+        }
+        onReasoningEffortChange={
+          onReasoningEffortChange ||
+          (onModelParamsChange
+            ? (nextLevel) => {
+                const next = { ...(modelParams || {}) };
+                if (nextLevel) next.reasoning_effort = nextLevel;
+                else delete next.reasoning_effort;
+                onModelParamsChange(Object.keys(next).length ? next : null);
+              }
+            : undefined)
+        }
         datasetColumns={datasetColumns}
         datasetJsonSchemas={datasetJsonSchemas}
         disabled={disabled}
@@ -469,6 +487,8 @@ LLMPromptEditor.propTypes = {
   onModelChange: PropTypes.func,
   modelParams: PropTypes.object,
   onModelParamsChange: PropTypes.func,
+  reasoningEffort: PropTypes.string,
+  onReasoningEffortChange: PropTypes.func,
   disabled: PropTypes.bool,
   modelSelectorDisabled: PropTypes.bool,
   openModelMenuSignal: PropTypes.number,

@@ -1076,3 +1076,30 @@ describe("evalUpdatePayload", () => {
     });
   });
 });
+
+describe("evalUpdatePayload reasoning_effort (#18566)", () => {
+  it("hydrates reasoningEffort from evalData and diffs Auto (null) reset cleanly", () => {
+    const base = deriveEvalFormStateFromRow({
+      eval_type: "agent",
+      model: "claude-opus-4-6",
+      reasoning_effort: "high",
+      config: { model: "claude-opus-4-6", model_params: { reasoning_effort: "high" } },
+    });
+    expect(base.reasoningEffort).toBe("high");
+
+    const reset = { ...base, reasoningEffort: null };
+    const diff = diffEvalUpdatePayload(
+      buildEvalUpdatePayload(base),
+      buildEvalUpdatePayload(reset),
+      "agent",
+    );
+    expect(diff).toEqual({ reasoning_effort: null });
+
+    const unchanged = diffEvalUpdatePayload(
+      buildEvalUpdatePayload(base),
+      buildEvalUpdatePayload(base),
+      "agent",
+    );
+    expect(unchanged).toEqual({});
+  });
+});

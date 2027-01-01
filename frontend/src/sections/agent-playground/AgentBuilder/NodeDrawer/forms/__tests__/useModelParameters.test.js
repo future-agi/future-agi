@@ -383,3 +383,66 @@ describe("useModelParameters – edge cases", () => {
     expect(result.current.modelParameters.dropdowns[0].value).toBe("json");
   });
 });
+
+describe("useModelParameters – nested reasoning savedConfiguration hydration (P1-3)", () => {
+  it("hydrates reasoning dropdowns, sliders, and showReasoningProcess from savedConfiguration.reasoning", () => {
+    const paramsWithReasoning = {
+      sliders: [makeSlider("Temperature", 0.7)],
+      booleans: [],
+      dropdowns: [],
+      reasoning: {
+        sliders: [makeSlider("Budget Tokens", 1024, { min: 0, max: 8192 })],
+        dropdowns: [
+          makeDropdown("Reasoning Effort", ["low", "medium", "high"]),
+        ],
+      },
+    };
+    const savedConfig = {
+      temperature: 0.4,
+      reasoning: {
+        sliders: { budgetTokens: 4096 },
+        dropdowns: { reasoning_effort: "high" },
+        showReasoningProcess: false,
+      },
+    };
+    const { result } = renderHook(() =>
+      useModelParameters(paramsWithReasoning, "claude-opus-4-6", savedConfig),
+    );
+    expect(result.current.modelParameters.reasoning.dropdowns[0].value).toBe(
+      "high",
+    );
+    expect(result.current.modelParameters.reasoning.sliders[0].value).toBe(
+      4096,
+    );
+    expect(
+      result.current.modelParameters.reasoning.showReasoningProcess,
+    ).toBe(false);
+  });
+
+  it("preserves explicit null (Auto) reasoning_effort on reload instead of jumping to options[0]", () => {
+    const paramsWithReasoning = {
+      sliders: [],
+      booleans: [],
+      dropdowns: [],
+      reasoning: {
+        sliders: [],
+        dropdowns: [
+          makeDropdown("Reasoning Effort", ["low", "medium", "high"]),
+        ],
+      },
+    };
+    const savedConfig = {
+      reasoning: {
+        sliders: {},
+        dropdowns: { reasoning_effort: null },
+        showReasoningProcess: true,
+      },
+    };
+    const { result } = renderHook(() =>
+      useModelParameters(paramsWithReasoning, "claude-opus-4-6", savedConfig),
+    );
+    expect(
+      result.current.modelParameters.reasoning.dropdowns[0].value,
+    ).toBeNull();
+  });
+});

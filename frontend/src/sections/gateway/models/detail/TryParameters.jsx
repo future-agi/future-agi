@@ -1,17 +1,25 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, TextField, Tooltip } from "@mui/material";
+import { ThinkingLevelPill } from "src/components/model-picker";
+import {
+  PARAM_FIELDS,
+  paramErrors,
+  reasoningEffortCapabilities,
+  takes,
+} from "./tryParams";
 
-import { PARAM_FIELDS, paramErrors, takes } from "./tryParams";
-
-// Try it's sampling parameters (tryParams.js): empty is the model's default.
+// Try it's sampling & thinking parameters (tryParams.js): empty / null is the
+// model's default.
 export default function TryParameters({ row, values, onChange }) {
   const errors = paramErrors(values, row);
+  const reasoningCaps = reasoningEffortCapabilities(row);
+
   return (
     <Box
       role="group"
       aria-label="Parameters"
-      sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}
+      sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}
     >
       {PARAM_FIELDS.map((field) => {
         const allowed = takes(row, field);
@@ -51,6 +59,19 @@ export default function TryParameters({ row, values, onChange }) {
           </Tooltip>
         );
       })}
+
+      <ThinkingLevelPill
+        value={values.reasoning_effort ?? null}
+        onChange={(nextLevel) =>
+          onChange({ ...values, reasoning_effort: nextLevel })
+        }
+        levels={reasoningCaps.levels}
+        supportsReasoning={reasoningCaps.supportsReasoning}
+        modelName={row?.name || row?.id || ""}
+        showWhenUnsupported
+        size="md"
+        testId="try-parameters-thinking-pill"
+      />
     </Box>
   );
 }

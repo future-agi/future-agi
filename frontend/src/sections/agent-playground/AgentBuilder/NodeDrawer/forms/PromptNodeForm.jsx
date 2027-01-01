@@ -171,6 +171,24 @@ export default function PromptNodeForm({ nodeId }) {
     return testResult;
   };
 
+  const reasoningDropdowns = modelParameters?.reasoning?.dropdowns || [];
+  const reasoningEffortIdx = reasoningDropdowns.findIndex(
+    (d) => d?.id === "reasoningEffort" || d?.id === "reasoning_effort",
+  );
+  const reasoningEffortDropdown =
+    reasoningEffortIdx >= 0 ? reasoningDropdowns[reasoningEffortIdx] : null;
+  const reasoningEffortValue = reasoningEffortDropdown?.value ?? null;
+  const reasoningEffortOptions = Array.isArray(reasoningEffortDropdown?.options)
+    ? reasoningEffortDropdown.options.map((opt) =>
+        typeof opt === "string" ? opt : opt?.value ?? opt?.label,
+      )
+    : undefined;
+  const handleInlineReasoningEffortChange =
+    reasoningEffortIdx >= 0
+      ? (nextLevel) =>
+          updateReasoningDropdownParameter(reasoningEffortIdx, nextLevel)
+      : undefined;
+
   if (isFormLoading) return <NodeDrawerSkeleton />;
 
   return (
@@ -200,6 +218,9 @@ export default function PromptNodeForm({ nodeId }) {
         onModelChange={handleModelChange}
         onParamsClick={handleParamsClick}
         disabled={isUnsupportedOutputFormat}
+        reasoningEffort={reasoningEffortValue}
+        reasoningLevels={reasoningEffortOptions}
+        onReasoningEffortChange={handleInlineReasoningEffortChange}
       />
 
       {/* Output Type, Tools, and Template Format Row */}

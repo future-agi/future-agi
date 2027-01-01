@@ -1,6 +1,7 @@
 // Try it's sampling parameters. Empty means the model's own default, and
 // nothing is sent. A parameter the catalog says the model does not take is
 // offered disabled, with the reason, rather than sent and ignored.
+import { resolveModelReasoningCapabilities } from "src/components/model-picker";
 
 const MAX_TOKENS_CEILING = 1_000_000;
 
@@ -38,6 +39,13 @@ export function takes(row, field) {
   const listed = row?.model?.supported_parameters;
   if (!Array.isArray(listed) || !listed.length) return true;
   return field.takes.some((p) => listed.includes(p));
+}
+
+/** Reasoning effort capabilities for a Gateway catalog row (#18566). */
+export function reasoningEffortCapabilities(row) {
+  const id = row?.id || row?.model?.id || row?.model?.model_name || "";
+  const supportedParameters = row?.model?.supported_parameters;
+  return resolveModelReasoningCapabilities(id, { supportedParameters });
 }
 
 const rangeText = (min, max) => `${min} to ${max.toLocaleString("en-US")}`;

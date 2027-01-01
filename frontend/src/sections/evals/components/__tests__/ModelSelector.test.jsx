@@ -126,7 +126,7 @@ describe("ModelSelector — BYOK model logos", () => {
 
     expect(await screen.findByText("gpt-5.5")).toBeInTheDocument();
     const logo = document.querySelector(
-      'img[src="/icons/settings/openai.png"]',
+      'img[src="/assets/icons/apps/openai.svg"]',
     );
     expect(logo).toBeTruthy();
   });
@@ -317,8 +317,9 @@ describe("ModelSelector — Jev models (bring your own key)", () => {
       "Jev latestMoving aliasTypeSafe · Pass/Fail / Choices / ScoreKey configured",
       "local-modelcustom",
     ]);
+    const menu = screen.getByRole("menu", { name: "Evaluation models" });
     const headers = ["Future AGI", "Decision models", "Your models"].map(
-      (text) => screen.getByText(text),
+      (text) => within(menu).getByText(text),
     );
     expect(
       headers[0].compareDocumentPosition(headers[1]) &
