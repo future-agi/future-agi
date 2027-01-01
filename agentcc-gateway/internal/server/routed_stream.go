@@ -125,8 +125,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			if chunks != nil {
 				chunk, prefixes, longer, err = waitForStreamStart(ctx, attemptCtx, started, chunks, errs, false)
 			}
-			if err != nil && sent.preparing.Load() && ctx.Err() == context.DeadlineExceeded {
-				err = models.ErrEndedBeforeSend(ctx) // as the adapter says a moment later
+			if err != nil && sent.preparing.Load() {
+				if ctx.Err() == context.DeadlineExceeded {
+					err = models.ErrEndedBeforeSend(ctx) // as the adapter says a moment later
+				} else if attemptCtx.Err() == context.DeadlineExceeded {
+					err = models.ErrEndedBeforeSend(attemptCtx)
+				}
 			}
 			return err
 		}

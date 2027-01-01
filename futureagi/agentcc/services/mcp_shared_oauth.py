@@ -60,7 +60,9 @@ def _is_intuit_issuer(issuer: str) -> bool:
         host = urlparse(issuer).hostname
     except ValueError:
         return False
-    return bool(host) and (host == "intuit.com" or host.endswith(".intuit.com"))
+    if not host:
+        return False
+    return host == "intuit.com" or host.endswith(".intuit.com")
 
 
 class ServerChanged(Exception):
