@@ -28,6 +28,9 @@ pytestmark = pytest.mark.django_db
 
 PII_ON = {"pii_redaction_enabled": True}
 PII_OFF = {"pii_redaction_enabled": False}
+HIDE_IO = {"pii_redaction_enabled": True, "pii_redaction_mode": "hide_io"}
+MASK_PII = {"pii_redaction_enabled": True, "pii_redaction_mode": "mask_pii"}
+HIDE_IO_OFF = {"pii_redaction_enabled": False, "pii_redaction_mode": "hide_io"}
 
 
 def effective_query():
@@ -46,10 +49,11 @@ def effective_query():
     return sql, count
 
 
-def read_effective(*projects):
-    """Run the statement for the projects; map each returned id to its setting.
+def read_columns(*projects):
+    """Run the statement for the projects; map each id to (hide_io, setting).
 
-    The id is the first column and the effective setting the last.
+    The id is the first column, the effective setting the last, and whether the
+    redaction mode is hide_io the one before it.
     """
     sql, count = effective_query()
     ids = [project.id for project in projects]
@@ -61,8 +65,14 @@ def read_effective(*projects):
     result = {}
     for row in rows:
         assert isinstance(row[-1], bool)
-        result[str(row[0])] = row[-1]
+        assert isinstance(row[-2], bool)
+        result[str(row[0])] = (row[-2], row[-1])
     return result
+
+
+def read_effective(*projects):
+    """Map each project's id to its effective setting."""
+    return {key: setting for key, (_, setting) in read_columns(*projects).items()}
 
 
 def execute_one(sql, params):
@@ -135,6 +145,41 @@ def test_collector_pii_query_reads_visible_projects(organization, workspace):
     assert result[str(flag_on.id)] is True
     assert result[str(flag_off.id)] is False
     assert result[str(name_wide.id)] is True
+
+
+def test_collector_pii_query_reads_the_redaction_mode(organization, workspace):
+    hide = make_project(organization, workspace, HIDE_IO)
+    mask = make_project(organization, workspace, MASK_PII)
+    no_mode = make_project(organization, workspace, PII_ON)
+    off = make_project(organization, workspace, HIDE_IO_OFF)
+    # The stricter mode of the projects that share a name wins; that of a project
+    # with redaction off does not count.
+    twin = make_project(organization, workspace, MASK_PII)
+    make_project(
+        organization, workspace, HIDE_IO, name=twin.name, trace_type="experiment"
+    )
+    off_twin = make_project(organization, workspace, MASK_PII)
+    make_project(
+        organization,
+        workspace,
+        HIDE_IO_OFF,
+        name=off_twin.name,
+        trace_type="experiment",
+    )
+    agent, hidden = make_hidden_project(organization, workspace)
+    link_production_project(agent, hide)
+
+    result = read_columns(hide, mask, no_mode, off, twin, off_twin, hidden)
+
+    assert result == {
+        str(hide.id): (True, True),
+        str(mask.id): (False, True),
+        str(no_mode.id): (False, True),
+        str(off.id): (False, False),
+        str(twin.id): (True, True),
+        str(off_twin.id): (False, True),
+        str(hidden.id): (True, True),
+    }
 
 
 def test_collector_pii_query_reads_a_null_workspace_project(organization, workspace):
