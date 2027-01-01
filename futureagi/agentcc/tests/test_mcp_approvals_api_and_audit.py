@@ -13,6 +13,7 @@ from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.approval_tasks import reconcile_mcp_approvals
 from agentcc.models import AgentccMCPApproval, AgentccOrgConfig, AgentccToolCall
+from agentcc.services.approval_store import NO_STORE_CODE
 from agentcc.services.gateway_client import GatewayClient, GatewayClientError
 from agentcc.services.mcp_approval_audit import (
     expire_audit,
@@ -389,6 +390,79 @@ def test_reconcile_task_handles_disabled_gateway_cleanly():
     assert result["reason"] == "gateway_mcp_disabled"
     row = AgentccMCPApproval.objects.get(approval_digest=_digest("appr-task-1"))
     assert row.status == AgentccMCPApproval.Status.EXPIRED
+
+
+def test_reconcile_task_skips_cleanly_when_gateway_has_no_approval_store():
+    org1, _ = _make_org_and_user("appr-no-store-1")
+    org2, _ = _make_org_and_user("appr-no-store-2")
+    for org in (org1, org2):
+        AgentccOrgConfig.objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+        )
+    project_approval(org1, _record("appr-no-store-row", org1, status="pending"))
+    AgentccMCPApproval.objects.filter(
+        approval_digest=_digest("appr-no-store-row")
+    ).update(expires_at=datetime.now(UTC) - timedelta(minutes=5))
+
+    with (
+        patch.object(
+            MCPApprovalClient,
+            "list",
+            side_effect=MCPApprovalsUnavailable(),
+        ) as mock_list,
+        patch(
+            "agentcc.approval_tasks.approval_store",
+            return_value=False,
+        ) as mock_store,
+    ):
+        result = reconcile_mcp_approvals()
+
+    assert result == {
+        "enabled": False,
+        "reason": NO_STORE_CODE,
+        "organizations": 0,
+        "skipped": 2,
+    }
+    assert mock_list.call_count == 1
+    assert mock_store.call_count == 1
+    row = AgentccMCPApproval.objects.get(approval_digest=_digest("appr-no-store-row"))
+    assert row.status == AgentccMCPApproval.Status.EXPIRED
+
+
+@pytest.mark.parametrize("store_state", [True, None])
+def test_reconcile_task_still_fails_when_approval_store_is_configured_or_unknown(
+    store_state,
+):
+    org1, _ = _make_org_and_user(f"appr-outage-1-{store_state}")
+    org2, _ = _make_org_and_user(f"appr-outage-2-{store_state}")
+    for org in (org1, org2):
+        AgentccOrgConfig.objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+        )
+
+    with (
+        patch.object(
+            MCPApprovalClient,
+            "list",
+            side_effect=MCPApprovalsUnavailable(),
+        ) as mock_list,
+        patch(
+            "agentcc.approval_tasks.approval_store",
+            return_value=store_state,
+        ) as mock_store,
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match="Approval audit reconciliation failed for 2 organizations",
+        ):
+            reconcile_mcp_approvals()
+
+    assert mock_list.call_count == 2
+    assert mock_store.call_count == 1
 
 
 def test_gateway_client_request_preserves_plain_error_code_for_409_and_503():
