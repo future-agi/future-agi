@@ -14759,32 +14759,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccCustomPropertySchema"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccCustomPropertySchemaListResponse"
                         }
                     },
                     "default": {
@@ -14796,7 +14771,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "agentcc_custom-properties_create",
@@ -22664,32 +22640,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccOrgConfig"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccOrgConfigActiveResponse"
                         }
                     },
                     "default": {
@@ -22701,7 +22652,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -22972,32 +22924,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccProviderCredential"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccProviderCredentialListResponse"
                         }
                     },
                     "default": {
@@ -23009,7 +22936,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "agentcc_provider-credentials_create",
@@ -24926,32 +24854,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccShadowExperiment"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccShadowExperimentListResponse"
                         }
                     },
                     "default": {
@@ -24963,7 +24866,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "agentcc_shadow-experiments_create",
@@ -26156,32 +26060,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccWebhookEvent"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccWebhookEventListResponse"
                         }
                     },
                     "default": {
@@ -26193,7 +26072,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -26418,32 +26298,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccWebhook"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccWebhookListResponse"
                         }
                     },
                     "default": {
@@ -26455,7 +26310,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "agentcc_webhooks_create",
@@ -68246,32 +68102,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/PromptBaseTemplate"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/PromptBaseTemplateListResponse"
                         }
                     },
                     "default": {
@@ -68283,7 +68114,8 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "model-hub_prompt-base-templates_create",
@@ -68342,32 +68174,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/PromptBaseTemplate"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/PromptBaseTemplateCategoriesResponse"
                         }
                     },
                     "default": {
@@ -68379,7 +68186,8 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -142206,32 +142014,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/ObservabilityProvider"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/ObservabilityProviderListResponse"
                         }
                     },
                     "default": {
@@ -142243,7 +142026,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "tracer_observability-provider_create",
@@ -152564,7 +152348,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScoreAnalyticsResponse"
+                            "$ref": "#/definitions/ScoreAnalyticsEnvelope"
                         }
                     },
                     "400": {
@@ -152668,7 +152452,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScoreOverviewResponse"
+                            "$ref": "#/definitions/ScoreOverviewEnvelope"
                         }
                     },
                     "400": {
@@ -152788,7 +152572,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScoreWhere"
+                            "$ref": "#/definitions/ScoreWhereEnvelope"
                         }
                     },
                     "400": {
@@ -152926,7 +152710,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScoreWrittenPage"
+                            "$ref": "#/definitions/ScoreWrittenEnvelope"
                         }
                     },
                     "400": {
@@ -193105,6 +192889,25 @@
                 }
             }
         },
+        "AgentccCustomPropertySchemaListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccCustomPropertySchema"
+                    }
+                }
+            }
+        },
         "AgentccDecisionModelPricing": {
             "description": "Absent when the gateway has no price for the model.",
             "required": [
@@ -203728,6 +203531,22 @@
                 }
             }
         },
+        "AgentccOrgConfigActiveResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccOrgConfig"
+                }
+            }
+        },
         "OrgConfigBulkItem": {
             "required": [
                 "providers",
@@ -203953,6 +203772,25 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccProviderCredentialListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccProviderCredential"
+                    }
                 }
             }
         },
@@ -205449,6 +205287,25 @@
                 }
             }
         },
+        "AgentccShadowExperimentListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccShadowExperiment"
+                    }
+                }
+            }
+        },
         "AgentccShadowResult": {
             "type": "object",
             "properties": {
@@ -206405,6 +206262,25 @@
                 }
             }
         },
+        "AgentccWebhookEventListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccWebhookEvent"
+                    }
+                }
+            }
+        },
         "WebhookLogsRequest": {
             "type": "object",
             "properties": {
@@ -206534,6 +206410,25 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccWebhookListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccWebhook"
+                    }
                 }
             }
         },
@@ -239480,6 +239375,11 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "recorded_target": {
+                    "title": "Recorded target",
+                    "type": "object",
+                    "x-nullable": true
+                },
                 "source": {
                     "title": "Source",
                     "type": "object",
@@ -239487,6 +239387,12 @@
                 },
                 "output_column_id": {
                     "title": "Output column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "native_variant_id": {
+                    "title": "Native variant id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -266609,6 +266515,66 @@
                     "title": "Created by",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "PromptBaseTemplateListResult": {
+            "required": [
+                "data",
+                "total_count",
+                "total_pages"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PromptBaseTemplate"
+                    }
+                },
+                "total_count": {
+                    "title": "Total count",
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                }
+            }
+        },
+        "PromptBaseTemplateListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/PromptBaseTemplateListResult"
+                }
+            }
+        },
+        "PromptBaseTemplateCategoriesResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -388347,6 +388313,39 @@
                 }
             }
         },
+        "ObservabilityProviderListMetadata": {
+            "required": [
+                "total_count",
+                "current_page",
+                "page_size",
+                "total_pages",
+                "next_page"
+            ],
+            "type": "object",
+            "properties": {
+                "total_count": {
+                    "title": "Total count",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "next_page": {
+                    "title": "Next page",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
         "ObservabilityProvider": {
             "required": [
                 "provider"
@@ -388430,6 +388429,40 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "ObservabilityProviderListResult": {
+            "required": [
+                "metadata",
+                "providers"
+            ],
+            "type": "object",
+            "properties": {
+                "metadata": {
+                    "$ref": "#/definitions/ObservabilityProviderListMetadata"
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ObservabilityProvider"
+                    }
+                }
+            }
+        },
+        "ObservabilityProviderListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ObservabilityProviderListResult"
                 }
             }
         },
@@ -399295,6 +399328,22 @@
                 }
             }
         },
+        "ScoreAnalyticsEnvelope": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ScoreAnalyticsResponse"
+                }
+            }
+        },
         "ScoreSourceCount": {
             "required": [
                 "score_source",
@@ -399534,6 +399583,22 @@
                 }
             }
         },
+        "ScoreOverviewEnvelope": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ScoreOverviewResponse"
+                }
+            }
+        },
         "ScoreWhereItems": {
             "required": [
                 "traces",
@@ -399699,6 +399764,22 @@
                 }
             }
         },
+        "ScoreWhereEnvelope": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ScoreWhere"
+                }
+            }
+        },
         "ScoreWrittenPage": {
             "required": [
                 "total",
@@ -399715,6 +399796,22 @@
                     "items": {
                         "$ref": "#/definitions/ScoreWritten"
                     }
+                }
+            }
+        },
+        "ScoreWrittenEnvelope": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ScoreWrittenPage"
                 }
             }
         },
@@ -428915,6 +429012,7 @@
                 "period": {
                     "title": "Period",
                     "type": "string",
+                    "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$",
                     "maxLength": 7,
                     "minLength": 1
                 }
@@ -429816,6 +429914,7 @@
                 "period": {
                     "title": "Period",
                     "type": "string",
+                    "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$",
                     "maxLength": 7,
                     "minLength": 1
                 },
@@ -429852,6 +429951,7 @@
                 "period": {
                     "title": "Period",
                     "type": "string",
+                    "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$",
                     "maxLength": 7,
                     "minLength": 1
                 },

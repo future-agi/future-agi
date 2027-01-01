@@ -5479,6 +5479,11 @@ export interface AgentccCustomPropertySchemaApi {
   readonly updated_at?: string;
 }
 
+export interface AgentccCustomPropertySchemaListResponseApi {
+  status: boolean;
+  result: AgentccCustomPropertySchemaApi[];
+}
+
 /**
  * Absent when the gateway has no price for the model.
  */
@@ -9759,6 +9764,11 @@ export interface AgentccOrgConfigApi {
   readonly updated_at?: string;
 }
 
+export interface AgentccOrgConfigActiveResponseApi {
+  status: boolean;
+  result: AgentccOrgConfigApi;
+}
+
 export type OrgConfigBulkItemApiProviders = {
   [key: string]: { [key: string]: unknown };
 };
@@ -9871,6 +9881,11 @@ export interface AgentccProviderCredentialApi {
   last_rotated_at?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface AgentccProviderCredentialListResponseApi {
+  status: boolean;
+  result: AgentccProviderCredentialApi[];
 }
 
 export type AgentccProviderCredentialCreateApiCredentials = {
@@ -10433,6 +10448,11 @@ export interface AgentccShadowExperimentApi {
   readonly updated_at?: string;
 }
 
+export interface AgentccShadowExperimentListResponseApi {
+  status: boolean;
+  result: AgentccShadowExperimentApi[];
+}
+
 export interface AgentccShadowResultApi {
   readonly id?: string;
   readonly experiment?: string;
@@ -10810,8 +10830,6 @@ export interface SpendSummaryResponseApi {
   result: SpendSummaryResultApi;
 }
 
-export type AgentccWebhookEventApiPayload = { [key: string]: unknown };
-
 export type AgentccWebhookEventApiStatus =
   (typeof AgentccWebhookEventApiStatus)[keyof typeof AgentccWebhookEventApiStatus];
 
@@ -10821,6 +10839,8 @@ export const AgentccWebhookEventApiStatus = {
   failed: "failed",
   dead_letter: "dead_letter",
 } as const;
+
+export type AgentccWebhookEventApiPayload = { [key: string]: unknown };
 
 export interface AgentccWebhookEventApi {
   readonly id?: string;
@@ -10840,6 +10860,11 @@ export interface AgentccWebhookEventApi {
   readonly last_error?: string;
   readonly next_retry_at?: string;
   readonly created_at?: string;
+}
+
+export interface AgentccWebhookEventListResponseApi {
+  status: boolean;
+  result: AgentccWebhookEventApi[];
 }
 
 export type WebhookLogsRequestApiLogsItem = { [key: string]: string };
@@ -10892,6 +10917,11 @@ export interface AgentccWebhookApi {
   filters?: NotificationFiltersApi;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface AgentccWebhookListResponseApi {
+  status: boolean;
+  result: AgentccWebhookApi[];
 }
 
 export interface ToolParameterApi {
@@ -20904,6 +20934,8 @@ export type CanonicalRunApiEvalVersionsItem = { [key: string]: string };
 
 export type CanonicalRunApiConfig = { [key: string]: unknown };
 
+export type CanonicalRunApiRecordedTarget = { [key: string]: unknown };
+
 export type CanonicalRunApiSource = { [key: string]: unknown };
 
 export type CanonicalRunApiSplits = { [key: string]: unknown };
@@ -20952,8 +20984,10 @@ export interface CanonicalRunApi {
   metrics: CanonicalRunApiMetrics;
   eval_versions: CanonicalRunApiEvalVersionsItem[];
   config?: CanonicalRunApiConfig;
+  recorded_target?: CanonicalRunApiRecordedTarget;
   source?: CanonicalRunApiSource;
   output_column_id?: string;
+  native_variant_id?: string;
   prompt_config_id?: string;
   agent_config_id?: string;
   splits?: CanonicalRunApiSplits;
@@ -31670,6 +31704,22 @@ export interface PromptBaseTemplateApi {
   category?: string;
   prompt_config_snapshot?: PromptBaseTemplateApiPromptConfigSnapshot;
   readonly created_by?: string;
+}
+
+export interface PromptBaseTemplateListResultApi {
+  data: PromptBaseTemplateApi[];
+  total_count: number;
+  total_pages: number;
+}
+
+export interface PromptBaseTemplateListResponseApi {
+  status: boolean;
+  result: PromptBaseTemplateListResultApi;
+}
+
+export interface PromptBaseTemplateCategoriesResponseApi {
+  status: boolean;
+  result: string[];
 }
 
 export interface PromptExecutionApi {
@@ -81849,6 +81899,14 @@ export interface ObserveMediaCollectorResponseApi {
   token: string;
 }
 
+export interface ObservabilityProviderListMetadataApi {
+  total_count: number;
+  current_page: number;
+  page_size: number;
+  total_pages: number;
+  next_page: number;
+}
+
 export type ObservabilityProviderApiProvider =
   (typeof ObservabilityProviderApiProvider)[keyof typeof ObservabilityProviderApiProvider];
 
@@ -81883,6 +81941,16 @@ export interface ObservabilityProviderApi {
   readonly sync_health?: ObservabilityProviderApiSyncHealth;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface ObservabilityProviderListResultApi {
+  metadata: ObservabilityProviderListMetadataApi;
+  providers: ObservabilityProviderApi[];
+}
+
+export interface ObservabilityProviderListResponseApi {
+  status: boolean;
+  result: ObservabilityProviderListResultApi;
 }
 
 export type VerifyApiKeyRequestApiProvider =
@@ -86180,14 +86248,6 @@ export interface SavedViewDuplicateApi {
   name?: string;
 }
 
-export type ScoreAnalyticsResponseApiTrendStep =
-  (typeof ScoreAnalyticsResponseApiTrendStep)[keyof typeof ScoreAnalyticsResponseApiTrendStep];
-
-export const ScoreAnalyticsResponseApiTrendStep = {
-  day: "day",
-  week: "week",
-} as const;
-
 export interface ScoreAnalyticsLabelApi {
   id: string;
   /** @minLength 1 */
@@ -86264,6 +86324,14 @@ export interface ScoreAnalyticsTrendPointApi {
   /** Whether the average, or the share of the headline's category, is further from the other points than chance would explain. */
   unusual: boolean;
 }
+
+export type ScoreAnalyticsResponseApiTrendStep =
+  (typeof ScoreAnalyticsResponseApiTrendStep)[keyof typeof ScoreAnalyticsResponseApiTrendStep];
+
+export const ScoreAnalyticsResponseApiTrendStep = {
+  day: "day",
+  week: "week",
+} as const;
 
 export interface ScoreScaleApi {
   min: number | null;
@@ -86563,6 +86631,11 @@ export interface ScoreAnalyticsResponseApi {
   details: ScoreDetailsApi | null;
 }
 
+export interface ScoreAnalyticsEnvelopeApi {
+  status: boolean;
+  result: ScoreAnalyticsResponseApi;
+}
+
 export interface ScoreSourceCountApi {
   /** @minLength 1 */
   score_source: string;
@@ -86629,6 +86702,11 @@ export interface ScoreOverviewResponseApi {
   scores: ScoreOverviewRowApi[];
   unscored: ScoreAnalyticsLabelApi[];
   last_at: string | null;
+}
+
+export interface ScoreOverviewEnvelopeApi {
+  status: boolean;
+  result: ScoreOverviewResponseApi;
 }
 
 /**
@@ -86703,9 +86781,19 @@ export interface ScoreWhereApi {
   before_left_out?: boolean;
 }
 
+export interface ScoreWhereEnvelopeApi {
+  status: boolean;
+  result: ScoreWhereApi;
+}
+
 export interface ScoreWrittenPageApi {
   total: number;
   written: ScoreWrittenApi[];
+}
+
+export interface ScoreWrittenEnvelopeApi {
+  status: boolean;
+  result: ScoreWrittenPageApi;
 }
 
 export type SharedLinkListApiResourceType =
@@ -98130,6 +98218,7 @@ export interface CheckLimitV2RequestApi {
   /**
    * @minLength 1
    * @maxLength 7
+   * @pattern ^20[0-9]{2}-(0[1-9]|1[0-2])$
    */
   period?: string;
 }
@@ -98466,6 +98555,7 @@ export interface RetentionPreviewV2RequestApi {
   /**
    * @minLength 1
    * @maxLength 7
+   * @pattern ^20[0-9]{2}-(0[1-9]|1[0-2])$
    */
   period?: string;
   gateway_log_storage_mode?: RetentionPreviewV2RequestApiGatewayLogStorageMode;
@@ -98500,6 +98590,7 @@ export interface RetentionUpdateV2RequestApi {
   /**
    * @minLength 1
    * @maxLength 7
+   * @pattern ^20[0-9]{2}-(0[1-9]|1[0-2])$
    */
   period?: string;
   gateway_log_storage_mode?: RetentionUpdateV2RequestApiGatewayLogStorageMode;
@@ -100710,13 +100801,6 @@ export type AgentccCustomPropertiesListParams = {
   limit?: number;
 };
 
-export type AgentccCustomPropertiesList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccCustomPropertySchemaApi[];
-};
-
 export type AgentccEmailAlertsListParams = {
   /**
    * A page number within the paginated result set.
@@ -101116,13 +101200,6 @@ export type AgentccOrgConfigsActiveParams = {
   limit?: number;
 };
 
-export type AgentccOrgConfigsActive200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccOrgConfigApi[];
-};
-
 export type AgentccOrgConfigsBulkListParams = {
   /**
    * Most orgs to return in one page. Without it, every org is returned in one answer.
@@ -101145,13 +101222,6 @@ export type AgentccProviderCredentialsListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type AgentccProviderCredentialsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccProviderCredentialApi[];
 };
 
 export type AgentccRequestLogsListParams = {
@@ -101537,13 +101607,6 @@ export type AgentccShadowExperimentsListParams = {
   limit?: number;
 };
 
-export type AgentccShadowExperimentsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccShadowExperimentApi[];
-};
-
 export type AgentccShadowResultsListParams = {
   /**
    * A page number within the paginated result set.
@@ -101624,13 +101687,6 @@ export type AgentccWebhookEventsListParams = {
   limit?: number;
 };
 
-export type AgentccWebhookEventsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccWebhookEventApi[];
-};
-
 export type AgentccWebhooksListParams = {
   /**
    * A page number within the paginated result set.
@@ -101640,13 +101696,6 @@ export type AgentccWebhooksListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type AgentccWebhooksList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccWebhookApi[];
 };
 
 export type ApiAuditLogsListParams = {
@@ -104437,13 +104486,6 @@ export type ModelHubPromptBaseTemplatesListParams = {
   limit?: number;
 };
 
-export type ModelHubPromptBaseTemplatesList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: PromptBaseTemplateApi[];
-};
-
 export type ModelHubPromptBaseTemplatesGetAllCategoriesParams = {
   /**
    * A page number within the paginated result set.
@@ -104453,13 +104495,6 @@ export type ModelHubPromptBaseTemplatesGetAllCategoriesParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type ModelHubPromptBaseTemplatesGetAllCategories200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: PromptBaseTemplateApi[];
 };
 
 export type ModelHubPromptExecutionsListParams = {
@@ -110247,13 +110282,6 @@ export type TracerObservabilityProviderListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type TracerObservabilityProviderList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: ObservabilityProviderApi[];
 };
 
 export type TracerObservationSpanListParams = {

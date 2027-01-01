@@ -9488,13 +9488,11 @@ export const AgentccCustomPropertiesListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccCustomPropertiesListResponseResultsItemNameMax = 255;
+export const agentccCustomPropertiesListResponseResultItemNameMax = 255;
 
 export const AgentccCustomPropertiesListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       organization: zod.guid().optional(),
@@ -9502,7 +9500,7 @@ export const AgentccCustomPropertiesListResponse = zod.object({
       name: zod
         .string()
         .min(1)
-        .max(agentccCustomPropertiesListResponseResultsItemNameMax),
+        .max(agentccCustomPropertiesListResponseResultItemNameMax),
       description: zod.string().optional(),
       property_type: zod
         .enum(["string", "number", "boolean", "enum"])
@@ -16216,48 +16214,44 @@ export const AgentccOrgConfigsActiveQueryParams = zod.object({
 });
 
 export const AgentccOrgConfigsActiveResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
-    zod.object({
-      id: zod.guid().optional(),
-      organization: zod.guid().optional(),
-      version: zod.number().optional(),
-      guardrails: zod.looseObject({}).optional(),
-      routing: zod.looseObject({}).optional(),
-      cache: zod.looseObject({}).optional(),
-      rate_limiting: zod.looseObject({}).optional(),
-      budgets: zod.looseObject({}).optional(),
-      effective_org_budget: zod
-        .object({
-          level: zod.string().min(1),
-          limit: zod.number(),
-          period: zod.string().min(1),
-          action: zod.string().min(1),
-          throttle_rpm: zod.number().optional(),
-        })
-        .optional(),
-      cost_tracking: zod.looseObject({}).optional(),
-      ip_acl: zod.looseObject({}).optional(),
-      alerting: zod.looseObject({}).optional(),
-      privacy: zod.looseObject({}).optional(),
-      tool_policy: zod.looseObject({}).optional(),
-      mcp: zod.looseObject({}).optional(),
-      a2a: zod.looseObject({}).optional(),
-      audit: zod.looseObject({}).optional(),
-      model_database: zod.looseObject({}).optional(),
-      model_map: zod.looseObject({}).optional(),
-      managed_models: zod.looseObject({}).optional(),
-      tools: zod.looseObject({}).optional(),
-      identity: zod.looseObject({}).optional(),
-      is_active: zod.boolean().optional(),
-      created_by: zod.guid().optional(),
-      change_description: zod.string().optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
-    }),
-  ),
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid().optional(),
+    organization: zod.guid().optional(),
+    version: zod.number().optional(),
+    guardrails: zod.looseObject({}).optional(),
+    routing: zod.looseObject({}).optional(),
+    cache: zod.looseObject({}).optional(),
+    rate_limiting: zod.looseObject({}).optional(),
+    budgets: zod.looseObject({}).optional(),
+    effective_org_budget: zod
+      .object({
+        level: zod.string().min(1),
+        limit: zod.number(),
+        period: zod.string().min(1),
+        action: zod.string().min(1),
+        throttle_rpm: zod.number().optional(),
+      })
+      .optional(),
+    cost_tracking: zod.looseObject({}).optional(),
+    ip_acl: zod.looseObject({}).optional(),
+    alerting: zod.looseObject({}).optional(),
+    privacy: zod.looseObject({}).optional(),
+    tool_policy: zod.looseObject({}).optional(),
+    mcp: zod.looseObject({}).optional(),
+    a2a: zod.looseObject({}).optional(),
+    audit: zod.looseObject({}).optional(),
+    model_database: zod.looseObject({}).optional(),
+    model_map: zod.looseObject({}).optional(),
+    managed_models: zod.looseObject({}).optional(),
+    tools: zod.looseObject({}).optional(),
+    identity: zod.looseObject({}).optional(),
+    is_active: zod.boolean().optional(),
+    created_by: zod.guid().optional(),
+    change_description: zod.string().optional(),
+    created_at: zod.iso.datetime({ offset: true }).optional(),
+    updated_at: zod.iso.datetime({ offset: true }).optional(),
+  }),
 });
 
 /**
@@ -16627,31 +16621,29 @@ export const AgentccProviderCredentialsListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccProviderCredentialsListResponseResultsItemProviderNameMax = 100;
+export const agentccProviderCredentialsListResponseResultItemProviderNameMax = 100;
 
-export const agentccProviderCredentialsListResponseResultsItemDisplayNameMax = 255;
+export const agentccProviderCredentialsListResponseResultItemDisplayNameMax = 255;
 
-export const agentccProviderCredentialsListResponseResultsItemBaseUrlMax = 500;
+export const agentccProviderCredentialsListResponseResultItemBaseUrlMax = 500;
 
-export const agentccProviderCredentialsListResponseResultsItemApiFormatMax = 50;
+export const agentccProviderCredentialsListResponseResultItemApiFormatMax = 50;
 
-export const agentccProviderCredentialsListResponseResultsItemDefaultTimeoutSecondsMin =
+export const agentccProviderCredentialsListResponseResultItemDefaultTimeoutSecondsMin =
   -2147483648;
-export const agentccProviderCredentialsListResponseResultsItemDefaultTimeoutSecondsMax = 2147483647;
+export const agentccProviderCredentialsListResponseResultItemDefaultTimeoutSecondsMax = 2147483647;
 
-export const agentccProviderCredentialsListResponseResultsItemMaxConcurrentMin =
+export const agentccProviderCredentialsListResponseResultItemMaxConcurrentMin =
   -2147483648;
-export const agentccProviderCredentialsListResponseResultsItemMaxConcurrentMax = 2147483647;
+export const agentccProviderCredentialsListResponseResultItemMaxConcurrentMax = 2147483647;
 
-export const agentccProviderCredentialsListResponseResultsItemConnPoolSizeMin =
+export const agentccProviderCredentialsListResponseResultItemConnPoolSizeMin =
   -2147483648;
-export const agentccProviderCredentialsListResponseResultsItemConnPoolSizeMax = 2147483647;
+export const agentccProviderCredentialsListResponseResultItemConnPoolSizeMax = 2147483647;
 
 export const AgentccProviderCredentialsListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       organization: zod.guid().optional(),
@@ -16659,40 +16651,40 @@ export const AgentccProviderCredentialsListResponse = zod.object({
       provider_name: zod
         .string()
         .min(1)
-        .max(agentccProviderCredentialsListResponseResultsItemProviderNameMax),
+        .max(agentccProviderCredentialsListResponseResultItemProviderNameMax),
       display_name: zod
         .string()
-        .max(agentccProviderCredentialsListResponseResultsItemDisplayNameMax)
+        .max(agentccProviderCredentialsListResponseResultItemDisplayNameMax)
         .optional(),
       credentials: zod.string().optional(),
       base_url: zod
         .url()
-        .max(agentccProviderCredentialsListResponseResultsItemBaseUrlMax)
+        .max(agentccProviderCredentialsListResponseResultItemBaseUrlMax)
         .optional(),
       api_format: zod
         .string()
         .min(1)
-        .max(agentccProviderCredentialsListResponseResultsItemApiFormatMax)
+        .max(agentccProviderCredentialsListResponseResultItemApiFormatMax)
         .optional(),
       models_list: zod.looseObject({}).optional(),
       default_timeout_seconds: zod
         .number()
         .min(
-          agentccProviderCredentialsListResponseResultsItemDefaultTimeoutSecondsMin,
+          agentccProviderCredentialsListResponseResultItemDefaultTimeoutSecondsMin,
         )
         .max(
-          agentccProviderCredentialsListResponseResultsItemDefaultTimeoutSecondsMax,
+          agentccProviderCredentialsListResponseResultItemDefaultTimeoutSecondsMax,
         )
         .optional(),
       max_concurrent: zod
         .number()
-        .min(agentccProviderCredentialsListResponseResultsItemMaxConcurrentMin)
-        .max(agentccProviderCredentialsListResponseResultsItemMaxConcurrentMax)
+        .min(agentccProviderCredentialsListResponseResultItemMaxConcurrentMin)
+        .max(agentccProviderCredentialsListResponseResultItemMaxConcurrentMax)
         .optional(),
       conn_pool_size: zod
         .number()
-        .min(agentccProviderCredentialsListResponseResultsItemConnPoolSizeMin)
-        .max(agentccProviderCredentialsListResponseResultsItemConnPoolSizeMax)
+        .min(agentccProviderCredentialsListResponseResultItemConnPoolSizeMin)
+        .max(agentccProviderCredentialsListResponseResultItemConnPoolSizeMax)
         .optional(),
       extra_config: zod.looseObject({}).optional(),
       is_active: zod.boolean().optional(),
@@ -18716,40 +18708,38 @@ export const AgentccShadowExperimentsListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccShadowExperimentsListResponseResultsItemNameMax = 128;
+export const agentccShadowExperimentsListResponseResultItemNameMax = 128;
 
-export const agentccShadowExperimentsListResponseResultsItemSourceModelMax = 255;
+export const agentccShadowExperimentsListResponseResultItemSourceModelMax = 255;
 
-export const agentccShadowExperimentsListResponseResultsItemShadowModelMax = 255;
+export const agentccShadowExperimentsListResponseResultItemShadowModelMax = 255;
 
-export const agentccShadowExperimentsListResponseResultsItemShadowProviderMax = 128;
+export const agentccShadowExperimentsListResponseResultItemShadowProviderMax = 128;
 
 export const AgentccShadowExperimentsListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       name: zod
         .string()
         .min(1)
-        .max(agentccShadowExperimentsListResponseResultsItemNameMax),
+        .max(agentccShadowExperimentsListResponseResultItemNameMax),
       description: zod.string().optional(),
       source_model: zod
         .string()
         .min(1)
-        .max(agentccShadowExperimentsListResponseResultsItemSourceModelMax)
+        .max(agentccShadowExperimentsListResponseResultItemSourceModelMax)
         .describe("Production model being tested against"),
       shadow_model: zod
         .string()
         .min(1)
-        .max(agentccShadowExperimentsListResponseResultsItemShadowModelMax)
+        .max(agentccShadowExperimentsListResponseResultItemShadowModelMax)
         .describe("Shadow model receiving mirrored traffic"),
       shadow_provider: zod
         .string()
         .min(1)
-        .max(agentccShadowExperimentsListResponseResultsItemShadowProviderMax)
+        .max(agentccShadowExperimentsListResponseResultItemShadowProviderMax)
         .describe("Provider for the shadow model"),
       sample_rate: zod
         .number()
@@ -19858,10 +19848,8 @@ export const AgentccWebhookEventsListQueryParams = zod.object({
 });
 
 export const AgentccWebhookEventsListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       organization: zod.guid().optional(),
@@ -19963,32 +19951,30 @@ export const AgentccWebhooksListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccWebhooksListResponseResultsItemNameMax = 255;
+export const agentccWebhooksListResponseResultItemNameMax = 255;
 
-export const agentccWebhooksListResponseResultsItemUrlMax = 2048;
+export const agentccWebhooksListResponseResultItemUrlMax = 2048;
 
-export const agentccWebhooksListResponseResultsItemSecretMax = 255;
+export const agentccWebhooksListResponseResultItemSecretMax = 255;
 
-export const agentccWebhooksListResponseResultsItemFiltersApiKeysItemMax = 256;
+export const agentccWebhooksListResponseResultItemFiltersApiKeysItemMax = 256;
 
-export const agentccWebhooksListResponseResultsItemFiltersMetadataItemMax = 256;
+export const agentccWebhooksListResponseResultItemFiltersMetadataItemMax = 256;
 
 export const AgentccWebhooksListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       organization: zod.guid().optional(),
       name: zod
         .string()
         .min(1)
-        .max(agentccWebhooksListResponseResultsItemNameMax),
-      url: zod.url().min(1).max(agentccWebhooksListResponseResultsItemUrlMax),
+        .max(agentccWebhooksListResponseResultItemNameMax),
+      url: zod.url().min(1).max(agentccWebhooksListResponseResultItemUrlMax),
       secret: zod
         .string()
-        .max(agentccWebhooksListResponseResultsItemSecretMax)
+        .max(agentccWebhooksListResponseResultItemSecretMax)
         .optional(),
       events: zod.looseObject({}).optional(),
       is_active: zod.boolean().optional(),
@@ -20002,7 +19988,7 @@ export const AgentccWebhooksListResponse = zod.object({
                 .string()
                 .min(1)
                 .max(
-                  agentccWebhooksListResponseResultsItemFiltersApiKeysItemMax,
+                  agentccWebhooksListResponseResultItemFiltersApiKeysItemMax,
                 ),
             )
             .optional()
@@ -20017,7 +20003,7 @@ export const AgentccWebhooksListResponse = zod.object({
                   .string()
                   .min(1)
                   .max(
-                    agentccWebhooksListResponseResultsItemFiltersMetadataItemMax,
+                    agentccWebhooksListResponseResultItemFiltersMetadataItemMax,
                   ),
               ),
             )
@@ -38098,8 +38084,10 @@ export const ResultsRunsListResponse = zod.object({
       metrics: zod.looseObject({}),
       eval_versions: zod.array(zod.record(zod.string(), zod.string())),
       config: zod.looseObject({}).optional(),
+      recorded_target: zod.looseObject({}).optional(),
       source: zod.looseObject({}).optional(),
       output_column_id: zod.guid().optional(),
+      native_variant_id: zod.guid().optional(),
       prompt_config_id: zod.guid().optional(),
       agent_config_id: zod.guid().optional(),
       splits: zod.looseObject({}).optional(),
@@ -38147,8 +38135,10 @@ export const ResultsRunsListResponse = zod.object({
         metrics: zod.looseObject({}),
         eval_versions: zod.array(zod.record(zod.string(), zod.string())),
         config: zod.looseObject({}).optional(),
+        recorded_target: zod.looseObject({}).optional(),
         source: zod.looseObject({}).optional(),
         output_column_id: zod.guid().optional(),
+        native_variant_id: zod.guid().optional(),
         prompt_config_id: zod.guid().optional(),
         agent_config_id: zod.guid().optional(),
         splits: zod.looseObject({}).optional(),
@@ -50923,8 +50913,10 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
           metrics: zod.looseObject({}),
           eval_versions: zod.array(zod.record(zod.string(), zod.string())),
           config: zod.looseObject({}).optional(),
+          recorded_target: zod.looseObject({}).optional(),
           source: zod.looseObject({}).optional(),
           output_column_id: zod.guid().optional(),
+          native_variant_id: zod.guid().optional(),
           prompt_config_id: zod.guid().optional(),
           agent_config_id: zod.guid().optional(),
           splits: zod.looseObject({}).optional(),
@@ -52042,8 +52034,10 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
             metrics: zod.looseObject({}),
             eval_versions: zod.array(zod.record(zod.string(), zod.string())),
             config: zod.looseObject({}).optional(),
+            recorded_target: zod.looseObject({}).optional(),
             source: zod.looseObject({}).optional(),
             output_column_id: zod.guid().optional(),
+            native_variant_id: zod.guid().optional(),
             prompt_config_id: zod.guid().optional(),
             agent_config_id: zod.guid().optional(),
             splits: zod.looseObject({}).optional(),
@@ -58701,35 +58695,37 @@ export const ModelHubPromptBaseTemplatesListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const modelHubPromptBaseTemplatesListResponseResultsItemNameMax = 255;
+export const modelHubPromptBaseTemplatesListResponseResultDataItemNameMax = 255;
 
-export const modelHubPromptBaseTemplatesListResponseResultsItemCategoryMax = 255;
+export const modelHubPromptBaseTemplatesListResponseResultDataItemCategoryMax = 255;
 
 export const ModelHubPromptBaseTemplatesListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
-    zod.object({
-      id: zod.guid().optional(),
-      name: zod
-        .string()
-        .min(1)
-        .max(modelHubPromptBaseTemplatesListResponseResultsItemNameMax),
-      organization: zod.guid().optional(),
-      workspace: zod.guid().optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
-      is_sample: zod.boolean().optional(),
-      prompt_version: zod.guid().optional(),
-      category: zod
-        .string()
-        .max(modelHubPromptBaseTemplatesListResponseResultsItemCategoryMax)
-        .optional(),
-      prompt_config_snapshot: zod.looseObject({}).optional(),
-      created_by: zod.string().optional(),
-    }),
-  ),
+  status: zod.boolean(),
+  result: zod.object({
+    data: zod.array(
+      zod.object({
+        id: zod.guid().optional(),
+        name: zod
+          .string()
+          .min(1)
+          .max(modelHubPromptBaseTemplatesListResponseResultDataItemNameMax),
+        organization: zod.guid().optional(),
+        workspace: zod.guid().optional(),
+        created_at: zod.iso.datetime({ offset: true }).optional(),
+        updated_at: zod.iso.datetime({ offset: true }).optional(),
+        is_sample: zod.boolean().optional(),
+        prompt_version: zod.guid().optional(),
+        category: zod
+          .string()
+          .max(modelHubPromptBaseTemplatesListResponseResultDataItemCategoryMax)
+          .optional(),
+        prompt_config_snapshot: zod.looseObject({}).optional(),
+        created_by: zod.string().optional(),
+      }),
+    ),
+    total_count: zod.number(),
+    total_pages: zod.number(),
+  }),
 });
 
 /**
@@ -58764,39 +58760,9 @@ export const ModelHubPromptBaseTemplatesGetAllCategoriesQueryParams =
       .describe("Number of results to return per page."),
   });
 
-export const modelHubPromptBaseTemplatesGetAllCategoriesResponseResultsItemNameMax = 255;
-
-export const modelHubPromptBaseTemplatesGetAllCategoriesResponseResultsItemCategoryMax = 255;
-
 export const ModelHubPromptBaseTemplatesGetAllCategoriesResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
-    zod.object({
-      id: zod.guid().optional(),
-      name: zod
-        .string()
-        .min(1)
-        .max(
-          modelHubPromptBaseTemplatesGetAllCategoriesResponseResultsItemNameMax,
-        ),
-      organization: zod.guid().optional(),
-      workspace: zod.guid().optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
-      is_sample: zod.boolean().optional(),
-      prompt_version: zod.guid().optional(),
-      category: zod
-        .string()
-        .max(
-          modelHubPromptBaseTemplatesGetAllCategoriesResponseResultsItemCategoryMax,
-        )
-        .optional(),
-      prompt_config_snapshot: zod.looseObject({}).optional(),
-      created_by: zod.string().optional(),
-    }),
-  ),
+  status: zod.boolean(),
+  result: zod.array(zod.string().min(1)),
 });
 
 /**
@@ -190883,39 +190849,46 @@ export const TracerObservabilityProviderListQueryParams = zod.object({
 });
 
 export const TracerObservabilityProviderListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
-    zod.object({
-      id: zod.guid().optional(),
-      project: zod.guid().optional(),
-      project_name: zod
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Name of the project. If it doesn't exist, it will be created.",
-        ),
-      provider: zod.enum([
-        "vapi",
-        "eleven_labs",
-        "retell",
-        "livekit",
-        "others",
-        "bland",
-        "twilio",
-      ]),
-      enabled: zod.boolean().optional(),
-      organization: zod.guid().optional(),
-      workspace: zod.guid().optional(),
-      metadata: zod.looseObject({}).optional(),
-      last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
-      sync_health: zod.looseObject({}).optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
+  status: zod.boolean(),
+  result: zod.object({
+    metadata: zod.object({
+      total_count: zod.number(),
+      current_page: zod.number(),
+      page_size: zod.number(),
+      total_pages: zod.number(),
+      next_page: zod.number(),
     }),
-  ),
+    providers: zod.array(
+      zod.object({
+        id: zod.guid().optional(),
+        project: zod.guid().optional(),
+        project_name: zod
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Name of the project. If it doesn't exist, it will be created.",
+          ),
+        provider: zod.enum([
+          "vapi",
+          "eleven_labs",
+          "retell",
+          "livekit",
+          "others",
+          "bland",
+          "twilio",
+        ]),
+        enabled: zod.boolean().optional(),
+        organization: zod.guid().optional(),
+        workspace: zod.guid().optional(),
+        metadata: zod.looseObject({}).optional(),
+        last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+        sync_health: zod.looseObject({}).optional(),
+        created_at: zod.iso.datetime({ offset: true }).optional(),
+        updated_at: zod.iso.datetime({ offset: true }).optional(),
+      }),
+    ),
+  }),
 });
 
 /**
@@ -201280,511 +201253,520 @@ export const ScoreAnalyticsRetrieveQueryParams = zod.object({
 });
 
 export const ScoreAnalyticsRetrieveResponse = zod.object({
-  labels: zod.array(
-    zod.object({
-      id: zod.guid(),
-      name: zod.string().min(1),
-      type: zod.string().min(1),
-    }),
-  ),
-  labels_truncated: zod.boolean(),
-  window: zod.object({
-    start: zod.iso.datetime({ offset: true }),
-    end: zod.iso.datetime({ offset: true }),
-  }),
-  distribution: zod.union([
-    zod.object({
-      label: zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    labels: zod.array(
+      zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         type: zod.string().min(1),
       }),
-      kind: zod.enum(["numeric", "categorical", "text"]),
-      n: zod.number(),
-      mean: zod.union([zod.number(), zod.null()]),
-      min: zod.union([zod.number(), zod.null()]),
-      max: zod.union([zod.number(), zod.null()]),
-      buckets: zod.array(
-        zod.object({
-          lower: zod.number(),
-          upper: zod.number(),
-          count: zod.number(),
-        }),
-      ),
-      categories: zod.array(
-        zod.object({
-          value: zod.string().min(1),
-          count: zod.number(),
-        }),
-      ),
-      categories_truncated: zod.boolean(),
-      bucket_items: zod
-        .array(
-          zod
-            .object({
-              traces: zod.number(),
-              spans: zod.number(),
-              sessions: zod.number(),
-            })
-            .describe("One entry per bucket, in the same order."),
-        )
-        .describe("One entry per bucket, in the same order."),
-      category_items: zod
-        .array(
-          zod
-            .object({
-              traces: zod.number(),
-              spans: zod.number(),
-              sessions: zod.number(),
-            })
-            .describe("One entry per bucket, in the same order."),
-        )
-        .describe("One entry per category, in the same order."),
-    }),
-    zod.null(),
-  ]),
-  trend: zod.array(
-    zod.object({
-      date: zod.iso.date(),
-      n: zod.number(),
-      mean: zod.union([zod.number(), zod.null()]),
-      ratios: zod.array(
-        zod.object({
-          value: zod.string().min(1),
-          ratio: zod.number(),
-        }),
-      ),
+    ),
+    labels_truncated: zod.boolean(),
+    window: zod.object({
       start: zod.iso.datetime({ offset: true }),
       end: zod.iso.datetime({ offset: true }),
-      items: zod
-        .object({
-          traces: zod.number(),
-          spans: zod.number(),
-          sessions: zod.number(),
-        })
-        .describe("One entry per bucket, in the same order."),
-      unusual: zod
-        .boolean()
-        .describe(
-          "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
-        ),
     }),
-  ),
-  trend_step: zod.enum(["day", "week"]),
-  counted_from: zod.union([
-    zod.iso
-      .datetime({ offset: true })
-      .describe(
-        "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
-      ),
-    zod.null(),
-  ]),
-  agreement: zod.union([
-    zod.object({
-      label: zod.object({
-        id: zod.guid(),
-        name: zod.string().min(1),
-        type: zod.string().min(1),
-      }),
-      scale: zod.object({
-        min: zod.union([zod.number(), zod.null()]),
-        max: zod.union([zod.number(), zod.null()]),
-      }),
-      kind: zod.enum(["numeric", "categorical", "incompatible"]),
-      status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
-      n: zod.number(),
-      min_overlap: zod.number(),
-      pearson: zod.union([zod.number(), zod.null()]),
-      spearman: zod.union([zod.number(), zod.null()]),
-      kappa: zod.union([zod.number(), zod.null()]),
-      accuracy: zod.union([zod.number(), zod.null()]),
-      labels: zod.array(zod.string().min(1)),
-      matrix: zod.array(zod.array(zod.number())),
-      points: zod.array(
-        zod.object({
-          x: zod.number(),
-          y: zod.number(),
-          trace_id: zod.union([zod.string().min(1), zod.null()]),
-          span_id: zod.union([zod.string().min(1), zod.null()]),
-        }),
-      ),
-      points_truncated: zod.boolean(),
-      pairs: zod
-        .array(
-          zod
-            .object({
-              a: zod.string().min(1),
-              b: zod.string().min(1),
-              trace_id: zod.union([zod.string().min(1), zod.null()]),
-              span_id: zod.union([zod.string().min(1), zod.null()]),
-            })
-            .describe(
-              "Of two categorical scores: the items that have both, those on which they differ first.",
-            ),
-        )
-        .describe(
-          "Of two categorical scores: the items that have both, those on which they differ first.",
-        ),
-    }),
-    zod.null(),
-  ]),
-  details: zod.union([
-    zod.object({
-      headline: zod.object({
-        value: zod.union([zod.number(), zod.null()]),
-        category: zod.union([zod.string().min(1), zod.null()]),
-        second: zod
-          .object({
-            value: zod.number(),
-            category: zod.string().min(1),
-          })
-          .describe(
-            "The category given next most often, where chance alone could have put it first: neither stands out then.",
-          ),
-      }),
-      scale: zod.object({
-        min: zod.union([zod.number(), zod.null()]),
-        max: zod.union([zod.number(), zod.null()]),
-      }),
-      form: zod.object({
-        choices: zod
-          .array(zod.string().min(1))
-          .describe("The options of a categorical score."),
-        multi_choice: zod.boolean(),
-        step: zod.number(),
-        allow_notes: zod.boolean(),
-      }),
-      items: zod
-        .object({
-          traces: zod.number(),
-          spans: zod.number(),
-          sessions: zod.number(),
-        })
-        .describe("One entry per bucket, in the same order."),
-      before: zod.union([
-        zod.object({
-          n: zod.number(),
-          value: zod.union([zod.number(), zod.null()]),
-        }),
-        zod.null(),
-      ]),
-      before_window: zod.object({
-        start: zod.iso.datetime({ offset: true }),
-        end: zod.iso.datetime({ offset: true }),
-      }),
-      before_too_many: zod.boolean(),
-      before_shares: zod
-        .array(zod.number())
-        .describe(
-          "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
-        ),
-      change: zod.union([
-        zod.object({
-          delta: zod.number(),
-          clear: zod
-            .boolean()
-            .describe(
-              "Whether the change is larger than chance would explain.",
-            ),
-          better: zod.union([
-            zod
-              .boolean()
-              .describe(
-                "Null where no direction is known to be good, or none is clear.",
-              ),
-            zod.null(),
-          ]),
-        }),
-        zod.null(),
-      ]),
-      moved_answer: zod
-        .object({
-          answer: zod
-            .string()
-            .min(1)
-            .describe("The category, or the number of stars: 1, 2 and so on."),
-          now: zod.number(),
-          before: zod.number(),
-          better: zod
-            .boolean()
-            .describe("Set for the lowest and the highest star alone."),
-        })
-        .describe(
-          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
-        ),
-      people: zod.array(
-        zod.object({
-          score_source: zod.string().min(1),
-          annotator_id: zod.union([zod.string().min(1), zod.null()]),
-          name: zod.union([zod.string().min(1), zod.null()]),
-          n: zod.number(),
-          value: zod.union([zod.number(), zod.null()]),
-          apart: zod
-            .object({
-              n: zod
-                .number()
-                .describe("How many items this person and others have scored."),
-              delta: zod
-                .number()
-                .describe(
-                  "How far this person's answers are from the others' on these.",
-                ),
-            })
-            .describe(
-              "Set for a person whose answers are further from the others' on the same items than chance would explain.",
-            ),
-          items: zod
-            .object({
-              traces: zod.number(),
-              spans: zod.number(),
-              sessions: zod.number(),
-            })
-            .describe("One entry per bucket, in the same order."),
-          last_at: zod.iso.datetime({ offset: true }),
-        }),
-      ),
-      people_total: zod.number(),
-      given_by: zod
-        .array(
-          zod
-            .object({
-              score_source: zod.string().min(1),
-              annotator_id: zod.union([zod.string().min(1), zod.null()]),
-              name: zod.union([zod.string().min(1), zod.null()]),
-              n: zod.number(),
-            })
-            .describe("Everyone who gave this score in the range, unfiltered."),
-        )
-        .describe("Everyone who gave this score in the range, unfiltered."),
-      reviewers: zod.union([
-        zod.object({
-          n: zod.number(),
-          items: zod
-            .object({
-              traces: zod.number(),
-              spans: zod.number(),
-              sessions: zod.number(),
-            })
-            .describe("One entry per bucket, in the same order."),
-          min_overlap: zod.number(),
-          agreed: zod.number(),
-          expected: zod.union([
-            zod
-              .number()
-              .describe(
-                "How many would be the same if the answers were dealt at random.",
-              ),
-            zod.null(),
-          ]),
-          alpha: zod.union([
-            zod.number().describe("Krippendorff's alpha."),
-            zod.null(),
-          ]),
-          beyond_chance: zod
-            .boolean()
-            .describe("Whether they agree more than chance would explain."),
-          typical_gap: zod.union([zod.number(), zod.null()]),
-          random_gap: zod.union([zod.number(), zod.null()]),
-          differ: zod.number(),
-          tied: zod
-            .number()
-            .describe(
-              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
-            ),
-          differences: zod
-            .array(
-              zod
-                .object({
-                  item: zod.object({
-                    source_type: zod.enum([
-                      "trace",
-                      "observation_span",
-                      "trace_session",
-                    ]),
-                    trace_id: zod.union([zod.string().min(1), zod.null()]),
-                    span_id: zod.union([zod.string().min(1), zod.null()]),
-                    session_id: zod.union([zod.string().min(1), zod.null()]),
-                    title: zod.union([zod.string().min(1), zod.null()]),
-                  }),
-                  at: zod.iso.datetime({ offset: true }),
-                  gap: zod.union([zod.number(), zod.null()]),
-                  majority: zod.object({
-                    value: zod.number(),
-                    values: zod.array(zod.string().min(1)),
-                    n: zod.number(),
-                  }),
-                  answers: zod.array(
-                    zod.object({
-                      id: zod.guid(),
-                      score_source: zod.string().min(1),
-                      annotator_id: zod.union([
-                        zod.string().min(1),
-                        zod.null(),
-                      ]),
-                      name: zod.union([zod.string().min(1), zod.null()]),
-                      value: zod.union([zod.number(), zod.null()]),
-                      values: zod.array(zod.string().min(1)),
-                      comment: zod.union([zod.string().min(1), zod.null()]),
-                    }),
-                  ),
-                })
-                .describe(
-                  "Those without a majority first, then the furthest apart.",
-                ),
-            )
-            .describe(
-              "Those without a majority first, then the furthest apart.",
-            ),
-        }),
-        zod.null(),
-      ]),
-      end_users: zod.union([
-        zod.object({
-          n: zod.number(),
-          items: zod
-            .object({
-              traces: zod.number(),
-              spans: zod.number(),
-              sessions: zod.number(),
-            })
-            .describe("One entry per bucket, in the same order."),
-          same: zod
-            .number()
-            .describe(
-              "On how many the reviewers and the end user all said the same.",
-            ),
-          differ: zod.number(),
-          tied: zod
-            .number()
-            .describe(
-              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
-            ),
-          reviewers_mean: zod.union([zod.number(), zod.null()]),
-          end_users_mean: zod.union([zod.number(), zod.null()]),
-          opposed: zod
-            .array(
-              zod
-                .object({
-                  reviewers: zod.array(zod.string().min(1)),
-                  end_user: zod.array(zod.string().min(1)),
-                  n: zod.number(),
-                })
-                .describe(
-                  "Where every reviewer gave one answer and the end user another.",
-                ),
-            )
-            .describe(
-              "Where every reviewer gave one answer and the end user another.",
-            ),
-          differences: zod
-            .array(
-              zod
-                .object({
-                  item: zod.object({
-                    source_type: zod.enum([
-                      "trace",
-                      "observation_span",
-                      "trace_session",
-                    ]),
-                    trace_id: zod.union([zod.string().min(1), zod.null()]),
-                    span_id: zod.union([zod.string().min(1), zod.null()]),
-                    session_id: zod.union([zod.string().min(1), zod.null()]),
-                    title: zod.union([zod.string().min(1), zod.null()]),
-                  }),
-                  at: zod.iso.datetime({ offset: true }),
-                  gap: zod.union([zod.number(), zod.null()]),
-                  majority: zod.object({
-                    value: zod.number(),
-                    values: zod.array(zod.string().min(1)),
-                    n: zod.number(),
-                  }),
-                  answers: zod.array(
-                    zod.object({
-                      id: zod.guid(),
-                      score_source: zod.string().min(1),
-                      annotator_id: zod.union([
-                        zod.string().min(1),
-                        zod.null(),
-                      ]),
-                      name: zod.union([zod.string().min(1), zod.null()]),
-                      value: zod.union([zod.number(), zod.null()]),
-                      values: zod.array(zod.string().min(1)),
-                      comment: zod.union([zod.string().min(1), zod.null()]),
-                    }),
-                  ),
-                })
-                .describe(
-                  "Those without a majority first, then the furthest apart.",
-                ),
-            )
-            .describe(
-              "Those without a majority first, then the furthest apart.",
-            ),
-        }),
-        zod.null(),
-      ]),
-      said_most: zod.array(
-        zod.object({
-          text: zod.string().min(1),
-          n: zod.number(),
-          items: zod
-            .object({
-              traces: zod.number(),
-              spans: zod.number(),
-              sessions: zod.number(),
-            })
-            .describe("One entry per bucket, in the same order."),
-        }),
-      ),
-      written: zod.array(
-        zod.object({
-          text: zod.string().min(1),
-          value: zod.union([zod.number(), zod.null()]),
-          values: zod.array(zod.string().min(1)),
-          score_source: zod.string().min(1),
-          name: zod.union([zod.string().min(1), zod.null()]),
-          at: zod.iso.datetime({ offset: true }),
-          item: zod.object({
-            source_type: zod.enum([
-              "trace",
-              "observation_span",
-              "trace_session",
-            ]),
-            trace_id: zod.union([zod.string().min(1), zod.null()]),
-            span_id: zod.union([zod.string().min(1), zod.null()]),
-            session_id: zod.union([zod.string().min(1), zod.null()]),
-            title: zod.union([zod.string().min(1), zod.null()]),
-          }),
-        }),
-      ),
-      written_total: zod.number(),
-      compare_with: zod.array(
-        zod.object({
+    distribution: zod.union([
+      zod.object({
+        label: zod.object({
           id: zod.guid(),
           name: zod.string().min(1),
           type: zod.string().min(1),
-          n: zod.union([
+        }),
+        kind: zod.enum(["numeric", "categorical", "text"]),
+        n: zod.number(),
+        mean: zod.union([zod.number(), zod.null()]),
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+        buckets: zod.array(
+          zod.object({
+            lower: zod.number(),
+            upper: zod.number(),
+            count: zod.number(),
+          }),
+        ),
+        categories: zod.array(
+          zod.object({
+            value: zod.string().min(1),
+            count: zod.number(),
+          }),
+        ),
+        categories_truncated: zod.boolean(),
+        bucket_items: zod
+          .array(
             zod
+              .object({
+                traces: zod.number(),
+                spans: zod.number(),
+                sessions: zod.number(),
+              })
+              .describe("One entry per bucket, in the same order."),
+          )
+          .describe("One entry per bucket, in the same order."),
+        category_items: zod
+          .array(
+            zod
+              .object({
+                traces: zod.number(),
+                spans: zod.number(),
+                sessions: zod.number(),
+              })
+              .describe("One entry per bucket, in the same order."),
+          )
+          .describe("One entry per category, in the same order."),
+      }),
+      zod.null(),
+    ]),
+    trend: zod.array(
+      zod.object({
+        date: zod.iso.date(),
+        n: zod.number(),
+        mean: zod.union([zod.number(), zod.null()]),
+        ratios: zod.array(
+          zod.object({
+            value: zod.string().min(1),
+            ratio: zod.number(),
+          }),
+        ),
+        start: zod.iso.datetime({ offset: true }),
+        end: zod.iso.datetime({ offset: true }),
+        items: zod
+          .object({
+            traces: zod.number(),
+            spans: zod.number(),
+            sessions: zod.number(),
+          })
+          .describe("One entry per bucket, in the same order."),
+        unusual: zod
+          .boolean()
+          .describe(
+            "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
+          ),
+      }),
+    ),
+    trend_step: zod.enum(["day", "week"]),
+    counted_from: zod.union([
+      zod.iso
+        .datetime({ offset: true })
+        .describe(
+          "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
+        ),
+      zod.null(),
+    ]),
+    agreement: zod.union([
+      zod.object({
+        label: zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+          type: zod.string().min(1),
+        }),
+        scale: zod.object({
+          min: zod.union([zod.number(), zod.null()]),
+          max: zod.union([zod.number(), zod.null()]),
+        }),
+        kind: zod.enum(["numeric", "categorical", "incompatible"]),
+        status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
+        n: zod.number(),
+        min_overlap: zod.number(),
+        pearson: zod.union([zod.number(), zod.null()]),
+        spearman: zod.union([zod.number(), zod.null()]),
+        kappa: zod.union([zod.number(), zod.null()]),
+        accuracy: zod.union([zod.number(), zod.null()]),
+        labels: zod.array(zod.string().min(1)),
+        matrix: zod.array(zod.array(zod.number())),
+        points: zod.array(
+          zod.object({
+            x: zod.number(),
+            y: zod.number(),
+            trace_id: zod.union([zod.string().min(1), zod.null()]),
+            span_id: zod.union([zod.string().min(1), zod.null()]),
+          }),
+        ),
+        points_truncated: zod.boolean(),
+        pairs: zod
+          .array(
+            zod
+              .object({
+                a: zod.string().min(1),
+                b: zod.string().min(1),
+                trace_id: zod.union([zod.string().min(1), zod.null()]),
+                span_id: zod.union([zod.string().min(1), zod.null()]),
+              })
+              .describe(
+                "Of two categorical scores: the items that have both, those on which they differ first.",
+              ),
+          )
+          .describe(
+            "Of two categorical scores: the items that have both, those on which they differ first.",
+          ),
+      }),
+      zod.null(),
+    ]),
+    details: zod.union([
+      zod.object({
+        headline: zod.object({
+          value: zod.union([zod.number(), zod.null()]),
+          category: zod.union([zod.string().min(1), zod.null()]),
+          second: zod
+            .object({
+              value: zod.number(),
+              category: zod.string().min(1),
+            })
+            .describe(
+              "The category given next most often, where chance alone could have put it first: neither stands out then.",
+            ),
+        }),
+        scale: zod.object({
+          min: zod.union([zod.number(), zod.null()]),
+          max: zod.union([zod.number(), zod.null()]),
+        }),
+        form: zod.object({
+          choices: zod
+            .array(zod.string().min(1))
+            .describe("The options of a categorical score."),
+          multi_choice: zod.boolean(),
+          step: zod.number(),
+          allow_notes: zod.boolean(),
+        }),
+        items: zod
+          .object({
+            traces: zod.number(),
+            spans: zod.number(),
+            sessions: zod.number(),
+          })
+          .describe("One entry per bucket, in the same order."),
+        before: zod.union([
+          zod.object({
+            n: zod.number(),
+            value: zod.union([zod.number(), zod.null()]),
+          }),
+          zod.null(),
+        ]),
+        before_window: zod.object({
+          start: zod.iso.datetime({ offset: true }),
+          end: zod.iso.datetime({ offset: true }),
+        }),
+        before_too_many: zod.boolean(),
+        before_shares: zod
+          .array(zod.number())
+          .describe(
+            "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
+          ),
+        change: zod.union([
+          zod.object({
+            delta: zod.number(),
+            clear: zod
+              .boolean()
+              .describe(
+                "Whether the change is larger than chance would explain.",
+              ),
+            better: zod.union([
+              zod
+                .boolean()
+                .describe(
+                  "Null where no direction is known to be good, or none is clear.",
+                ),
+              zod.null(),
+            ]),
+          }),
+          zod.null(),
+        ]),
+        moved_answer: zod
+          .object({
+            answer: zod
+              .string()
+              .min(1)
+              .describe(
+                "The category, or the number of stars: 1, 2 and so on.",
+              ),
+            now: zod.number(),
+            before: zod.number(),
+            better: zod
+              .boolean()
+              .describe("Set for the lowest and the highest star alone."),
+          })
+          .describe(
+            "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+          ),
+        people: zod.array(
+          zod.object({
+            score_source: zod.string().min(1),
+            annotator_id: zod.union([zod.string().min(1), zod.null()]),
+            name: zod.union([zod.string().min(1), zod.null()]),
+            n: zod.number(),
+            value: zod.union([zod.number(), zod.null()]),
+            apart: zod
+              .object({
+                n: zod
+                  .number()
+                  .describe(
+                    "How many items this person and others have scored.",
+                  ),
+                delta: zod
+                  .number()
+                  .describe(
+                    "How far this person's answers are from the others' on these.",
+                  ),
+              })
+              .describe(
+                "Set for a person whose answers are further from the others' on the same items than chance would explain.",
+              ),
+            items: zod
+              .object({
+                traces: zod.number(),
+                spans: zod.number(),
+                sessions: zod.number(),
+              })
+              .describe("One entry per bucket, in the same order."),
+            last_at: zod.iso.datetime({ offset: true }),
+          }),
+        ),
+        people_total: zod.number(),
+        given_by: zod
+          .array(
+            zod
+              .object({
+                score_source: zod.string().min(1),
+                annotator_id: zod.union([zod.string().min(1), zod.null()]),
+                name: zod.union([zod.string().min(1), zod.null()]),
+                n: zod.number(),
+              })
+              .describe(
+                "Everyone who gave this score in the range, unfiltered.",
+              ),
+          )
+          .describe("Everyone who gave this score in the range, unfiltered."),
+        reviewers: zod.union([
+          zod.object({
+            n: zod.number(),
+            items: zod
+              .object({
+                traces: zod.number(),
+                spans: zod.number(),
+                sessions: zod.number(),
+              })
+              .describe("One entry per bucket, in the same order."),
+            min_overlap: zod.number(),
+            agreed: zod.number(),
+            expected: zod.union([
+              zod
+                .number()
+                .describe(
+                  "How many would be the same if the answers were dealt at random.",
+                ),
+              zod.null(),
+            ]),
+            alpha: zod.union([
+              zod.number().describe("Krippendorff's alpha."),
+              zod.null(),
+            ]),
+            beyond_chance: zod
+              .boolean()
+              .describe("Whether they agree more than chance would explain."),
+            typical_gap: zod.union([zod.number(), zod.null()]),
+            random_gap: zod.union([zod.number(), zod.null()]),
+            differ: zod.number(),
+            tied: zod
               .number()
               .describe(
-                "How many traces and spans have both; null where the range holds too many scores to count them.",
+                "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
               ),
-            zod.null(),
-          ]),
-        }),
-      ),
-      items_from: zod.union([
-        zod.iso
-          .datetime({ offset: true })
-          .describe(
-            "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
-          ),
-        zod.null(),
-      ]),
-      last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
-    }),
-    zod.null(),
-  ]),
+            differences: zod
+              .array(
+                zod
+                  .object({
+                    item: zod.object({
+                      source_type: zod.enum([
+                        "trace",
+                        "observation_span",
+                        "trace_session",
+                      ]),
+                      trace_id: zod.union([zod.string().min(1), zod.null()]),
+                      span_id: zod.union([zod.string().min(1), zod.null()]),
+                      session_id: zod.union([zod.string().min(1), zod.null()]),
+                      title: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                    at: zod.iso.datetime({ offset: true }),
+                    gap: zod.union([zod.number(), zod.null()]),
+                    majority: zod.object({
+                      value: zod.number(),
+                      values: zod.array(zod.string().min(1)),
+                      n: zod.number(),
+                    }),
+                    answers: zod.array(
+                      zod.object({
+                        id: zod.guid(),
+                        score_source: zod.string().min(1),
+                        annotator_id: zod.union([
+                          zod.string().min(1),
+                          zod.null(),
+                        ]),
+                        name: zod.union([zod.string().min(1), zod.null()]),
+                        value: zod.union([zod.number(), zod.null()]),
+                        values: zod.array(zod.string().min(1)),
+                        comment: zod.union([zod.string().min(1), zod.null()]),
+                      }),
+                    ),
+                  })
+                  .describe(
+                    "Those without a majority first, then the furthest apart.",
+                  ),
+              )
+              .describe(
+                "Those without a majority first, then the furthest apart.",
+              ),
+          }),
+          zod.null(),
+        ]),
+        end_users: zod.union([
+          zod.object({
+            n: zod.number(),
+            items: zod
+              .object({
+                traces: zod.number(),
+                spans: zod.number(),
+                sessions: zod.number(),
+              })
+              .describe("One entry per bucket, in the same order."),
+            same: zod
+              .number()
+              .describe(
+                "On how many the reviewers and the end user all said the same.",
+              ),
+            differ: zod.number(),
+            tied: zod
+              .number()
+              .describe(
+                "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+              ),
+            reviewers_mean: zod.union([zod.number(), zod.null()]),
+            end_users_mean: zod.union([zod.number(), zod.null()]),
+            opposed: zod
+              .array(
+                zod
+                  .object({
+                    reviewers: zod.array(zod.string().min(1)),
+                    end_user: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  })
+                  .describe(
+                    "Where every reviewer gave one answer and the end user another.",
+                  ),
+              )
+              .describe(
+                "Where every reviewer gave one answer and the end user another.",
+              ),
+            differences: zod
+              .array(
+                zod
+                  .object({
+                    item: zod.object({
+                      source_type: zod.enum([
+                        "trace",
+                        "observation_span",
+                        "trace_session",
+                      ]),
+                      trace_id: zod.union([zod.string().min(1), zod.null()]),
+                      span_id: zod.union([zod.string().min(1), zod.null()]),
+                      session_id: zod.union([zod.string().min(1), zod.null()]),
+                      title: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                    at: zod.iso.datetime({ offset: true }),
+                    gap: zod.union([zod.number(), zod.null()]),
+                    majority: zod.object({
+                      value: zod.number(),
+                      values: zod.array(zod.string().min(1)),
+                      n: zod.number(),
+                    }),
+                    answers: zod.array(
+                      zod.object({
+                        id: zod.guid(),
+                        score_source: zod.string().min(1),
+                        annotator_id: zod.union([
+                          zod.string().min(1),
+                          zod.null(),
+                        ]),
+                        name: zod.union([zod.string().min(1), zod.null()]),
+                        value: zod.union([zod.number(), zod.null()]),
+                        values: zod.array(zod.string().min(1)),
+                        comment: zod.union([zod.string().min(1), zod.null()]),
+                      }),
+                    ),
+                  })
+                  .describe(
+                    "Those without a majority first, then the furthest apart.",
+                  ),
+              )
+              .describe(
+                "Those without a majority first, then the furthest apart.",
+              ),
+          }),
+          zod.null(),
+        ]),
+        said_most: zod.array(
+          zod.object({
+            text: zod.string().min(1),
+            n: zod.number(),
+            items: zod
+              .object({
+                traces: zod.number(),
+                spans: zod.number(),
+                sessions: zod.number(),
+              })
+              .describe("One entry per bucket, in the same order."),
+          }),
+        ),
+        written: zod.array(
+          zod.object({
+            text: zod.string().min(1),
+            value: zod.union([zod.number(), zod.null()]),
+            values: zod.array(zod.string().min(1)),
+            score_source: zod.string().min(1),
+            name: zod.union([zod.string().min(1), zod.null()]),
+            at: zod.iso.datetime({ offset: true }),
+            item: zod.object({
+              source_type: zod.enum([
+                "trace",
+                "observation_span",
+                "trace_session",
+              ]),
+              trace_id: zod.union([zod.string().min(1), zod.null()]),
+              span_id: zod.union([zod.string().min(1), zod.null()]),
+              session_id: zod.union([zod.string().min(1), zod.null()]),
+              title: zod.union([zod.string().min(1), zod.null()]),
+            }),
+          }),
+        ),
+        written_total: zod.number(),
+        compare_with: zod.array(
+          zod.object({
+            id: zod.guid(),
+            name: zod.string().min(1),
+            type: zod.string().min(1),
+            n: zod.union([
+              zod
+                .number()
+                .describe(
+                  "How many traces and spans have both; null where the range holds too many scores to count them.",
+                ),
+              zod.null(),
+            ]),
+          }),
+        ),
+        items_from: zod.union([
+          zod.iso
+            .datetime({ offset: true })
+            .describe(
+              "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
+            ),
+          zod.null(),
+        ]),
+        last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      }),
+      zod.null(),
+    ]),
+  }),
 });
 
 /**
@@ -201805,161 +201787,166 @@ export const ScoreAnalyticsOverviewQueryParams = zod.object({
 });
 
 export const ScoreAnalyticsOverviewResponse = zod.object({
-  window: zod.object({
-    start: zod.iso.datetime({ offset: true }),
-    end: zod.iso.datetime({ offset: true }),
-  }),
-  before_window: zod.object({
-    start: zod.iso.datetime({ offset: true }),
-    end: zod.iso.datetime({ offset: true }),
-  }),
-  labels_truncated: zod.boolean(),
-  n: zod.number(),
-  items: zod
-    .object({
-      traces: zod.number(),
-      spans: zod.number(),
-      sessions: zod.number(),
-    })
-    .describe("One entry per bucket, in the same order."),
-  people: zod.number(),
-  sources: zod.array(
-    zod.object({
-      score_source: zod.string().min(1),
-      n: zod.number(),
+  status: zod.boolean(),
+  result: zod.object({
+    window: zod.object({
+      start: zod.iso.datetime({ offset: true }),
+      end: zod.iso.datetime({ offset: true }),
     }),
-  ),
-  given_by: zod
-    .array(
-      zod
-        .object({
-          score_source: zod.string().min(1),
-          annotator_id: zod.union([zod.string().min(1), zod.null()]),
-          name: zod.union([zod.string().min(1), zod.null()]),
-          n: zod.number(),
-        })
-        .describe("Everyone who gave this score in the range, unfiltered."),
-    )
-    .describe("Everyone who gave a score in the range, unfiltered."),
-  counted_from: zod.union([
-    zod.iso
-      .datetime({ offset: true })
-      .describe(
-        "Set when the range holds more scores than are read: the numbers cover those given from then on.",
-      ),
-    zod.null(),
-  ]),
-  before_counted: zod.boolean(),
-  scores: zod.array(
-    zod.object({
-      label: zod.object({
+    before_window: zod.object({
+      start: zod.iso.datetime({ offset: true }),
+      end: zod.iso.datetime({ offset: true }),
+    }),
+    labels_truncated: zod.boolean(),
+    n: zod.number(),
+    items: zod
+      .object({
+        traces: zod.number(),
+        spans: zod.number(),
+        sessions: zod.number(),
+      })
+      .describe("One entry per bucket, in the same order."),
+    people: zod.number(),
+    sources: zod.array(
+      zod.object({
+        score_source: zod.string().min(1),
+        n: zod.number(),
+      }),
+    ),
+    given_by: zod
+      .array(
+        zod
+          .object({
+            score_source: zod.string().min(1),
+            annotator_id: zod.union([zod.string().min(1), zod.null()]),
+            name: zod.union([zod.string().min(1), zod.null()]),
+            n: zod.number(),
+          })
+          .describe("Everyone who gave this score in the range, unfiltered."),
+      )
+      .describe("Everyone who gave a score in the range, unfiltered."),
+    counted_from: zod.union([
+      zod.iso
+        .datetime({ offset: true })
+        .describe(
+          "Set when the range holds more scores than are read: the numbers cover those given from then on.",
+        ),
+      zod.null(),
+    ]),
+    before_counted: zod.boolean(),
+    scores: zod.array(
+      zod.object({
+        label: zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+          type: zod.string().min(1),
+        }),
+        kind: zod.enum(["numeric", "categorical", "text"]),
+        n: zod.number(),
+        headline: zod.object({
+          value: zod.union([zod.number(), zod.null()]),
+          category: zod.union([zod.string().min(1), zod.null()]),
+          second: zod
+            .object({
+              value: zod.number(),
+              category: zod.string().min(1),
+            })
+            .describe(
+              "The category given next most often, where chance alone could have put it first: neither stands out then.",
+            ),
+        }),
+        said_most: zod
+          .object({
+            text: zod.string().min(1),
+            n: zod.number(),
+          })
+          .describe(
+            "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
+          ),
+        scale: zod.object({
+          min: zod.union([zod.number(), zod.null()]),
+          max: zod.union([zod.number(), zod.null()]),
+        }),
+        spread: zod.array(
+          zod.object({
+            value: zod.union([zod.string().min(1), zod.null()]),
+            lower: zod.union([zod.number(), zod.null()]),
+            upper: zod.union([zod.number(), zod.null()]),
+            count: zod.number(),
+          }),
+        ),
+        before: zod.union([
+          zod.object({
+            n: zod.number(),
+            value: zod.union([zod.number(), zod.null()]),
+          }),
+          zod.null(),
+        ]),
+        change: zod.union([
+          zod.object({
+            delta: zod.number(),
+            clear: zod
+              .boolean()
+              .describe(
+                "Whether the change is larger than chance would explain.",
+              ),
+            better: zod.union([
+              zod
+                .boolean()
+                .describe(
+                  "Null where no direction is known to be good, or none is clear.",
+                ),
+              zod.null(),
+            ]),
+          }),
+          zod.null(),
+        ]),
+        moved_answer: zod
+          .object({
+            answer: zod
+              .string()
+              .min(1)
+              .describe(
+                "The category, or the number of stars: 1, 2 and so on.",
+              ),
+            now: zod.number(),
+            before: zod.number(),
+            better: zod
+              .boolean()
+              .describe("Set for the lowest and the highest star alone."),
+          })
+          .describe(
+            "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+          ),
+        people: zod.number(),
+        differ: zod
+          .number()
+          .describe(
+            "On how many traces, spans and sessions the people who scored them gave different answers.",
+          ),
+        tied: zod
+          .number()
+          .describe(
+            "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+          ),
+        sources: zod.array(
+          zod.object({
+            score_source: zod.string().min(1),
+            n: zod.number(),
+          }),
+        ),
+        last_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    unscored: zod.array(
+      zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         type: zod.string().min(1),
       }),
-      kind: zod.enum(["numeric", "categorical", "text"]),
-      n: zod.number(),
-      headline: zod.object({
-        value: zod.union([zod.number(), zod.null()]),
-        category: zod.union([zod.string().min(1), zod.null()]),
-        second: zod
-          .object({
-            value: zod.number(),
-            category: zod.string().min(1),
-          })
-          .describe(
-            "The category given next most often, where chance alone could have put it first: neither stands out then.",
-          ),
-      }),
-      said_most: zod
-        .object({
-          text: zod.string().min(1),
-          n: zod.number(),
-        })
-        .describe(
-          "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
-        ),
-      scale: zod.object({
-        min: zod.union([zod.number(), zod.null()]),
-        max: zod.union([zod.number(), zod.null()]),
-      }),
-      spread: zod.array(
-        zod.object({
-          value: zod.union([zod.string().min(1), zod.null()]),
-          lower: zod.union([zod.number(), zod.null()]),
-          upper: zod.union([zod.number(), zod.null()]),
-          count: zod.number(),
-        }),
-      ),
-      before: zod.union([
-        zod.object({
-          n: zod.number(),
-          value: zod.union([zod.number(), zod.null()]),
-        }),
-        zod.null(),
-      ]),
-      change: zod.union([
-        zod.object({
-          delta: zod.number(),
-          clear: zod
-            .boolean()
-            .describe(
-              "Whether the change is larger than chance would explain.",
-            ),
-          better: zod.union([
-            zod
-              .boolean()
-              .describe(
-                "Null where no direction is known to be good, or none is clear.",
-              ),
-            zod.null(),
-          ]),
-        }),
-        zod.null(),
-      ]),
-      moved_answer: zod
-        .object({
-          answer: zod
-            .string()
-            .min(1)
-            .describe("The category, or the number of stars: 1, 2 and so on."),
-          now: zod.number(),
-          before: zod.number(),
-          better: zod
-            .boolean()
-            .describe("Set for the lowest and the highest star alone."),
-        })
-        .describe(
-          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
-        ),
-      people: zod.number(),
-      differ: zod
-        .number()
-        .describe(
-          "On how many traces, spans and sessions the people who scored them gave different answers.",
-        ),
-      tied: zod
-        .number()
-        .describe(
-          "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
-        ),
-      sources: zod.array(
-        zod.object({
-          score_source: zod.string().min(1),
-          n: zod.number(),
-        }),
-      ),
-      last_at: zod.iso.datetime({ offset: true }),
-    }),
-  ),
-  unscored: zod.array(
-    zod.object({
-      id: zod.guid(),
-      name: zod.string().min(1),
-      type: zod.string().min(1),
-    }),
-  ),
-  last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    ),
+    last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+  }),
 });
 
 /**
@@ -201989,92 +201976,95 @@ export const ScoreAnalyticsWhereQueryParams = zod.object({
 });
 
 export const ScoreAnalyticsWhereResponse = zod.object({
-  status: zod
-    .enum(["ok", "no_result", "too_few", "too_many", "unavailable"])
-    .describe(
-      "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
-    ),
-  tried: zod
-    .number()
-    .describe(
-      "How many comparisons were made: a finding has to be unlikely among all of them.",
-    ),
-  keys: zod
-    .array(
-      zod
-        .object({
-          key: zod.string().min(1),
-          values: zod.array(
-            zod.object({
-              value: zod.string().min(1),
-              now: zod.object({
-                n: zod.number(),
-                value: zod.union([zod.number(), zod.null()]),
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod
+      .enum(["ok", "no_result", "too_few", "too_many", "unavailable"])
+      .describe(
+        "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
+      ),
+    tried: zod
+      .number()
+      .describe(
+        "How many comparisons were made: a finding has to be unlikely among all of them.",
+      ),
+    keys: zod
+      .array(
+        zod
+          .object({
+            key: zod.string().min(1),
+            values: zod.array(
+              zod.object({
+                value: zod.string().min(1),
+                now: zod.object({
+                  n: zod.number(),
+                  value: zod.union([zod.number(), zod.null()]),
+                }),
+                before: zod.object({
+                  n: zod.number(),
+                  value: zod.union([zod.number(), zod.null()]),
+                }),
+                rest: zod.object({
+                  n: zod.number(),
+                  value: zod.union([zod.number(), zod.null()]),
+                }),
+                rest_before: zod.object({
+                  n: zod.number(),
+                  value: zod.union([zod.number(), zod.null()]),
+                }),
+                differs: zod
+                  .boolean()
+                  .describe(
+                    "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
+                  ),
+                moved: zod
+                  .boolean()
+                  .describe(
+                    "Whether it moved otherwise than the rest since the period before, in the same sense.",
+                  ),
+                items: zod.object({
+                  traces: zod
+                    .number()
+                    .describe("Traces that were scored themselves."),
+                  of_spans: zod
+                    .number()
+                    .describe("Traces of which a span was scored."),
+                }),
               }),
-              before: zod.object({
-                n: zod.number(),
-                value: zod.union([zod.number(), zod.null()]),
-              }),
-              rest: zod.object({
-                n: zod.number(),
-                value: zod.union([zod.number(), zod.null()]),
-              }),
-              rest_before: zod.object({
-                n: zod.number(),
-                value: zod.union([zod.number(), zod.null()]),
-              }),
-              differs: zod
-                .boolean()
-                .describe(
-                  "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
-                ),
-              moved: zod
-                .boolean()
-                .describe(
-                  "Whether it moved otherwise than the rest since the period before, in the same sense.",
-                ),
-              items: zod.object({
-                traces: zod
-                  .number()
-                  .describe("Traces that were scored themselves."),
-                of_spans: zod
-                  .number()
-                  .describe("Traces of which a span was scored."),
-              }),
-            }),
-          ),
-        })
-        .describe("The attribute with what stands out most first."),
-    )
-    .describe("The attribute with what stands out most first."),
-  top: zod
-    .object({
-      key: zod.string().min(1),
-      value: zod.string().min(1),
-    })
-    .describe("What stands out most, where anything does."),
-  traces: zod
-    .number()
-    .optional()
-    .describe("How many scored traces were sorted."),
-  scored_traces: zod
-    .number()
-    .optional()
-    .describe(
-      "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
-    ),
-  counted_from: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe(
-      "Since when the sorted ones were scored, where those are not all.",
-    ),
-  before_left_out: zod
-    .boolean()
-    .optional()
-    .describe(
-      "Whether the period before is not compared because both together are too many to read.",
-    ),
+            ),
+          })
+          .describe("The attribute with what stands out most first."),
+      )
+      .describe("The attribute with what stands out most first."),
+    top: zod
+      .object({
+        key: zod.string().min(1),
+        value: zod.string().min(1),
+      })
+      .describe("What stands out most, where anything does."),
+    traces: zod
+      .number()
+      .optional()
+      .describe("How many scored traces were sorted."),
+    scored_traces: zod
+      .number()
+      .optional()
+      .describe(
+        "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
+      ),
+    counted_from: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe(
+        "Since when the sorted ones were scored, where those are not all.",
+      ),
+    before_left_out: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Whether the period before is not compared because both together are too many to read.",
+      ),
+  }),
 });
 
 /**
@@ -202121,24 +202111,27 @@ export const ScoreAnalyticsWrittenQueryParams = zod.object({
 });
 
 export const ScoreAnalyticsWrittenResponse = zod.object({
-  total: zod.number(),
-  written: zod.array(
-    zod.object({
-      text: zod.string().min(1),
-      value: zod.union([zod.number(), zod.null()]),
-      values: zod.array(zod.string().min(1)),
-      score_source: zod.string().min(1),
-      name: zod.union([zod.string().min(1), zod.null()]),
-      at: zod.iso.datetime({ offset: true }),
-      item: zod.object({
-        source_type: zod.enum(["trace", "observation_span", "trace_session"]),
-        trace_id: zod.union([zod.string().min(1), zod.null()]),
-        span_id: zod.union([zod.string().min(1), zod.null()]),
-        session_id: zod.union([zod.string().min(1), zod.null()]),
-        title: zod.union([zod.string().min(1), zod.null()]),
+  status: zod.boolean(),
+  result: zod.object({
+    total: zod.number(),
+    written: zod.array(
+      zod.object({
+        text: zod.string().min(1),
+        value: zod.union([zod.number(), zod.null()]),
+        values: zod.array(zod.string().min(1)),
+        score_source: zod.string().min(1),
+        name: zod.union([zod.string().min(1), zod.null()]),
+        at: zod.iso.datetime({ offset: true }),
+        item: zod.object({
+          source_type: zod.enum(["trace", "observation_span", "trace_session"]),
+          trace_id: zod.union([zod.string().min(1), zod.null()]),
+          span_id: zod.union([zod.string().min(1), zod.null()]),
+          session_id: zod.union([zod.string().min(1), zod.null()]),
+          title: zod.union([zod.string().min(1), zod.null()]),
+        }),
       }),
-    }),
-  ),
+    ),
+  }),
 });
 
 /**
@@ -221876,6 +221869,10 @@ export const usageV2CheckLimitCreateBodyDimensionMax = 64;
 export const usageV2CheckLimitCreateBodyAmountDefault = `1.0000`;
 export const usageV2CheckLimitCreateBodyPeriodMax = 7;
 
+export const usageV2CheckLimitCreateBodyPeriodRegExp = new RegExp(
+  "^20[0-9]{2}-(0[1-9]|1[0-2])$",
+);
+
 export const UsageV2CheckLimitCreateBody = zod.object({
   resource: zod
     .string()
@@ -221900,6 +221897,7 @@ export const UsageV2CheckLimitCreateBody = zod.object({
     .string()
     .min(1)
     .max(usageV2CheckLimitCreateBodyPeriodMax)
+    .regex(usageV2CheckLimitCreateBodyPeriodRegExp)
     .optional(),
 });
 
@@ -222622,6 +222620,10 @@ export const usageV2RetentionPreviewCreateBodyDaysMax = 3650;
 
 export const usageV2RetentionPreviewCreateBodyPeriodMax = 7;
 
+export const usageV2RetentionPreviewCreateBodyPeriodRegExp = new RegExp(
+  "^20[0-9]{2}-(0[1-9]|1[0-2])$",
+);
+
 export const UsageV2RetentionPreviewCreateBody = zod.object({
   data_type: zod
     .enum(["traces", "gateway_logs", "eval_results", "simulation_recordings"])
@@ -222635,6 +222637,7 @@ export const UsageV2RetentionPreviewCreateBody = zod.object({
     .string()
     .min(1)
     .max(usageV2RetentionPreviewCreateBodyPeriodMax)
+    .regex(usageV2RetentionPreviewCreateBodyPeriodRegExp)
     .optional(),
   gateway_log_storage_mode: zod
     .enum(["off", "raw_050", "observe_100"])
@@ -222650,6 +222653,9 @@ export const usageV2RetentionUpdateCreateBodyDaysMax = 3650;
 
 export const usageV2RetentionUpdateCreateBodyPeriodMax = 7;
 
+export const usageV2RetentionUpdateCreateBodyPeriodRegExp = new RegExp(
+  "^20[0-9]{2}-(0[1-9]|1[0-2])$",
+);
 export const usageV2RetentionUpdateCreateBodyConfirmDaysMax = 3650;
 
 export const UsageV2RetentionUpdateCreateBody = zod.object({
@@ -222665,6 +222671,7 @@ export const UsageV2RetentionUpdateCreateBody = zod.object({
     .string()
     .min(1)
     .max(usageV2RetentionUpdateCreateBodyPeriodMax)
+    .regex(usageV2RetentionUpdateCreateBodyPeriodRegExp)
     .optional(),
   gateway_log_storage_mode: zod
     .enum(["off", "raw_050", "observe_100"])
