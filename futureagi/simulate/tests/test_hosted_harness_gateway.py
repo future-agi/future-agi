@@ -308,6 +308,23 @@ def test_authoring_duration_cap_reaches_the_sandbox(monkeypatch):
     assert values["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] == "5400"
 
 
+def test_overlap_live_proof_settings_reach_platform_simulator_material_when_set(
+    monkeypatch,
+):
+    monkeypatch.setenv("ALK_HARNESS", "gemini")
+    monkeypatch.delenv("ALK_OVERLAP_LIVE_PROOF", raising=False)
+    monkeypatch.delenv("ALK_OVERLAP_LIVE_PROOF_LANES", raising=False)
+    unset_values = _platform_simulator_material()
+    assert "ALK_OVERLAP_LIVE_PROOF" not in unset_values
+    assert "ALK_OVERLAP_LIVE_PROOF_LANES" not in unset_values
+
+    monkeypatch.setenv("ALK_OVERLAP_LIVE_PROOF", "1")
+    monkeypatch.setenv("ALK_OVERLAP_LIVE_PROOF_LANES", "2")
+    set_values = _platform_simulator_material()
+    assert set_values["ALK_OVERLAP_LIVE_PROOF"] == "1"
+    assert set_values["ALK_OVERLAP_LIVE_PROOF_LANES"] == "2"
+
+
 def test_a_deployment_catalogue_overrides_the_platform_clips(monkeypatch, tmp_path):
     monkeypatch.setenv("ALK_HARNESS", "claude")
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-service-key")
@@ -14047,6 +14064,44 @@ def test_authoring_on_e2b_runs_its_commands_with_handler_isolation(monkeypatch):
     assert authoring["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
     assert authoring["ALK_HANDLER_ISOLATION"] == "namespace"
     _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [False, True], ids=["unset", "set"])
+def test_authoring_exports_forward_overlap_live_proof_settings_when_set(
+    monkeypatch, enabled
+):
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b_module())
+    job = _unbound_job()
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox, stop_at="authoring_entrypoint")
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._provider_import_authoring_material", lambda *_: ({}, "")
+    )
+    material = {"ALK_HARNESS_MODEL": "gemini-3.7-flash"}
+    if enabled:
+        material["ALK_OVERLAP_LIVE_PROOF"] = "1"
+        material["ALK_OVERLAP_LIVE_PROOF_LANES"] = "2"
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material", lambda: dict(material)
+    )
+
+    with pytest.raises(StopAtCommand):
+        gateway.author(job)
+
+    [authoring] = client.sandbox.envs("fi.alk.harness.authoring_entrypoint")
+    if enabled:
+        assert authoring["ALK_OVERLAP_LIVE_PROOF"] == "1"
+        assert authoring["ALK_OVERLAP_LIVE_PROOF_LANES"] == "2"
+    else:
+        assert "ALK_OVERLAP_LIVE_PROOF" not in authoring
+        assert "ALK_OVERLAP_LIVE_PROOF_LANES" not in authoring
 
 
 @pytest.mark.django_db
