@@ -1,6 +1,7 @@
-import { Box, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
+import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useStickyHeaderLabel } from "./stickyHeaderLabel";
 
@@ -12,7 +13,10 @@ const EmptyColumnHeader = ({
   displayName,
   col,
   onExpand,
+  showColumnMenu,
+  hideMenu,
 }) => {
+  const menuButtonRef = useRef(null);
   const { compact, style } = useStickyHeaderLabel(api, column);
   useEffect(() => {
     if (eGridHeader) eGridHeader.style.padding = "0px";
@@ -49,26 +53,54 @@ const EmptyColumnHeader = ({
           alignItems: "flex-start",
           justifyContent: "center",
           gap: 0.25,
-          px: 1,
+          pl: 1,
+          pr: 0.25,
           cursor: "pointer",
           overflow: "hidden",
           "&:hover": { bgcolor: "action.hover" },
         }}
       >
-        <Typography
-          component="span"
-          typography="s2"
+        <Box
           sx={{
-            fontWeight: 500,
-            color: "text.primary",
-            maxWidth: "100%",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            width: "100%",
+            minWidth: 0,
+            gap: 0.25,
           }}
         >
-          {displayName}
-        </Typography>
+          <Typography
+            component="span"
+            typography="s2"
+            sx={{
+              fontWeight: 500,
+              color: "text.primary",
+              minWidth: 0,
+              flex: 1,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {displayName}
+          </Typography>
+          {!hideMenu && !compact && showColumnMenu && (
+            <IconButton
+              size="small"
+              ref={menuButtonRef}
+              aria-label={`${displayName} column menu`}
+              onClick={(event) => {
+                event.stopPropagation();
+                showColumnMenu(menuButtonRef.current);
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+              sx={{ p: 0.25, flexShrink: 0 }}
+            >
+              <Iconify icon="solar:menu-dots-vertical-linear" width={14} />
+            </IconButton>
+          )}
+        </Box>
         {!compact && (
           <Typography
             component="span"
@@ -91,6 +123,8 @@ EmptyColumnHeader.propTypes = {
   displayName: PropTypes.string,
   col: PropTypes.object,
   onExpand: PropTypes.func,
+  showColumnMenu: PropTypes.func,
+  hideMenu: PropTypes.bool,
 };
 
 export default EmptyColumnHeader;

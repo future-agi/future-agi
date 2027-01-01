@@ -176,7 +176,7 @@ HistoryNotice.propTypes = {
  * stay inside the history region, so the threads and the composer keep
  * working while it loads, fails or retries (G2A-collab-04).
  */
-const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
+const RowActivityTab = ({ datasetId, rowId, onOpenVersion, readOnly = false }) => {
   const historyShown = isSurfaceShown("dataset.rowExtras.activity");
   const commentsShown = isSurfaceShown("dataset.collab.comments");
   const commentsOnly = commentsShown && !historyShown;
@@ -483,13 +483,17 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
             {loadingOlder ? "Loading older activity…" : "Show older activity"}
           </Button>
         ) : null)}
-      {commentsShown && commentsOffered && active !== "comments" && rowId && (
-        <PinnedComposer
-          datasetId={datasetId}
-          rowId={rowId}
-          anchorOptions={anchorOptions}
-        />
-      )}
+      {!readOnly &&
+        commentsShown &&
+        commentsOffered &&
+        active !== "comments" &&
+        rowId && (
+          <PinnedComposer
+            datasetId={datasetId}
+            rowId={rowId}
+            anchorOptions={anchorOptions}
+          />
+        )}
     </Box>
   );
 };
@@ -498,6 +502,7 @@ RowActivityTab.propTypes = {
   datasetId: PropTypes.string.isRequired,
   rowId: PropTypes.string.isRequired,
   onOpenVersion: PropTypes.func,
+  readOnly: PropTypes.bool,
 };
 
 export default RowActivityTab;

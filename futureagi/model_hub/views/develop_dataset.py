@@ -2959,7 +2959,8 @@ class GetDatasetTableView(APIView):
         work in PostgreSQL and lets the caller apply its normal bounded slice.
         """
 
-        for sort_item in sort_configs:
+        order_exprs = []
+        for idx, sort_item in enumerate(sort_configs):
             column_id = str(sort_item.get("column_id") or "")
             sort_type = sort_item.get("type")
             if not column_id or not sort_type:
@@ -2982,13 +2983,17 @@ class GetDatasetTableView(APIView):
 
             # Sorting only orders. A row whose cell is missing, blank or not a
             # number stays in the table, last in both directions.
-            rows = rows.annotate(_dataset_sort_value=sort_value)
-            value_order = F("_dataset_sort_value")
+            annotation_name = f"_dataset_sort_value_{idx}"
+            rows = rows.annotate(**{annotation_name: sort_value})
+            value_order = F(annotation_name)
             if sort_type == "descending":
                 value_order = value_order.desc(nulls_last=True)
             else:
                 value_order = value_order.asc(nulls_last=True)
-            rows = rows.order_by(value_order, "id")
+            order_exprs.append(value_order)
+
+        if order_exprs:
+            rows = rows.order_by(*order_exprs, "id")
         return rows
 
     def _apply_search(self, cells, rows, search, dataset_id, error_messages):
@@ -5421,6 +5426,7 @@ class AddColumnsView(APIView):
                         else SourceChoices.OTHERS.value
                     ),
                     dataset=dataset,
+                    deleted=False,
                 )
 
                 if created:
@@ -5493,7 +5499,9 @@ class AddEmptyColumnsView(APIView):
         try:
             num_cols = request.validated_data.get("num_cols", 0)
 
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
 
             added_columns = []
 
@@ -5648,10 +5656,10 @@ class AddStaticColumnView(APIView):
                 # Locked: the whole column_config is saved back below, so a role
                 # or visibility change made meanwhile must not be lost.
                 dataset = get_object_or_404(
-                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
-                    organization=_request_organization(request),
-                    deleted=False,
                 )
 
                 if Column.objects.filter(
@@ -5767,6 +5775,7 @@ class AddMultipleStaticColumnsView(APIView):
                     return self._gm.bad_request("At least one column must be provided")
 
                 # Validate all column data first
+                valid_data_types = {choice.value for choice in DataTypeChoices}
                 new_column_names = []
                 column_types = []
                 sources = []
@@ -5779,6 +5788,16 @@ class AddMultipleStaticColumnsView(APIView):
                     if not new_column_name or not column_type:
                         return self._gm.bad_request(
                             f"Column at index {idx}: {get_error_message('MISSING_COLUMN_NAME_AND_TYPE')}"
+                        )
+
+                    if len(new_column_name) > 255:
+                        return self._gm.bad_request(
+                            get_error_message("COLUMN_NAME_TOO_LONG")
+                        )
+
+                    if column_type not in valid_data_types:
+                        return self._gm.bad_request(
+                            get_error_message("INVALID_DATA_TYPE")
                         )
 
                     new_column_names.append(new_column_name)
@@ -5794,10 +5813,10 @@ class AddMultipleStaticColumnsView(APIView):
                     )
 
                 dataset = get_object_or_404(
-                    Dataset,
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
-                    organization=_request_organization(request),
-                    deleted=False,
                 )
 
                 # Check if any column names already exist
@@ -5892,9 +5911,16 @@ class DeleteColumnView(APIView):
     )
     def delete(self, request, dataset_id, column_id, *args, **kwargs):
         try:
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             now = timezone.now()
-            dataset = get_object_or_404(Dataset, id=dataset_id)
-            column = get_object_or_404(Column, id=column_id, dataset=dataset)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
+            column = get_object_or_404(
+                Column, id=column_id, dataset=dataset, deleted=False
+            )
 
             # Delete associated source model based on source type
             if column.source_id:
@@ -5973,9 +5999,12 @@ class DeleteColumnView(APIView):
                     )
 
                     for col in columns_to_delete:
-                        if str(col.id) in dataset.column_order:
+                        if dataset.column_order and str(col.id) in dataset.column_order:
                             dataset.column_order.remove(str(col.id))
-                        if str(col.id) in dataset.column_config:
+                        if (
+                            dataset.column_config
+                            and str(col.id) in dataset.column_config
+                        ):
                             del dataset.column_config[str(col.id)]
                         annotation.columns.remove(col)
 
@@ -5989,9 +6018,6 @@ class DeleteColumnView(APIView):
                 delete_eval_column_and_dependents,
             )
 
-            organization = _request_organization(request)
-            if organization is None:
-                return self._gm.forbidden_response("Organization context is required.")
             organization_id = organization.id
             with transaction.atomic():
                 delete_eval_column_and_dependents(column, organization_id)
@@ -6024,7 +6050,9 @@ class DeleteRowView(APIView):
     )
     def delete(self, request, dataset_id, *args, **kwargs):
         try:
-            dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
             data = request.validated_data
             row_ids = data.get("row_ids") or []
             selected_all_rows = bool(data.get("selected_all_rows"))
@@ -6084,7 +6112,9 @@ class AddEmptyRowsView(APIView):
                 return self._gm.bad_request(num_rows_err)
 
             # Get dataset and verify it exists
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
             organization = _request_organization(request)
             # --- Row Limit Check Start ---
             existing_rows_count = Row.objects.filter(
@@ -6117,7 +6147,9 @@ class AddEmptyRowsView(APIView):
 
             with transaction.atomic():
                 dataset = get_object_or_404(
-                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
                 )
                 last_order = (
@@ -6396,6 +6428,17 @@ class AddDataRowsView(APIView):
 
     @staticmethod
     def _prepare_row_cells(dataset, dataset_id: str, columns, row_data):
+        from model_hub.services.dataset_validators import (
+            validate_and_convert_cell_value,
+        )
+
+        typed_normalize_types = {
+            DataTypeChoices.INTEGER.value,
+            DataTypeChoices.FLOAT.value,
+            DataTypeChoices.BOOLEAN.value,
+            DataTypeChoices.JSON.value,
+            DataTypeChoices.ARRAY.value,
+        }
         cells_by_name = {
             cell["column_name"]: cell for cell in row_data.get("cells", [])
         }
@@ -6407,9 +6450,20 @@ class AddDataRowsView(APIView):
 
             cell_data = cells_by_name.get(column.name)
             if cell_data is not None:
-                cell_value = _serialize_cell_value(
-                    column.data_type, cell_data.get("value", "")
-                )
+                raw_value = cell_data.get("value", "")
+                if column.data_type in typed_normalize_types and not (
+                    raw_value is None
+                    or (isinstance(raw_value, str) and raw_value.strip() == "")
+                ):
+                    converted, val_err = validate_and_convert_cell_value(
+                        raw_value, column.data_type
+                    )
+                    if not val_err and converted is not None:
+                        cell_value = converted
+                    else:
+                        cell_value = _serialize_cell_value(column.data_type, raw_value)
+                else:
+                    cell_value = _serialize_cell_value(column.data_type, raw_value)
 
                 try:
                     if column.data_type == DataTypeChoices.IMAGE.value and cell_value:
@@ -6523,6 +6577,30 @@ class AddDataRowsView(APIView):
             if schema_refusal is not None:
                 return schema_refusal
 
+            from model_hub.services.dataset_validators import (
+                validate_and_convert_cell_value,
+            )
+
+            columns_by_name = {column.name: column for column in columns}
+            typed_validation_types = {
+                DataTypeChoices.INTEGER.value,
+                DataTypeChoices.FLOAT.value,
+                DataTypeChoices.BOOLEAN.value,
+                DataTypeChoices.JSON.value,
+                DataTypeChoices.ARRAY.value,
+            }
+            for row_idx, row_data in enumerate(rows_to_insert, start=1):
+                for cell in row_data.get("cells", []):
+                    col = columns_by_name.get(cell["column_name"])
+                    if col and col.data_type in typed_validation_types:
+                        _, val_err = validate_and_convert_cell_value(
+                            cell.get("value", ""), col.data_type
+                        )
+                        if val_err:
+                            return self._gm.bad_request(
+                                f"Row {row_idx}, column '{col.name}': {val_err}"
+                            )
+
             # Validate row limit
             organization = _request_organization(request)
             existing_rows_count = Row.objects.filter(
@@ -6559,7 +6637,9 @@ class AddDataRowsView(APIView):
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
                 dataset = get_object_or_404(
-                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
                 )
                 # Re-check inside the transaction in case a timed-out first
@@ -6748,17 +6828,15 @@ class UpdateColumnNameView(APIView):
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_TOO_LONG"))
 
             dataset = get_object_or_404(
-                Dataset,
+                _request_dataset_queryset(request),
                 id=dataset_id,
-                deleted=False,
-                organization=_request_organization(request),
             )
             try:
                 column = get_object_or_404(
                     Column,
                     id=column_id,
                     dataset=dataset,
-                    dataset__organization=_request_organization(request),
+                    deleted=False,
                 )
             except Http404:
                 return self._gm.not_found(
@@ -6918,9 +6996,10 @@ class EditDatasetBehaviorView(APIView):
 
             # Get dataset
             dataset = get_object_or_404(
-                Dataset.objects.select_for_update(of=("self",), no_key=True),
+                _request_dataset_queryset(request).select_for_update(
+                    of=("self",), no_key=True
+                ),
                 id=dataset_id,
-                deleted=False,
             )
             # The workspace role was checked on the way in; the access an admin
             # saved for this dataset can be lower.
@@ -7593,6 +7672,11 @@ class UpdateRowView(APIView):
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            from model_hub.services.dataset_validators import (
+                validate_and_convert_cell_value,
+                validate_column_is_editable,
+            )
+
             # Get valid columns for this dataset
             columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
                 source__in=[
@@ -7601,9 +7685,14 @@ class UpdateRowView(APIView):
                     SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
                 ]
             )
+            columns_by_name = {column.name: column for column in columns}
 
-            # Update rows and cells
+            # Validate every row & provided cell before writing so a failure in
+            # a later row never leaves partial writes committed.
+            updates: list[tuple[Row, Column, Any]] = []
             for row_data in rows:
+                if not isinstance(row_data, dict):
+                    return self._gm.bad_request(get_error_message("DATA_MISSING"))
                 row_id = row_data.get("id")
                 if not row_id:
                     return self._gm.bad_request(get_error_message("ROW_ID_MISSING"))
@@ -7614,28 +7703,56 @@ class UpdateRowView(APIView):
                 except Row.DoesNotExist:
                     return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
 
-                provided_columns = {
-                    cell["column_name"] for cell in row_data.get("cells", [])
-                }
+                provided_cells = row_data.get("cells", [])
+                if not isinstance(provided_cells, list):
+                    return self._gm.bad_request(get_error_message("DATA_MISSING"))
 
-                # Update cells for this row
-                for column in columns:
-                    cell_value = ""
-                    if column.name in provided_columns:
-                        cell_data = next(
-                            cell
-                            for cell in row_data["cells"]
-                            if cell["column_name"] == column.name
+                for cell_data in provided_cells:
+                    if not isinstance(cell_data, dict) or not cell_data.get(
+                        "column_name"
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("COLUMN_NOT_FOUND")
                         )
-                        cell_value = cell_data.get("value", "")
+                    column = columns_by_name.get(cell_data["column_name"])
+                    if column is None:
+                        return self._gm.bad_request(
+                            get_error_message("COLUMN_NOT_FOUND")
+                        )
 
-                    # Update or create cell
+                    is_editable, edit_err = validate_column_is_editable(column)
+                    if not is_editable:
+                        return self._gm.bad_request(edit_err)
+
+                    raw_value = cell_data.get("value", "")
+                    converted_value, val_err = validate_and_convert_cell_value(
+                        raw_value, column.data_type
+                    )
+                    if val_err:
+                        return self._gm.bad_request(val_err)
+
+                    schema_refusal = cell_edit_refusal(
+                        dataset.id, row.id, column, raw_value
+                    )
+                    if schema_refusal is not None:
+                        return schema_refusal
+
+                    updates.append((row, column, converted_value))
+
+            with transaction.atomic():
+                for row, column, converted_value in updates:
                     Cell.objects.update_or_create(
                         dataset=dataset,
                         column=column,
                         row=row,
-                        defaults={"value": cell_value},
+                        deleted=False,
+                        defaults={
+                            "value": converted_value,
+                            "value_infos": json.dumps({}),
+                            "status": CellStatus.PASS.value,
+                        },
                     )
+                mark_dataset_updated(dataset.pk)
 
             return self._gm.success_response(f"Successfully updated {len(rows)} row(s)")
 

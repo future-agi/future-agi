@@ -434,12 +434,24 @@ def check_edited_cells(dataset, edits):
 
 def _edited_value(value, data_type):
     """An edit as update_cell_value stores it, as far as a schema can tell."""
-    if not value or is_empty_cell_value(value):
+    if is_empty_cell_value(value):
         return None
     if data_type == "boolean":
-        if value in BooleanChoices.TRUE_OPTIONS.value:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        true_options = BooleanChoices.TRUE_OPTIONS.value
+        false_options = BooleanChoices.FALSE_OPTIONS.value
+        if value in true_options or (
+            isinstance(value, str)
+            and value.strip().lower() in {str(opt).lower() for opt in true_options}
+        ):
             return "true"
-        return "false" if value in BooleanChoices.FALSE_OPTIONS.value else value
+        if value in false_options or (
+            isinstance(value, str)
+            and value.strip().lower() in {str(opt).lower() for opt in false_options}
+        ):
+            return "false"
+        return value
     if data_type == "images":
         # One image or a list of them; the stored cell is always a list.
         try:

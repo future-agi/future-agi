@@ -8,10 +8,12 @@ import {
 import { actionForEvent, isArrowKey, keymapEntry } from "src/utils/keymap";
 import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
-/** True while an MUI modal, menu or popover is open over the page. */
+/** True while an MUI modal, menu, popover, listbox or AG Grid popup is open. */
 const overlayOpen = () =>
   typeof document !== "undefined" &&
-  !!document.querySelector(".MuiModal-root:not(.MuiModal-hidden)");
+  !!document.querySelector(
+    '.MuiModal-root:not(.MuiModal-hidden), .ag-popup-child, [role="menu"]:not([aria-hidden="true"]), [role="listbox"]:not([aria-hidden="true"])',
+  );
 
 /**
  * iterate r3 G3 merge: ↓ / ↑ are next / previous now (keymap.js), so they
@@ -105,6 +107,7 @@ export default function useRowKeyboardNav(opts) {
     if (!enabled) return undefined;
     const handler = (event) => {
       if (event.defaultPrevented || event.isComposing) return;
+      if (overlayOpen()) return;
       const o = ref.current ?? {};
       const focused = document.activeElement;
       const isSubmit =
@@ -127,7 +130,6 @@ export default function useRowKeyboardNav(opts) {
         }
         return;
       }
-      if (overlayOpen()) return;
       if (isTextInput(focused)) return;
       if (isArrowKey(event)) {
         if (o.gridFocused || isInGrid(focused)) return;

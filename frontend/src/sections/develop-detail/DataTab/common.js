@@ -91,8 +91,11 @@ const NonEditableColumns = [
   "run_prompt",
   "evaluation",
   "optimization",
+  "optimisation",
+  "optimisation_evaluation",
   "annotation_label",
   "retrieval",
+  "vector_db",
   "extracted_entities",
   "extracted_json",
   "python_code",
@@ -100,6 +103,9 @@ const NonEditableColumns = [
   "api_call",
   "conditional",
   "evaluation_reason",
+  "experiment",
+  "experiment_evaluation",
+  "expression",
 ];
 
 export const getTypeDefinitions = () => {
@@ -746,7 +752,10 @@ export const columnActionMenuItems = (
     // "Edit Column Name" doesn't make sense for evaluation columns — the
     // name is derived from the eval template and is changed by editing
     // the eval itself.
-    if (column?.originType !== "evaluation") {
+    if (
+      column?.originType !== "evaluation" &&
+      column?.originType !== "evaluation_reason"
+    ) {
       extraMenuItems.push({
         name: "Edit Column Name",
         action: () => {

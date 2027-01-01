@@ -1,11 +1,12 @@
 """Shared validation logic for dataset operations — used by views and ai_tools."""
 
 import json
+import math
 from datetime import datetime
 
 import structlog
 
-from model_hub.constants import MAX_FILE_SIZE_BYTES
+from model_hub.constants import MAX_FILE_SIZE_BYTES  # noqa: F401
 from model_hub.utils.json_path_resolver import parse_json_safely
 
 logger = structlog.get_logger(__name__)
@@ -16,8 +17,11 @@ NON_EDITABLE_SOURCE_TYPES = [
     "run_prompt",
     "evaluation",
     "optimization",
+    "optimisation",
+    "optimisation_evaluation",
     "annotation_label",
     "retrieval",
+    "vector_db",
     "extracted_entities",
     "extracted_json",
     "python_code",
@@ -25,6 +29,9 @@ NON_EDITABLE_SOURCE_TYPES = [
     "api_call",
     "conditional",
     "evaluation_reason",
+    "experiment",
+    "experiment_evaluation",
+    "expression",
 ]
 
 MAX_CELL_VALUE_LENGTH = 100_000
@@ -47,8 +54,8 @@ def validate_and_convert_cell_value(value, data_type):
         DateTimeFormatChoices,
     )
 
-    # Handle empty values for all types
-    if not value or (isinstance(value, str) and value.strip() == ""):
+    # Handle empty values for all types (preserve falsy values like 0, 0.0, False, [], {})
+    if value is None or (isinstance(value, str) and value.strip() == ""):
         return None, None
 
     # Max length check
@@ -62,29 +69,60 @@ def validate_and_convert_cell_value(value, data_type):
         return str(value), None
 
     if data_type == DataTypeChoices.BOOLEAN.value:
-        if value in BooleanChoices.TRUE_OPTIONS.value:
+        if isinstance(value, bool):
+            return ("true" if value else "false"), None
+        true_options = BooleanChoices.TRUE_OPTIONS.value
+        false_options = BooleanChoices.FALSE_OPTIONS.value
+        true_lower = {str(opt).lower() for opt in true_options}
+        false_lower = {str(opt).lower() for opt in false_options}
+        if value in true_options or (
+            isinstance(value, str) and value.strip().lower() in true_lower
+        ):
             return "true", None
-        if value in BooleanChoices.FALSE_OPTIONS.value:
+        if value in false_options or (
+            isinstance(value, str) and value.strip().lower() in false_lower
+        ):
             return "false", None
-        allowed = BooleanChoices.TRUE_OPTIONS.value + BooleanChoices.FALSE_OPTIONS.value
+        allowed = true_options + false_options
         return None, f"Invalid boolean value. Allowed: {allowed}"
 
     if data_type == DataTypeChoices.INTEGER.value:
-        try:
-            return str(int(float(value))), None
-        except (ValueError, TypeError):
+        if isinstance(value, bool):
             return None, "Invalid integer value"
+        if isinstance(value, int):
+            return str(value), None
+        if isinstance(value, float):
+            if not math.isfinite(value) or not value.is_integer():
+                return None, "Invalid integer value"
+            return str(int(value)), None
+        if isinstance(value, str):
+            try:
+                return str(int(value.strip())), None
+            except (ValueError, TypeError, OverflowError):
+                return None, "Invalid integer value"
+        return None, "Invalid integer value"
 
     if data_type == DataTypeChoices.FLOAT.value:
-        try:
-            return str(float(value)), None
-        except (ValueError, TypeError):
+        if isinstance(value, bool):
             return None, "Invalid float value"
+        try:
+            parsed_float = float(value)
+        except (ValueError, TypeError, OverflowError):
+            return None, "Invalid float value"
+        if not math.isfinite(parsed_float):
+            return None, "Invalid float value"
+        return str(parsed_float), None
 
     if data_type == DataTypeChoices.DATETIME.value:
+        if not isinstance(value, str):
+            return (
+                None,
+                f"Invalid datetime format. Accepted: {DateTimeFormatChoices.OPTIONS.value}",
+            )
+        stripped_dt = value.strip()
         for date_format in DateTimeFormatChoices.OPTIONS.value:
             try:
-                dt = datetime.strptime(value, date_format)
+                dt = datetime.strptime(stripped_dt, date_format)
                 return dt.strftime("%Y-%m-%d %H:%M:%S"), None
             except ValueError:
                 continue
@@ -94,12 +132,16 @@ def validate_and_convert_cell_value(value, data_type):
         )
 
     if data_type == DataTypeChoices.ARRAY.value:
+        if isinstance(value, list):
+            return json.dumps(value), None
         parsed, is_valid = parse_json_safely(value)
         if is_valid and isinstance(parsed, list):
             return json.dumps(parsed), None
         return None, "Invalid array value — not valid JSON array"
 
     if data_type == DataTypeChoices.JSON.value:
+        if isinstance(value, (dict, list)):
+            return json.dumps(value), None
         parsed, is_valid = parse_json_safely(value)
         if is_valid:
             return json.dumps(parsed), None

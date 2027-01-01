@@ -18,6 +18,9 @@ const TYPES = [
   ["json", "JSON"],
   ["array", "Array"],
   ["datetime", "Datetime"],
+  ["document", "Document"],
+  ["image", "Image"],
+  ["audio", "Audio"],
 ];
 
 export default function BlankGridColumns({ columns, setColumns, roles }) {

@@ -45,7 +45,11 @@ export function validateEdit(draft, dataType) {
   if (JSON_TYPES.has(dataType)) {
     if (!text.trim()) return { ok: true, value: "" };
     try {
-      return { ok: true, value: JSON.stringify(JSON.parse(text)) };
+      const parsed = JSON.parse(text);
+      if (dataType === "array" && !Array.isArray(parsed)) {
+        return { ok: false, error: "Enter a JSON array (e.g. [1, 2])" };
+      }
+      return { ok: true, value: JSON.stringify(parsed) };
     } catch (e) {
       const msg = String(e?.message ?? e)
         .replace(/^JSON\.parse: /, "")
@@ -55,13 +59,21 @@ export function validateEdit(draft, dataType) {
   }
   if (dataType === "integer") return validateInteger(text);
   if (["float", "number"].includes(dataType)) {
-    if (text === "") return { ok: true, value: "" };
+    if (!text.trim()) return { ok: true, value: "" };
     const n = Number(text);
     if (!Number.isFinite(n)) return { ok: false, error: "Enter a number" };
     return { ok: true, value: n };
   }
   if (dataType === "boolean") {
-    return { ok: true, value: String(text) === "true" ? "true" : "false" };
+    const trimmed = String(text).trim().toLowerCase();
+    if (!trimmed) return { ok: true, value: "" };
+    if (["true", "1", "yes", "passed"].includes(trimmed)) {
+      return { ok: true, value: "true" };
+    }
+    if (["false", "0", "no", "failed"].includes(trimmed)) {
+      return { ok: true, value: "false" };
+    }
+    return { ok: false, error: "Choose True, False, or Empty" };
   }
   if (dataType === "datetime") {
     // The cell API stores naive wall time, not UTC. Keep the picker's clock
@@ -86,11 +98,14 @@ export function sameValue(a, b) {
  * `{ok, value, commentsDropped}` or `{ok:false, error:"Invalid YAML: … (line 3)"}`.
  * @param {string} draft
  */
-export function validateYamlEdit(draft) {
+export function validateYamlEdit(draft, dataType) {
   const text = draft ?? "";
   if (!text.trim()) return { ok: true, value: "", commentsDropped: false };
   try {
     const parsed = parseYaml(text);
+    if (dataType === "array" && !Array.isArray(parsed)) {
+      return { ok: false, error: "Enter a YAML list (array)" };
+    }
     return {
       ok: true,
       value: JSON.stringify(parsed ?? null),

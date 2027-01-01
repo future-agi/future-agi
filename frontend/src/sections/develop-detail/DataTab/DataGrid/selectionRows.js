@@ -1,6 +1,7 @@
 import axios, { endpoints } from "src/utils/axios";
 import { datasetVersionsQueryOptions } from "src/api/develop/dataset-versions";
 import { deleteRowsClassic } from "../Versions/classicWrites";
+import { isPendingRowId } from "../Versions/pendingRows";
 import { viewTableRequest } from "../Versions/versionedSource";
 import { describeShownRows, gridSort, searchFor } from "./shownRows";
 
@@ -44,8 +45,7 @@ const pick = (row) => ({
   pending: row?.__pending ?? null,
 });
 
-const savedIds = (ids) =>
-  (ids ?? []).filter((id) => !/^(new|imp)-/.test(String(id)));
+const savedIds = (ids) => (ids ?? []).filter((id) => !isPendingRowId(id));
 
 /** The server's rule too (dataset_row_delete.py): 1%, at most 100 rows. */
 const clearlyDifferent = (expected, got) =>

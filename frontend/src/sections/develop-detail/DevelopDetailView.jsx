@@ -52,6 +52,7 @@ import DatasetNotFound, {
 } from "./DataTab/DatasetNotFound";
 import { isDatasetTabShown, isSurfaceShown } from "src/launch/launchSwitch";
 import ExperimentRunTracesPanel from "./ExperimentTab/ExperimentRunTracesPanel";
+import { useDevelopFilterStore, useDevelopSearchStore } from "./states";
 
 // D1 tab order: Data · Experiments · Summary · Optimization.
 const TabOptions = [
@@ -333,7 +334,13 @@ const DevelopDetailView = () => {
     };
   }, [deleteCompareFileIfExists]);
 
+  const prevDatasetRef = useRef(dataset);
   useEffect(() => {
+    if (prevDatasetRef.current && prevDatasetRef.current !== dataset) {
+      useDevelopFilterStore.getState().resetFilters();
+      useDevelopSearchStore.getState().setSearch("");
+    }
+    prevDatasetRef.current = dataset;
     trackEvent(Events.datasetHomePageLodaded, {
       [PropertyName.id]: dataset,
     });

@@ -468,7 +468,21 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
             </Box>
           </Box>
         ) : (
-          <Box sx={{ marginTop: "25px", marginRight: "30px" }}>
+          <Box
+            component="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!trimmedName || isLoading) return;
+              addColumn({
+                new_column_name: trimmedName,
+                column_type: staticColumnType
+                  .toLowerCase()
+                  .replace(/\s+/g, ""),
+                role: effectiveRole,
+              });
+            }}
+            sx={{ marginTop: "25px", marginRight: "30px" }}
+          >
             {errorMessage && (
               <Alert severity="error" sx={{ mb: 2 }}>
                 {errorMessage}
@@ -518,39 +532,47 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
               sx={{
                 display: "flex",
                 flexDirection: "row",
-                justifyContent: "flex-end",
+                justifyContent: "space-between",
                 marginTop: "25px",
                 gap: 1.5,
                 marginRight: "-30px",
               }}
             >
               <Button
-                sx={{
-                  color: "text.primary",
-                  border: "1px solid var(--border-default)",
+                type="button"
+                variant="text"
+                color="inherit"
+                startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+                onClick={() => {
+                  resetMutation();
+                  setStaticColumnType("");
                 }}
-                onClick={handleClose}
                 disabled={isLoading}
               >
-                Cancel
+                Back
               </Button>
-              <LoadingButton
-                variant="contained"
-                color="primary"
-                onClick={() => {
-                  addColumn({
-                    new_column_name: trimmedName,
-                    column_type: staticColumnType
-                      .toLowerCase()
-                      .replace(/\s+/g, ""),
-                    role: effectiveRole,
-                  });
-                }}
-                disabled={!trimmedName}
-                loading={isLoading}
-              >
-                Add Column
-              </LoadingButton>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button
+                  type="button"
+                  sx={{
+                    color: "text.primary",
+                    border: "1px solid var(--border-default)",
+                  }}
+                  onClick={handleClose}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </Button>
+                <LoadingButton
+                  type="submit"
+                  variant="contained"
+                  color="primary"
+                  disabled={!trimmedName}
+                  loading={isLoading}
+                >
+                  Add Column
+                </LoadingButton>
+              </Box>
             </Box>
           </Box>
         )}

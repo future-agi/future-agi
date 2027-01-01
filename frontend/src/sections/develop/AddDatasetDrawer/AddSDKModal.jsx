@@ -71,12 +71,13 @@ const tabOptions = [
   { label: "Curl", value: "curl", disabled: false },
 ];
 
-const AddSDKModal = ({ open, onClose, refreshGrid }) => {
+const AddSDKModal = ({ open, onClose, onDone, refreshGrid }) => {
   const { control, handleSubmit, reset, setValue } = useForm({
     defaultValues,
     resolver: zodResolver(ManuallyCreateDatasetValidationSchema2),
   });
   const [isNext, setIsNext] = useState(false);
+  const [createdDatasetId, setCreatedDatasetId] = useState(null);
   const [currentTab, setCurrentTab] = useState("python");
   const navigate = useNavigate();
 
@@ -119,11 +120,18 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
       axios.post(endpoints.develop.createEmptyDataset, data, {
         headers: { "Content-Type": "multipart/form-data" },
       }),
-    onSuccess: (data) => {
-      onCloseClick();
+    onSuccess: (res) => {
+      const createdId =
+        res?.data?.result?.dataset_id ??
+        res?.data?.result?.dataset?.id ??
+        res?.data?.result?.id ??
+        null;
+      setCreatedDatasetId(createdId);
+      reset();
+      refreshGrid?.();
       //@ts-ignore
       addRowSDK({
-        dataset_name: data?.data?.result?.dataset_name,
+        dataset_name: res?.data?.result?.dataset_name,
       });
       setIsNext(true);
     },
@@ -152,7 +160,16 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
   const onCloseClick = () => {
     onClose();
     reset();
-    refreshGrid();
+    refreshGrid?.();
+  };
+  const closeSdkModal = () => {
+    const targetId = data?.data?.result?.dataset?.id ?? createdDatasetId;
+    setIsNext(false);
+    setCreatedDatasetId(null);
+    (onDone ?? onClose)?.();
+    if (targetId) {
+      navigate(`/dashboard/develop/${targetId}?tab=data`);
+    }
   };
 
   return (
@@ -226,12 +243,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
 
       <Modal
         open={isNext}
-        onClose={() => {
-          setIsNext(false);
-          navigate(
-            `/dashboard/develop/${data?.data?.result?.dataset?.id}?tab=data`,
-          );
-        }}
+        onClose={closeSdkModal}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -264,14 +276,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
               >
                 Add Rows via SDK or API
               </Typography>
-              <IconButton
-                onClick={() => {
-                  setIsNext(false);
-                  navigate(
-                    `/dashboard/develop/${data?.data?.result?.dataset?.id}?tab=data`,
-                  );
-                }}
-              >
+              <IconButton onClick={closeSdkModal}>
                 <Iconify icon="solar:close-linear" />
               </IconButton>
             </Box>
@@ -449,10 +454,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
                   [PropertyName.name]: data?.data?.result?.dataset?.name,
                   [PropertyName.languageUsed]: currentTab,
                 });
-                setIsNext(false);
-                navigate(
-                  `/dashboard/develop/${data?.data?.result?.dataset?.id}?tab=data`,
-                );
+                closeSdkModal();
               }}
               variant="contained"
               autoFocus
@@ -473,6 +475,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
 AddSDKModal.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  onDone: PropTypes.func,
   refreshGrid: PropTypes.func,
 };
 

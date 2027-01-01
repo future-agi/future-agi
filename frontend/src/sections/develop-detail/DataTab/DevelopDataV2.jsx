@@ -149,7 +149,7 @@ import {
   sortFor,
 } from "./DataGrid/shownRows";
 import { flashRows, takeReveal } from "./DataGrid/newRowsReveal";
-import { addColumnDef } from "./DataGrid/AddColumnHeader";
+import { ADD_COLUMN_COL_ID, addColumnDef } from "./DataGrid/AddColumnHeader";
 import {
   rowHeightFor,
   showSplitMembership,
@@ -243,10 +243,11 @@ const readSelectionHeaderState = (api) => {
   const totalRowCount =
     context?.totalRowCount ?? context?.filteredRowCount ?? 0;
   const allSelected =
-    (selectAll && toggledNodes.length === 0) ||
-    (!selectAll && totalRowCount > 0 && toggledNodes.length >= totalRowCount);
-  const someSelected = !allSelected && toggledNodes.length > 0;
-  return { allSelected, someSelected };
+    totalRowCount > 0 &&
+    ((selectAll && toggledNodes.length === 0) ||
+      (!selectAll && toggledNodes.length >= totalRowCount));
+  const someSelected = !allSelected && totalRowCount > 0 && toggledNodes.length > 0;
+  return { allSelected, someSelected, totalRowCount };
 };
 
 export const SelectionHeader = (props) => {
@@ -283,10 +284,10 @@ export const SelectionHeader = (props) => {
   const onCheckboxChange = (e) => {
     logger.debug("onCheckboxClick", e);
     e.stopPropagation(); // Stop event from reaching the header
-    const { allSelected } = readSelectionHeaderState(api);
+    const { allSelected, totalRowCount } = readSelectionHeaderState(api);
     if (allSelected) {
       api.setServerSideSelectionState({ selectAll: false, toggledNodes: [] });
-    } else {
+    } else if (totalRowCount > 0) {
       api.setServerSideSelectionState({ selectAll: true, toggledNodes: [] });
     }
     sync();
@@ -305,6 +306,7 @@ export const SelectionHeader = (props) => {
     >
       <Checkbox
         size="small"
+        disabled={selection.totalRowCount === 0}
         checked={selection.allSelected}
         indeterminate={selection.someSelected}
         onChange={onCheckboxChange}
@@ -1330,6 +1332,7 @@ const DevelopDataV2 = ({
   const rowOpenTimer = useRef(null);
   const lastCellClick = useRef({ key: null, at: 0 });
   const pointerDownAt = useRef(0);
+  const editingGuardRef = useRef({ active: false, stoppedAt: 0 });
   const openRowRef = useRef(openRowId);
   openRowRef.current = openRowId;
   const focusFollowTimer = useRef(null);
@@ -1920,7 +1923,10 @@ const DevelopDataV2 = ({
       .map(([page]) => parseInt(page));
 
     // Get the currently visible page
-    const firstDisplayedRow = api.getFirstDisplayedRowIndex();
+    const firstDisplayedRow = Math.max(
+      0,
+      api.getFirstDisplayedRowIndex?.() ?? 0,
+    );
     const pageSize = DATASET_ROWS_LIMIT;
     const currentPage = Math.floor(firstDisplayedRow / pageSize);
 
@@ -2086,9 +2092,14 @@ const DevelopDataV2 = ({
 
           if (rows?.length === 0) {
             api.refreshServerSide({ purge: true });
-            api.setGridOption("context", {
-              totalRowCount: 0,
-            });
+            if (p === 0) {
+              const existingContext = api.getGridOption("context") ?? {};
+              api.setGridOption("context", {
+                ...existingContext,
+                totalRowCount: 0,
+                filteredRowCount: 0,
+              });
+            }
           }
           const transaction = {
             update: rows,
@@ -2190,6 +2201,7 @@ const DevelopDataV2 = ({
       queryClient.setQueryData(
         getDatasetQueryKey(dataset, 0, [], [], ""),
         (oldData) => {
+          if (!oldData?.data?.result) return oldData;
           const existingColumnOrder = getResultColumnConfig(
             oldData?.data?.result,
           );
@@ -2416,6 +2428,22 @@ const DevelopDataV2 = ({
   const contextMenuItems = useCallback(
     (params) => {
       if (!versioned) return params.defaultItems;
+      const filterTypeFor = (colDef) => {
+        const dt = colDef?.dataType;
+        if (dt === "float" || dt === "integer") return "number";
+        if (dt === "datetime") return "datetime";
+        return "text";
+      };
+      const formatFilterValue = (value, colDef) => {
+        if (colDef?.dataType === "datetime") {
+          const d = value instanceof Date ? value : new Date(value);
+          if (!Number.isNaN(d.getTime())) {
+            const pad = (n) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+          }
+        }
+        return typeof value === "string" ? value : JSON.stringify(value);
+      };
       return buildCellContextMenu(params, {
         splits: splitData?.splits ?? [],
         ops: useChangeSetStore.getState().getOps(dataset),
@@ -2423,23 +2451,19 @@ const DevelopDataV2 = ({
           filterTo: (colId, value, colDef) =>
             addColumnFilter(params.api, {
               columnId: colId,
-              filterType:
-                colDef?.dataType === "float" || colDef?.dataType === "integer"
-                  ? "number"
-                  : "text",
+              filterType: filterTypeFor(colDef),
               filterOp:
                 colDef?.dataType === "json" || colDef?.dataType === "array"
                   ? "contains"
                   : "equals",
-              filterValue:
-                typeof value === "string" ? value : JSON.stringify(value),
+              filterValue: formatFilterValue(value, colDef),
             }),
-          exclude: (colId, value) =>
+          exclude: (colId, value, colDef) =>
             addColumnFilter(params.api, {
               columnId: colId,
-              filterType: "text",
+              filterType: filterTypeFor(colDef),
               filterOp: "not_equals",
-              filterValue: String(value),
+              filterValue: formatFilterValue(value, colDef),
             }),
           showAllIn: (colId, value) =>
             addColumnFilter(params.api, {
@@ -2725,6 +2749,14 @@ const DevelopDataV2 = ({
                     postProcessPopup={postProcessDatasetPopup}
                     isApplyServerSideTransaction={() => true}
                     stopEditingWhenCellsLoseFocus
+                    onCellEditingStarted={() => {
+                      clearTimeout(rowOpenTimer.current);
+                      editingGuardRef.current.active = true;
+                    }}
+                    onCellEditingStopped={() => {
+                      editingGuardRef.current.active = false;
+                      editingGuardRef.current.stoppedAt = Date.now();
+                    }}
                     onCellDoubleClicked={(e) => {
                       clearTimeout(rowOpenTimer.current);
                       doubleClickCellEdit(e);
@@ -2734,6 +2766,16 @@ const DevelopDataV2 = ({
                     }}
                     onCellClicked={(params) => {
                       if (!_viewOptions.showDrawer) {
+                        return;
+                      }
+                      if (params?.column?.getColId() === ADD_COLUMN_COL_ID) {
+                        return;
+                      }
+                      if (
+                        editingGuardRef.current.active ||
+                        Date.now() - editingGuardRef.current.stoppedAt < 250 ||
+                        (params.api?.getEditingCells?.()?.length ?? 0) > 0
+                      ) {
                         return;
                       }
                       if (window.__audioClick) {
@@ -2758,7 +2800,10 @@ const DevelopDataV2 = ({
                       if (
                         target?.closest(".audio-control-btn") ||
                         target?.closest(".wrapper") ||
-                        target?.closest(".render-meta-copy")
+                        target?.closest(".render-meta-copy") ||
+                        target?.closest(
+                          "input, textarea, select, [data-testid='text-cell-editor'], [data-raw-json-editor], .ag-popup-editor",
+                        )
                       ) {
                         return;
                       }
@@ -2793,6 +2838,12 @@ const DevelopDataV2 = ({
                         }
                         lastCellClick.current = { key: cellKey, at: now };
                         rowOpenTimer.current = setTimeout(() => {
+                          if (
+                            editingGuardRef.current.active ||
+                            (params.api?.getEditingCells?.()?.length ?? 0) > 0
+                          ) {
+                            return;
+                          }
                           // Arrow-key focus may already have opened it.
                           if (id && id !== openRowRef.current)
                             openRowFromGrid(id);

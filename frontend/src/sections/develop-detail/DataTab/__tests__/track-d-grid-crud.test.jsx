@@ -1,0 +1,354 @@
+/* eslint-disable react/prop-types */
+import React, { createRef, useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderHook,
+  screen,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "src/utils/test-utils";
+import AddColumnHeader from "../DataGrid/AddColumnHeader";
+import EmptyColumnHeader from "../DataGrid/EmptyColumnHeader";
+import { clampPopupToViewport } from "../DataGrid/postProcessDatasetPopup";
+import CustomDevelopDetailColumn from "src/sections/common/CustomDevelopDetailColumn";
+import TextArrayJsonCellRenderer from "src/sections/common/DevelopCellRenderer/CellRenderers/TextArrayJsonCellRenderer";
+import CustomCheckboxEditor from "../CustomCellEditor/CustomCheckboxEditor";
+import JsonCellEditor from "../DoubleClickEditCell/JsonCellEditor";
+import FieldEditor from "../DatapointDrawerV2/FieldEditor";
+import { validateEdit, validateYamlEdit } from "../DatapointDrawerV2/editValue";
+import RowMoreMenu from "../DatapointDrawerV2/RowMoreMenu";
+import useRowKeyboardNav from "src/sections/common/RowPanel/useRowKeyboardNav";
+import { isPendingRowId } from "../Versions/pendingRows";
+import {
+  existingDatasetValidationSchema,
+  SKIP_FIELD,
+} from "src/sections/develop/AddRowDrawer/validation";
+import { columnTypeProblem } from "src/sections/develop/AddRowDrawer/pasteMapping";
+import BlankGridColumns from "src/sections/develop/AddDatasetDrawer/BlankGridColumns";
+import useDataGridLayout from "../DataGrid/useDataGridLayout";
+import { useAddColumnDrawerStore } from "../../states";
+
+vi.mock("src/components/iconify", () => ({
+  default: ({ icon, ...props }) => (
+    <span data-testid="iconify" data-icon={icon} {...props} />
+  ),
+}));
+vi.mock("src/components/svg-color", () => ({
+  default: (props) => <span data-testid="svg-color" {...props} />,
+}));
+vi.mock("@monaco-editor/react", () => ({
+  Editor: ({ value, onChange, options }) => (
+    <textarea
+      aria-label="Monaco editor"
+      value={value}
+      disabled={options?.readOnly}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+vi.mock("src/sections/common/RowPanel/ShortcutSheet", () => ({
+  KeyCap: ({ children }) => <kbd>{children}</kbd>,
+}));
+vi.mock("src/sections/develop/realBackendCaps", () => ({
+  gridWritesClassic: () => true,
+}));
+
+afterEach(() => {
+  cleanup();
+  act(() => useAddColumnDrawerStore.setState({ openAddColumnDrawer: false }));
+});
+
+describe("Track D — Grid headers & Add Column", () => {
+  it("AddColumnHeader opens AddColumnDrawer on click", () => {
+    render(<AddColumnHeader datasetId="ds-1" />);
+    fireEvent.click(screen.getByTestId("grid-add-column"));
+    expect(useAddColumnDrawerStore.getState().openAddColumnDrawer).toBe(true);
+  });
+
+  it("EmptyColumnHeader exposes column menu without expanding", () => {
+    const onExpand = vi.fn();
+    const showColumnMenu = vi.fn();
+    render(
+      <EmptyColumnHeader
+        displayName="notes"
+        col={{ stats: { empty_count: 9, total: 10 } }}
+        eGridHeader={{ style: {} }}
+        onExpand={onExpand}
+        showColumnMenu={showColumnMenu}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "notes column menu" }));
+    expect(showColumnMenu).toHaveBeenCalledTimes(1);
+    expect(onExpand).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("notes"));
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it("CustomDevelopDetailColumn sorts on click, renders sort icon, and stops menu propagation", () => {
+    const progressSort = vi.fn();
+    const showColumnMenu = vi.fn();
+    const column = {
+      getSort: () => "asc",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    render(
+      <CustomDevelopDetailColumn
+        versioned
+        displayName="score"
+        col={{ id: "c1", originType: "OTHERS", dataType: "integer", role: "input" }}
+        eGridHeader={{ style: {} }}
+        column={column}
+        enableSorting
+        progressSort={progressSort}
+        showColumnMenu={showColumnMenu}
+      />,
+    );
+    expect(screen.getByTestId("column-sort-asc")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "score column menu" }));
+    expect(showColumnMenu).toHaveBeenCalledTimes(1);
+    expect(progressSort).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("score"));
+    expect(progressSort).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("Track D — Cell editors, renderers & viewport clamping", () => {
+  it("JsonCellEditor preserves empty cell on untouched blur", () => {
+    const ref = createRef();
+    render(
+      <JsonCellEditor
+        ref={ref}
+        value=""
+        api={{ stopEditing: vi.fn() }}
+        colDef={{}}
+      />,
+    );
+    expect(ref.current.getValue()).toBe("");
+  });
+
+  it("clampPopupToViewport pulls off-screen right/bottom popups inside viewport", () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 720, configurable: true });
+    const popup = document.createElement("div");
+    popup.style.left = "777px";
+    popup.style.top = "400px";
+    popup.getBoundingClientRect = () => ({
+      left: 777,
+      right: 1360,
+      top: 400,
+      bottom: 760,
+      width: 583,
+      height: 360,
+    });
+    clampPopupToViewport(popup);
+    expect(Number.parseFloat(popup.style.left)).toBeLessThanOrEqual(1280 - 583 - 16);
+    expect(Number.parseFloat(popup.style.top)).toBeLessThanOrEqual(720 - 360 - 16);
+    Object.defineProperty(window, "innerWidth", { value: origW, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: origH, configurable: true });
+  });
+
+  it("TextArrayJsonCellRenderer renders boolean false and number 0", () => {
+    const { rerender } = render(
+      <TextArrayJsonCellRenderer
+        value={false}
+        originType="OTHERS"
+        formattedValueReason={() => ""}
+      />,
+    );
+    expect(screen.getByText("false")).toBeInTheDocument();
+
+    rerender(
+      <TextArrayJsonCellRenderer
+        value={0}
+        originType="OTHERS"
+        formattedValueReason={() => ""}
+      />,
+    );
+    expect(screen.getByText("0")).toBeInTheDocument();
+  });
+
+  it("CustomCheckboxEditor closes only on Escape and accepts case-insensitive true", () => {
+    const stopEditing = vi.fn();
+    render(
+      <CustomCheckboxEditor
+        value="TRUE"
+        onValueChange={vi.fn()}
+        stopEditing={stopEditing}
+      />,
+    );
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    fireEvent.keyDown(window, { key: "a" });
+    expect(stopEditing).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(stopEditing).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Track D — Row drawer editors, permissions & keyboard nav", () => {
+  it("validates arrays, booleans, and whitespace floats in editValue", () => {
+    expect(validateEdit('{"a":1}', "array").ok).toBe(false);
+    expect(validateEdit("[1, 2]", "array")).toEqual({ ok: true, value: "[1,2]" });
+    expect(validateYamlEdit("a: 1", "array").ok).toBe(false);
+    expect(validateYamlEdit("- 1\n- 2", "array")).toMatchObject({
+      ok: true,
+      value: "[1,2]",
+    });
+    expect(validateEdit("", "boolean")).toEqual({ ok: true, value: "" });
+    expect(validateEdit("TRUE", "boolean")).toEqual({ ok: true, value: "true" });
+    expect(validateEdit("   ", "float")).toEqual({ ok: true, value: "" });
+  });
+
+  it("FieldEditor keeps empty JSON empty on YAML toggle and disables Cancel while saving", async () => {
+    let finish;
+    const onApply = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <FieldEditor
+        dataType="json"
+        value=""
+        onApply={onApply}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "YAML" }));
+    expect(screen.getByLabelText("Monaco editor").value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: /Apply/ }));
+    expect(screen.getByRole("button", { name: /Cancel/ })).toBeDisabled();
+    await act(async () => finish());
+  });
+
+  it("useRowKeyboardNav blocks Cmd+Enter submit while a modal or AG Grid popup is open", () => {
+    const submit = vi.fn();
+    renderHook(() => useRowKeyboardNav({ enabled: true, keys: { submit } }));
+
+    const modal = document.createElement("div");
+    modal.className = "MuiModal-root";
+    document.body.appendChild(modal);
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true, bubbles: true });
+    expect(submit).not.toHaveBeenCalled();
+    modal.remove();
+
+    const popup = document.createElement("div");
+    popup.className = "ag-popup-child";
+    document.body.appendChild(popup);
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true, bubbles: true });
+    expect(submit).not.toHaveBeenCalled();
+    popup.remove();
+
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true, bubbles: true });
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("RowMoreMenu disables Add to annotation queue and hides divider for viewers", () => {
+    render(
+      <RowMoreMenu
+        canEdit={false}
+        items={{
+          addToQueue: { onClick: vi.fn() },
+          delete: { onClick: vi.fn() },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const queueItem = screen.getByRole("menuitem", {
+      name: /Add to annotation queue/i,
+    });
+    expect(queueItem).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  });
+});
+
+describe("Track D — Pending rows, Paste typing, Blank Grid & Column Ordering", () => {
+  it("recognizes file- prefix in isPendingRowId", () => {
+    expect(isPendingRowId("new-1")).toBe(true);
+    expect(isPendingRowId("imp-2")).toBe(true);
+    expect(isPendingRowId("file-3")).toBe(true);
+    expect(isPendingRowId("00000000-0000-0000-0000-000000000001")).toBe(false);
+  });
+
+  it("rejects Copy-from-Dataset mapping when every checked column is skipped", () => {
+    const schema = existingDatasetValidationSchema("ds-1", { a: true, b: true });
+    const parsed = schema.safeParse({
+      name: "",
+      value: "src-1",
+      dataType: "importData",
+      config: { mapping: { a: SKIP_FIELD, b: SKIP_FIELD } },
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("columnTypeProblem rejects invalid typed paste values and allows valid/blank ones", () => {
+    const cols = [
+      { id: "c_int", name: "count", data_type: "integer" },
+      { id: "c_bool", name: "flag", data_type: "boolean" },
+    ];
+    expect(columnTypeProblem([{ cells: { c_int: "abc" } }], cols)).toMatch(
+      /whole number/i,
+    );
+    expect(columnTypeProblem([{ cells: { c_bool: "maybe" } }], cols)).toMatch(
+      /true or false/i,
+    );
+    expect(
+      columnTypeProblem([{ cells: { c_int: "42", c_bool: "true" } }], cols),
+    ).toBeNull();
+    expect(
+      columnTypeProblem([{ cells: { c_int: "", c_bool: "" } }], cols),
+    ).toBeNull();
+  });
+
+  it("BlankGridColumns offers Document, Image, and Audio column types", () => {
+    function Wrapper() {
+      const [columns, setColumns] = useState([{ name: "doc", role: "input" }]);
+      return (
+        <BlankGridColumns
+          columns={columns}
+          setColumns={setColumns}
+          roles={[{ value: "input", label: "Input" }]}
+        />
+      );
+    }
+    render(<Wrapper />);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Column 1 type" }));
+    expect(screen.getByRole("option", { name: "Document" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Image" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Audio" })).toBeInTheDocument();
+  });
+
+  it("useDataGridLayout places newly added columns before system:source immediately", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["dataset-detail-average", "ds-new-col"], {
+      data: {
+        result: {
+          column_config: [
+            { id: "col-1", name: "input", origin_type: "OTHERS", role: "input" },
+            { id: "col-2", name: "added_col", origin_type: "OTHERS", role: "metadata" },
+          ],
+        },
+      },
+    });
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useDataGridLayout("ds-new-col", { commands: false, enabled: true }),
+      { wrapper },
+    );
+    const ids = result.current.columns.map((c) => c.id);
+    expect(ids.indexOf("col-2")).toBeGreaterThan(-1);
+    expect(ids.indexOf("col-2")).toBeLessThan(ids.indexOf("system:source"));
+  });
+});

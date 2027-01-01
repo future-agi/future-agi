@@ -94,7 +94,9 @@ EVAL_TEMPLATE_SORT_COLUMNS = {
 }
 
 
-def build_sql_filters(filters=[], column_map={}):
+def build_sql_filters(filters=None, column_map=None):
+    filters = filters or []
+    column_map = column_map or {}
     filter_clauses = []
     params = []
     for f in filters:
@@ -280,42 +282,14 @@ class SQLQueryHandler:
     @classmethod
     def search_cells_by_text(cls, search_key, dataset_id):
         """Searches for cells containing the search_key in their value and returns match indices."""
+        if not search_key:
+            return []
 
-        # SQL to create the function if it doesn't exist
-        create_function_sql = """
-        CREATE OR REPLACE FUNCTION get_substring_positions(main_text TEXT, sub_text TEXT)
-        RETURNS TABLE(start_pos INT) AS $$
-        DECLARE
-            pos INT := 1;
-            sub_text_len INT := LENGTH(sub_text);
-            main_text_len INT := LENGTH(main_text);
-        BEGIN
-            WHILE pos <= main_text_len - sub_text_len + 1 LOOP
-                IF LOWER(SUBSTRING(main_text FROM pos FOR sub_text_len)) = LOWER(sub_text) THEN
-                    start_pos := pos;
-                    RETURN NEXT;
-                END IF;
-                pos := pos + 1;
-            END LOOP;
-        END;
-        $$ LANGUAGE plpgsql IMMUTABLE;
-        """
-
-        # Execute the function creation query
-        cls.execute_query(create_function_sql, fetch_results=False)
-
-        # Main query to search cells
         pattern = cls.build_ilike_pattern(search_key)
         query = """
         SELECT
             id,
-            TRUE AS key_exists,
-            ARRAY(
-                SELECT
-                    ARRAY[start_pos - 1, start_pos + LENGTH(%s) - 1]
-                    FROM
-                        get_substring_positions(value, %s)
-                ) AS indices
+            value
         FROM
             model_hub_cell
         WHERE
@@ -325,7 +299,22 @@ class SQLQueryHandler:
             AND status = 'pass';
         """
 
-        return cls.execute_query(query, (search_key, search_key, pattern, dataset_id))
+        rows = cls.execute_query(query, (pattern, dataset_id)) or []
+        needle = search_key.lower()
+        needle_len = len(needle)
+        results = []
+        for cell_id, value in rows:
+            text = (value or "").lower()
+            indices = []
+            pos = 0
+            while True:
+                idx = text.find(needle, pos)
+                if idx == -1:
+                    break
+                indices.append([idx, idx + needle_len])
+                pos = idx + 1
+            results.append((cell_id, True, indices))
+        return results
 
     @classmethod
     def get_all_templates(

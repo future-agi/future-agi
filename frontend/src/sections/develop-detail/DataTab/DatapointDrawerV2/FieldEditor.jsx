@@ -17,6 +17,7 @@ import { KeyCap } from "src/sections/common/RowPanel/ShortcutSheet";
 import { fmtCount } from "src/sections/common/format/fmt";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import { endpoints } from "src/utils/axios";
+import { parseDate } from "../common";
 import { usesClassicDatasetWrites } from "../dataAccessGate";
 import {
   editStats,
@@ -43,6 +44,27 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   const isJson = JSON_TYPES.has(dataType);
   const initial = useMemo(() => {
     if (value == null) return "";
+    if (dataType === "boolean") {
+      const normalized = String(value).trim().toLowerCase();
+      if (!normalized) return "";
+      if (["true", "1", "yes", "passed"].includes(normalized)) return "true";
+      if (["false", "0", "no", "failed"].includes(normalized)) return "false";
+      return "";
+    }
+    if (dataType === "datetime") {
+      const raw = String(value).trim();
+      if (!raw) return "";
+      const canonical = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)$/.exec(
+        raw,
+      );
+      if (canonical) return `${canonical[1]}T${canonical[2]}`;
+      const parsed = parseDate(raw);
+      if (parsed) {
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
+      }
+      return raw;
+    }
     if (isJson && typeof value === "string") {
       try {
         return JSON.stringify(JSON.parse(value), null, 2);
@@ -51,25 +73,30 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
       }
     }
     return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  }, [value, isJson]);
+  }, [value, isJson, dataType]);
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const applying = useRef(false);
   const [format, setFormat] = useState("json");
   const check =
     isJson && format === "yaml"
-      ? validateYamlEdit(draft)
+      ? validateYamlEdit(draft, dataType)
       : validateEdit(draft, dataType);
   const switchFormat = (next) => {
     if (!next || next === format) return;
+    if (!draft.trim()) {
+      setDraft("");
+      setFormat(next);
+      return;
+    }
     if (next === "yaml") {
       const ok = validateEdit(draft, dataType);
-      setDraft(ok.ok ? toYamlText(ok.value || "null") : draft);
+      setDraft(ok.ok && ok.value ? toYamlText(ok.value) : draft);
     } else {
-      const ok = validateYamlEdit(draft);
-      if (ok.ok) {
+      const ok = validateYamlEdit(draft, dataType);
+      if (ok.ok && ok.value) {
         try {
-          setDraft(JSON.stringify(JSON.parse(ok.value || "null"), null, 2));
+          setDraft(JSON.stringify(JSON.parse(ok.value), null, 2));
         } catch {
           // keep the draft
         }
@@ -79,10 +106,11 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   };
   const inputRef = useRef(null);
   const rootRef = useRef(null);
-  // Opening an editor brings its footer (validity, Apply) into view.
+  // Opening an editor brings its footer (validity, Apply) cleanly into view
+  // above any bottom-right floating FAB.
   useEffect(() => {
     const t = setTimeout(
-      () => rootRef.current?.scrollIntoView?.({ block: "nearest" }),
+      () => rootRef.current?.scrollIntoView?.({ block: "center" }),
       160,
     );
     return () => clearTimeout(t);
@@ -117,7 +145,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      onCancel();
+      if (!saving) onCancel();
     }
   };
 
@@ -182,6 +210,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
         sx={{ width: 160 }}
         autoFocus
       >
+        <MenuItem value="">Empty</MenuItem>
         <MenuItem value="true">True</MenuItem>
         <MenuItem value="false">False</MenuItem>
       </TextField>
@@ -202,6 +231,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
         minRows={typed === "text" ? 3 : undefined}
         maxRows={typed === "text" ? 400 : undefined}
         type={typed}
+        inputProps={typed === "datetime-local" ? { step: 1 } : undefined}
         size="small"
         value={draft}
         placeholder={typed === "text" ? "Type the value" : undefined}
@@ -226,7 +256,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   }
 
   return (
-    <Stack gap={1} ref={rootRef} sx={{ scrollMarginBottom: 12 }}>
+    <Stack gap={1} ref={rootRef} sx={{ scrollMarginBottom: 88 }}>
       {input}
       <Stack direction="row" alignItems="center" gap={1}>
         <Stack
@@ -293,6 +323,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
           size="small"
           variant="text"
           color="inherit"
+          disabled={saving}
           onClick={onCancel}
           endIcon={
             <Box component="span" sx={{ display: "inline-flex", opacity: 0.8 }}>

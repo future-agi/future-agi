@@ -3,27 +3,26 @@ import PropTypes from "prop-types";
 import { IconButton } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { useColumnFromPathStore } from "src/sections/common/Values/columnFromPathStore";
+import { useAddColumnDrawerStore } from "src/sections/develop-detail/states";
 
 /**
- * IT-R2 G5 P5: the `+` at the end of the Data grid header opens `Add column
- * from path` (sample values + coverage per path). A narrow last column,
- * pinned right at sm and up; the column catalog (View › Columns) does not list it.
+ * The `+` at the end of the Data grid header opens the Add Column drawer so
+ * users can add any static or dynamic column on every dataset. A narrow last
+ * column, pinned right at sm and up; the column catalog (View › Columns) does
+ * not list it.
  */
 export const ADD_COLUMN_COL_ID = "__add_column__";
 
-const AddColumnHeader = ({ datasetId }) => (
-  <CustomTooltip
-    show
-    title="Add a column from a path (e.g. metadata.customer.tier)"
-    placement="bottom"
-    size="small"
-  >
+const AddColumnHeader = () => (
+  <CustomTooltip show title="Add column" placement="bottom" size="small">
     <IconButton
       size="small"
-      aria-label="Add column from path"
+      aria-label="Add column"
       data-testid="grid-add-column"
-      onClick={() => useColumnFromPathStore.getState().openFor({ datasetId })}
+      onClick={(e) => {
+        e.stopPropagation();
+        useAddColumnDrawerStore.getState().setOpenAddColumnDrawer(true);
+      }}
       sx={{
         border: "1px dashed",
         borderColor: "divider",
@@ -49,13 +48,13 @@ const pinRight = () =>
     : "right";
 
 /** The `+` column for a dataset's grid: last, pinned right at sm and up. */
-export const addColumnDef = (datasetId) => ({
+export const addColumnDef = (datasetId, options = {}) => ({
   colId: ADD_COLUMN_COL_ID,
   headerName: "",
   width: 48,
   minWidth: 48,
   maxWidth: 48,
-  pinned: pinRight(),
+  pinned: options.pinned !== undefined ? options.pinned : pinRight(),
   lockPinned: true,
   lockPosition: "right",
   resizable: false,

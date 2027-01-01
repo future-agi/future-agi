@@ -77,7 +77,7 @@ const ROLE_TAG_COLOR = {
  * tag of a user column, then the stats line. A part with an action filters
  * the grid; anywhere else opens the stats popover.
  */
-const HeaderLine2 = ({ col, api, datasetId }) => {
+const HeaderLine2 = ({ col, api, datasetId, showColumnMenu, hideMenu }) => {
   const [anchor, setAnchor] = useState(null);
   const isUser = col?.originType === "OTHERS";
   // The generic stats line also calls queued and unstarted columns "Running".
@@ -89,6 +89,8 @@ const HeaderLine2 = ({ col, api, datasetId }) => {
       status: waiting ? undefined : col?.status,
     }) ?? averagesLine(col);
   const role = col?.role ?? null;
+  const hasStats = Boolean(col?.stats);
+  const roleOpensMenu = !hasStats && !hideMenu && Boolean(showColumnMenu);
 
   const runAction = (action) => {
     if (action === "errors") {
@@ -116,26 +118,40 @@ const HeaderLine2 = ({ col, api, datasetId }) => {
   return (
     <>
       <Box
-        role="button"
-        tabIndex={-1}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (col?.stats) setAnchor(e.currentTarget);
-        }}
+        {...(hasStats
+          ? {
+              role: "button",
+              tabIndex: -1,
+              onClick: (e) => {
+                e.stopPropagation();
+                setAnchor(e.currentTarget);
+              },
+            }
+          : {})}
         sx={{
           display: "flex",
           alignItems: "center",
           gap: 0.75,
           minWidth: 0,
           minHeight: 18,
-          cursor: col?.stats ? "pointer" : "default",
+          cursor: hasStats ? "pointer" : "inherit",
           borderRadius: 0.5,
-          "&:hover .stats-text": col?.stats ? { color: "text.primary" } : {},
+          "&:hover .stats-text": hasStats ? { color: "text.primary" } : {},
         }}
       >
         {isUser && (
           <Typography
             component="span"
+            {...(roleOpensMenu
+              ? {
+                  role: "button",
+                  tabIndex: -1,
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    showColumnMenu(e.currentTarget);
+                  },
+                }
+              : {})}
             sx={{
               typography: "s3",
               fontWeight: "fontWeightSemiBold",
@@ -148,6 +164,10 @@ const HeaderLine2 = ({ col, api, datasetId }) => {
               color: role
                 ? ROLE_TAG_COLOR[role] ?? "text.secondary"
                 : "text.disabled",
+              ...(roleOpensMenu && {
+                cursor: "pointer",
+                "&:hover": { borderColor: "text.secondary" },
+              }),
             }}
           >
             {role ? ROLE_TAG[role] ?? role.toUpperCase() : "NO ROLE"}
@@ -243,6 +263,8 @@ HeaderLine2.propTypes = {
   col: PropTypes.object,
   api: PropTypes.any,
   datasetId: PropTypes.string,
+  showColumnMenu: PropTypes.func,
+  hideMenu: PropTypes.bool,
 };
 
 export const CustomDevelopDetailColumn = (props) => {
@@ -256,12 +278,23 @@ export const CustomDevelopDetailColumn = (props) => {
     versioned,
     datasetId,
     column,
+    progressSort,
+    enableSorting,
   } = props;
   const refButton = useRef(null);
   const { shift, compact, style } = useStickyHeaderLabel(
     versioned ? api : null,
     column,
   );
+  const [sortDir, setSortDir] = useState(() => column?.getSort?.() ?? null);
+
+  useEffect(() => {
+    setSortDir(column?.getSort?.() ?? null);
+    if (!column?.addEventListener) return undefined;
+    const onSortChanged = () => setSortDir(column.getSort?.() ?? null);
+    column.addEventListener("sortChanged", onSortChanged);
+    return () => column.removeEventListener?.("sortChanged", onSortChanged);
+  }, [column]);
 
   useEffect(() => {
     eGridHeader.style.padding = "0px";
@@ -276,8 +309,31 @@ export const CustomDevelopDetailColumn = (props) => {
     }
   }, [api, col, displayName, props.api, versioned]);
 
-  const onMenuClicked = () => {
+  const onMenuClicked = (e) => {
+    e?.stopPropagation?.();
     showColumnMenu(refButton?.current);
+  };
+
+  const canSort = Boolean(enableSorting && typeof progressSort === "function");
+  const onHeaderSortClick = (e) => {
+    if (!canSort) return;
+    progressSort(Boolean(e?.shiftKey));
+  };
+
+  const renderSortIcon = () => {
+    if (!sortDir) return null;
+    return (
+      <Iconify
+        icon={
+          sortDir === "asc"
+            ? "solar:arrow-up-linear"
+            : "solar:arrow-down-linear"
+        }
+        width={13}
+        data-testid={`column-sort-${sortDir}`}
+        sx={{ color: "primary.main", flexShrink: 0 }}
+      />
+    );
   };
 
   const iconStyle = {
@@ -456,6 +512,7 @@ export const CustomDevelopDetailColumn = (props) => {
   if (versioned) {
     return (
       <Box
+        onClick={onHeaderSortClick}
         sx={{
           display: "flex",
           flexDirection: "column",
@@ -463,11 +520,12 @@ export const CustomDevelopDetailColumn = (props) => {
           gap: 0.25,
           width: "100%",
           minWidth: 0,
-          backgroundColor: getBackgroundColor(),
+          backgroundColor: getBackgroundColor(col?.originType),
           pl: 1,
           pr: 0.25,
           height: "100%",
           boxSizing: "border-box",
+          cursor: canSort ? "pointer" : "default",
         }}
         style={style}
         data-label-shift={shift || undefined}
@@ -518,6 +576,7 @@ export const CustomDevelopDetailColumn = (props) => {
                 {displayName}
               </Typography>
             </CustomTooltip>
+            {renderSortIcon()}
             {!compact && renderStatusIndicator()}
           </Box>
           {!hideMenu && !compact && (
@@ -532,21 +591,31 @@ export const CustomDevelopDetailColumn = (props) => {
             </IconButton>
           )}
         </Box>
-        {!compact && <HeaderLine2 col={col} api={api} datasetId={datasetId} />}
+        {!compact && (
+          <HeaderLine2
+            col={col}
+            api={api}
+            datasetId={datasetId}
+            showColumnMenu={showColumnMenu}
+            hideMenu={hideMenu}
+          />
+        )}
       </Box>
     );
   }
 
   return (
     <Box
+      onClick={onHeaderSortClick}
       sx={{
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
         width: "100%",
-        backgroundColor: getBackgroundColor(),
+        backgroundColor: getBackgroundColor(col?.originType),
         paddingX: 1,
         height: "100%",
+        cursor: canSort ? "pointer" : "default",
       }}
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -554,6 +623,7 @@ export const CustomDevelopDetailColumn = (props) => {
         <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
+        {renderSortIcon()}
         {renderStatusIndicator()}
       </Box>
       {!hideMenu && (
@@ -588,6 +658,8 @@ CustomDevelopDetailColumn.propTypes = {
   hideMenu: PropTypes.bool,
   eGridHeader: PropTypes.any,
   api: PropTypes.any,
+  progressSort: PropTypes.func,
+  enableSorting: PropTypes.bool,
   column: PropTypes.object,
   versioned: PropTypes.bool,
   datasetId: PropTypes.string,
