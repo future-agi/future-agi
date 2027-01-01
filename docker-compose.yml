@@ -24,6 +24,16 @@
 # ============================================================================
 name: futureagi
 
+# Bound container stdout/stderr logs so idle and busy installs cannot fill the
+# host disk. Override driver/size/count via .env (json-file and local accept
+# max-size and max-file; for journald, syslog, or other drivers, clear
+# logging.options in a local Compose override file).
+x-logging: &default-logging
+  driver: ${DOCKER_LOG_DRIVER:-json-file}
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-50m}"
+    max-file: "${DOCKER_LOG_MAX_FILE:-3}"
+
 services:
   app:
     # Pinned to the release this compose file ships with (kept in sync by
@@ -465,6 +475,7 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+    logging: *default-logging
 
   postgres:
     # Same image as docker-compose.distributed.yml, so a volume works with either
@@ -504,6 +515,7 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *default-logging
 
   clickhouse:
     # 25.3 is the floor for the v2 spans schema (typed-JSON columns).
@@ -535,6 +547,7 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *default-logging
 
   # --profile ml: embedding model server for embedding-based evals and
   # knowledge bases (a few GB of RAM once models load).
@@ -550,6 +563,7 @@ services:
       # No collector in this container to export traces to.
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
     restart: unless-stopped
+    logging: *default-logging
 
   # nsjail-isolated code evals (unprivileged: uid 65534, NET_ADMIN only for init
   # egress setup, read-only root, seccomp and AppArmor profiles). Outbound eval
@@ -586,6 +600,7 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
+    logging: *default-logging
 
 volumes:
   app-data:

@@ -3718,6 +3718,32 @@ Set these in the collector container's environment (a Compose override or
     text = "Optional build identifier exposed as `/healthz.build.configured_revision` for benchmark provenance, especially for image builds without `.git`. It is operator-supplied metadata, not a verified source hash; record the image digest and available VCS fields too. Does not change ingestion behavior."
 
   [[part.section]]
+  heading = "Container logging"
+  body = '''
+Every service in `docker-compose.yml` and `docker-compose.distributed.yml`
+bounds its stdout/stderr container logs with `json-file` rotation by default so
+long-running installs cannot fill the host disk.
+'''
+
+    [[part.section.row]]
+    keys = ["DOCKER_LOG_DRIVER"]
+    default = "`json-file`"
+    setups = ["S", "D"]
+    text = "Docker Compose logging driver applied to every service (`json-file` and `local` accept `max-size` and `max-file` below). To route logs to a driver that rejects those options (such as `journald`, `syslog`, or `none`), clear `logging.options` in a local Compose override file."
+
+    [[part.section.row]]
+    keys = ["DOCKER_LOG_MAX_SIZE"]
+    default = "`50m`"
+    setups = ["S", "D"]
+    text = "Maximum size of each container log file before Docker rotates it."
+
+    [[part.section.row]]
+    keys = ["DOCKER_LOG_MAX_FILE"]
+    default = "`3`"
+    setups = ["S", "D"]
+    text = "Maximum number of rotated container log files kept per container (`50m` x `3` = 150 MB per container by default)."
+
+  [[part.section]]
   heading = "Development overlays (`./bin/dev`)"
   body = '''
 Read only by `docker-compose.dev.yml` and `docker-compose.distributed.dev.yml`.
