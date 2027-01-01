@@ -82,6 +82,31 @@ class TestGetKbWorkflowId:
         result2 = get_kb_workflow_id("kb-456")
         assert result1 != result2
 
+    def test_batch_workflow_id_is_deterministic_and_order_independent(self):
+        """Test batch workflow IDs are deterministic regardless of key order."""
+        from model_hub.utils.kb_helpers import get_kb_workflow_id
+
+        batch_a = {
+            "file-1": {"name": "a.pdf", "extension": "pdf"},
+            "file-2": {"name": "b.pdf", "extension": "pdf"},
+        }
+        batch_b = {
+            "file-2": {"name": "b.pdf", "extension": "pdf"},
+            "file-1": {"name": "a.pdf", "extension": "pdf"},
+        }
+        result_a = get_kb_workflow_id("kb-123", batch_a)
+        result_b = get_kb_workflow_id("kb-123", batch_b)
+        assert result_a.startswith("kb-ingest-kb-123-")
+        assert result_a == result_b
+
+    def test_different_file_batches_produce_different_workflow_ids(self):
+        """Test distinct file batches on the same KB get distinct workflow IDs."""
+        from model_hub.utils.kb_helpers import get_kb_workflow_id
+
+        result1 = get_kb_workflow_id("kb-123", {"file-1": {"name": "a.pdf"}})
+        result2 = get_kb_workflow_id("kb-123", {"file-2": {"name": "b.pdf"}})
+        assert result1 != result2
+
 
 class TestScheduleKbIngestionOnCommit:
     """Tests for schedule_kb_ingestion_on_commit function."""
@@ -133,10 +158,14 @@ class TestScheduleKbIngestionOnCommit:
         self, mock_on_commit, mock_start
     ):
         """Test the registered callback starts Temporal activity with task_id."""
-        from model_hub.utils.kb_helpers import schedule_kb_ingestion_on_commit
+        from model_hub.utils.kb_helpers import (
+            get_kb_workflow_id,
+            schedule_kb_ingestion_on_commit,
+        )
 
+        file_metadata = {"file-1": {"name": "test.pdf", "extension": "pdf"}}
         schedule_kb_ingestion_on_commit(
-            file_metadata={"file-1": {"name": "test.pdf", "extension": "pdf"}},
+            file_metadata=file_metadata,
             kb_id="kb-123",
             org_id="org-456",
         )
@@ -145,15 +174,13 @@ class TestScheduleKbIngestionOnCommit:
         callback = mock_on_commit.call_args[0][0]
         callback()
 
+        expected_task_id = get_kb_workflow_id("kb-123", file_metadata)
+        assert expected_task_id.startswith("kb-ingest-kb-123-")
         mock_start.assert_called_once_with(
             "ingest_kb_files_activity",
-            args=(
-                {"file-1": {"name": "test.pdf", "extension": "pdf"}},
-                "kb-123",
-                "org-456",
-            ),
+            args=(file_metadata, "kb-123", "org-456"),
             queue="default",
-            task_id="kb-ingest-kb-123",
+            task_id=expected_task_id,
         )
 
 
