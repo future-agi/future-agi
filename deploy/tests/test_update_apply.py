@@ -989,6 +989,8 @@ class ApplySuccessTests(UpdaterCase):
                 (
                     "exec",
                     "-T",
+                    "--user",
+                    "10001",
                     "-w",
                     "/app/backend",
                     "app",
@@ -1008,6 +1010,8 @@ class ApplySuccessTests(UpdaterCase):
                 (
                     "exec",
                     "-T",
+                    "--user",
+                    "10001",
                     "-e",
                     "SERVICE_TYPE=bootstrap",
                     "-e",
@@ -1229,7 +1233,10 @@ class ApplyModeTests(UpdaterCase):
         exec_calls = [c for c in self.compose_calls() if c[0] == "exec"]
         seal_calls = [c for c in exec_calls if "seal_org_api_keys" in " ".join(c)]
         self.assertEqual(len(seal_calls), 1)
-        self.assertEqual(seal_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
+        self.assertEqual(
+            seal_calls[0][:8],
+            ("exec", "-T", "--user", "10001", "-w", "/app/backend", "app", "sh"),
+        )
         self.assertIn("seal_org_api_keys --status --check", seal_calls[0][-1])
         self.assertGreater(
             self.log.index(("compose", seal_calls[0], False)),

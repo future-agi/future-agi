@@ -39,7 +39,7 @@ each delivery, so it needs the operator settings; an ordinary backend process
 refuses the command. With Docker Compose (`app` is `backend` on Distributed):
 
 ```bash
-docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+docker compose exec --user 10001 -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
   -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_siem_deliver
 ```
 

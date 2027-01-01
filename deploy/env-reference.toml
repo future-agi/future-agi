@@ -407,7 +407,7 @@ Without email the install still works: invites return a link for you to
 share, and "Forgot password" answers with the command an administrator runs to
 set a new password:
 
-- Standalone: `docker compose exec app python manage.py reset_password --email <address>`
+- Standalone: `docker compose exec --user 10001 app python manage.py reset_password --email <address>`
 - Distributed: `docker compose exec backend python manage.py reset_password --email <address>`
 - Helm: `kubectl -n <namespace> exec -it deploy/<release>-backend -c backend -- python manage.py reset_password --email <address>`
 
