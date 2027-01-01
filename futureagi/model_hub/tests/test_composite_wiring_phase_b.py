@@ -31,6 +31,7 @@ from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTabl
 from model_hub.tasks.composite_runner import CompositeEvaluationRunner
 from model_hub.utils.composite_execution import (
     execute_composite_children_sync,
+    incomplete_composite_reason,
     resolve_child_weights,
 )
 from model_hub.views.experiment_runner import ExperimentRunner
@@ -1539,6 +1540,189 @@ class TestCompositeEvaluationRunner:
         children = Evaluation.objects.filter(parent_evaluation=parent_eval)
         assert children.count() == 2
         assert {c.eval_template.name for c in children} == {"child-a", "child-b"}
+
+
+# ---------------------------------------------------------------------------
+# A composite with a failed child
+# ---------------------------------------------------------------------------
+
+
+def _child_a_fails(_config, _mapping, template, *_args, **_kwargs):
+    if template.name == "child-a":
+        raise RuntimeError("simulated child failure")
+    return _fake_run_eval_func(_config, _mapping, template)
+
+
+def _links(parent):
+    return list(
+        CompositeEvalChild.objects.filter(parent=parent)
+        .select_related("child")
+        .order_by("order")
+    )
+
+
+@pytest.mark.django_db
+class TestCompositeWithAFailedChild:
+    def _outcome(self, parent, organization, run=_child_a_fails):
+        with patch("model_hub.views.utils.evals.run_eval_func", side_effect=run):
+            return execute_composite_children_sync(
+                parent=parent,
+                child_links=_links(parent),
+                mapping={"input": "hello"},
+                config={},
+                org=organization,
+            )
+
+    def test_it_never_passes_on_the_score_of_the_others(
+        self, composite_parent, organization
+    ):
+        outcome = self._outcome(composite_parent, organization)
+
+        assert outcome.aggregate_score == pytest.approx(0.8)
+        assert outcome.aggregate_pass is False
+        assert incomplete_composite_reason(composite_parent, outcome) == (
+            "1 of 2 child evaluations failed. "
+            f"child-a: {outcome.child_results[0].error}"
+        )
+
+    def test_a_complete_composite_has_no_failure_reason(
+        self, composite_parent, organization
+    ):
+        outcome = self._outcome(composite_parent, organization, _fake_run_eval_func)
+
+        assert outcome.aggregate_pass is True
+        assert incomplete_composite_reason(composite_parent, outcome) is None
+
+    def test_without_aggregation_each_child_stands_alone(
+        self, composite_parent, organization
+    ):
+        composite_parent.aggregation_enabled = False
+
+        outcome = self._outcome(composite_parent, organization)
+
+        assert outcome.aggregate_pass is None
+        assert incomplete_composite_reason(composite_parent, outcome) is None
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        ("run", "status"), [(_child_a_fails, "error"), (_fake_run_eval_func, "success")]
+    )
+    def test_its_run_is_logged_as_an_error(
+        self, composite_parent, organization, run, status
+    ):
+        with (
+            patch("ee.usage.models.usage.APICallType"),
+            patch("ee.usage.models.usage.APICallLog") as log,
+        ):
+            self._outcome(composite_parent, organization, run)
+
+        assert log.objects.create.call_args.kwargs["status"] == status
+
+    def test_its_dataset_cell_is_an_error_with_the_reason(self, composite_metric, row):
+        with patch(
+            "model_hub.views.utils.evals.run_eval_func", side_effect=_child_a_fails
+        ):
+            CompositeEvaluationRunner(
+                user_eval_metric_id=composite_metric.id
+            ).run_prompt(row_ids=[row.id])
+
+        cell = Cell.objects.get(
+            column__source=SourceChoices.EVALUATION.value,
+            column__source_id=str(composite_metric.id),
+            row=row,
+        )
+        assert (cell.status, cell.value) == (CellStatus.ERROR.value, "error")
+        stored = json.loads(cell.value_infos)
+        assert stored["reason"].startswith("1 of 2 child evaluations failed. child-a: ")
+        assert [child["status"] for child in stored["children"]] == [
+            "failed",
+            "completed",
+        ]
+        parent = Evaluation.objects.get(
+            eval_template=composite_metric.template, parent_evaluation__isnull=True
+        )
+        assert parent.status == StatusChoices.FAILED
+        assert parent.error_message == stored["reason"]
+
+
+@pytest.mark.django_db
+class TestCodeChildWithoutInput:
+    """A user's code eval declares no required keys, so a mapping can miss it."""
+
+    CODE = "def evaluate(output=None, **kwargs):\n    return 'could not' not in output"
+
+    @pytest.fixture
+    def parent(self, composite_parent, child_a):
+        child_a.config = {
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomCodeEval",
+            "code": self.CODE,
+            "language": "python",
+            "required_keys": [],
+        }
+        child_a.save(update_fields=["config"])
+        return composite_parent
+
+    def _run(self, parent, organization, mapping, config=None):
+        ran = []
+
+        def run(_config, _mapping, template, *_args, **_kwargs):
+            ran.append(template.name)
+            return _fake_run_eval_func(_config, _mapping, template)
+
+        with patch("model_hub.views.utils.evals.run_eval_func", side_effect=run):
+            outcome = execute_composite_children_sync(
+                parent=parent,
+                child_links=_links(parent),
+                mapping=mapping,
+                config=config or {},
+                org=organization,
+            )
+        return ran, outcome
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            CODE,
+            "def evaluate(output, context):\n    return bool(context['row'])",
+            "def evaluate(output, **kwargs):\n    return bool(kwargs['reply'])",
+        ],
+        ids=["unread-kwargs", "context", "kwargs"],
+    )
+    def test_it_is_an_error_and_not_a_pass(self, parent, child_a, organization, code):
+        child_a.config["code"] = code
+        child_a.save(update_fields=["config"])
+
+        ran, outcome = self._run(
+            parent, organization, {"question": "Where?", "reply": "I could not."}
+        )
+
+        # It never ran, so nothing was scored or billed for it.
+        assert ran == ["child-b"]
+        code_child = outcome.child_results[0]
+        assert (code_child.status, code_child.score) == ("failed", None)
+        assert code_child.error == (
+            "This evaluation is missing input. Map each of these variables: output."
+        )
+        assert outcome.aggregate_pass is False
+
+    @pytest.mark.parametrize(
+        ("mapping", "config"),
+        [
+            ({"output": "I could not."}, None),
+            # An empty value is an input: whether it is allowed is not decided here.
+            ({"output": ""}, None),
+            ({"reply": "x"}, {"params": {"output": "fixed"}}),
+        ],
+        ids=["mapped", "mapped-to-an-empty-value", "fixed-by-a-param"],
+    )
+    def test_it_runs_when_a_variable_of_it_is_given(
+        self, parent, organization, mapping, config
+    ):
+        ran, outcome = self._run(parent, organization, mapping, config)
+
+        assert ran == ["child-a", "child-b"]
+        assert [cr.status for cr in outcome.child_results] == ["completed"] * 2
 
 
 # ---------------------------------------------------------------------------

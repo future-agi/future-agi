@@ -273,7 +273,10 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     _validate_external_platform_destination(config)
 
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = config.eval_template
     child_links = list(
@@ -347,6 +350,10 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     }
     config.save(update_fields=["eval_results", "updated_at"])
 
+    incomplete = incomplete_composite_reason(parent, outcome)
+    if incomplete is not None:
+        # Fails the run: the score of the other children is never sent.
+        raise ValueError(incomplete)
     _send_eval_result(config, value, reason)
 
 

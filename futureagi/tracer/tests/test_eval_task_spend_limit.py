@@ -725,7 +725,7 @@ class TestCompositeSpend:
         judged.failing = {"first"}
         entry = _entry(eval_task, observation_span, composite_config)
 
-        assert run_entry(entry) == EvalEntryStatus.COMPLETED
+        assert run_entry(entry) == EvalEntryStatus.ERRORED
         assert _costs(eval_task) == [(entry.id, None), (entry.id, Decimal("0.6"))]
         assert spend_gate(eval_task) == "spend unknown"
 

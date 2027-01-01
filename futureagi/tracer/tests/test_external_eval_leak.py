@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+from model_hub.types import CompositeChildResult
 from tfc.constants.api_calls import APICallStatusChoices
 from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
 from tracer.utils import external_eval as external_eval_module
@@ -352,6 +353,49 @@ def test_the_composite_result_save_writes_only_the_result(user, workspace, templ
     row = _reload(config)
     assert row.name == "external-leak"
     assert row.eval_results["composite"] is True
+
+
+def test_a_composite_with_a_failed_child_sends_no_score(user, workspace, template):
+    parent = EvalTemplate.objects.create(
+        name="external-composite",
+        organization=user.organization,
+        eval_type="llm",
+        template_type="composite",
+        aggregation_enabled=True,
+        config={},
+    )
+    CompositeEvalChild.objects.create(parent=parent, child=template, order=0)
+    config = _make_config(user, workspace, parent)
+    outcome = SimpleNamespace(
+        aggregate_score=1.0,
+        aggregate_pass=False,
+        summary="one failed",
+        child_results=[
+            CompositeChildResult(child_id="1", child_name="tone", order=0, score=1.0),
+            CompositeChildResult(
+                child_id="2",
+                child_name="facts",
+                order=1,
+                status="failed",
+                error="No key",
+            ),
+        ],
+    )
+
+    with (
+        patch(
+            "model_hub.utils.composite_execution.execute_composite_children_sync",
+            return_value=outcome,
+        ),
+        patch.object(external_eval_module, "_send_eval_result") as send,
+        pytest.raises(ValueError) as raised,
+    ):
+        external_eval_module._execute_composite_on_external_platform(config)
+
+    assert str(raised.value) == "1 of 2 child evaluations failed. facts: No key"
+    send.assert_not_called()
+    children = _reload(config).eval_results["children"]
+    assert [child["status"] for child in children] == ["completed", "failed"]
 
 
 def test_the_completed_status_save_writes_only_the_status(config):
