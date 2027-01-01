@@ -44,6 +44,13 @@ from tracer.utils import pii_scrubber
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
+from tracer.utils.pii_hide_io import (
+    hide_io_in_attributes,
+    hide_io_in_events,
+    hide_io_in_metadata,
+    hide_io_in_span,
+    hide_io_value,
+)
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
     IdSigner,
@@ -59,7 +66,11 @@ from tracer.utils.pii_scrubber import (
     scrub_pii_in_value,
     scrub_span_attributes,
 )
-from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.pii_settings import (
+    get_pii_settings_for_projects,
+    hides_io,
+    project_ingest_hides_io,
+)
 from tracer.utils.prompt_linking import resolve_prompt_version_and_label
 from tracer.utils.semantic_conventions import get_attribute
 
@@ -260,6 +271,15 @@ def _batch_cache(caches: dict[str, ScrubCache] | None, name: str) -> ScrubCache 
     return None if caches is None else caches.setdefault(name, {})
 
 
+def hide_io_in_otel_spans(spans: list, pii_settings: dict[str, bool]) -> None:
+    """Hide, in place, the content of each span whose project is redacted in the
+    ``hide_io`` mode by *pii_settings*. Called before the scrubs, which then scan
+    only what is left (``pii_hide_io``)."""
+    for span in spans:
+        if isinstance(span, dict) and hides_io(pii_settings, _project_name(span)):
+            hide_io_in_span(span)
+
+
 def scrub_otel_span_fields(
     spans: list,
     pii_settings: dict[str, bool],
@@ -392,6 +412,7 @@ def scrub_pii_in_otel_spans(
     link's attributes get the content-key rule. The fields conversion fills from
     the ids, the end user's ids, the span ids of the links and other
     attributes are scrubbed after it (``scrub_converted_otel_span``).
+    The content of a span whose project uses the ``hide_io`` mode is hidden first.
     Raises ``SpanFieldValueError``, before anything is scrubbed, when the status
     of a span of such a project is not one of its choices, ``PIIScrubError`` when
     such a span cannot be scrubbed, and ``ValueError`` when its resource
@@ -420,6 +441,8 @@ def scrub_pii_in_otel_spans(
             model = get_attribute(attributes, "model_name")
             if isinstance(model, str):
                 pricing_models[index] = model
+    hide_io_in_otel_spans(spans, pii_settings)
+    views = [_flat_view(span) for span in span_dicts]
     scrub_pii_in_span_views(views, pii_settings)
     for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
@@ -489,6 +512,9 @@ def scrub_pii_in_otel_spans(
 #
 # Text that scrubbing changed is cut to its column's length: a token can be
 # longer than the value it replaces.
+#
+# In the ``hide_io`` mode the content fields are hidden before all of this
+# (``_hide_row_io``).
 _SPAN_ROW_STRUCTURAL_FIELDS = frozenset(
     {
         "project",
@@ -558,6 +584,14 @@ _SPAN_ROW_CONTENT_FIELDS = (
     "status_message",
     "tags",
 )
+# How ``_hide_row_io`` treats a row in the ``hide_io`` mode. These text fields
+# name or label the span and are only scanned; an object keeps its names; a list
+# column stays a list. Any field no table names is hidden whole.
+_SPAN_ROW_LABEL_FIELDS = frozenset(
+    {"model", "provider", "operation_name", "semconv_source", "name", "tags"}
+)
+_ROW_METADATA_FIELDS = frozenset({"metadata", "model_parameters"})
+_SPAN_ROW_LIST_FIELDS = frozenset({"input_images", "eval_input"})
 
 
 class SpanFieldValueError(ValueError):
@@ -786,6 +820,37 @@ def insert_changed_span(span: ObservationSpan) -> bool:
         log_span_id_collision(span.project_id)
         return False
     return True
+
+
+def _hide_row_io(row: dict) -> None:
+    """Hide, in place, the content of an ``ObservationSpan`` field dict, before it
+    is scanned. The legacy copy of the attributes stays the same object when it
+    was one."""
+    attributes = row.get("span_attributes")
+    shares_attributes = row.get("eval_attributes") is attributes
+    for field, value in list(row.items()):
+        if (
+            value is None
+            or field in _SPAN_ROW_STRUCTURAL_FIELDS
+            or field in _SPAN_ROW_CHOICE_FIELDS
+            or field in _SPAN_ROW_ID_FIELDS
+            or field in _SPAN_ROW_LABEL_FIELDS
+        ):
+            continue
+        if field in _ROW_METADATA_FIELDS:
+            row[field] = hide_io_in_metadata(value)
+        elif field == "span_events" and isinstance(value, list):
+            row[field] = hide_io_in_events(value)
+        elif field in _SPAN_ROW_LIST_FIELDS and isinstance(value, list):
+            row[field] = []
+        elif isinstance(value, dict) and (
+            field == "resource_attributes" or field in _END_USER_ID_ROW_FIELDS
+        ):
+            row[field] = hide_io_in_attributes(value)
+        else:
+            row[field] = hide_io_value(value)
+    if attributes is not None and shares_attributes:
+        row["eval_attributes"] = row["span_attributes"]
 
 
 def _is_event(entry: object) -> bool:
@@ -1148,12 +1213,25 @@ def _redacting_rows(rows: list[dict]) -> list[dict]:
     return targets
 
 
+def _hiding_projects(rows: list[dict]) -> set:
+    """The keys of the projects of *rows*, which redact, in the ``hide_io`` mode."""
+    projects = {row["project"].pk: row["project"] for row in rows}
+    return {pk for pk, project in projects.items() if project_ingest_hides_io(project)}
+
+
 def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
     targets = _redacting_rows(rows)
     if not targets:
         return
     require_engines()
+    hiding = _hiding_projects(targets)
     for row in targets:
+        if row["project"].pk in hiding:
+            for field in ("input", "output", "error"):
+                if field in row:
+                    row[field] = hide_io_value(row[field])
+            if row.get("metadata") is not None:
+                row["metadata"] = hide_io_in_metadata(row["metadata"])
         for field in ("name", "input", "output", "metadata", "tags", "error"):
             value = row.get(field)
             if value is not None:
@@ -1198,6 +1276,9 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     A string that is wholly one base64 data URI of media (an inline image) keeps
     its payload; only its type and parameters are scanned.
 
+    A row of a project in the ``hide_io`` mode has its content hidden first
+    (``_hide_row_io``); the rules above then apply to what is left.
+
     Raises ``SpanFieldValueError``, before anything is scrubbed, when a choice
     field of such a row holds a value outside its choices, and its subclass
     ``SpanIdCollisionError`` for ambiguous identities. With ``partial=True``,
@@ -1211,6 +1292,10 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     sent_users = [_sent_end_user_ids(row) for row in rows]
     original_pks = [str(row.get("pk", row.get("id"))) for row in rows]
     try:
+        hiding = _hiding_projects(targets)
+        for row in targets:
+            if row["project"].pk in hiding:
+                _hide_row_io(row)
         # The batch scrubber groups by project name; the project id stands in for
         # it, so each project keeps its own results.
         views = []
@@ -1385,7 +1470,9 @@ def _scrub_converted_attributes(row: dict, cache: ScrubCache | None) -> None:
         row["eval_attributes"] = scrub_column_source_values(legacy, cache=cache)
 
 
-def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> None:
+def scrub_converted_otel_span(
+    parsed: dict, cache: ScrubCache | None = None, *, hide_io: bool = False
+) -> None:
     """Scrub, in place, what conversion of a span of a redacting project filled
     from values the scrub before it does not reach, by bulk create's rule:
     ``_CONVERTED_TEXT_FIELDS`` whole, and ``_CONVERTED_ID_FIELDS`` with the same
@@ -1401,6 +1488,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     names it by that token. *parsed* is the converter's result; the single-span
     and batch paths both call this, so the same span is stored the same way by
     either. Whole-value results are kept in *cache* when one is given.
+    With *hide_io*, the content columns are hidden whatever attribute conversion
+    filled them from (``_hide_row_io``).
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then not store the span. No error carries a value.
@@ -1409,6 +1498,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     row = parsed["observation_span"]
     sign = _id_signer(row["project"].pk)
     try:
+        if hide_io:
+            _hide_row_io(row)
         for field in (*_CONVERTED_ID_FIELDS, *_CONVERTED_TEXT_FIELDS):
             value: object = row.get(field)
             if value is not None and not _is_otel_hex_id(field, value):
@@ -1443,7 +1534,11 @@ def scrub_converted_otel_spans(
         sent = _row_ids(row)
         pk = str(row["id"])
         if name is not None and pii_settings.get(name, False):
-            scrub_converted_otel_span(result, _batch_cache(caches, name))
+            scrub_converted_otel_span(
+                result,
+                _batch_cache(caches, name),
+                hide_io=hides_io(pii_settings, name),
+            )
         pairs = list(zip(sent, _row_ids(row), strict=True))
         # Normalization drops non-hex links. A supplied token still refuses
         # its source span even if no link target survived conversion.

@@ -10,6 +10,7 @@ from typing import cast
 
 import structlog
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
@@ -23,6 +24,7 @@ from integrations.transformers.langfuse_transformer import (
     explicit_observation_cost,
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
@@ -44,12 +46,17 @@ from tracer.utils.create_otel_span import (
     redact_span_id,
     rejected_id_groups,
 )
+from tracer.utils.pii_hide_io import hide_io_in_metadata, hide_io_value
 from tracer.utils.pii_scrubber import (
     PIIScrubError,
     scrub_pii_in_metadata,
     scrub_pii_in_value,
 )
-from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
+from tracer.utils.pii_settings import (
+    get_pii_settings_for_projects,
+    project_ingest_hides_io,
+    project_workspace,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -82,6 +89,10 @@ _FIELD_COLUMNS: dict[str, tuple[tuple[type[models.Model], str], ...]] = {
 # A score's free-text fields, stored on its eval log. ``value`` is listed for a
 # client that sends text there: a string is redacted, a number passes unchanged.
 _SCORE_PII_FIELDS = ("comment", "stringValue", "value")
+# The fields above that the ``hide_io`` mode hides, on a trace, an observation or
+# a score. Names, tags, the model and a score's own value are only scanned.
+_HIDDEN_CONTENT_FIELDS = ("input", "output", "statusMessage", "comment")
+_HIDDEN_METADATA_FIELDS = ("metadata", "modelParameters")
 # Set by ``redact_langfuse_traces`` on a trace that keeps no end user
 # (``drops_end_user``). The trace keeps its redacted userId, which its spans'
 # user.id attribute is filled from, but ``upsert_langfuse_trace`` derives no end
@@ -172,10 +183,29 @@ def _cut_to_columns(field: str, value: object, scrubbed: object) -> object:
     return scrubbed[: min(limits)] if limits else scrubbed
 
 
-def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
+def _project_hides_io(project_pk: object) -> bool:
+    """Whether project *project_pk*, which redacts, uses the ``hide_io`` mode."""
+    try:
+        project = Project.no_workspace_objects.filter(pk=str(project_pk)).first()
+    except ValidationError:  # not an id a project can have
+        return False
+    return project is not None and project_ingest_hides_io(project)
+
+
+def _redacted_fields(
+    body: dict, fields: tuple[str, ...], *, hide_io: bool = False
+) -> dict:
     """A copy of *body* with its *fields* scrubbed (strict) and redacted text cut
-    to its columns (``_cut_to_columns``)."""
+    to its columns (``_cut_to_columns``). With *hide_io*, its content is hidden
+    first."""
     redacted = dict(body)
+    if hide_io:
+        for field in _HIDDEN_CONTENT_FIELDS:
+            if field in redacted:
+                redacted[field] = hide_io_value(redacted[field])
+        for field in _HIDDEN_METADATA_FIELDS:
+            if field in redacted:
+                redacted[field] = hide_io_in_metadata(redacted[field])
     for field in fields:
         value: object = redacted.get(field)
         if value is not None:
@@ -307,6 +337,9 @@ def redact_langfuse_traces(
     (``redact_session_id``); one whose redaction changed without a signer keeps
     no session (``drops_session``): its copy's ``sessionId`` becomes None.
 
+    A project in the ``hide_io`` mode keeps no input, output, metadata, model
+    parameters, status message or score comment: they are hidden before the scan.
+
     Without a signer, even the first observation is refused if redaction
     changes its id or a reference. Literal tokens are reserved in either mode.
     Check the request before any write; put affected trace ids in *refused*
@@ -315,6 +348,7 @@ def redact_langfuse_traces(
     if redact and not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
     try:
+        hide_io = redact and bool(assembled_traces) and _project_hides_io(project_pk)
         redacted: list[dict] = []
         groups = []
         for trace in assembled_traces:
@@ -324,7 +358,7 @@ def redact_langfuse_traces(
                 )
                 redacted.append(_unmarked(trace))
                 continue
-            scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
+            scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS, hide_io=hide_io)
             for mark in _INTERNAL_TRACE_MARKS:
                 scrubbed.pop(mark, None)
             user_id = scrubbed.get("userId")
@@ -342,14 +376,18 @@ def redact_langfuse_traces(
                     log_session_dropped(project_pk)
             scrubbed["observations"] = [
                 (
-                    _redacted_fields(obs, _OBSERVATION_PII_FIELDS)
+                    _redacted_fields(obs, _OBSERVATION_PII_FIELDS, hide_io=hide_io)
                     if isinstance(obs, dict)
                     else obs
                 )
                 for obs in trace.get("observations") or []
             ]
             scrubbed["scores"] = [
-                _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
+                (
+                    _redacted_fields(s, _SCORE_PII_FIELDS, hide_io=hide_io)
+                    if isinstance(s, dict)
+                    else s
+                )
                 for s in trace.get("scores") or []
             ]
             span_ids = {}

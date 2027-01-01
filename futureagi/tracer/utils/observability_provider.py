@@ -57,12 +57,22 @@ from tracer.utils.otel import (
     ResourceLimitError,
     get_or_create_project,
 )
+from tracer.utils.pii_hide_io import (
+    hide_io_in_attributes,
+    hide_io_in_raw_log,
+    hide_io_value,
+)
 from tracer.utils.pii_scrubber import (
+    HIDDEN_IO,
     PIIScrubError,
     scrub_pii_in_value,
     scrub_span_attributes,
 )
-from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
+from tracer.utils.pii_settings import (
+    get_pii_settings_for_projects,
+    project_ingest_hides_io,
+    project_workspace,
+)
 from tracer.utils.retell import PROVIDER_LOG_ISSUE_MESSAGES, normalize_retell_data
 from tracer.utils.twilio_calls import normalize_twilio_data
 from tracer.utils.usage_emit import emit_span_ingestion_usage
@@ -2263,13 +2273,50 @@ def _rebuilt_provider_log_issues(issues_json, messages) -> str:
     return json.dumps(rebuilt)
 
 
-def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
-    """Redact one normalised call in place, before its span is built.
+def _raw_log_paths_kept_hidden(provider: str) -> frozenset[_RawLogPath]:
+    """The paths of a raw call payload the ``hide_io`` mode keeps: those its
+    readers find, filter, cost and replay a call by, and the phone numbers, which
+    the scrub then masks. The recordings are the call's content."""
+    paths = _RAW_LOG_KEEP.get(provider, ()) + _RAW_LOG_PHONE_PATHS.get(provider, ())
+    return frozenset(
+        path
+        for path in paths
+        if not any("recording" in str(part).lower() for part in path)
+    )
+
+
+def _hide_pulled_call_io(normalized_data: dict, provider: str) -> None:
+    """Hide, in place, the content of one normalised call of a project in the
+    ``hide_io`` mode; what is left is then scrubbed."""
+    attrs = normalized_data.get("span_attributes")
+    if attrs:
+        hidden = hide_io_in_attributes(attrs)
+        if "raw_log" in attrs:
+            hidden["raw_log"] = hide_io_in_raw_log(
+                attrs["raw_log"], _raw_log_paths_kept_hidden(provider)
+            )
+        normalized_data["span_attributes"] = hidden
+    # The scrub cuts the provider log's issues again from their whole messages.
+    messages = normalized_data.get(PROVIDER_LOG_ISSUE_MESSAGES)
+    if isinstance(messages, list):
+        normalized_data[PROVIDER_LOG_ISSUE_MESSAGES] = [HIDDEN_IO] * len(messages)
+    for key in ("input", "output"):
+        if key in normalized_data:
+            normalized_data[key] = hide_io_value(normalized_data[key])
+
+
+def _scrub_pulled_call(
+    normalized_data: dict, provider: str, *, hide_io: bool = False
+) -> None:
+    """Redact one normalised call in place, before its span is built. With
+    *hide_io*, its content is hidden first.
 
     Raises ``PIIScrubError``: the scrubber's own for a failure a retry may
     clear, ``_PulledCallScrubFailed`` for anything else. Neither carries a value.
     """
     try:
+        if hide_io:
+            _hide_pulled_call_io(normalized_data, provider)
         # Whole provider-log messages (Retell): read here, never exported.
         issue_messages = normalized_data.pop(PROVIDER_LOG_ISSUE_MESSAGES, None)
         attrs = normalized_data.get("span_attributes")
@@ -2515,6 +2562,7 @@ def process_and_store_logs(
     redact = bool(logs) and _pii_redaction_enabled(project)
     if redact and not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+    hide_io = redact and project_ingest_hides_io(project)
 
     # Read before any normaliser runs, so nothing of a deleted call (its
     # recording included) is fetched or stored again.
@@ -2582,7 +2630,7 @@ def process_and_store_logs(
 
         if redact:
             try:
-                _scrub_pulled_call(normalized_data, provider.provider)
+                _scrub_pulled_call(normalized_data, provider.provider, hide_io=hide_io)
             except _PulledCallScrubFailed as exc:
                 # A retry would fail the same way: skip this call like one that
                 # cannot be normalised. Nothing of it is exported. The
