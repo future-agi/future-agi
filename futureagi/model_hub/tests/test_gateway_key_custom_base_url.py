@@ -473,12 +473,17 @@ def test_jev_reports_no_key_for_a_custom_typesafe_host(org):
         _get_typesafe_api_key(org.id)
 
 
-def test_prompt_generation_never_uses_customer_gateway_keys(org, monkeypatch):
+def _prompt_generation_deployment(monkeypatch, *, is_cloud):
+    """A deployment whose only platform key is AGENTCC_INTERNAL_API_KEY."""
     from django.conf import settings
 
     monkeypatch.delattr(settings, "AGENTCC_INTERNAL_API_KEY", raising=False)
+    monkeypatch.setattr(settings, "EE_LICENSE_KEY", "", raising=False)
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm._is_cloud_deployment", lambda: is_cloud
+    )
     for var in (
-        "AGENTCC_INTERNAL_API_KEY",
+        "EE_LICENSE_KEY",
         "GOOGLE_APPLICATION_CREDENTIALS",
         "GOOGLE_CLOUD_PROJECT",
         "PROMPT_GENERATE_MODEL",
@@ -489,13 +494,34 @@ def test_prompt_generation_never_uses_customer_gateway_keys(org, monkeypatch):
         "ANTHROPIC_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")
+
+
+def test_prompt_generation_on_cloud_never_uses_customer_gateway_keys(org, monkeypatch):
+    _prompt_generation_deployment(monkeypatch, is_cloud=True)
     save_gateway_key(org, "openai", f"https://{HOST}")
     save_gateway_key(org, "anthropic", "https://api.anthropic.com", key="vendor-key")
 
-    with pytest.raises(PromptGenerateCredentialsError):
-        resolve_prompt_generate_llm_config(
-            default_model_name="", organization_id=org.id
-        )
+    resolved = resolve_prompt_generate_llm_config(organization_id=org.id)
+
+    assert resolved.source == "platform_default"
+    assert resolved.provider == "vertex_ai"
+    assert resolved.api_key is None
+
+
+def test_self_hosted_prompt_generation_skips_a_key_for_a_custom_host(org, monkeypatch):
+    _prompt_generation_deployment(monkeypatch, is_cloud=False)
+    save_gateway_key(org, "openai", f"https://{HOST}")
+
+    with pytest.raises(PromptGenerateCredentialsError, match="Provider API Keys"):
+        resolve_prompt_generate_llm_config(organization_id=org.id)
+
+    save_gateway_key(org, "anthropic", "https://api.anthropic.com", key="vendor-key")
+    resolved = resolve_prompt_generate_llm_config(organization_id=org.id)
+
+    assert resolved.source == "org_byok_fallback"
+    assert resolved.provider == "anthropic"
+    assert resolved.api_key == "vendor-key"
 
 
 def test_speech_handlers_refuse_a_key_for_a_custom_host(org):
