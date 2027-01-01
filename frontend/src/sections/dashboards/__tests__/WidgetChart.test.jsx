@@ -2582,6 +2582,27 @@ describe("WidgetChart — bar vs stacked_bar horizontal rendering", () => {
     h.query.data = multiBreakdownResult;
   });
 
+  it("draws proportional bars below one, including widths under 1%", () => {
+    const response = queryResult([]);
+    response.data.result.metrics[0].series = [0.4, 0.05, 0.002, 0].map(
+      (value, i) => ({
+        name: `model-${i}`,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value }],
+      }),
+    );
+    h.query.data = response;
+    const widget = { ...baseWidget, chart_config: { chart_type: "bar" } };
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+
+    const bars = screen.getAllByTestId("horizontal-bar-segment");
+    expect(bars.map((bar) => getComputedStyle(bar).width)).toEqual([
+      "100%",
+      "12.5%",
+      "0.5%",
+      "0%",
+    ]);
+  });
+
   it("renders one row per series for bar and segmented per-metric rows for stacked_bar", () => {
     const barWidget = {
       id: "w-bar",
