@@ -2303,15 +2303,16 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
     platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
-    valid_operation_types = {
-        "classify",
-        "extract_entities",
-        "extract_json",
-        "execute_code",
-        "conditional",
-        "vector_db",
-        "api_call",
+    operation_type_to_source = {
+        "classify": SourceChoices.CLASSIFICATION.value,
+        "extract_entities": SourceChoices.EXTRACTED_ENTITIES.value,
+        "extract_json": SourceChoices.EXTRACTED_JSON.value,
+        "execute_code": SourceChoices.PYTHON_CODE.value,
+        "conditional": SourceChoices.CONDITIONAL.value,
+        "vector_db": SourceChoices.VECTOR_DB.value,
+        "api_call": SourceChoices.API_CALL.value,
     }
+    valid_operation_types = set(operation_type_to_source)
 
     @validated_request(
         request_serializer=RerunOperationRequestSerializer,
@@ -2347,6 +2348,18 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
             )
             if not column:
                 return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
+
+            expected_source = self.operation_type_to_source[operation_type]
+            if column.source not in self.operation_type_to_source.values():
+                return self._gm.bad_request(
+                    "Cannot rerun an operation on a column that was not created by "
+                    "a dynamic operation."
+                )
+            if column.source != expected_source:
+                return self._gm.bad_request(
+                    f"Cannot rerun operation '{operation_type}' on a column created "
+                    f"by '{column.source}'."
+                )
 
             effective_metadata = dict(column.metadata or {})
 
