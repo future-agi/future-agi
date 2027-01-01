@@ -18,7 +18,6 @@ import { enqueueSnackbar } from "notistack";
 const PricingV2 = () => {
   const { user } = useAuthContext();
   const navigate = useNavigate();
-  const [meetModalOpen, setMeetModalOpen] = useState(false);
   const planRef = useRef();
   const [containerHeight, setContainerHeight] = useState("2780px");
   const { data } = useQuery({
@@ -60,12 +59,6 @@ const PricingV2 = () => {
     }
   };
 
-  const redirectEnterprise = () => {
-    window.open(
-      "https://meetings.hubspot.com/salil-kolhe/future-agi-enterprise-plan-query?uuid=c3f1bb4d-2bec-42ab-aac2-652ade745180",
-      "_blank",
-    );
-  };
   const { mutate: createAutoRechargeSession } = useMutation({
     mutationFn: (data) =>
       axios.post(endpoints.stripe.createAutoRechargeSession, data),
@@ -131,9 +124,6 @@ const PricingV2 = () => {
           }
         />
         <EnterPrisePricingCard
-          redirect={redirectEnterprise}
-          meetModalOpen={meetModalOpen}
-          setMeetModalOpen={setMeetModalOpen}
           currentPlan={data?.tier === activePlan.TIER_CUSTOM}
         />
       </Box>
@@ -161,11 +151,7 @@ const PricingV2 = () => {
             grows with your needs
           </Typography>
         </Box>
-        <CalculatePricing
-          meetModalOpen={meetModalOpen}
-          setMeetModalOpen={setMeetModalOpen}
-          redirect={redirectGrowth}
-        />
+        <CalculatePricing redirect={redirectGrowth} />
       </Box>
       <div
         style={{
@@ -246,12 +232,7 @@ const PricingV2 = () => {
             zIndex: 2,
           }}
         >
-          <PlanBreakdown
-            redirectGrowth={redirectGrowth}
-            meetModalOpen={meetModalOpen}
-            setMeetModalOpen={setMeetModalOpen}
-            // redirectEnterprise={redirectEnterprise}
-          />
+          <PlanBreakdown redirectGrowth={redirectGrowth} />
         </Box>
       </div>
     </Box>
