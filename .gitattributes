@@ -62,3 +62,6 @@ futureagi/tracer/services/clickhouse/v2/observed_catalog/** text eol=lf
 # Known-failures list is an independent line set; union merge avoids
 # unnecessary merge conflicts when concurrent PRs update different entries.
 .github/ee-overlay-known-failures.txt merge=union
+
+# Historical benchmark inputs are verified by their exact byte hashes.
+futureagi/tracer/tests/fixtures/feed_member_ab/*.txt -text
