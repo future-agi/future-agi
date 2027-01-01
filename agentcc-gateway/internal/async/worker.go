@@ -520,11 +520,29 @@ func (w *Worker) processSharedJob(jobID string) {
 	}
 	snap.ExpiresAt = completedAt.Add(ttl)
 
-	if finishErr := w.store.redis.finishLease(lease, snap); finishErr != nil && !errors.Is(finishErr, ErrLeaseLost) {
+	snap.Request = nil // nothing reads it now, and the record has to have room for the answer
+	finishErr := w.store.redis.finishLease(lease, snap)
+	if errors.Is(finishErr, ErrPayloadTooLarge) {
+		slog.Warn("async job result exceeds the shared store limit", "job_id", jobID)
+		snap.Status, snap.Response, snap.Error = StatusFailed, nil, errResultTooLarge()
+		finishErr = w.store.redis.finishLease(lease, snap)
+	}
+	if finishErr != nil && !errors.Is(finishErr, ErrLeaseLost) {
 		slog.Warn("failed to persist async job completion", "job_id", jobID, "error", finishErr)
 	}
 
 	logAsyncOutcome(ctx, jobID, callErr)
+}
+
+// errResultTooLarge is the error of a job that ran, with an answer that the
+// shared store has no room for.
+func errResultTooLarge() *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusInsufficientStorage,
+		Type:    models.ErrTypeServer,
+		Code:    "result_too_large",
+		Message: "The job ran, but its result is larger than this gateway can store. Ask for a shorter answer, or send the request without async.",
+	}
 }
 
 func (w *Worker) processJob(jobID string) {

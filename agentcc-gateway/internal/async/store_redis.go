@@ -97,6 +97,8 @@ type storedJob struct {
 	// A record without them decodes to a job that has none.
 	CallerMetadataKeys []string               `json:"caller_metadata_keys,omitempty"`
 	Routing            *models.RoutingOptions `json:"routing,omitempty"`
+	// FallbackPolicy is Routing's, which leaves it out of its own JSON.
+	FallbackPolicy *models.RequestFallbackPolicy `json:"fallback_policy,omitempty"`
 }
 
 func sanitizeMetadataForRedis(m map[string]string) map[string]string {
@@ -136,6 +138,9 @@ func encodeStoredJob(j *Job) ([]byte, error) {
 		CallerMetadataKeys: j.CallerMetadataKeys,
 		Routing:            j.Routing,
 	}
+	if j.Routing != nil {
+		rec.FallbackPolicy = j.Routing.FallbackPolicy
+	}
 	return json.Marshal(rec)
 }
 
@@ -161,6 +166,9 @@ func decodeStoredJob(raw string) (*Job, error) {
 	var rec storedJob
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 		return nil, err
+	}
+	if rec.Routing != nil {
+		rec.Routing.FallbackPolicy = rec.FallbackPolicy
 	}
 	return &Job{
 		ID:             rec.ID,

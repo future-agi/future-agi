@@ -7,6 +7,20 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Async jobs in Redis keep their fallback settings and large answers
+
+- A job that waits in Redis runs with the fallback settings of its request.
+- The answer of a job with a large request is kept. Before, a request and an answer that
+  were over the size limit together ended the job as `job_interrupted`.
+- An answer that is over the limit alone ends the job with the error `result_too_large`
+  (507).
+
+**Who notices:** callers of async chat on a gateway with Redis. **What to do:** after
+`result_too_large`, ask for a shorter answer, or send the request without async.
+
+Proof: `TestStoredJobKeepsTheFallbackPolicy`, `TestAFallbackPolicyIsAJobRoutingOption`,
+`TestRedisWorkerRunsWithTheFallbackPolicy`, `TestRedisWorkerKeepsTheAnswerOfALargeRequest`.
+
 ### The gateway keeps the last token counts of a stream
 
 - On `/v1beta/models/{model}:streamGenerateContent` and `/v1/messages`, the provider's own stream
