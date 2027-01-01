@@ -15,6 +15,7 @@ from agentcc.services.config_push import (
     UNBUILDABLE_ERRORS,
     pushed_guardrails,
 )
+from agentcc.services.ip_allowlist import adds_ip_entries
 from tfc import ee_gating
 from tfc.capabilities import service as capability_service
 from tfc.ee_gating import EEFeature
@@ -32,10 +33,11 @@ def require_licence_to_turn_on(
     self_hosted: Collection[EEFeature] = (),
 ) -> None:
     """Raise ``FeatureUnavailable`` when ``config`` turns on data masking,
-    Protect or audit export and the organization may not use it.
+    Protect, audit export or the IP lists and the organization may not use it.
 
     A feature that ``active``, the version it replaces, already runs is not
-    checked: its settings can be kept, changed or turned off.
+    checked: its settings can be kept, changed or turned off. The IP lists are
+    the exception: entries can be kept or taken off, and a new one is checked.
 
     Off the cloud only the features in ``self_hosted`` are checked. Self-hosted
     users turn the others on without a licence today, and keep that.
@@ -55,6 +57,14 @@ def require_licence_to_turn_on(
         turned_on.append(EEFeature.PROTECT)
     if _is_on(config.audit) and not _is_on(stored.audit):
         turned_on.append(EEFeature.AUDIT_LOGS)
+    if _is_on(config.ip_acl) and (
+        not _is_on(stored.ip_acl)
+        or any(
+            adds_ip_entries(config.ip_acl.get(name), stored.ip_acl.get(name))
+            for name in ("allow", "deny")
+        )
+    ):
+        turned_on.append(EEFeature.IP_ALLOWLIST)
     if not on_cloud:
         turned_on = [feature for feature in turned_on if feature in self_hosted]
     for feature in turned_on:

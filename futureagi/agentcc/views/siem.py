@@ -41,6 +41,7 @@ from agentcc.services import siem_destinations as service
 from agentcc.services.siem_hec import test_connection
 from agentcc.services.siem_settings import export_enabled
 from tfc.constants.levels import Level
+from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -140,6 +141,13 @@ class _SIEMView(APIView):
     def _organization(request):
         return getattr(request, "organization", None)
 
+    def _require_siem_export(self, request):
+        organization = self._organization(request)
+        check_ee_feature(
+            EEFeature.SIEM_EXPORT,
+            org_id=str(organization.id) if organization is not None else None,
+        )
+
     def _refused(self, exc):
         if isinstance(exc, service.AuditUnavailable):
             return self._gm.custom_error_response(
@@ -216,6 +224,7 @@ class SIEMDestinationListView(_SIEMView):
         reject_unknown_fields=True,
     )
     def post(self, request):
+        self._require_siem_export(request)
         try:
             destination, secret = service.create(
                 self._organization(request), request.user, dict(request.validated_data)
@@ -252,8 +261,17 @@ class SIEMDestinationDetailView(_SIEMView):
         destination = self._destination(request, pk)
         if destination is None:
             return self._gm.not_found("SIEM destination not found")
+        # Allow purely disabling an existing destination so orgs that detach
+        # the Security Pack can shut off export; require entitlement for any
+        # other modification or re-enable.
+        payload = dict(request.validated_data)
+        is_pure_disable = (
+            set(payload.keys()) == {"enabled"} and payload.get("enabled") is False
+        )
+        if not is_pure_disable:
+            self._require_siem_export(request)
         try:
-            service.update(destination, request.user, dict(request.validated_data))
+            service.update(destination, request.user, payload)
         except (service.DestinationError, service.AuditUnavailable) as exc:
             return self._refused(exc)
         destination.refresh_from_db()
@@ -285,6 +303,7 @@ class SIEMDestinationRotateView(_SIEMView):
         reject_unknown_fields=True,
     )
     def post(self, request, pk):
+        self._require_siem_export(request)
         destination = self._destination(request, pk)
         if destination is None:
             return self._gm.not_found("SIEM destination not found")
@@ -352,6 +371,7 @@ class SIEMDeliveryRetryView(_SIEMDeliveryActionView):
         reject_unknown_fields=True,
     )
     def post(self, request, pk):
+        self._require_siem_export(request)
         return self._act(request, pk)
 
 
@@ -378,6 +398,7 @@ class SIEMConnectionTestView(_SIEMView):
         reject_unknown_fields=True,
     )
     def post(self, request):
+        self._require_siem_export(request)
         try:
             result = test_connection(dict(request.validated_data))
         except service.DestinationError as exc:

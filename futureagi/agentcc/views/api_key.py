@@ -51,6 +51,7 @@ from agentcc.services import (
 from agentcc.services.api_key_scope import scope_api_keys_for_request, workspace_of
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.ip_allowlist import adds_ip_entries
 from agentcc.services.key_budget_follow import (
     follow_key_budget_after_rename,
     follow_key_budget_on_rotation,
@@ -68,6 +69,7 @@ from agentcc.services.key_metadata import (
 )
 from agentcc.services.managed_models_default import ensure_first_org_config
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
@@ -351,6 +353,15 @@ class AgentccAPIKeyViewSet(
                 else request.user
             )
 
+            # A key that replaces another one may have the addresses of that key,
+            # or fewer, without the Security Pack: a leaked key must stay
+            # replaceable. Any other address needs the pack.
+            if adds_ip_entries(
+                data.get("allowed_ips"),
+                key_allowed_ips(source_key.metadata) if source_key is not None else [],
+            ):
+                check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
+
             provision_kwargs = {
                 "name": data["name"],
                 "owner": data.get("owner", ""),
@@ -491,6 +502,8 @@ class AgentccAPIKeyViewSet(
             return self._gm.not_found("API key not found")
         except AgentccProject.DoesNotExist:
             return self._gm.not_found("Project not found")
+        except FeatureUnavailable:
+            raise
         except GatewayClientError as e:
             return self._gateway_failed("api_key_create_gateway_error", e)
         except Exception as e:
@@ -743,6 +756,12 @@ class AgentccAPIKeyViewSet(
             ):
                 return self._gm.forbidden_response(refusal)
 
+            # Addresses can be taken off without the Security Pack.
+            if org is not None and adds_ip_entries(
+                data.get("allowed_ips"), key_allowed_ips(api_key.metadata)
+            ):
+                check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
+
             # Read first: update_key changes api_key in place.
             before = {field: _key_field_value(api_key, field) for field in data}
             old_name = api_key.name
@@ -789,6 +808,8 @@ class AgentccAPIKeyViewSet(
 
         except Http404:
             return self._gm.not_found("API key not found")
+        except FeatureUnavailable:
+            raise
         except GatewayClientError as e:
             return self._gateway_failed("api_key_update_gateway_error", e)
         except Exception as e:

@@ -60,6 +60,8 @@ class EEFeature(str, Enum):
     PROJECT_RBAC = "project_rbac"
     CUSTOM_ROLES = "custom_roles"
     DATA_MASKING = "data_masking"
+    IP_ALLOWLIST = "ip_allowlist"
+    SIEM_EXPORT = "siem_export"
     EXTENDED_RETENTION = "extended_retention"
     CUSTOM_BRAND = "custom_brand"
     DEDICATED_SUPPORT = "dedicated_support"

@@ -276,6 +276,22 @@ FEATURE_DATA_MASKING = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
+FEATURE_IP_ALLOWLIST = FeatureDefinition(
+    id="ip_allowlist",
+    display_name="IP Allowlist",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_SIEM_EXPORT = FeatureDefinition(
+    id="siem_export",
+    display_name="SIEM Export",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
 FEATURE_CUSTOM_BRAND = FeatureDefinition(
     id="custom_brand",
     oss_locked=True,
@@ -415,6 +431,8 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_CUSTOM_ROLES,
     FEATURE_AUDIT_LOGS,
     FEATURE_DATA_MASKING,
+    FEATURE_IP_ALLOWLIST,
+    FEATURE_SIEM_EXPORT,
     FEATURE_CUSTOM_BRAND,
     FEATURE_EXTENDED_RETENTION,
     FEATURE_DEDICATED_SUPPORT,
