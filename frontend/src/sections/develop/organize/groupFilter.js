@@ -64,25 +64,41 @@ export function groupCondition(field, group) {
 }
 
 /**
+ * Filters with any existing condition for `field.id` replaced by `group`'s
+ * condition, so repeated `Show all` clicks never accumulate duplicates.
+ */
+export function withGroupCondition(filters, field, group) {
+  const next = groupCondition(field, group);
+  const rest = (filters ?? []).filter((c) => c?.column_id !== field.id);
+  return [...rest, next];
+}
+
+/**
  * The query's groups as DataTable groups: rows, and `onShowAll` on a group
  * that holds more datasets than it shows.
  * @param {{key, label, count, below_baseline, datasets}[]} groups
- * @param {{field: object, filters: object[], onFilters: (next) => void}} opts
+ * @param {{field: object, filters: object[], onFilters?: (next) => void,
+ *   onShowAll?: (nextFilters, group) => void}} opts
  */
-export function tableGroups(groups, { field, filters, onFilters }) {
+export function tableGroups(groups, { field, filters, onFilters, onShowAll }) {
   if (!Array.isArray(groups)) return undefined;
   return groups.map((g) => {
     const rows = g.datasets ?? [];
+    const canShowAll =
+      Boolean(field) && Boolean(onShowAll || onFilters) && g.count > rows.length;
     return {
       key: String(g.key),
       label: g.label,
       count: g.count,
       below_baseline: g.below_baseline ?? 0,
       rows,
-      ...(field && onFilters && g.count > rows.length
+      ...(canShowAll
         ? {
-            onShowAll: () =>
-              onFilters([...(filters ?? []), groupCondition(field, g)]),
+            onShowAll: () => {
+              const nextFilters = withGroupCondition(filters, field, g);
+              if (onShowAll) onShowAll(nextFilters, g);
+              else onFilters(nextFilters);
+            },
           }
         : {}),
     };

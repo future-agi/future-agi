@@ -539,9 +539,13 @@ export default function DataTable({
   const [scrollerMounts, setScrollerMounts] = useState(0);
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || (!pinnedFields.length && !pinRightField)) {
-      // No frozen columns: keep the same object (no extra render for the
-      // callers that never pass a layout).
+    const hasPins = Boolean(pinnedFields.length || pinRightField);
+    const needsMeasure = Boolean(
+      hasPins || menuOn || fitContent || showScrollbar,
+    );
+    if (!root || !needsMeasure) {
+      // No frozen columns or overflow consumers: keep the same object (no
+      // extra render for callers that never pass a layout).
       setPinLefts((cur) => (Object.keys(cur).length ? {} : cur));
       setScrollsX(false);
       return undefined;
@@ -564,6 +568,7 @@ export default function DataTable({
     // back: a left pin by scrollLeft, a right pin by scrollLeft less the
     // furthest it can scroll (0 at the right end).
     const onScroll = () => {
+      if (!hasPins) return;
       const left = scroller?.scrollLeft ?? 0;
       const max = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
       root.style.setProperty("--fa-scroll-left", `${left}px`);
@@ -579,25 +584,29 @@ export default function DataTable({
       );
     };
     const measure = () => {
-      let left = 0;
-      const next = {};
-      fields.forEach((f) => {
-        const el = root.querySelector(
-          `.MuiDataGrid-columnHeader[data-field="${CSS.escape(f)}"]`,
+      if (fields.length) {
+        let left = 0;
+        const next = {};
+        fields.forEach((f) => {
+          const el = root.querySelector(
+            `.MuiDataGrid-columnHeader[data-field="${CSS.escape(f)}"]`,
+          );
+          next[f] = left;
+          left += el ? el.getBoundingClientRect().width : 0;
+        });
+        setPinLefts((cur) =>
+          JSON.stringify(cur) === JSON.stringify(next) ? cur : next,
         );
-        next[f] = left;
-        left += el ? el.getBoundingClientRect().width : 0;
-      });
-      setPinLefts((cur) =>
-        JSON.stringify(cur) === JSON.stringify(next) ? cur : next,
-      );
+      } else {
+        setPinLefts((cur) => (Object.keys(cur).length ? {} : cur));
+      }
       const box = root.querySelector(".MuiDataGrid-virtualScroller");
       setScrollsX(Boolean(box) && box.scrollWidth - box.clientWidth > 1);
       // A resize changes how far the table can scroll.
       onScroll();
     };
     measure();
-    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    if (hasPins) scroller?.addEventListener("scroll", onScroll, { passive: true });
     const ro =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(measure)
@@ -610,7 +619,7 @@ export default function DataTable({
     );
     if (content) ro?.observe(content);
     return () => {
-      scroller?.removeEventListener("scroll", onScroll);
+      if (hasPins) scroller?.removeEventListener("scroll", onScroll);
       ro?.disconnect();
       waitForScroller?.disconnect();
     };
@@ -619,6 +628,9 @@ export default function DataTable({
     enableSelection,
     muiColumns,
     pinRightField,
+    menuOn,
+    fitContent,
+    showScrollbar,
     scrollerMounts,
     theme.palette.divider,
   ]);
@@ -778,9 +790,18 @@ export default function DataTable({
     fitContent && hasRows
       ? headerHeight +
         visibleRows.length * rowHeight +
-        (scrollsX ? SCROLLBAR_SIZE : 0) +
+        (scrollsX && showScrollbar ? SCROLLBAR_SIZE : 0) +
         2
       : null;
+
+  const findRowFromEvent = (event) => {
+    const id = event.currentTarget?.getAttribute("data-id");
+    return gr.findRow
+      ? gr.findRow(id)
+      : (data || []).find(
+          (r) => String(getRowId ? getRowId(r) : r.id) === id,
+        );
+  };
 
   return (
     <Box
@@ -831,15 +852,16 @@ export default function DataTable({
         // Column visibility
         columnVisibilityModel={muiColumnVisibility}
         onColumnVisibilityModelChange={onColumnVisibilityChange}
-        // Row click (group headers toggle expand/collapse across the whole row)
+        // Row click (group headers toggle expand/collapse across the whole row;
+        // forwards the mouse event so callers can support Cmd/Ctrl-click new tab)
         onRowClick={
           onRowClick || onToggleGroup
-            ? (params) => {
+            ? (params, event) => {
                 if (params.row.__group) {
                   onToggleGroup?.(params.row.__group.key);
                   return;
                 }
-                onRowClick?.(params.row);
+                onRowClick?.(params.row, event);
               }
             : undefined
         }
@@ -869,20 +891,36 @@ export default function DataTable({
         aria-label={ariaLabel}
         slots={slots}
         slotProps={
-          onRowContextMenu
+          onRowContextMenu || onRowClick
             ? {
                 row: {
-                  onContextMenu: (event) => {
-                    const id = event.currentTarget?.getAttribute("data-id");
-                    const row = gr.findRow
-                      ? gr.findRow(id)
-                      : (data || []).find(
-                          (r) => String(getRowId ? getRowId(r) : r.id) === id,
-                        );
-                    if (!row) return;
-                    event.preventDefault();
-                    onRowContextMenu(row, event);
-                  },
+                  ...(onRowContextMenu
+                    ? {
+                        onContextMenu: (event) => {
+                          const row = findRowFromEvent(event);
+                          if (!row) return;
+                          event.preventDefault();
+                          onRowContextMenu(row, event);
+                        },
+                      }
+                    : {}),
+                  ...(onRowClick
+                    ? {
+                        onAuxClick: (event) => {
+                          if (event.button !== 1) return;
+                          if (
+                            event.target?.closest?.(
+                              "a, button, input, [role='checkbox']",
+                            )
+                          )
+                            return;
+                          const row = findRowFromEvent(event);
+                          if (!row || row.__group) return;
+                          event.preventDefault();
+                          onRowClick(row, event);
+                        },
+                      }
+                    : {}),
                 },
               }
             : undefined

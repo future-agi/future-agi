@@ -25,6 +25,7 @@ import {
 export default function RealMoveToFolderDialog({ datasets, onClose, onDone }) {
   const [target, setTarget] = useState(undefined);
   const [newPath, setNewPath] = useState("");
+  const [createdFolder, setCreatedFolder] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inventory = useRealFolderInventory(true);
@@ -33,13 +34,36 @@ export default function RealMoveToFolderDialog({ datasets, onClose, onDone }) {
   const submit = async () => {
     setBusy(true);
     setError("");
+    let folderCreated = false;
     try {
       let folderId = target;
       if (trimmedNewPath) {
-        const created = await axios.post(FOLDERS_URL, { path: trimmedNewPath });
-        folderId = created.data?.result?.id ?? null;
+        if (createdFolder && createdFolder.path === trimmedNewPath) {
+          folderId = createdFolder.id;
+        } else {
+          const created = await axios.post(FOLDERS_URL, {
+            path: trimmedNewPath,
+          });
+          const createdId = created?.data?.result?.id;
+          if (!createdId) {
+            throw new Error(
+              "Couldn't create the folder. Refresh and try again.",
+            );
+          }
+          folderId = createdId;
+          folderCreated = true;
+          setCreatedFolder({ path: trimmedNewPath, id: createdId });
+          setTarget(createdId);
+        }
       }
-      await moveDatasetsToFolder(datasets, folderId);
+      try {
+        await moveDatasetsToFolder(datasets, folderId);
+      } catch (moveErr) {
+        if (folderCreated) {
+          await refresh().catch(() => {});
+        }
+        throw moveErr;
+      }
       await refresh();
       onDone?.({
         message: `Moved ${datasets.length} dataset${datasets.length === 1 ? "" : "s"}`,

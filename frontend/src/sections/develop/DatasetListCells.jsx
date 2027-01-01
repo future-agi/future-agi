@@ -741,19 +741,25 @@ export const TimeCell = ({
         placement="bottom-start"
       >
         <Box
-          component="time"
-          tabIndex={0}
-          data-testid={testId}
-          dateTime={d.toISOString()}
+          component="span"
+          role="presentation"
           onClick={(e) => e.stopPropagation()}
-          sx={{
-            typography: "s2",
-            color: "text.secondary",
-            whiteSpace: "nowrap",
-            fontVariantNumeric: "tabular-nums",
-          }}
+          sx={{ display: "inline-flex" }}
         >
-          {fmtTimeRelative(iso)}
+          <Box
+            component="time"
+            tabIndex={0}
+            data-testid={testId}
+            dateTime={d.toISOString()}
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              whiteSpace: "nowrap",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {fmtTimeRelative(iso)}
+          </Box>
         </Box>
       </Tooltip>
     );
@@ -1085,6 +1091,7 @@ export const RowMenu = ({ row, actions, canEdit, canDelete }) => {
   return (
     <>
       <Box
+        role="presentation"
         onMouseDown={(e) => e.stopPropagation()}
         onClick={openMenu}
         sx={{

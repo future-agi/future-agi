@@ -19,11 +19,11 @@ import { headerMenuItems } from "src/sections/common/ux/oneview/headerMenuItems"
 import {
   LOCK_TIP,
   frozenShare,
-  lockTipOf,
 } from "src/sections/common/ux/oneview/ColumnsMenu";
 import {
   canMoveColumnBy,
   isDefaultLayout,
+  lockTipOf,
   resolveColumns,
 } from "src/sections/common/ux/oneview/columnLayout";
 import { NameCell, RowMenu } from "../DatasetListCells";
@@ -31,7 +31,14 @@ import DatasetCardList from "../DatasetCardList";
 import { datasetListColumns } from "../datasetListColumns";
 import { DATASET_LIST_COLUMNS } from "../datasetList";
 import { groupColumnOf, groupOfColumn } from "../organize/datasetListView";
+import { tableGroups, withGroupCondition } from "../organize/groupFilter";
 import RealMoveToFolderDialog from "../organize/RealMoveToFolderDialog";
+import useDatasetColumnsLite, {
+  cancelDatasetColumnsQueries,
+  datasetColumnsKey,
+  markDatasetsDeleting,
+  unmarkDatasetsDeleting,
+} from "../useDatasetColumnsLite";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -92,7 +99,7 @@ describe("Row click reliability & dead-click elimination", () => {
     const onRowClick = vi.fn();
     const row = { id: "ds-1", name: "Image data set" };
     wrap(
-      <div onClick={onRowClick}>
+      <div role="presentation" onClick={onRowClick}>
         <NameCell row={row} query="" onOpen={onOpen} />
       </div>,
     );
@@ -113,7 +120,7 @@ describe("Row click reliability & dead-click elimination", () => {
     const onRowClick = vi.fn();
     const row = { id: "ds-1", name: "Support QA" };
     wrap(
-      <div onClick={onRowClick}>
+      <div role="presentation" onClick={onRowClick}>
         <RowMenu
           row={row}
           actions={{ open: vi.fn(), copyId: vi.fn() }}
@@ -350,5 +357,153 @@ describe("RealMoveToFolderDialog inline folder creation", () => {
       "/model-hub/dataset-folders/move-datasets/",
       { dataset_ids: ["ds-1"], folder_id: "new-folder-id" },
     );
+  });
+
+  it("refuses to move to null if folder creation returns no id", async () => {
+    api.post.mockResolvedValueOnce({ data: { result: {} } });
+    const onClose = vi.fn();
+    wrap(
+      <RealMoveToFolderDialog
+        datasets={[{ id: "ds-1", name: "PDFs" }]}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("New folder"), {
+      target: { value: "evals/bad" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move", exact: true }));
+    expect(
+      await screen.findByText(/Couldn't create the folder/i),
+    ).toBeVisible();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("reuses created folder id on retry when move fails after folder creation", async () => {
+    api.post
+      .mockResolvedValueOnce({
+        data: { result: { id: "created-1", path: "evals/retry" } },
+      })
+      .mockRejectedValueOnce(new Error("Temporary move failure"))
+      .mockResolvedValueOnce({
+        data: { result: { dataset_ids: ["ds-1"], folder_id: "created-1" } },
+      });
+    const onClose = vi.fn();
+    wrap(
+      <RealMoveToFolderDialog
+        datasets={[{ id: "ds-1", name: "PDFs" }]}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("New folder"), {
+      target: { value: "evals/retry" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move", exact: true }));
+    expect(await screen.findByText("Temporary move failure")).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Retrying skips duplicate folder creation and moves directly to created-1.
+    fireEvent.click(screen.getByRole("button", { name: "Move", exact: true }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(api.post).toHaveBeenCalledTimes(3);
+    expect(api.post).toHaveBeenNthCalledWith(
+      3,
+      "/model-hub/dataset-folders/move-datasets/",
+      { dataset_ids: ["ds-1"], folder_id: "created-1" },
+    );
+  });
+});
+
+describe("Grouped Show all, Cmd/middle-click row open & deleted columns suppression", () => {
+  it("withGroupCondition deduplicates field filters and tableGroups invokes onShowAll", () => {
+    const field = { id: "owner", type: "categorical" };
+    const existing = [
+      {
+        column_id: "owner",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["Old"],
+        },
+      },
+      {
+        column_id: "tag",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["qa"],
+        },
+      },
+    ];
+    const next = withGroupCondition(existing, field, { key: "Asha Rao" });
+    expect(next).toHaveLength(2);
+    expect(next.filter((c) => c.column_id === "owner")).toEqual([
+      {
+        column_id: "owner",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["Asha Rao"],
+        },
+      },
+    ]);
+
+    const onShowAll = vi.fn();
+    const groups = tableGroups(
+      [{ key: "Asha Rao", label: "Asha Rao", count: 40, datasets: [{ id: "1" }] }],
+      { field, filters: existing, onShowAll },
+    );
+    groups[0].onShowAll();
+    expect(onShowAll).toHaveBeenCalledWith(next, expect.objectContaining({ key: "Asha Rao" }));
+  });
+
+  it("DataTable forwards mouse event on Cmd-click and handles middle-click (auxclick) on rows", () => {
+    const onRowClick = vi.fn();
+    const columns = [{ id: "name", accessorKey: "name", header: "Name", meta: { flex: 1 } }];
+    render(
+      <DataTable
+        ariaLabel="Datasets"
+        columns={columns}
+        data={[{ id: "ds-1", name: "Golden" }]}
+        rowCount={1}
+        onRowClick={onRowClick}
+      />,
+    );
+    const cell = screen.getByText("Golden");
+    fireEvent.click(cell, { metaKey: true });
+    expect(onRowClick).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ds-1" }),
+      expect.objectContaining({ metaKey: true }),
+    );
+
+    onRowClick.mockClear();
+    const rowEl = document.querySelector('.MuiDataGrid-row[data-id="ds-1"]');
+    fireEvent(
+      rowEl,
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    );
+    expect(onRowClick).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ds-1" }),
+      expect.objectContaining({ button: 1 }),
+    );
+  });
+
+  it("useDatasetColumnsLite suppresses fetches for deleting datasets and cancels cached queries", async () => {
+    function Probe({ id }) {
+      const q = useDatasetColumnsLite(id);
+      return <span data-testid="probe">{q.fetchStatus}</span>;
+    }
+    markDatasetsDeleting(["del-1"]);
+    wrap(<Probe id="del-1" />);
+    expect(screen.getByTestId("probe")).toHaveTextContent("idle");
+    expect(api.get).not.toHaveBeenCalled();
+
+    client.setQueryData(datasetColumnsKey("del-2"), {
+      data: { result: { columns: [{ name: "a", data_type: "text" }] } },
+    });
+    cancelDatasetColumnsQueries(client, ["del-2"]);
+    expect(client.getQueryData(datasetColumnsKey("del-2"))).toBeUndefined();
+
+    unmarkDatasetsDeleting(["del-1"]);
   });
 });

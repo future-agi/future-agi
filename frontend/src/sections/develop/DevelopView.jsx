@@ -123,6 +123,11 @@ import {
 import { errorSentence, useDatasetStar } from "src/api/develop/dataset-org";
 // L1 (the capability contract): what the real backend serves (get-datasets list,
 // immediate writes); everything else on this page is hidden there.
+import {
+  cancelDatasetColumnsQueries,
+  markDatasetsDeleting,
+  unmarkDatasetsDeleting,
+} from "./useDatasetColumnsLite";
 import { REAL_ROW_ACTIONS, datasetCaps } from "./realBackendCaps";
 import {
   cloneDatasetClassic,
@@ -386,9 +391,12 @@ const DevelopView = () => {
   // Columns like Excel (A1-01/02): default set fits 1280; the rest is one
   // click away behind `7 hidden`; remembered per user. the interface contract: + Folder,
   // Agents, Metadata and one per metadata key (all hidden by default).
-  const metaKeys = Object.keys(
-    data?.metadataTypes ?? data?.facets?.metadata ?? {},
-  ).join("\u0000");
+  const metaKeys = Object.keys({
+    ...(facets?.metadata ?? {}),
+    ...(data?.facets?.metadata ?? {}),
+    ...(data?.metadataTypes ?? {}),
+    ...(metadataTypes ?? {}),
+  }).join("\u0000");
   const metadataKeys = useMemo(
     () => (metaKeys ? metaKeys.split("\u0000") : []),
     [metaKeys],
@@ -503,6 +511,8 @@ const DevelopView = () => {
   const commitDelete = useCallback(
     (rows) => {
       const ids = rows.map((r) => r.id);
+      markDatasetsDeleting(ids);
+      cancelDatasetColumnsQueries(queryClient, ids);
       setPendingDelete((p) => [...p, ...ids]);
       setSelectedIds((s) => s.filter((id) => !ids.includes(id)));
       const label =
@@ -515,6 +525,7 @@ const DevelopView = () => {
       });
       toast.undone.then(async (undone) => {
         if (undone) {
+          unmarkDatasetsDeleting(ids);
           setPendingDelete((p) => p.filter((id) => !ids.includes(id)));
           notify(
             rows.length === 1
@@ -528,8 +539,10 @@ const DevelopView = () => {
           await axios.delete(endpoints.develop.deleteDataset(), {
             data: { dataset_ids: ids },
           });
+          cancelDatasetColumnsQueries(queryClient, ids);
           trackEvent(Events.datasetDeleteClicked);
         } catch {
+          unmarkDatasetsDeleting(ids);
           notify(DELETE_FAILED_MESSAGE, {
             variant: "error",
             key: "dataset-delete-failed",
@@ -540,7 +553,7 @@ const DevelopView = () => {
         }
       });
     },
-    [refreshGrid],
+    [queryClient, refreshGrid],
   );
 
   // v2.1 g8 (header:more): the dataset page's Delete hands its dataset
@@ -996,17 +1009,32 @@ const DevelopView = () => {
     caps.real && caps.listFolders && folderInventory.data == null
       ? {}
       : railCounts(railData);
-  const pickRail = (next) =>
+  const stripStarredFilter = (list) =>
+    (list ?? []).filter((c) => c?.column_id !== "starred");
+  const toggleStarredOnly = () => {
+    const nextStarred = !starredOnly;
+    setView({
+      ...(nextStarred
+        ? { f: urlFromFilters(stripStarredFilter(filters)) }
+        : {}),
+      starred: nextStarred,
+      page: 0,
+    });
+  };
+  const pickRail = (next) => {
+    const base =
+      next.kind === "starred" ? stripStarredFilter(filters) : filters;
     setView({
       f: urlFromFilters(
         withRailPick(
-          filters,
+          base,
           caps.real && next.kind === "starred" ? { kind: "all" } : next,
         ),
       ),
       ...(caps.real ? { starred: next.kind === "starred" } : {}),
       page: 0,
     });
+  };
 
   return (
     <>
@@ -1115,7 +1143,7 @@ const DevelopView = () => {
                 !stars.available ? "dataset-star-availability" : undefined
               }
               disabled={!stars.available}
-              onClick={() => setView({ starred: !starredOnly, page: 0 })}
+              onClick={toggleStarredOnly}
               startIcon={
                 <Iconify
                   icon={starredOnly ? "solar:star-bold" : "solar:star-linear"}
@@ -1193,11 +1221,20 @@ const DevelopView = () => {
                 }
               : undefined
           }
-          isModified={filtered || Boolean(groupBy) || starredOnly || searching}
+          isModified={
+            filtered || Boolean(groupBy) || starredOnly || searching || sortSet
+          }
           onReset={() => {
             cancelPendingSearch();
             setSearchInput("");
-            setView({ f: "", group: "", q: "", starred: false, page: 0 });
+            setView({
+              f: "",
+              group: "",
+              q: "",
+              sort: LIST_URL_DEFAULTS.sort,
+              starred: false,
+              page: 0,
+            });
           }}
         />
         {pick.kind === "folder" && (
@@ -1262,7 +1299,7 @@ const DevelopView = () => {
               disabled={!stars.available}
               onClick={() => {
                 setMoreAnchor(null);
-                setView({ starred: !starredOnly, page: 0 });
+                toggleStarredOnly();
               }}
             >
               Starred
@@ -1428,9 +1465,12 @@ const DevelopView = () => {
                 onRowSelectionChange={(_selection, selected) =>
                   setSelectedIds(selected.map((item) => item.id))
                 }
-                onRowClick={(row) => {
-                  setActiveId(row.id);
-                  openDataset(row);
+                onRowClick={(row, event) => {
+                  const newTab = Boolean(
+                    event?.metaKey || event?.ctrlKey || event?.button === 1,
+                  );
+                  if (!newTab) setActiveId(row.id);
+                  openDataset(row, { newTab });
                 }}
                 onRowContextMenu={(row, e) =>
                   setContextMenu({ row, x: e.clientX, y: e.clientY })
@@ -1444,6 +1484,8 @@ const DevelopView = () => {
                 enableSelection
                 selectOnHover
                 fitContent
+                showScrollbar
+                pinnedRight="actions"
                 rowHeight={dsSize.row.twoLine}
                 // the interface contract: Group by as full-width group rows (`Show all n` on a
                 // group larger than it shows); a column header's Group by is
@@ -1451,7 +1493,16 @@ const DevelopView = () => {
                 groups={tableGroups(visibleGroups, {
                   field: fields.find((f) => f.id === groupBy),
                   filters,
-                  onFilters: setFilters,
+                  onShowAll: (nextFilters) =>
+                    setView({
+                      f: urlFromFilters(nextFilters),
+                      group: "",
+                      ...(caps.real &&
+                      nextFilters.some((c) => c?.column_id === "starred")
+                        ? { starred: false }
+                        : {}),
+                      page: 0,
+                    }),
                 })}
                 collapsedGroups={collapsedGroups}
                 onToggleGroup={toggleGroup}

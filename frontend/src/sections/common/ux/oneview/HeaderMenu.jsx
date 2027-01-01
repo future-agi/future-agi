@@ -176,9 +176,15 @@ export function HeaderMenuButton({ label, open = false, onOpen, sx }) {
         ml: 0.25,
         color: "text.secondary",
         flexShrink: 0,
-        // Keep its steady width so hovering right-aligned headers never shifts
-        // the label sideways; OneViewStyles fades and disables pointer events
-        // while hidden.
+        // At rest it takes no room, so the sort arrow sits right after the
+        // label; the header's hover or focus opens it up.
+        ".MuiDataGrid-columnHeader:not(:hover):not(:focus-within) &": {
+          width: 0,
+          p: 0,
+          ml: 0,
+          overflow: "hidden",
+          opacity: 0,
+        },
         ...sx,
       }}
     >

@@ -30,7 +30,11 @@ import { CSS } from "@dnd-kit/utilities";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import KeyHintTooltip from "../KeyHintTooltip";
-import { stableColumnRows } from "./columnLayout";
+import {
+  DEFAULT_GRID_LOCK_TIP,
+  lockTipOf,
+  stableColumnRows,
+} from "./columnLayout";
 import useShortcuts from "../useShortcuts";
 import { registerColumnsHost } from "./columnsMenuHost";
 
@@ -63,14 +67,7 @@ ClickTip.propTypes = { title: PropTypes.node, children: PropTypes.node };
 const tip = (title, node) => <ClickTip title={title}>{node}</ClickTip>;
 
 // IT-R5 G3 (S3): why a column has a lock.
-export const LOCK_TIP = "Row and Input stay frozen so you never lose the row";
-
-/** Context-aware lock tooltip so non-grid lists (e.g. Dataset List) never show grid copy. */
-export const lockTipOf = (col) =>
-  col?.lockReason ??
-  (col?.id === "row" || col?.id === "input"
-    ? LOCK_TIP
-    : `${col?.label ?? "This column"} is always shown`);
+export const LOCK_TIP = DEFAULT_GRID_LOCK_TIP;
 
 /**
  * IT-R5 G3 (S3): the share of the grid's width its frozen columns take
