@@ -237,16 +237,17 @@ class PromptGenerator:
         # Lazily constructed in _get_llm() when not configured upfront via
         # configure_prompt_generator_llm(), so construction never fails eagerly
         # on deployment-specific SDK client requirements.
-        self.llm: Any = None
+        self.llm: LLM | None = None
         self.organization_id: str | None = None
 
-    def _get_llm(self) -> Any:
+    def _get_llm(self) -> LLM:
         if self.llm is None:
             self.llm = LLM(
                 model_name=self._config.model_name,
                 temperature=self._config.temperature,
                 max_tokens=self._config.max_tokens,
                 provider=self._config.provider,
+                require_gateway=LLM._is_cloud_deployment(),
             )
         return self.llm
 
@@ -754,6 +755,9 @@ class PromptGenerator:
             if job is not None:
                 return improved_prompt
 
+            if not isinstance(improved_prompt, str) or not improved_prompt.strip():
+                raise ValueError("Prompt stage returned no text")
+
             if improve_id and ws_manager:
                 logger.info(f"Sending completed message for improve_id: {improve_id}")
                 await ws_manager.send_improve_prompt_completed_message(
@@ -857,6 +861,11 @@ class PromptGenerator:
             )
 
             require_stage(job, validated_analysis)
+            if job is None and (
+                not isinstance(validated_analysis, str)
+                or not validated_analysis.strip()
+            ):
+                raise ValueError("Prompt stage returned no text")
 
             # Step 2: Generate prompt from the analysis
             if generation_id and ws_manager:
@@ -878,6 +887,12 @@ class PromptGenerator:
             if job is not None:
                 require_stage(job, generation_response)
                 return generation_response
+
+            if (
+                not isinstance(generation_response, str)
+                or not generation_response.strip()
+            ):
+                raise ValueError("Prompt stage returned no text")
 
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_completed_message(
@@ -1753,16 +1768,17 @@ class PromptSuggestionGenerator:
     _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        self.llm: Any = None
+        self.llm: LLM | None = None
         self.organization_id: str | None = None
 
-    def _get_llm(self) -> Any:
+    def _get_llm(self) -> LLM:
         if self.llm is None:
             self.llm = LLM(
                 model_name=self._config.model_name,
                 temperature=self._config.temperature,
                 max_tokens=self._config.max_tokens,
                 provider=self._config.provider,
+                require_gateway=LLM._is_cloud_deployment(),
             )
         return self.llm
 

@@ -321,6 +321,10 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
         self,
     ):
         job = make_job("generate")
+        payload = {
+            "messages": [{"role": "user", "content": "input fixture"}],
+            "model": "vertex_ai/gemini-3.8-flash",
+        }
 
         async def stream():
             c = chunk("done", final_usage=None)
@@ -328,10 +332,14 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
             yield c
 
         manager = SimpleNamespace(send_generate_prompt_activity_message=AsyncMock())
-        with self.assertRaisesRegex(ValueError, "did not report billable usage"):
+        with (
+            patch.object(meter, "_count", side_effect=lambda text: len(text.split())),
+            patch.object(meter, "_rates", return_value=(0.01, 0.02)),
+            self.assertRaisesRegex(ValueError, "did not report billable usage"),
+        ):
             await meter.dispatch(
                 job,
-                self.payload,
+                payload,
                 AsyncMock(return_value=stream()),
                 consume=partial(meter.consume_stream, Mock(), manager, "final"),
             )

@@ -22,6 +22,13 @@ def check_live(job):
         raise asyncio.CancelledError
 
 
+def has_unresolved_call(job) -> bool:
+    """True when a direct job already recorded an attempt with unknown cost."""
+    return job is not None and any(
+        call.get("actual_cost") is None for call in job.calls
+    )
+
+
 def _count(text):
     try:
         from ee.usage.utils.usage_entries import count_text_tokens
@@ -62,13 +69,20 @@ def _actual(model, response):
             calculate_total_cost,
         )
 
-        tokens = {
-            key: getattr(usage, key, None)
-            for key in ("prompt_tokens", "completion_tokens")
-        }
-        if any(type(value) is not int or value < 0 for value in tokens.values()):
+        prompt_tokens = getattr(usage, "prompt_tokens", None)
+        completion_tokens = getattr(usage, "completion_tokens", None)
+        if (
+            type(prompt_tokens) is not int
+            or prompt_tokens < 0
+            or type(completion_tokens) is not int
+            or completion_tokens < 0
+        ):
             return None
-        cache_read = min(cached_prompt_tokens(usage), tokens["prompt_tokens"])
+        tokens: dict[str, int] = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+        }
+        cache_read = min(cached_prompt_tokens(usage), prompt_tokens)
         cache_create = int(
             billable_count(getattr(usage, "cache_creation_input_tokens", 0))
         )

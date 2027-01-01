@@ -388,6 +388,7 @@ class LLM:
         reasoning_effort: str | None = None,
         *,
         is_judge: bool = False,
+        require_gateway: bool = False,
     ):
         """
         Initialize the LLM instance.
@@ -428,6 +429,7 @@ class LLM:
             self._bind_model_route(model_route)
             api_key = self.api_key
         self.is_judge = is_judge
+        self._require_gateway = bool(require_gateway)
         self.last_finish_reason: str | None = None
 
         # Initialize usage tracking
@@ -1178,6 +1180,24 @@ class LLM:
         except Exception:
             return False
 
+    def _should_fail_closed_on_cloud_gateway(
+        self,
+        *,
+        direct_job=None,
+        streaming: bool = False,
+        ws_manager=None,
+    ) -> bool:
+        """True when a Cloud internal gateway call must fail closed instead of
+        escaping to local direct provider credentials or fallback models."""
+        if not self._is_cloud_deployment() or self._uses_caller_api_key():
+            return False
+        if getattr(self, "_require_gateway", False):
+            return True
+        return bool(
+            getattr(self, "_async_gateway_client", None) is not None
+            and (direct_job is not None or (streaming and ws_manager))
+        )
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -1226,6 +1246,10 @@ class LLM:
             )
         base_gateway_client = getattr(self, "_gateway_client", None)
         if base_gateway_client is None:
+            if self._should_fail_closed_on_cloud_gateway():
+                raise RuntimeError(
+                    "Internal AI Gateway client is unavailable on Cloud deployment"
+                )
             return None
 
         extra_headers = {}
@@ -1310,6 +1334,9 @@ class LLM:
             raise GatewayTransportError(
                 f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
             ) from last_error
+        if self._should_fail_closed_on_cloud_gateway() and last_error is not None:
+            self._raise_if_non_retryable_client_error(last_error)
+            raise last_error
         return None
 
     def _try_managed_ai_completion(
@@ -1431,6 +1458,10 @@ class LLM:
             )
         gateway_client = getattr(self, "_async_gateway_client", None)
         if gateway_client is None:
+            if self._should_fail_closed_on_cloud_gateway(direct_job=direct_job):
+                raise RuntimeError(
+                    "Internal AI Gateway client is unavailable on Cloud deployment"
+                )
             return None
 
         extra_headers = {}
@@ -1460,6 +1491,8 @@ class LLM:
                     gw_err, ProviderRequestRefusalError
                 ) or is_gateway_policy_refusal(gw_err):
                     raise
+                if direct_metering.has_unresolved_call(direct_job):
+                    raise
                 logger.warning(
                     "async_gateway_attempt_failed",
                     error=gw_err.__class__.__name__
@@ -1472,8 +1505,7 @@ class LLM:
                 if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
                     await asyncio.sleep(self.GATEWAY_RETRY_BACKOFF[attempt])
         if (
-            self._is_cloud_deployment()
-            and direct_job is not None
+            self._should_fail_closed_on_cloud_gateway(direct_job=direct_job)
             and last_gw_err is not None
         ):
             self._raise_if_non_retryable_client_error(last_gw_err)
@@ -1501,6 +1533,12 @@ class LLM:
             return None
         gateway_client = getattr(self, "_async_gateway_client", None)
         if gateway_client is None:
+            if self._should_fail_closed_on_cloud_gateway(
+                direct_job=direct_job, streaming=True, ws_manager=ws_manager
+            ):
+                raise RuntimeError(
+                    "Internal AI Gateway client is unavailable on Cloud deployment"
+                )
             return None
 
         stream_payload = dict(payload)
@@ -1556,7 +1594,7 @@ class LLM:
             except asyncio.CancelledError:
                 raise
             except Exception as gw_err:
-                if stream_started:
+                if stream_started or direct_metering.has_unresolved_call(direct_job):
                     raise
                 if _must_fail_closed(gw_err):
                     self._raise_if_non_retryable_client_error(gw_err)
@@ -1592,6 +1630,7 @@ class LLM:
         uuid: str | None,
         current_activity: str | None,
         on_stream_start=None,
+        require_completion_and_usage: bool = False,
     ) -> str:
         """Consume an async OpenAI-compatible stream and forward chunks to ``ws_manager``."""
         import inspect
@@ -1600,6 +1639,7 @@ class LLM:
         chunk_pos = 0
         chunk = None
         usage_chunk = None
+        finish_reason = None
 
         try:
             if callable(on_stream_start):
@@ -1633,9 +1673,13 @@ class LLM:
                 try:
                     if getattr(chunk, "usage", None) is not None:
                         usage_chunk = chunk
-                    if chunk.choices and chunk.choices[0].delta:
-                        if chunk.choices[0].delta.content:
-                            chunk_message = chunk.choices[0].delta.content
+                    if chunk.choices:
+                        choice = chunk.choices[0]
+                        finish_reason = (
+                            getattr(choice, "finish_reason", None) or finish_reason
+                        )
+                        if choice.delta and choice.delta.content:
+                            chunk_message = choice.delta.content
                             if chunk_message:
                                 response_content += chunk_message
                                 chunk_pos = i
@@ -1720,7 +1764,12 @@ class LLM:
                     await result
 
         empty_verdict = self.is_judge and is_blank(response_content)
-        status = "error" if empty_verdict else "completed"
+        incomplete_gateway_stream = require_completion_and_usage and (
+            finish_reason != "stop" or usage_chunk is None or is_blank(response_content)
+        )
+        status = (
+            "error" if (empty_verdict or incomplete_gateway_stream) else "completed"
+        )
         if type in ("improve_id", "improve_prompt"):
             await ws_manager.send_improve_prompt_activity_message(
                 improve_id=uuid or "",
@@ -1748,6 +1797,12 @@ class LLM:
             await ws_manager._send_to_channel(message)
         if empty_verdict:
             raise EmptyCompletionError()
+        if incomplete_gateway_stream:
+            if usage_chunk is not None:
+                self._record_call(usage_chunk, cost_response=None)
+            raise ValueError(
+                "Prompt provider did not confirm completion and billable usage"
+            )
         if chunk is None:
             return ""
 
@@ -1800,6 +1855,19 @@ class LLM:
         with self._accounting()[1]:
             self._call_counts["calls"] += 1
             self._call_counts["own_key"] += int(own_key)
+            usage = getattr(response, "usage", None)
+            prompt_tokens = getattr(usage, "prompt_tokens", None)
+            completion_tokens = getattr(usage, "completion_tokens", None)
+            if (
+                usage is None
+                or type(prompt_tokens) is not int
+                or prompt_tokens < 0
+                or type(completion_tokens) is not int
+                or completion_tokens < 0
+            ):
+                self._call_counts["missing_usage"] = (
+                    self._call_counts.get("missing_usage", 0) + 1
+                )
             self._count_usage(response)
             self._price_new_usage(cost_response, model_name)
 
@@ -2065,6 +2133,7 @@ class LLM:
             return self._managed_route_content(self._managed_route_completion(payload))
 
         refused: Exception | None = None
+        gateway_fail_closed: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
                 litellm.set_verbose = False
@@ -2216,6 +2285,22 @@ class LLM:
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
                     raise
+                from agentcc.services.platform_key import is_gateway_policy_refusal
+
+                gateway_policy_refusal = getattr(
+                    self, "_gateway_client", None
+                ) is not None and is_gateway_policy_refusal(e)
+                if (
+                    gateway_policy_refusal
+                    or self._should_fail_closed_on_cloud_gateway()
+                ):
+                    gateway_fail_closed = e
+                    logger.exception(
+                        f"{self.provider} API error: {str(e)}",
+                        attempt=attempt,
+                        payload={**payload, "messages": "[REDACTED]"},
+                    )
+                    break
                 logger.exception(
                     f"{self.provider} API error: {str(e)}",
                     attempt=attempt,
@@ -2237,6 +2322,10 @@ class LLM:
                     break
 
                 time.sleep(RETRY_DELAY)
+
+        if gateway_fail_closed is not None:
+            self._raise_if_non_retryable_client_error(gateway_fail_closed)
+            raise gateway_fail_closed
 
         try:
             return self._handle_final_fallback(messages, payload)
@@ -2526,8 +2615,13 @@ class LLM:
                                 raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
-                    elif not self._uses_caller_api_key() and getattr(
-                        self, "_async_gateway_client", None
+                    elif not self._uses_caller_api_key() and (
+                        getattr(self, "_async_gateway_client", None) is not None
+                        or self._should_fail_closed_on_cloud_gateway(
+                            direct_job=direct_job,
+                            streaming=streaming,
+                            ws_manager=ws_manager,
+                        )
                     ):
                         gw_stream = await self._try_gateway_stream_async(
                             payload,
@@ -2548,6 +2642,7 @@ class LLM:
                                 uuid=uuid,
                                 current_activity=current_activity,
                                 on_stream_start=_mark_stream_committed,
+                                require_completion_and_usage=True,
                             )
 
                     if self.provider == "vertex_ai":
@@ -2622,7 +2717,7 @@ class LLM:
                 raise
             except Exception as e:
                 direct_metering.check_live(direct_job)
-                if stream_committed:
+                if stream_committed or direct_metering.has_unresolved_call(direct_job):
                     raise
                 if self._requires_managed_transport(payload.get("model")):
                     if direct_job is not None:
@@ -2630,13 +2725,30 @@ class LLM:
                     raise
                 from agentcc.services.platform_key import is_gateway_policy_refusal
 
-                if is_gateway_policy_refusal(e) or (
-                    self._is_cloud_deployment()
-                    and not self._uses_caller_api_key()
-                    and getattr(self, "_async_gateway_client", None) is not None
-                    and (direct_job is not None or (streaming and ws_manager))
+                gateway_policy_refusal = getattr(
+                    self, "_async_gateway_client", None
+                ) is not None and is_gateway_policy_refusal(e)
+                if gateway_policy_refusal or self._should_fail_closed_on_cloud_gateway(
+                    direct_job=direct_job,
+                    streaming=streaming,
+                    ws_manager=ws_manager,
                 ):
                     cloud_gateway_failed = e
+                    if direct_job is not None:
+                        logger.warning(
+                            "direct_prompt_provider_error",
+                            provider=self.provider,
+                            attempt=attempt,
+                        )
+                    else:
+                        logger.exception(
+                            "API error",
+                            provider=self.provider,
+                            error=str(e),
+                            attempt=attempt,
+                            payload={**payload, "messages": "[REDACTED]"},
+                        )
+                    break
                 if direct_job is not None:
                     logger.warning(
                         "direct_prompt_provider_error",

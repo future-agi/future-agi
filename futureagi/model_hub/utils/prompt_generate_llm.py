@@ -84,6 +84,16 @@ def _lookup_env_key(env_var: str) -> str | None:
     return val or None
 
 
+def _is_cloud_deployment() -> bool:
+    """Return True when running on FutureAGI Cloud."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        return bool(DeploymentMode.is_cloud())
+    except Exception:
+        return False
+
+
 def _has_platform_gateway() -> bool:
     """Return True when the internal platform gateway key is configured."""
     try:
@@ -122,6 +132,11 @@ def resolve_prompt_generate_llm_config(
     Raises ``PromptGenerateCredentialsError`` when no deployment credentials exist.
     """
     has_gateway = _has_platform_gateway()
+    if _is_cloud_deployment() and not has_gateway:
+        raise PromptGenerateCredentialsError(
+            "Internal AI Gateway credentials (AGENTCC_INTERNAL_API_KEY) are "
+            "required for prompt generation on Cloud deployments."
+        )
 
     # 1. Explicit operator env override (e.g., PROMPT_GENERATE_MODEL=vertex_ai/gemini-4-neon)
     override_model = (os.getenv("PROMPT_GENERATE_MODEL") or "").strip()
@@ -258,6 +273,7 @@ def configure_prompt_generator_llm(
         provider=resolved.provider,
         api_key=resolved.api_key,
         org_id=None,
+        require_gateway=_is_cloud_deployment(),
     )
     if organization_id is not None and hasattr(generator, "organization_id"):
         generator.organization_id = str(organization_id)
