@@ -2374,7 +2374,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	// non-chat requests (embeddings, rerank, images, audio, OCR) served by
 	// another model than the one named would answer in another model's terms,
 	// and an embedding would land in another vector space.
-	if allowsResolutionFallback(rc) {
+	var primaryAPIErr *models.APIError
+	primaryNotServed := errors.As(err, &primaryAPIErr) && primaryAPIErr.NotServed
+	tryFallback := allowsResolutionFallback(rc)
+	if resting := accountsRestingFromContext(ctx); resting != nil && primaryNotServed {
+		if !shouldTryModelFallback(h.effectiveFailover(rules), rc, rules, resting) {
+			tryFallback = false
+		}
+	}
+	if tryFallback {
 		// refused is the first refusal of a skipped entry: when every entry
 		// that resolves is refused, the request gets the answer a direct
 		// request for it gets, not the resolution error.
@@ -2502,6 +2510,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			}
 		}
 		if refused != nil && declaresFallbackPlan(rc) {
+			if primaryNotServed {
+				answer := *refused
+				answer.NotServed = true
+				return nil, "", &answer
+			}
 			return nil, "", refused
 		}
 	}
