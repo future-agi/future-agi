@@ -1,11 +1,24 @@
 import React, { useState, useMemo } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  DialogContent,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
-import Markdown from "src/utils/safe-markdown";
+import Markdown, { isAllowedImageSrc } from "src/utils/safe-markdown";
+import {
+  replayBlockPropsForUrl,
+  withoutUrlUserinfo,
+} from "src/utils/replay-block";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { MessageAttachments } from "src/components/attachments/SpanAttachments";
+import { extractPartImageSrc } from "src/components/multimodal/extractMediaSrc";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
 import { nativePartText } from "src/components/traceDetailDrawer/DrawerRightRenderer/nativeGenAIMessages";
@@ -152,6 +165,7 @@ function normalizeMessage(msg) {
   const role = normalizeMessageRole(msg.role);
   // Keep tool calls, name and tool call id only when they are well typed.
   const message = { ...msg, role };
+  delete message.inlineImages;
   Object.entries(MESSAGE_METADATA).forEach(([key, isValid]) => {
     if (message[key] != null && !isValid(message[key])) delete message[key];
   });
@@ -160,25 +174,64 @@ function normalizeMessage(msg) {
     if (typeof msg.content === "string")
       return { ...message, content: [msg.content] };
     if (Array.isArray(msg.content)) {
+      const content = [];
+      const inlineImages = [];
+      msg.content.forEach((part) => {
+        const imageSrc = extractPartImageSrc(part);
+        if (imageSrc) {
+          inlineImages.push(imageSrc);
+          return;
+        }
+        content.push(nativePartText(part));
+      });
       return {
         ...message,
-        content: msg.content.map(nativePartText),
+        content,
+        ...(inlineImages.length ? { inlineImages } : {}),
       };
     }
     return { ...message, content: [serializeMessageValue(msg.content)] };
   }
   // Gemini format: {role, parts: [{text: "..."}]}
   if (msg.parts && Array.isArray(msg.parts)) {
-    const texts = msg.parts.map((p) => {
-      if (typeof p === "string") return p;
-      if (p && Object.hasOwn(p, "text")) return messageBlockText(p);
-      const call = p?.functionCall || p?.function_call;
-      if (call)
-        return `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``;
+    const content = [];
+    const inlineImages = [];
+    msg.parts.forEach((part) => {
+      if (typeof part === "string") {
+        content.push(part);
+        return;
+      }
+      const imageSrc = extractPartImageSrc(part);
+      if (imageSrc) {
+        inlineImages.push(imageSrc);
+        const textValue =
+          part && typeof part === "object"
+            ? Object.getOwnPropertyDescriptor(part, "text")?.value
+            : undefined;
+        if (textValue != null && textValue !== "") {
+          content.push(messageBlockText(part));
+        }
+        return;
+      }
+      if (part && Object.hasOwn(part, "text")) {
+        content.push(messageBlockText(part));
+        return;
+      }
+      const call = part?.functionCall || part?.function_call;
+      if (call) {
+        content.push(
+          `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``,
+        );
+        return;
+      }
       // Native OTel GenAI text parts are {type: "text", content}.
-      return nativePartText(p);
+      content.push(nativePartText(part));
     });
-    return { ...message, content: texts };
+    return {
+      ...message,
+      content,
+      ...(inlineImages.length ? { inlineImages } : {}),
+    };
   }
   // The JSON body already shows any tool calls; do not render them twice.
   delete message.tool_calls;
@@ -208,11 +261,173 @@ const toolCallArguments = (call) => {
   return isString(args) ? args : serializeMessageValue(args, 2);
 };
 
+function remoteImageHost(src) {
+  try {
+    const parsed = new URL(src);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.host;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+const InlineMessageImage = ({ src, label }) => {
+  const [approvedSrc, setApprovedSrc] = useState(null);
+  const [failedSrc, setFailedSrc] = useState(null);
+  const [zoomSrc, setZoomSrc] = useState(null);
+
+  const safeSrc = withoutUrlUserinfo(src);
+  const replayProps = replayBlockPropsForUrl(src);
+  const canRenderImage = isAllowedImageSrc(src) || approvedSrc === src;
+
+  if (!canRenderImage) {
+    const host = remoteImageHost(src);
+    return (
+      <Box
+        {...replayProps}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 0.75,
+          height: 120,
+          width: "100%",
+          border: "1px dashed",
+          borderColor: "divider",
+          borderRadius: "4px",
+          bgcolor: "background.default",
+          px: 1.5,
+          textAlign: "center",
+        }}
+      >
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          noWrap
+          sx={{ maxWidth: "100%" }}
+        >
+          {host ? `External image (${host})` : "External image"}
+        </Typography>
+        <Button
+          type="button"
+          size="small"
+          variant="outlined"
+          aria-label={
+            host ? `Load image (${label}) from ${host}` : `Load image (${label})`
+          }
+          onClick={(event) => {
+            event.stopPropagation();
+            setApprovedSrc(src);
+          }}
+        >
+          Load image
+        </Button>
+      </Box>
+    );
+  }
+
+  if (failedSrc === src) {
+    return (
+      <Box
+        role="status"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          height: 120,
+          width: "100%",
+          border: "1px dashed",
+          borderColor: "divider",
+          borderRadius: "4px",
+          px: 1,
+        }}
+      >
+        <Typography variant="caption" color="text.secondary">
+          Unavailable
+        </Typography>
+      </Box>
+    );
+  }
+
+  return (
+    <>
+      <ButtonBase
+        type="button"
+        {...replayProps}
+        onClick={() => setZoomSrc(src)}
+        aria-label={`Open ${label} at full size`}
+        sx={{
+          display: "block",
+          width: "100%",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: "4px",
+          overflow: "hidden",
+          bgcolor: "background.default",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+          },
+        }}
+      >
+        <Box
+          component="img"
+          src={safeSrc}
+          alt={label}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(src)}
+          sx={{
+            display: "block",
+            width: "100%",
+            height: 120,
+            objectFit: "contain",
+          }}
+        />
+      </ButtonBase>
+      <ClosableDialog
+        open={zoomSrc === src}
+        onClose={() => setZoomSrc(null)}
+        closeLabel="Close preview"
+        maxWidth="lg"
+        PaperProps={{ "aria-label": `${label} (full size)` }}
+      >
+        <DialogContent sx={{ p: 2, display: "flex", justifyContent: "center" }}>
+          <Box
+            component="img"
+            {...replayProps}
+            src={safeSrc}
+            alt={label}
+            referrerPolicy="no-referrer"
+            sx={{
+              maxWidth: "85vw",
+              maxHeight: "80vh",
+              objectFit: "contain",
+              display: "block",
+            }}
+          />
+        </DialogContent>
+      </ClosableDialog>
+    </>
+  );
+};
+
+InlineMessageImage.propTypes = {
+  src: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+};
+
 // ── Single Message Card ──
 const MessageCard = ({ message, position }) => {
   const role = normalizeMessageRole(message.role, "user");
   const style = getRoleStyle(role);
   const content = message.content;
+  const inlineImages = Array.isArray(message.inlineImages)
+    ? message.inlineImages
+    : [];
   const toolCalls = message.tool_calls || message.toolCalls;
   const toolCallId = message.tool_call_id || message.toolCallId;
   const name = message.name;
@@ -279,37 +494,63 @@ const MessageCard = ({ message, position }) => {
       </Box>
 
       {/* Content */}
-      <Box
-        sx={{
-          px: 1.5,
-          py: 1,
-          // Message text at the UI default (12/18), like the rest of the
-          // drawer; markdown blocks inherit it rather than the 13px body.
-          fontSize: 11,
-          lineHeight: "16px",
-          color: "text.primary",
-          "& p, & li, & td, & th": {
-            fontSize: "inherit",
-            lineHeight: "inherit",
-          },
-          "& p": { m: 0 },
-          "& pre": {
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
+      {(textContent || inlineImages.length === 0) && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            // Message text at the UI default (12/18), like the rest of the
+            // drawer; markdown blocks inherit it rather than the 13px body.
             fontSize: 11,
-          },
-        }}
-      >
-        {textContent ? (
-          <Markdown>{textContent}</Markdown>
-        ) : (
-          <Typography
-            sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
-          >
-            (empty)
-          </Typography>
-        )}
-      </Box>
+            lineHeight: "16px",
+            color: "text.primary",
+            "& p, & li, & td, & th": {
+              fontSize: "inherit",
+              lineHeight: "inherit",
+            },
+            "& p": { m: 0 },
+            "& pre": {
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+              fontSize: 11,
+            },
+          }}
+        >
+          {textContent ? (
+            <Markdown>{textContent}</Markdown>
+          ) : (
+            <Typography
+              sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
+            >
+              (empty)
+            </Typography>
+          )}
+        </Box>
+      )}
+
+      {/* Inline images carried in message content parts */}
+      {inlineImages.length > 0 && (
+        <Box
+          data-search-skip="true"
+          aria-label="Inline message images"
+          sx={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+            gap: 1,
+            px: 1.5,
+            pt: textContent ? 0 : 1,
+            pb: 1,
+          }}
+        >
+          {inlineImages.map((src, index) => (
+            <InlineMessageImage
+              key={`${index}-${src.length}-${src.slice(-24)}`}
+              src={src}
+              label={`Message image ${index + 1}`}
+            />
+          ))}
+        </Box>
+      )}
 
       {/* Images attached to this message. They come from the span view's
           SpanAttachmentsProvider; without one, nothing renders here. */}

@@ -157,6 +157,12 @@ function parseContentProperty(property) {
   return { part: Number(match[1]), field: wrapper ? wrapper[1] ?? "" : rest };
 }
 
+function parseDirectMessageContentProperty(property) {
+  const wrapper = CONTENT_PART_WRAPPER.exec(property);
+  if (!wrapper) return null;
+  return { part: 0, field: wrapper[1] ?? "" };
+}
+
 // One tool call of a message: `message.tool_calls.N.tool_call.<field>`.
 const TOOL_CALL_PROPERTY =
   /^(?:message\.)?tool_calls\.(\d+)\.(?:tool_call\.)?(.+)$/;
@@ -214,9 +220,13 @@ function extractMessages(evalAttributes = {}, type = "input") {
           setToolCallField(calls[callIndex], field, value);
         }
 
+        const directContent = parseDirectMessageContentProperty(property);
+        const isFlatMessageContent =
+          property === "message.content" || property === "content";
         if (
           property.startsWith("message.content") ||
-          property.startsWith("content")
+          property.startsWith("content") ||
+          directContent
         ) {
           let content = value;
 
@@ -225,7 +235,13 @@ function extractMessages(evalAttributes = {}, type = "input") {
           }
 
           // property already excludes the message index (no `.splice(1)` needed).
-          const target = parseContentProperty(property);
+          const target = directContent ?? parseContentProperty(property);
+          if (
+            directContent ||
+            (isFlatMessageContent && content != null && content !== "")
+          ) {
+            tempMessages[index].hasDirectMessageContent = true;
+          }
 
           // Slots by part number, ordered numerically once the message is read.
           if (!tempMessages[index].content) {
@@ -267,27 +283,55 @@ function extractMessages(evalAttributes = {}, type = "input") {
     },
   );
 
+  const defaultRole = type === "output" ? "assistant" : "user";
+  const isDefaultRole = (role) => {
+    const normalized = String(role || "").toLowerCase();
+    return type === "output"
+      ? normalized === "assistant" || normalized === "model"
+      : normalized === "user";
+  };
+
   Object.keys(tempMessages)
     .sort((a, b) => parseInt(a) - parseInt(b))
     .forEach((key) => {
-      const { role, content, toolCalls, tool_call_id, name } =
-        tempMessages[key];
+      const {
+        role,
+        content,
+        toolCalls,
+        tool_call_id,
+        name,
+        hasDirectMessageContent,
+      } = tempMessages[key];
       const tool_calls = Object.keys(toolCalls || {})
         .sort(byNumericKey)
         .map((callIndex) => toolCalls[callIndex]);
+      const parts = content
+        ? [...content.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([, part]) => part)
+        : [];
       // An assistant turn may carry only tool calls; keep it so the call shows.
       if (role && (content || tool_calls.length)) {
         messageObj.push({
           role,
-          content: content
-            ? [...content.entries()]
-                .sort(([a], [b]) => a - b)
-                .map(([, part]) => part)
-            : [],
+          content: parts,
           ...(tool_calls.length ? { tool_calls } : {}),
           ...(tool_call_id != null ? { tool_call_id } : {}),
           ...(name != null ? { name } : {}),
         });
+      } else if (!role && hasDirectMessageContent && parts.length) {
+        // SDKs such as traceAI-google-genai emit bare parts under
+        // `messages.N.message.content` or `messages.N.message_content.*`
+        // without a role.
+        const previous = messageObj[messageObj.length - 1];
+        if (previous && isDefaultRole(previous.role)) {
+          previous.content.push(...parts);
+        } else {
+          messageObj.push({
+            role: defaultRole,
+            content: parts,
+          });
+        }
       }
     });
 
