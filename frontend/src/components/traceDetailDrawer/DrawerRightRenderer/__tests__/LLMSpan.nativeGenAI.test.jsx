@@ -50,13 +50,16 @@ describe("unit: getLlmData native message source", () => {
     "gen_ai.input.messages": nativeJson("ATTRIBUTE_PROMPT"),
   };
 
-  it("falls back to the unindexed attribute when the column is absent", () => {
-    expect(getLlmData({ span_attributes: attributes }).inputMessage).toEqual([
-      { role: "user", content: ["ATTRIBUTE_PROMPT"] },
-    ]);
-  });
+  it.each([undefined, ""])(
+    "falls back to the unindexed attribute for an unset %j column",
+    (input) => {
+      expect(
+        getLlmData({ input, span_attributes: attributes }).inputMessage,
+      ).toEqual([{ role: "user", content: ["ATTRIBUTE_PROMPT"] }]);
+    },
+  );
 
-  it.each([null, "", "[redacted]"])(
+  it.each([null, "[redacted]"])(
     "treats a present %j column as authoritative",
     (input) => {
       expect(
