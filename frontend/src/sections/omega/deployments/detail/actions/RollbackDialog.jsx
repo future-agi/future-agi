@@ -172,7 +172,6 @@ export default function RollbackDialog({
             withSecondCopy={Boolean(sent.current.keepTraffic)}
             canSwitchOff={switchover.offered}
             // It can also have been sent twice within this press.
-            resent={question.isUnanswered || rollback.failureCount > 1}
             onRetry={() => rollback.mutate()}
             onRefresh={async () => {
               await refresh();

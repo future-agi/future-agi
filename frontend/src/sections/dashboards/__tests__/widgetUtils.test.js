@@ -4,13 +4,18 @@
 /* eslint-env node */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   buildDistributionQueryConfig,
   buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
+  formatBucketTimestamp,
+  formatLocalBucketTimestamp,
   formatUtcBucketTimestamp,
+  fixApexMidnightHourTick,
+  isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   fromAxisConfigPayload,
   getAggColumnLabel,
   getBucketDateFormat,
@@ -2660,5 +2665,388 @@ describe("getBucketDateFormat", () => {
     expect(getBucketDateFormat("day", { variant: "compact" })).toBe("MMM d");
     expect(getBucketDateFormat(undefined)).toBe("MMM dd, yyyy");
     expect(getBucketDateFormat("HOUR")).toBe("MMM d, yyyy HH:mm");
+  });
+});
+
+describe("isSubDayGranularity and local sub-day bucket formatting", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("classifies explicit sub-day, coarse, and inferred granularities", () => {
+    expect(isSubDayGranularity("minute")).toBe(true);
+    expect(isSubDayGranularity("hour")).toBe(true);
+    expect(isSubDayGranularity("HOUR")).toBe(true);
+    expect(isSubDayGranularity("5m")).toBe(true);
+    expect(isSubDayGranularity("15m")).toBe(true);
+    expect(isSubDayGranularity("30m")).toBe(true);
+
+    expect(isSubDayGranularity("day")).toBe(false);
+    expect(isSubDayGranularity("week")).toBe(false);
+    expect(isSubDayGranularity("month")).toBe(false);
+
+    const hourlySeries = [
+      {
+        data: [
+          { x: Date.parse("2026-12-23T09:00:00Z"), y: 1 },
+          { x: Date.parse("2026-12-23T10:00:00Z"), y: 2 },
+        ],
+      },
+    ];
+    const dailySeries = [
+      {
+        data: [
+          { x: Date.parse("2026-12-14T00:00:00Z"), y: 1 },
+          { x: Date.parse("2026-12-15T00:00:00Z"), y: 2 },
+        ],
+      },
+    ];
+    expect(isSubDayGranularity("auto", hourlySeries)).toBe(true);
+    expect(isSubDayGranularity(undefined, hourlySeries)).toBe(true);
+    expect(isSubDayGranularity("auto", dailySeries)).toBe(false);
+    expect(isSubDayGranularity("day", hourlySeries)).toBe(false);
+    expect(getBucketDateFormat("auto", { series: hourlySeries })).toBe(
+      "MMM d, yyyy HH:mm",
+    );
+  });
+
+  it("formats sub-day buckets in browser local time (Asia/Kolkata)", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const ts = Date.parse("2026-12-23T09:15:00Z");
+
+    expect(formatLocalBucketTimestamp(ts, "MMM d, yyyy HH:mm")).toBe(
+      "Dec 23, 2026 14:45",
+    );
+    expect(formatLocalBucketTimestamp(ts, "MMM d, HH:mm")).toBe(
+      "Dec 23, 14:45",
+    );
+    expect(formatLocalBucketTimestamp(ts, "HH:mm")).toBe("14:45");
+    expect(formatBucketTimestamp(ts, "MMM d, yyyy HH:mm", "hour")).toBe(
+      "Dec 23, 2026 14:45",
+    );
+    expect(formatBucketTimestamp(ts, "HH:mm", "minute")).toBe("14:45");
+    expect(formatBucketTimestamp(ts, "yyyy-MM-dd HH:mm", "hour")).toBe(
+      "2026-12-23 14:45",
+    );
+  });
+
+  it("preserves UTC calendar dates for day buckets in negative offsets", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const utcMidnight = Date.parse("2026-12-15T00:00:00Z");
+    const utcHour = Date.parse("2026-12-23T09:00:00Z");
+
+    expect(formatBucketTimestamp(utcMidnight, "MMM dd, yyyy", "day")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatBucketTimestamp(utcMidnight, "MMM d", "day")).toBe("Dec 15");
+    expect(formatBucketTimestamp(utcHour, "MMM d, yyyy HH:mm", "hour")).toBe(
+      "Dec 23, 2026 01:00",
+    );
+  });
+});
+
+const APEX_SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function apexDaysInMonth(month1Based, year) {
+  const m = month1Based % 12;
+  if (m === 2) {
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  }
+  if ([4, 6, 9, 11].includes(m)) return 30;
+  return 31;
+}
+
+// Mirrors ApexCharts 3.49.1 TimeScale.generateHourScale + createRawDateString.
+function createBuggyApexTimeScale({ utc = false } = {}) {
+  return {
+    utc,
+    timeScaleArray: [],
+    generateHourScale({
+      firstVal,
+      currentDate,
+      currentMonth,
+      currentYear,
+      minutesWidthOnXAxis = 1,
+      numberOfHours = 4,
+    }) {
+      let unit = "hour";
+      let date = currentDate;
+      const changeDate = (dateVal, month) => {
+        const monthdays = apexDaysInMonth(month + 1, currentYear);
+        if (dateVal > monthdays) {
+          date = 1;
+          month += 1;
+        }
+        return { month, date };
+      };
+      const remainingMins = 60 - (firstVal.minMinute + firstVal.minSecond / 60);
+      let firstTickPosition = remainingMins * minutesWidthOnXAxis;
+      let firstTickValue = firstVal.minHour + 1;
+      let hour = firstTickValue;
+      if (remainingMins === 60) {
+        firstTickPosition = 0;
+        firstTickValue = firstVal.minHour;
+        hour = firstTickValue;
+      }
+      if (hour >= 24) {
+        hour = 0;
+        date += 1;
+        unit = "day";
+      }
+      let { month } = changeDate(date, currentMonth);
+      this.timeScaleArray.push({
+        position: firstTickPosition,
+        value: firstTickValue,
+        unit,
+        day: date,
+        hour,
+        year: currentYear,
+        month: month % 12,
+      });
+      hour += 1;
+      let pos = firstTickPosition;
+      for (let i = 0; i < numberOfHours; i += 1) {
+        unit = "hour";
+        if (hour >= 24) {
+          hour = 0;
+          date += 1;
+          unit = "day";
+          ({ month } = changeDate(date, month));
+        }
+        const year = currentYear + Math.floor(month / 12);
+        pos += 60 * minutesWidthOnXAxis;
+        this.timeScaleArray.push({
+          position: pos,
+          value: hour === 0 ? date : hour,
+          unit,
+          hour,
+          day: date,
+          year,
+          month: month % 12,
+        });
+        hour += 1;
+      }
+    },
+  };
+}
+
+function buildHourScaleParams(minX, { utc = false, numberOfHours = 4 } = {}) {
+  const d = new Date(minX);
+  const firstVal = {
+    minMillisecond: utc ? d.getUTCMilliseconds() : d.getMilliseconds(),
+    minSecond: utc ? d.getUTCSeconds() : d.getSeconds(),
+    minMinute: utc ? d.getUTCMinutes() : d.getMinutes(),
+    minHour: utc ? d.getUTCHours() : d.getHours(),
+    minDate: utc ? d.getUTCDate() : d.getDate(),
+    minMonth: utc ? d.getUTCMonth() : d.getMonth(),
+    minYear: utc ? d.getUTCFullYear() : d.getFullYear(),
+  };
+  return {
+    firstVal,
+    currentDate: firstVal.minDate,
+    currentMonth: firstVal.minMonth,
+    currentYear: firstVal.minYear,
+    minutesWidthOnXAxis: 1,
+    numberOfHours,
+  };
+}
+
+function formatApexTick(ts, { utc = false } = {}) {
+  const month = ts.month + 1;
+  const pad = (n) => String(n).padStart(2, "0");
+  const dayVal = ts.unit === "day" ? ts.value : ts.day;
+  const hourVal = ts.unit === "hour" ? ts.value : ts.hour;
+  const datePart = `${ts.year}-${pad(month)}-${pad(dayVal)}`;
+  const timePart = `${pad(hourVal)}:00:00${utc ? ".000Z" : ""}`;
+  const dateString = `${datePart}T${timePart}`;
+  const label =
+    ts.unit === "day"
+      ? `${APEX_SHORT_MONTHS[month - 1]} ${pad(dayVal)}`
+      : `${pad(hourVal)}:00`;
+  return { dateString, label };
+}
+
+describe("patchApexTimeScaleMidnightTick and fixApexMidnightHourTick", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("fixes Dec 31 -> Jan 1 and Dec 30 -> Dec 31 in Asia/Calcutta", () => {
+    vi.stubEnv("TZ", "Asia/Calcutta");
+    const todayMinX = Date.parse("2026-12-31T18:00:00Z"); // Dec 31 23:30 IST
+    const yestMinX = Date.parse("2026-12-30T18:00:00Z"); // Dec 30 23:30 IST
+
+    // Unpatched reproduces ApexCharts 3.49.1 "Jan 24" bug.
+    const rawTs = createBuggyApexTimeScale({ utc: false });
+    rawTs.generateHourScale(buildHourScaleParams(todayMinX));
+    expect(formatApexTick(rawTs.timeScaleArray[0])).toEqual({
+      dateString: "2026-01-24T00:00:00",
+      label: "Jan 24",
+    });
+
+    // Patched via beforeMount fixes initial render and subsequent updates.
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(buildHourScaleParams(todayMinX));
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "Jan 01",
+    });
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[1])).toEqual({
+      dateString: "2027-01-01T01:00:00",
+      label: "01:00",
+    });
+
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(buildHourScaleParams(yestMinX));
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2026-12-31T00:00:00",
+      label: "Dec 31",
+    });
+  });
+
+  it("handles month rollovers, leap days, and legitimate 24th ticks", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const cases = [
+      ["2026-12-23T18:00:00Z", "2026-12-24T00:00:00", "Dec 24"],
+      ["2026-01-31T18:00:00Z", "2026-02-01T00:00:00", "Feb 01"],
+      ["2026-02-28T18:00:00Z", "2026-03-01T00:00:00", "Mar 01"],
+      ["2028-02-28T18:00:00Z", "2028-02-29T00:00:00", "Feb 29"],
+      ["2028-02-29T18:00:00Z", "2028-03-01T00:00:00", "Mar 01"],
+    ];
+
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    for (const [iso, expectedDate, expectedLabel] of cases) {
+      chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+      chartContext.timeScale.generateHourScale(
+        buildHourScaleParams(Date.parse(iso)),
+      );
+      expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+        dateString: expectedDate,
+        label: expectedLabel,
+      });
+    }
+  });
+
+  it("fixes fractional, DST, and whole-hour timezones across midnight", () => {
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    // Asia/Kathmandu (+05:45): 2026-12-31T18:00Z is Dec 31 23:45 NPT.
+    vi.stubEnv("TZ", "Asia/Kathmandu");
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T18:00:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "Jan 01",
+    });
+
+    // America/St_Johns (-03:30): 2026-12-31T03:00Z is Dec 30 23:30 NST.
+    vi.stubEnv("TZ", "America/St_Johns");
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T03:00:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2026-12-31T00:00:00",
+      label: "Dec 31",
+    });
+
+    // America/Los_Angeles: 6h window starting Dec 31 23:03 PST and DST eve.
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2027-01-01T07:03:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "Jan 01",
+    });
+
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-03-08T07:30:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2026-03-08T00:00:00",
+      label: "Mar 08",
+    });
+
+    // Exact local midnight 00:00 in Los Angeles stays untouched.
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2027-01-01T08:00:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "00:00",
+    });
+  });
+
+  it("handles UTC hour scales, exact 23:00, 23:00:01, and idempotency", () => {
+    vi.stubEnv("TZ", "UTC");
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    // 23:00:01 UTC triggers rollover bug and is repaired.
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: true });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T23:00:01Z"), { utc: true }),
+    );
+    expect(
+      formatApexTick(chartContext.timeScale.timeScaleArray[0], { utc: true }),
+    ).toEqual({
+      dateString: "2027-01-01T00:00:00.000Z",
+      label: "Jan 01",
+    });
+
+    // Exact 23:00:00 UTC starts with hour 23 tick and rolls over at index 1.
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: true });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T23:00:00Z"), { utc: true }),
+    );
+    expect(
+      formatApexTick(chartContext.timeScale.timeScaleArray[0], { utc: true }),
+    ).toEqual({
+      dateString: "2026-12-31T23:00:00.000Z",
+      label: "23:00",
+    });
+    expect(
+      formatApexTick(chartContext.timeScale.timeScaleArray[1], { utc: true }),
+    ).toEqual({
+      dateString: "2027-01-01T00:00:00.000Z",
+      label: "Jan 01",
+    });
+
+    // Already-fixed tick (ApexCharts >= 4.1.0) and null inputs are safe no-ops.
+    const alreadyFixed = [
+      { unit: "day", hour: 0, day: 1, month: 0, year: 2027, value: 1 },
+    ];
+    fixApexMidnightHourTick(
+      alreadyFixed,
+      buildHourScaleParams(Date.parse("2026-12-31T23:30:00Z"), { utc: true }),
+    );
+    expect(alreadyFixed[0]).toMatchObject({ value: 1, year: 2027 });
+    expect(() => patchApexTimeScaleMidnightTick(null)).not.toThrow();
   });
 });

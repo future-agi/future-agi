@@ -160,7 +160,7 @@ const GATEWAY_KEYS = [
   { id: "00000000-0000-4000-8000-000000000202", name: "Support bot" },
 ];
 const KEYS_WARNING =
-  "The AI Gateway keys this person created in this organization stop working at once, so replace them first.";
+  "Any organization API keys this person created are permanently disabled and their AI Gateway keys in this organization stop working immediately, so replace them first.";
 
 // The backend decides: a last workspace is refused, and the member leaves the
 // organization only when an org Admin or Owner removes them.

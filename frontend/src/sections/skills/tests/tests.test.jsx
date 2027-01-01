@@ -1554,6 +1554,32 @@ describe("skill Tests sub-tabs", () => {
     openTab("Cases");
     expect(within(visiblePanel()).getByRole("table", { name: "Saved test cases" })).toBeVisible();
   });
+  it.each([true, false])(
+    "says testing is off, not that access is missing, when the deployment has it off (canRunTests %s)",
+    (canRunTests) => {
+      api.options.data.enabled = false;
+      mount(<TestsTab skill={{ ...skill, permissions: { canRunTests } }} />);
+      openTab("Run a test");
+      const panel = within(visiblePanel());
+      expect(
+        panel.getByText(/Model tests are not available in this deployment\./),
+      ).toBeVisible();
+      expect(
+        panel.queryByText("Workspace write access is required to run tests."),
+      ).not.toBeInTheDocument();
+    },
+  );
+  it("still names missing write access where testing is on", () => {
+    mount(
+      <TestsTab skill={{ ...skill, permissions: { canRunTests: false } }} />,
+    );
+    openTab("Run a test");
+    expect(
+      within(visiblePanel()).getByText(
+        "Workspace write access is required to run tests.",
+      ),
+    ).toBeVisible();
+  });
   it("keeps the run setup mounted while another tab is open", async () => {
     mount(<TestsTab skill={skill} />);
     openTab("Run a test");

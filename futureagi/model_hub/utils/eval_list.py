@@ -48,7 +48,13 @@ def build_run_config_view(eval_config) -> dict:
     binding_json = getattr(eval_config, "config", None) or {}
     run_config = binding_json.get("run_config") or {}
     view = {k: run_config.get(k, deepcopy(v)) for k, v in _RUN_CONFIG_DEFAULTS.items()}
-    for key in ("model", "choice_scores", "multi_choice"):
+    for key in (
+        "model",
+        "choice_scores",
+        "multi_choice",
+        "model_params",
+        "reasoning_effort",
+    ):
         if key in run_config:
             view[key] = run_config[key]
     summary = view["summary"]
@@ -58,20 +64,125 @@ def build_run_config_view(eval_config) -> dict:
     return view
 
 
+# The categories the Evaluations page shows, each with the stored tags it covers.
+# EVAL_TAGS in frontend/src/sections/evals/constant.js is the same list; a test
+# keeps the two equal. An evaluator can be in several categories.
+EVAL_CATEGORY_TAGS: dict[str, tuple[str, ...]] = {
+    "RAG_GROUNDING": (
+        "RAG",
+        "Retrieval Systems",
+        "Retrieval",
+        "Hallucination",
+        "Grounding",
+        "Attribution",
+    ),
+    "AGENTS_TOOLS": (
+        "Agents",
+        "Agent",
+        "Tools",
+        "Tool Use",
+        "Trajectory",
+        "Function Calling",
+        "Task Completion",
+        "Trace",
+    ),
+    "SAFETY_MODERATION": (
+        "Safety",
+        "Harmful Objects",
+        "Content Safety",
+        "Bias",
+        "Fairness",
+        "Toxicity",
+    ),
+    "SECURITY_RED_TEAMING": ("Security", "Red Teaming", "Adversarial"),
+    "PRIVACY_COMPLIANCE": ("Privacy", "Data Leakage", "Data Privacy", "Compliance"),
+    "FORMAT_VALIDATION": (
+        "Output Format",
+        "Output Validation",
+        "Format",
+        "Deterministic",
+    ),
+    "NLP_TEXT": (
+        "NLP Metrics",
+        "Text",
+        "Summarization",
+        "Translation",
+        "Accuracy",
+        "Quality",
+        "Tone",
+        "Style",
+        "Instruction Following",
+    ),
+    "REASONING": ("Reasoning",),
+    "CONVERSATION": ("Conversation", "Chatbot behaviors", "Chat"),
+    "VOICE_AUDIO": (
+        "Voice",
+        "Audio",
+        "Call Metrics",
+        "Transcription",
+        "TTS",
+        "Latency",
+        "Hybrid",
+    ),
+    "CODE": ("Code", "Static Analysis", "SQL"),
+    "MULTIMODAL": ("Multimodal", "Image", "PDF", "OCR", "Document"),
+    "CUA": ("CUA", "Computer Use"),
+    "SIMULATION": ("Simulation",),
+    "HEALTHCARE": ("Medical", "Healthcare"),
+    "FINANCE_INSURANCE": ("Finance", "Insurance"),
+    "SALES": ("Sales",),
+}
+
+
+def _spellings(tags: Iterable[str]) -> set[str]:
+    lowered = [tag.lower() for tag in tags]
+    return {
+        *lowered,
+        *(tag.replace("_", " ") for tag in lowered),
+        *(tag.replace(" ", "_") for tag in lowered),
+    }
+
+
+# The key is a stored tag too: the create and edit pages save it on an evaluator.
+_CATEGORY_SPELLINGS: dict[str, frozenset[str]] = {
+    category: frozenset(_spellings((category, *tags)))
+    for category, tags in EVAL_CATEGORY_TAGS.items()
+}
+
+
 def _tag_spellings(tags: Iterable[str]) -> list[str]:
     """The lowercase spellings a stored tag may have.
 
-    The page filters by ``RED_TEAMING``; the built-in evaluators carry
-    ``Red Teaming`` and evaluators made on the page ``red_teaming``.
+    A category (``SECURITY_RED_TEAMING``) stands for every tag it covers. Any
+    other tag is only itself: a client may ask for ``RED_TEAMING``, while the
+    built-in evaluators carry ``Red Teaming`` and older ones ``red_teaming``.
     """
-    lowered = [tag.lower() for tag in tags]
-    return sorted(
-        {
-            *lowered,
-            *(tag.replace("_", " ") for tag in lowered),
-            *(tag.replace(" ", "_") for tag in lowered),
-        }
-    )
+    found: set[str] = set()
+    for tag in tags:
+        category = tag.strip().upper().replace(" ", "_")
+        found |= _CATEGORY_SPELLINGS.get(category) or _spellings([tag])
+    return sorted(found)
+
+
+def has_any_tag(tags: Iterable[str] | None, wanted: Iterable[str]) -> bool:
+    """``with_any_tag`` for tags already read from the database."""
+    carried = {tag.lower() for tag in tags or [] if tag}
+    return not carried.isdisjoint(_tag_spellings(wanted))
+
+
+def count_eval_categories(tag_lists: Iterable[list[str] | None]) -> dict[str, int]:
+    """How many evaluators each category has, given every evaluator's tags.
+
+    An evaluator counts once in a category, however many of its tags are there,
+    so each count is the total the list answers when filtered by that category.
+    """
+    counts = dict.fromkeys(EVAL_CATEGORY_TAGS, 0)
+    for tags in tag_lists:
+        carried = {tag.lower() for tag in tags or [] if tag}
+        for category, spellings in _CATEGORY_SPELLINGS.items():
+            if not spellings.isdisjoint(carried):
+                counts[category] += 1
+    return counts
 
 
 def _lower_tags(field: str = "eval_tags"):
@@ -356,7 +467,6 @@ def build_user_eval_list_items(
     """Build the canonical user-eval item shape used by get_evals_list."""
     from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Column, SourceChoices
-    from model_hub.utils.evals import NOT_UI_EVALS
 
     user_evals = list(user_evals)
     column_qs = Column.objects.filter(
@@ -374,9 +484,7 @@ def build_user_eval_list_items(
     for user_eval in user_evals:
         template = user_eval.template
 
-        if not template or (
-            template.name in NOT_UI_EVALS and template.name != "answer_similarity"
-        ):
+        if not template:
             continue
 
         run_config_raw = (user_eval.config or {}).get("run_config", {}) or {}
@@ -471,9 +579,17 @@ def build_eval_list_queryset(
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
     # be excluded by the manager. We handle scoping manually below.
-    qs = EvalTemplate.no_workspace_objects.filter(
-        visible_ui=True,
+    requested_names = (
+        filters.get("names")
+        if isinstance(filters, dict)
+        else getattr(filters, "names", None)
     )
+    visible_q = Q(visible_ui=True)
+    if requested_names:
+        # Hidden system evaluators remain out of ordinary browsing, but exact
+        # name lookups must resolve built-ins used by saved configurations.
+        visible_q |= Q(owner=OwnerChoices.SYSTEM.value, name__in=requested_names)
+    qs = EvalTemplate.no_workspace_objects.filter(visible_q)
 
     # Scoping:
     # - System evals: always visible, NO workspace filter
@@ -547,7 +663,8 @@ def build_eval_list_queryset(
                 filter_clauses.append(combined)
 
         # Tags filter — case-insensitive by lowercasing both sides.
-        # _tag_spellings adds the other spelling of a tag of several words.
+        # _tag_spellings adds the other spelling of a tag of several words, and
+        # the tags a category covers.
         if _f("tags") or _f("tags_not"):
             qs = qs.annotate(_tags_lower=_lower_tags())
 

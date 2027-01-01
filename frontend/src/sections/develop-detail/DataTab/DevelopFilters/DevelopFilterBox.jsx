@@ -52,6 +52,8 @@ import ExpressionFilterTab from "./ExpressionFilterTab";
 import { useGridExpressionDialog } from "src/sections/common/filters/ExpressionFilterButton";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useAsOfVersion } from "src/api/develop/dataset-versions";
+import { generatedColumnIds } from "../Versions/snapshotFilters";
+import { useSavedRowsShown } from "../Versions/versionedSource";
 import {
   COLLAB_CATEGORY,
   collabChipValue,
@@ -694,8 +696,14 @@ const DevelopFilterBox = () => {
       isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
   });
 
+  // Saved rows hold data columns only: offer nothing else to filter by.
+  const savedRowsShown = useSavedRowsShown(
+    dataset,
+    searchParams.get("version"),
+  );
   const expressionShown =
     !liveRowsHeld &&
+    !savedRowsShown &&
     isSurfaceShown("dataset.filtersSystem.expressions") &&
     expression.available;
   const allColumns = useDatasetColumnConfig(dataset, false, !liveRowsHeld);
@@ -710,17 +718,25 @@ const DevelopFilterBox = () => {
   );
   const collabProps = useMemo(
     () =>
-      collabFieldsServed()
+      collabFieldsServed() && !savedRowsShown
         ? collabFieldProperties({
             assignments: assignmentsRead,
             translate: translateRead,
           })
         : [],
-    [assignmentsRead, translateRead],
+    [assignmentsRead, translateRead, savedRowsShown],
+  );
+  const hiddenColumnIds = useMemo(
+    () =>
+      savedRowsShown
+        ? generatedColumnIds((allColumns ?? []).map((c) => c?.col))
+        : new Set(),
+    [allColumns, savedRowsShown],
   );
   const datasetProperties = useMemo(
-    () => buildProperties(allColumns),
-    [allColumns],
+    () =>
+      buildProperties(allColumns).filter((p) => !hiddenColumnIds.has(p.id)),
+    [allColumns, hiddenColumnIds],
   );
   const properties = useMemo(() => {
     // A column made from a path (`Column from path…`) wins over the path.
@@ -734,12 +750,22 @@ const DevelopFilterBox = () => {
     return [
       ...groupPropertiesByColumn(
         datasetProperties,
-        buildPathProperties(jsonSchemas).filter((p) => !names.has(p.name)),
+        buildPathProperties(jsonSchemas).filter(
+          (p) =>
+            !names.has(p.name) &&
+            !hiddenColumnIds.has(p.id.split(PATH_FIELD_SEPARATOR)[0]),
+        ),
         columnNames,
       ),
       ...collabProps,
     ];
-  }, [allColumns, datasetProperties, jsonSchemas, collabProps]);
+  }, [
+    allColumns,
+    datasetProperties,
+    jsonSchemas,
+    collabProps,
+    hiddenColumnIds,
+  ]);
   const aiPlaceholder = datasetFilterAiPlaceholder(datasetProperties);
   const categories = useMemo(
     () =>

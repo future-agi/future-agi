@@ -81,6 +81,7 @@ TRACE_ROLLUP_COLUMNS: tuple[str, ...] = (
     "last_llm_output",
     "trace_rollup_tool_count",
     "trace_rollup_failed_tool_count",
+    "trace_rollup_error_count",
 )
 
 
@@ -153,8 +154,9 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
     present. Input falls back to the earliest LLM span with input and output
     falls back to the latest LLM span with output only when the root has
     neither, so a root with content renders exactly as before; model and
-    provider fall back the same way. A row without a rollup (the content
-    replay was built without one) is left untouched.
+    provider fall back the same way. Effective trace status becomes ``ERROR``
+    whenever any live span in the trace has ``ERROR`` status. A row without a
+    rollup (the content replay was built without one) is left untouched.
     """
 
     if not rollup.get("trace_rollup_present"):
@@ -201,9 +203,10 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
     ):
         if _blank_content(row.get(column)) and not _blank_content(rollup.get(key)):
             row[column] = rollup[key]
+    error_count = int(rollup.get("trace_rollup_error_count") or 0)
     tool_count = int(rollup.get("trace_rollup_tool_count") or 0)
     failed_tool_count = int(rollup.get("trace_rollup_failed_tool_count") or 0)
-    if tool_count > 0 and failed_tool_count == tool_count:
+    if error_count > 0 or (tool_count > 0 and failed_tool_count > 0):
         row["status"] = "ERROR"
 
 
@@ -641,7 +644,8 @@ class _TraceRootReplayV2:
                     rollup_first_llm_key, rollup_root_has_content,
                     usage_cost_unknown, usage_source_summary_present, usage_request_count,
                     rollup_tool_count, rollup_failed_tool_count,
-                    rollup_last_llm_key
+                    rollup_last_llm_key,
+                    rollup_error_count
                 ))
                 FROM (
                     SELECT project_id, trace_id,
@@ -655,7 +659,8 @@ class _TraceRootReplayV2:
                         rollup_first_llm_model, rollup_first_llm_provider,
                         rollup_first_llm_key, rollup_last_llm_key,
                         rollup_root_has_content,
-                        rollup_tool_count, rollup_failed_tool_count
+                        rollup_tool_count, rollup_failed_tool_count,
+                        rollup_error_count
                     FROM (
                     SELECT
                         project_id,
@@ -689,7 +694,10 @@ class _TraceRootReplayV2:
                         countIf(
                             observation_type = 'tool'
                             AND upperUTF8(latest_status) = 'ERROR'
-                        ) AS rollup_failed_tool_count
+                        ) AS rollup_failed_tool_count,
+                        countIf(
+                            upperUTF8(latest_status) = 'ERROR'
+                        ) AS rollup_error_count
                     FROM (
                         SELECT
                             project_id,
@@ -779,7 +787,8 @@ class _TraceRootReplayV2:
                 tupleElement(first_llm_content, 1) AS first_llm_input,
                 tupleElement(last_llm_content, 2) AS last_llm_output,
                 tupleElement(rollup_row, 14) AS trace_rollup_tool_count,
-                tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count
+                tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count,
+                tupleElement(rollup_row, 17) AS trace_rollup_error_count
             FROM (
                 SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
                     first_llm_contents AS page_first_llm_contents

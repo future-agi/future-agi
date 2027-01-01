@@ -159,7 +159,9 @@ and scalar subqueries. Row grain and window semantics are important:
   One current trace created in the window. The UUID ``id`` is different in type
   from the spans table's String trace id; cast explicitly when joining.
 ``sessions``
-  Sessions *first seen* in the window, not every session active during the window.
+  Sessions whose ``first_seen`` is in the window. Each ingested batch writes
+  ``first_seen`` again, so it is near the session's latest data, not its start.
+  For sessions active in the window count distinct ``session_id`` in ``spans``.
   ``locale`` is the latest present span ``attrs_string['locale']`` in this same window
   (ties break deterministically by span id; missing keys do not erase a value).
   It is not an invented session property; absent attributes return an empty string.
@@ -169,8 +171,10 @@ and scalar subqueries. Row grain and window semantics are important:
   narrowing the time window may still scan retained identity history and reach
   the 10-million-row read ceiling.
 ``users``
-  Users *first seen* in the window, not an active-users rollup. ``external_id`` is
-  the external user label, while ``id`` is the internal UUID.
+  Users whose ``first_seen`` is in the window, not an active-users rollup. A later
+  ingested batch can write ``first_seen`` again, so it does not date a new user.
+  For users active in the window count distinct ``user_id`` in ``spans``.
+  ``external_id`` is the external user label, while ``id`` is the internal UUID.
 ``eval_results``
   Current scores created in the window. The physical score store has no project
   column, so both a current project-owned evaluation configuration AND an owned

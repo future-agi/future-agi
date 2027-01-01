@@ -3,11 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
 import { MALFORMED_RESPONSE } from "../../shared/omegaClient";
-import {
-  OMEGA_STATE,
-  OmegaError,
-  isReauthNeeded,
-} from "../../shared/omegaStates";
+import { OMEGA_STATE, OmegaError } from "../../shared/omegaStates";
 import { formatDateTime } from "../lib/format";
 import { waitsForKey, wasNotSent, wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
@@ -133,13 +129,6 @@ export const isUnanswered = (error) =>
   (Boolean(error?.signInExpired) && !wasNotSent(error)) ||
   isSandboxMachineDown(error);
 
-/**
- * Omega wants a confirmation before the request can be sent. On the failure of
- * an earlier send, which stays on screen, only a mark says so.
- */
-const needsConfirmation = (error) =>
-  isReauthNeeded(error) || Boolean(error?.reauthNeeded);
-
 /** Soon after a lost answer, then slower while the server is still working. */
 export const sendAgainDelay = (count) =>
   Math.min(400 * 2 ** Math.max(count, 0), 4000);
@@ -153,7 +142,7 @@ export const sendAgainDelay = (count) =>
  * knows the key.
  */
 export function maySendAgain(count, error, sinceSentMs) {
-  if (error?.signInExpired || needsConfirmation(error)) return false;
+  if (error?.signInExpired) return false;
   if (sinceSentMs + sendAgainDelay(count) > SAME_REQUEST_MS) return false;
   if (isStillWorking(error)) return true;
   if (connectionLost(error)) return count < SENDS_WHEN_LOST;
@@ -221,14 +210,9 @@ function markSignInExpired(prev, fallback) {
 
 /** What a new press keeps of it: that no answer came, not what was in the way. */
 function clearMarks(prev) {
-  if (!prev?.signInExpired && !needsConfirmation(prev)) return prev;
-  const cleared = cloneWith(prev, {
-    signInExpired: false,
-    reauthNeeded: false,
-  });
-  return isUnanswered(cleared) && !isReauthNeeded(cleared)
-    ? cleared
-    : priorSendUnanswered();
+  if (!prev?.signInExpired) return prev;
+  const cleared = cloneWith(prev, { signInExpired: false });
+  return isUnanswered(cleared) ? cleared : priorSendUnanswered();
 }
 
 /**
@@ -338,8 +322,6 @@ export function useMakeOnce(
           request.failure = error;
         } else if (error?.signInExpired && !request.failure?.signInExpired) {
           request.failure = markSignInExpired(request.failure, error);
-        } else if (isReauthNeeded(error)) {
-          request.failure = cloneWith(request.failure, { reauthNeeded: true });
         }
         throw request.failure;
       }

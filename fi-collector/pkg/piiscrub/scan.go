@@ -103,6 +103,7 @@ type Cache struct {
 	request  *RequestBudget
 	budget   *recognize.FindingBudget
 	phone    PhoneMatcher
+	hideIO   bool // the project's redaction mode is hide_io
 	byBudget int
 	byCap    int
 }

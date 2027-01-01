@@ -3,8 +3,6 @@ import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { ReauthContext } from "src/sections/omega/shared/reauth/reauthContext";
-
 import { DeploymentsApiProvider } from "../api/DeploymentsApiContext";
 import { LOG_STATE, useLogStream } from "../lib/useLogStream";
 import { ID } from "./helpers";
@@ -252,38 +250,4 @@ describe("useLogStream", () => {
     expect(second.result.current.error.status).toBe(401);
     second.unmount();
   }, 10_000);
-
-  it("goes on once the person has confirmed, when only that was missing", async () => {
-    const waiting = { state: "reauth", status: 401 };
-    const { logs, calls } = scriptedLogs([
-      { failWith: waiting },
-      { events: [line(1, "Step 1/6")], end: "revision log closed" },
-      { failWith: waiting },
-    ]);
-    const owner = { needed: true, confirmed: 0 };
-    const Api = wrapperFor({ logs });
-    const wrapper = ({ children }) => (
-      <Api>
-        <ReauthContext.Provider value={{ ...owner }}>
-          {children}
-        </ReauthContext.Provider>
-      </Api>
-    );
-    const { result, rerender } = renderHook(
-      () => useLogStream(ID, { source: "build" }),
-      { wrapper },
-    );
-    await waitFor(() => expect(result.current.state).toBe(LOG_STATE.ERROR));
-    expect(calls).toHaveLength(1);
-
-    Object.assign(owner, { needed: false, confirmed: 1 });
-    rerender();
-    await waitFor(() => expect(result.current.state).toBe(LOG_STATE.ENDED));
-    expect(result.current.lines.map((l) => l.line)).toEqual(["Step 1/6"]);
-    // A log that ended does not start again with the next confirmation.
-    owner.confirmed = 2;
-    rerender();
-    await act(async () => {});
-    expect(calls).toHaveLength(2);
-  });
 });

@@ -1159,6 +1159,11 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
     exceeded, the latest such timestamp is the first time all windows admit a
     call.
     """
+    # Self-hosted (OSS/EE) installs do not enforce SaaS plan API rate limits
+    # (matching check_if_row_limit_reached and Entitlements.can_create).
+    if not DeploymentMode.is_cloud():
+        return False, {}
+
     if api_call_type in BYOK_EVALUATOR_CALLS or source == FIX_CHECK_RUN_EVAL_SOURCE:
         return False, {}
 
@@ -1842,6 +1847,7 @@ def log_and_deduct_cost_for_resource_request(
                         amount=max(total_rows, 1),
                         properties={
                             "source": api_call_type,
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "total_rows": total_rows,
                         },
                     )
@@ -1895,9 +1901,9 @@ def deduct_cost_for_request(
         source_id = str(source_id)
 
     try:
-        organization_subscription = OrganizationSubscription.objects.filter(
-            organization=organization
-        ).first()
+        organization_subscription = create_organization_subscription_if_not_exists(
+            organization
+        )
 
         if api_call_type == "voice_call":
             # Always compute the duration-based cost from the Pricing table

@@ -968,6 +968,19 @@ class TestIngestKeysStayOffTheKeysPage:
         assert key.user_id == user.id
         assert key.simulation_agent_id is None
 
+    def test_generate_secret_key_response_is_not_stored(self, auth_client):
+        """Creating a secret key sets no-store headers on returned credentials."""
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "No Store User Key"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response["Cache-Control"] == "no-store"
+        assert response["Pragma"] == "no-cache"
+        assert response.json()["result"]["secret_key"]
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1169,6 +1182,8 @@ class TestGetKeysViewResponse:
         """Get keys returns expected response structure."""
         response = auth_client.get("/accounts/keys/")
         assert response.status_code == status.HTTP_200_OK
+        assert response["Cache-Control"] == "no-store"
+        assert response["Pragma"] == "no-cache"
         data = response.json()
         assert "status" in data
         assert data["status"] == "success"
@@ -1181,6 +1196,18 @@ class TestGetKeysViewResponse:
         # Should have created a system key
         data = response.json()
         assert data.get("data") is not None
+
+    def test_rotate_keys_response_is_not_stored(self, signed_in_client):
+        """Rotating the system key also protects returned credentials."""
+        initial = signed_in_client.get("/accounts/keys/")
+        assert initial.status_code == status.HTTP_200_OK
+
+        response = signed_in_client.post("/accounts/keys/", {}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response["Cache-Control"] == "no-store"
+        assert response["Pragma"] == "no-cache"
+        assert response.json()["data"]["secret_key"]
 
 
 @pytest.mark.integration

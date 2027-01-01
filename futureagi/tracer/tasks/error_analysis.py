@@ -250,6 +250,7 @@ def analyze_single_trace(
                         properties={
                             "source": "trace_error_analysis",
                             "source_id": str(trace_id),
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "errors_found": error_count,
                             "raw_cost_usd": str(actual_cost),
                             # The agent's model calls are not read back, so the

@@ -17,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from integrations.services.credentials import CredentialManager
 from model_hub.models.choices import OwnerChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -165,7 +166,7 @@ def save_definition(template, remote, credentials, request):
     template.save(update_fields=["config"])
 
 
-class RemoteCreateView(APIView):
+class RemoteCreateView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -205,7 +206,7 @@ class RemoteCreateView(APIView):
         return Response({"result": result})
 
 
-class RemoteDetailView(APIView):
+class RemoteDetailView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -305,7 +306,7 @@ class RemoteDetailView(APIView):
         return Response({"result": result})
 
 
-class RemoteTestView(APIView):
+class RemoteTestView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -373,7 +374,7 @@ class RemoteTestView(APIView):
         return Response({"result": result})
 
 
-class RemoteScoreRunView(APIView):
+class RemoteScoreRunView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(

@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect } from "react";
 
+// Links the full-page create and detail views to the Evals page around them,
+// which asks before unsaved changes are lost. The names date from when these
+// views opened in a side drawer.
 export const EvalDrawerContext = createContext(null);
 
 export function useEvalDrawerDirty(isDirty) {
@@ -13,12 +16,8 @@ export function useEvalDrawerDirty(isDirty) {
   }, [isDirty, setDrawerDirty]);
 }
 
-export function useEvalDrawerSuppressEscape(suppressed) {
-  const ctx = useContext(EvalDrawerContext);
-  const registerEscapeSuppress = ctx?.registerEscapeSuppress;
-
-  useEffect(() => {
-    if (!suppressed || !registerEscapeSuppress) return undefined;
-    return registerEscapeSuppress();
-  }, [suppressed, registerEscapeSuppress]);
+/** Goes back to the evals list, asking first when there are unsaved changes.
+ * Undefined outside the Evals page. */
+export function useEvalRequestClose() {
+  return useContext(EvalDrawerContext)?.requestCloseDrawer;
 }

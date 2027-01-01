@@ -29,7 +29,7 @@ detect_public_ip() {
 
 print_summary() { # frontend port, backend port
   local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url api_url gateway_port
-  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles
+  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles manage_exec_user
   lan_ip=$(detect_lan_ip)
 
   collector_http_port=$(env_value FI_COLLECTOR_OTLP_HTTP_PORT 4318)
@@ -51,6 +51,8 @@ print_summary() { # frontend port, backend port
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then
     upgrade_cmd+=" --from-source"
   fi
+  manage_exec_user=""
+  [[ "$APP_SVC" == app ]] && manage_exec_user="--user 10001 "
   if (( DISTRIBUTED == 1 )); then
     setup_line="Distributed setup: one container per service"
   else
@@ -75,7 +77,7 @@ print_summary() { # frontend port, backend port
   elif [[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" ]]; then
     say "  ${BOLD}${YELLOW}1. Create your account (ACTION REQUIRED)${RESET}"
     say "     The stack is running, but no account was created. Create one with:"
-    say "     ${BOLD}$DC exec ${APP_SVC} python manage.py create_user${RESET}"
+    say "     ${BOLD}$DC exec ${manage_exec_user}${APP_SVC} python manage.py create_user${RESET}"
     say "     or sign up at ${ui_url}"
   else
     say "  ${BOLD}1. Create your account${RESET}"

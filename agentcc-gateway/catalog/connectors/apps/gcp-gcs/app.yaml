@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gcp-gcs"
-version: "1.0.1"
+version: "1.0.2"
 name: "Google Cloud Storage"
 description: "List GCS buckets, enumerate and download objects, upload blobs, and delete objects via the."
 vendor:
@@ -20,8 +20,7 @@ tags:
 docsUrl: "https://cloud.google.com/storage/docs/json_api/v1"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.google.com/storage/docs/json_api/v1"

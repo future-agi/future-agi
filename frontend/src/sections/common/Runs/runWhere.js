@@ -2,6 +2,8 @@
 // used (S5) and the sandbox it ran in. Pure; Run details, the source line,
 // the provenance card and the leaderboard read these.
 
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
+
 const SEP = " · ";
 const join = (parts) => parts.filter((x) => x != null && x !== "").join(SEP);
 
@@ -16,7 +18,8 @@ const isHelper = (m) =>
  * @returns {string|null}
  */
 export function runModelOf(run) {
-  const c = run?.config ?? {};
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
   if (c.engine?.model) return c.engine.model;
   if (c.harness?.model) return c.harness.model;
   const schema = c.params?.schema ?? [];
@@ -25,10 +28,11 @@ export function runModelOf(run) {
   if (value && (!declared || String(value) !== String(declared.default)))
     return value;
   if (c.model?.id) return c.model.id;
+  if (c.model?.name) return c.model.name;
   const node = (c.agent?.nodes ?? []).find((n) => n?.model);
   if (node) return node.model;
   const first = (c.models ?? []).find((m) => m?.id && !isHelper(m));
-  return first?.id ?? run?.target?.model ?? null;
+  return first?.id ?? r?.target?.model ?? null;
 }
 
 const NETWORK_WORDS = { off: "network Off", on: "network On" };

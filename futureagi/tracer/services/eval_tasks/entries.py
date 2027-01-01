@@ -253,6 +253,28 @@ def _resolve_eval_org_id(
     return None
 
 
+def _resolve_eval_workspace_id(
+    row: EvalLogger | None, logger_kwargs: dict[str, Any]
+) -> str:
+    """The workspace an eval result's usage is filed under, or "". Never raises: the
+    charge matters more than where it is filed."""
+    try:
+        named = logger_kwargs.get("workspace_id") or getattr(row, "workspace_id", None)
+        if named:
+            return str(named)
+        for attr in ("project", "custom_eval_config", "span", "trace", "session"):
+            obj = logger_kwargs.get(attr) or getattr(row, attr, None)
+            own = getattr(obj, "workspace_id", None)
+            if own:
+                return str(own)
+            nested = getattr(getattr(obj, "project", None), "workspace_id", None)
+            if nested:
+                return str(nested)
+    except Exception:  # noqa: BLE001 - see above
+        logger.debug("eval_result_workspace_unresolved", exc_info=True)
+    return ""
+
+
 def _emit_eval_result_bytes(
     row: EvalLogger | None, logger_kwargs: dict[str, Any]
 ) -> None:
@@ -285,6 +307,7 @@ def _emit_eval_result_bytes(
                 properties={
                     "source": "eval_tasks",
                     "eval_logger_id": row_id,
+                    "workspace_id": _resolve_eval_workspace_id(row, logger_kwargs),
                     "bytes": byte_size,
                 },
             )

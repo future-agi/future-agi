@@ -345,7 +345,11 @@ def test_member_demoted_during_the_run_stores_and_posts_nothing():
     assert "rca_synthesis" not in turn.delivered
     assert len(_write_refusals(frames)) == 1
     assert "cancelled" not in turn.statuses
-    details = {"source_id": str(turn.conversation.id), "stopped": False}
+    details = {
+        "source_id": str(turn.conversation.id),
+        "stopped": False,
+        "workspace_id": workspace.id,
+    }
     assert turn.worker_bills == [(0.25, details)]
 
 

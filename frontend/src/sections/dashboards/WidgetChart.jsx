@@ -1,5 +1,6 @@
 import { statusColors } from "src/utils/runStatus";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -15,7 +16,7 @@ import { useTheme } from "@mui/material/styles";
 import { useDashboardQuery } from "src/hooks/useDashboards";
 import {
   escapeHtml,
-  formatUtcBucketTimestamp,
+  formatBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAutoDecimals,
@@ -30,6 +31,8 @@ import {
   getChartMarkerSizes,
   isAbsentChartPoint,
   isDistributionQuery,
+  isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   buildHorizontalBarRows,
   getSeriesScalar,
   getSuggestedUnitConfig,
@@ -61,6 +64,14 @@ import {
 } from "src/utils/queryReadState";
 import { NO_DATA_FOR_RANGE_MESSAGE } from "./constants";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
+import {
+  dashboardWidgetQueryKey,
+  getCalendarDayCacheScope,
+  getFreshCachedWidgetQuery,
+  invalidateCachedWidgetQuery,
+  setCachedWidgetQuery,
+  useNearViewport,
+} from "./hooks/useDashboardWidgetQueryCache";
 import ContentSkeleton from "src/components/content-skeleton";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -150,6 +161,7 @@ export default function WidgetChart({
   onRestoreSavedWindow,
 }) {
   const theme = useTheme();
+  const queryClient = useContext(QueryClientContext);
   const queryMutation = useDashboardQuery();
   const mutateDashboardQuery = queryMutation.mutate;
   const rawQueryConfig = widget.query_config;
@@ -213,12 +225,21 @@ export default function WidgetChart({
       ),
     [queryConfig],
   );
+  const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
+  const calendarDayCacheScope = getCalendarDayCacheScope(queryConfig);
+  const queryCacheKey = useMemo(
+    () => dashboardWidgetQueryKey(querySignature, calendarDayCacheScope),
+    [querySignature, calendarDayCacheScope],
+  );
+  const hasEnteredViewport = useNearViewport(containerRef, hasRunnableQuery);
   // Mutation data can be pre-seeded by a caller/query cache on first mount.
   // Subsequent responses are accepted only through the exactness gate below.
-  const initialSnapshot = getDashboardSnapshot(
-    queryMutation.data,
-    querySignature,
-  );
+  const initialCachedResponse =
+    queryMutation.data || !hasRunnableQuery
+      ? null
+      : getFreshCachedWidgetQuery(queryClient, queryCacheKey);
+  const initialResponse = queryMutation.data || initialCachedResponse;
+  const initialSnapshot = getDashboardSnapshot(initialResponse, querySignature);
   const [lastRenderableSnapshot, setLastRenderableSnapshot] =
     useState(initialSnapshot);
   const [lastRequestIdentity, setLastRequestIdentity] = useState(() => ({
@@ -251,14 +272,15 @@ export default function WidgetChart({
   }
   const [latestOutcome, setLatestOutcome] = useState(() => ({
     signature: querySignature,
-    unavailable: Boolean(queryMutation.data && !initialSnapshot),
+    unavailable: Boolean(initialResponse && !initialSnapshot),
     retryUnavailable: false,
     pollingPaused: false,
   }));
   const [acknowledgedRequest, setAcknowledgedRequest] = useState(() =>
-    queryMutation.data ? { signature: querySignature, refreshRequestId } : null,
+    initialResponse ? { signature: querySignature, refreshRequestId } : null,
   );
   const previousRefreshRequestRef = useRef(refreshRequestId);
+  const pendingDeferredRefreshRef = useRef(null);
   const onQuerySettledRef = useRef(onQuerySettled);
   onQuerySettledRef.current = onQuerySettled;
 
@@ -270,6 +292,63 @@ export default function WidgetChart({
     const isManualRefresh =
       refreshRequestId > previousRefreshRequestRef.current;
     previousRefreshRequestRef.current = refreshRequestId;
+
+    if (!hasEnteredViewport) {
+      if (isManualRefresh) {
+        invalidateCachedWidgetQuery(queryClient, queryCacheKey);
+        pendingDeferredRefreshRef.current = querySignature;
+        onQuerySettledRef.current?.({
+          dashboardId,
+          widgetId: widget.id,
+          refreshRequestId,
+          manualRefresh: true,
+          exact: true,
+          pollingPaused: false,
+          updatedAt: null,
+        });
+      } else if (pendingDeferredRefreshRef.current !== querySignature) {
+        pendingDeferredRefreshRef.current = null;
+      }
+      return undefined;
+    }
+
+    const shouldForceRefresh =
+      isManualRefresh || pendingDeferredRefreshRef.current === querySignature;
+    pendingDeferredRefreshRef.current = null;
+
+    if (!shouldForceRefresh) {
+      const cachedResponse = getFreshCachedWidgetQuery(
+        queryClient,
+        queryCacheKey,
+      );
+      const cachedSnapshot = getDashboardSnapshot(
+        cachedResponse,
+        querySignature,
+      );
+      if (cachedSnapshot) {
+        setLastRenderableSnapshot(cachedSnapshot);
+        setAcknowledgedRequest({ signature: querySignature, refreshRequestId });
+        setLatestOutcome({
+          signature: querySignature,
+          unavailable: false,
+          retryUnavailable: false,
+          pollingPaused: false,
+        });
+        onQuerySettledRef.current?.({
+          dashboardId,
+          widgetId: widget.id,
+          refreshRequestId,
+          manualRefresh: false,
+          exact: cachedSnapshot.exact,
+          pollingPaused: false,
+          updatedAt: cachedSnapshot.exact
+            ? cachedSnapshot.updatedAt || null
+            : null,
+        });
+        return undefined;
+      }
+    }
+
     let active = true;
     let pollTimer = null;
     let requestTimer = null;
@@ -422,6 +501,7 @@ export default function WidgetChart({
               return;
             }
             if (snapshot) {
+              setCachedWidgetQuery(queryClient, queryCacheKey, response);
               setLatestOutcome({
                 signature: querySignature,
                 unavailable: false,
@@ -460,7 +540,7 @@ export default function WidgetChart({
       );
     };
 
-    executeQuery(isManualRefresh);
+    executeQuery(shouldForceRefresh);
 
     return () => {
       active = false;
@@ -472,6 +552,9 @@ export default function WidgetChart({
   }, [
     mutateDashboardQuery,
     dashboardId,
+    hasEnteredViewport,
+    queryCacheKey,
+    queryClient,
     queryConfig,
     querySignature,
     refreshRequestId,
@@ -490,7 +573,6 @@ export default function WidgetChart({
       }),
     [result?.metrics, isDistribution],
   );
-  const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
   // Until a complete renderable snapshot exists, the query is unresolved—not empty. This
   // also covers the first paint before the mutation effect starts and the
   // render between changing a widget query and receiving its new response.
@@ -664,11 +746,12 @@ export default function WidgetChart({
   // current query scope is terminal, render the retry state instead of letting
   // the adapter's stale pending flag mask it forever.
   if (
-    queryMutation.isPending &&
-    !renderableSnapshot &&
-    !hasAcknowledgedCurrentRequest &&
-    !retryUnavailable &&
-    !pollingPaused
+    (!hasEnteredViewport && hasRunnableQuery && !renderableSnapshot) ||
+    (queryMutation.isPending &&
+      !renderableSnapshot &&
+      !hasAcknowledgedCurrentRequest &&
+      !retryUnavailable &&
+      !pollingPaused)
   ) {
     return (
       <Box
@@ -973,10 +1056,11 @@ export default function WidgetChart({
     // One row per bucket becomes thousands of rows at minute granularity, so
     // empty buckets are dropped and the remainder capped (TH-7757).
     const bucketPlan = getTableBucketPlan(series);
-    const dateFmt = getBucketDateFormat(
-      result?.granularity || queryConfig?.granularity,
-      { variant: "compact" },
-    );
+    const tableGranularity = result?.granularity || queryConfig?.granularity;
+    const dateFmt = getBucketDateFormat(tableGranularity, {
+      variant: "compact",
+      series,
+    });
 
     return (
       <Box
@@ -1117,7 +1201,12 @@ export default function WidgetChart({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {formatUtcBucketTimestamp(pt.x, dateFmt)}
+                    {formatBucketTimestamp(
+                      pt.x,
+                      dateFmt,
+                      tableGranularity,
+                      series,
+                    )}
                   </td>
                   {series.map((s, si) => {
                     const val = s.data[ri]?.y;
@@ -1412,6 +1501,12 @@ export default function WidgetChart({
     );
   }
 
+  const chartGranularity = result?.granularity || queryConfig?.granularity;
+  const useLocalTime = isSubDayGranularity(chartGranularity, chartSeries);
+  const tooltipDateFmt = getBucketDateFormat(chartGranularity, {
+    series: chartSeries,
+  });
+
   const options = {
     chart: {
       type: apexType,
@@ -1424,6 +1519,7 @@ export default function WidgetChart({
         speed: 400,
       },
       events: {
+        beforeMount: patchApexTimeScaleMidnightTick,
         mouseMove: (event, chartContext, config) => {
           const el = chartContext?.el;
           if (!el) return;
@@ -1537,7 +1633,7 @@ export default function WidgetChart({
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
         style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        datetimeUTC: true,
+        datetimeUTC: !useLocalTime,
         ...(!isHorizontal && {
           datetimeFormatter: {
             year: "MMMM",
@@ -1679,9 +1775,11 @@ export default function WidgetChart({
           style: { fontSize: "11px" },
           x: {
             formatter: (val) =>
-              formatUtcBucketTimestamp(
+              formatBucketTimestamp(
                 val,
-                getBucketDateFormat(result?.granularity),
+                tooltipDateFmt,
+                chartGranularity,
+                chartSeries,
               ),
           },
           y: {
@@ -1716,9 +1814,11 @@ export default function WidgetChart({
               dataPointIndex > 0 ? s[seriesIndex]?.[dataPointIndex - 1] : null;
             const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
             const dateStr = ts
-              ? formatUtcBucketTimestamp(
+              ? formatBucketTimestamp(
                   ts,
-                  getBucketDateFormat(result?.granularity),
+                  tooltipDateFmt,
+                  chartGranularity,
+                  chartSeries,
                 )
               : "";
             const seriesUnit = chartSeries[seriesIndex]?.unit;

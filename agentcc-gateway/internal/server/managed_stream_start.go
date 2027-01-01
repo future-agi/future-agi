@@ -31,14 +31,27 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 
 // waitForStreamStart is waitForManagedStreamStart for a call that began at started, whose
 // stream runs in live. Limits that only begin has, like that of the model, do not count
-// the time for which the gateway let the stream wait for memory. longer reports that
-// begin had ended before the stream began or failed.
+// the time for which the gateway let the stream wait for memory, and once real model
+// activity is reported (models.StreamActivity, e.g. extended-thinking deltas) the attempt
+// timeout runs as an idle limit from the latest activity rather than from started, while
+// never exceeding live so a stalled or ping-only stream still fails over. longer reports
+// that begin had ended before the stream began or failed.
 func waitForStreamStart(begin, live context.Context, started time.Time, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, received ...models.StreamChunk) (chunk *models.StreamChunk, prefixes []models.StreamChunk, longer bool, err error) {
-	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, anyForm, received...)
+	chunk, prefixes, err = waitForManagedStreamStartWithLive(begin, live, chunks, errs, anyForm, received...)
 	until, limited := begin.Deadline()
+	attemptTimeout := until.Sub(started)
 	for limited && err == context.DeadlineExceeded && live.Err() == nil {
 		waits := models.StreamIsPaused(live) // first: a wait that ends now is in Waited then
 		left := time.Until(until) + answer.Waited(live, started)
+		if attemptTimeout > 0 {
+			if lastAct, ok := models.StreamLastActivity(live); ok {
+				idleUntil := lastAct.Add(attemptTimeout)
+				idleLeft := time.Until(idleUntil) + answer.Waited(live, lastAct)
+				if idleLeft > left {
+					left = idleLeft
+				}
+			}
+		}
 		if waits {
 			left = max(left, 50*time.Millisecond) // then it looks again
 		}
@@ -47,7 +60,7 @@ func waitForStreamStart(begin, live context.Context, started time.Time, chunks <
 		}
 		longer = true
 		more, end := context.WithTimeout(live, left)
-		chunk, prefixes, err = waitForManagedStreamStart(more, chunks, errs, anyForm, prefixes...)
+		chunk, prefixes, err = waitForManagedStreamStartWithLive(more, live, chunks, errs, anyForm, prefixes...)
 		end()
 	}
 	if err == context.DeadlineExceeded && models.StreamIsPaused(live) {
@@ -72,11 +85,19 @@ const maxStreamPrefixChunks = 128
 const maxStreamPrefixBytes = 64 * 1024
 
 func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
+	return waitForManagedStreamStartWithLive(ctx, ctx, chunks, errs, anyForm, admitted...)
+}
+
+func waitForManagedStreamStartWithLive(ctx, live context.Context, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
 	var pending models.StreamChunk
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
 	metadataChunks, metadataBytes := 0, 0
 	seen := false
+	var liveDone <-chan struct{}
+	if live != nil && live != ctx {
+		liveDone = live.Done()
+	}
 	for {
 		var chunk models.StreamChunk
 		var ok bool
@@ -104,14 +125,34 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 				if !queued {
 					return &pending, prefixes, closedStreamOutcome(ctx, errs).err
 				}
+			case <-liveDone:
+				// The stream's own upstream context (attemptCtx) can end before
+				// sibling beginCtx receives propagated cancellation from their
+				// shared parent. Drain any already-queued chunk first, then
+				// report live's outcome rather than falling through to 502.
+				queued := false
+				select {
+				case next, more := <-chunks:
+					if more {
+						chunk, ok, queued = next, true, true
+					}
+				default:
+				}
+				if !queued {
+					return &pending, prefixes, closedStreamOutcome(live, errs).err
+				}
 			}
 		}
 		if !ok {
-			// A close read after the request ended is the request's end (the
-			// adapter stops on it): answer it exactly as the ctx.Done case
-			// does, whichever of the two the select above saw first.
+			// A close read after the request or stream context ended is that
+			// context's end (the adapter stops on live.Done() without writing
+			// to errs): answer it as the Done case does, whichever the select
+			// saw first, even if ctx's cancellation has not yet propagated.
 			if ctx.Err() != nil {
 				return &pending, nil, closedStreamOutcome(ctx, errs).err
+			}
+			if live != nil && live.Err() != nil {
+				return &pending, nil, closedStreamOutcome(live, errs).err
 			}
 			select {
 			case err := <-errs:
@@ -124,6 +165,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		}
 		if chunkShowsWork(chunk) || anyForm && seen && len(chunk.Choices) > 0 {
 			models.StreamStarted(ctx) // also by reasoning that is only kept for later here
+			models.StreamActivity(ctx)
 		}
 		seen = true
 		if chunk.Usage != nil {

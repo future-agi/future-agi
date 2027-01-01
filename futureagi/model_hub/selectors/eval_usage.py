@@ -617,7 +617,7 @@ def read_eval_usage(
             )
             chart.append(
                 EvalUsageChartBucket(
-                    bucket=row[0],
+                    bucket=_utc(row[0]),
                     calls=calls,
                     avg_duration=avg_duration,
                     avg_score=avg_score,
@@ -880,7 +880,7 @@ def read_eval_usage(
                 log_id=str(row[0]),
                 config=_decode_config(row[1]),
                 status=str(row[2] or ""),
-                created_at=row[3],
+                created_at=_utc(row[3]) if row[3] is not None else None,
             )
             for row in page_rows
         ]

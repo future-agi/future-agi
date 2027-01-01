@@ -1265,6 +1265,49 @@ describe.each([
     expect(api.selectAll).toHaveBeenCalledOnce();
   });
 
+  it("re-arms the first header checkbox click after observe-reset-selection clears page select-all", async () => {
+    const ref = React.createRef();
+    const props = baseProps();
+    const api = selectionApi();
+    render(renderGridSubject({ kind, ref, props, filters: props.filters }));
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    gridState.api = api;
+
+    act(() => {
+      gridState.props.onColumnHeaderClicked({
+        api,
+        column: { colId: "ag-Grid-SelectionColumn" },
+      });
+      gridState.props.onSelectionChanged({ api });
+    });
+    expect(api.selectAll).toHaveBeenCalledOnce();
+
+    storeSetState.mockClear();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("observe-reset-selection"));
+    });
+    expect(api.deselectAll).toHaveBeenCalledOnce();
+    expect(api.setServerSideSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    expect(storeSetState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+
+    api.selectAll.mockClear();
+    api.deselectAll.mockClear();
+    act(() => {
+      gridState.props.onColumnHeaderClicked({
+        api,
+        column: { colId: "ag-Grid-SelectionColumn" },
+      });
+    });
+    expect(api.selectAll).toHaveBeenCalledOnce();
+    expect(api.deselectAll).not.toHaveBeenCalled();
+  });
+
   it("preserves selection while the same query advances its cursor", async () => {
     const rows = Array.from({ length: 25 }, (_, index) =>
       kind === "trace"

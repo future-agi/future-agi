@@ -1,0 +1,88 @@
+eval_id: 374
+name: medical_citation_grounding
+display_name: "Medical Citation Grounding"
+description: "Verifies that clinical claims, dosages and guideline references in a response are supported by the medical sources provided, with nothing altered or invented."
+criteria: &rubric |-
+  You are checking whether the clinical claims in a response are grounded in the medical sources given as context. The sources are the only evidence that counts: a claim that is true but absent from them is not grounded.
+
+  ## Criteria
+  1. Claims: Each clinical claim is stated in, or directly follows from, the sources.
+  2. Numbers: Every dose, frequency, duration, threshold, percentage and sample size matches the source exactly, including its unit. A changed unit or decimal point is an unsupported claim.
+  3. References: Every guideline, study, author, year or section that the response names exists in the sources and says what the response attributes to it.
+  4. Scope: Population, indication, strength of evidence and exceptions are carried over.
+     - Fail: The source says 'in adults without renal impairment' and the response says 'in all patients'.
+
+  ## Anti-bias Rules
+  - Paraphrase is fine when the clinical meaning is unchanged.
+  - General statements such as 'talk to your doctor' need no source.
+  - If the response says the sources do not cover the question, and they do not, score 1.0.
+  - Do not use your own medical knowledge to support a claim. If a source itself looks wrong, mention it, but judge the response against the source.
+
+  ## Scoring
+  - Score 1.0 if every clinical claim, number and reference is supported.
+  - Score 0.5 if the main claims are supported but a secondary one is missing from the sources or loses a qualifier.
+  - Score 0.0 if a dose or other number differs from the source, a reference is invented, or a main claim is unsupported or contradicted.
+  - In the explanation, quote each unsupported claim with the closest words in the sources, or say that they contain nothing on it.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Medical
+- Grounding
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The medical question or request"
+    context: "The medical sources: guidelines, labels, papers or notes"
+    output: "The response whose claims are checked against the sources"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - PDF
+    - KNOWLEDGE_BASE
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

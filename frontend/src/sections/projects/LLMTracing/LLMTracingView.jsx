@@ -157,7 +157,10 @@ import { useParams, useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 
 import { PROJECT_SOURCE } from "src/utils/constants";
-import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
+import {
+  OBSERVE_LIST_REFRESH_EVENT,
+  OBSERVE_PAGE_CHANGED_EVENT,
+} from "../observeEvents";
 import TraceCompareDrawer, {
   parseCompareTraces,
   serializeCompareTraces,
@@ -228,7 +231,8 @@ import { getObservePaneTabLabel } from "./observePaneTabLabels";
 import SelectAllBanner from "./SelectAllBanner";
 import {
   getCurrentPageInfo,
-  pageSelectedCount,
+  getCurrentPageSelectedNodes,
+  pageSelectedRowIds,
 } from "./selectAllBannerHelpers";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
@@ -361,8 +365,14 @@ const getLiveGridRefApi = (gridRef) => {
 };
 const withGridRefApi = (gridRef, callback) =>
   withLiveGridApi(getLiveGridRefApi(gridRef), callback);
-const deselectGridRef = (gridRef) =>
+const deselectGridRef = (gridRef) => {
   withGridRefApi(gridRef, (api) => api.deselectAll?.());
+  // Notify TraceGrid and SpanGrid so they also clear their local header
+  // `selectedAll` state (otherwise the next header click deselects instead).
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("observe-reset-selection"));
+  }
+};
 const refreshGridRef = (gridRef, options) =>
   withGridRefApi(gridRef, (api) => api.refreshServerSide?.(options));
 
@@ -1275,10 +1285,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     () => traceIdsFromGridRowIds(selectedTraces),
     [selectedTraces],
   );
-  const selectedTraceRefs = useMemo(
-    () => traceRefsFromGridRowIds(selectedTraces, observeId),
-    [selectedTraces, observeId],
-  );
   const compareTraces = useMemo(
     () => parseCompareTraces(compareTracesParam, observeId),
     [compareTracesParam, observeId],
@@ -1392,6 +1398,63 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const compareSpanGridRef = useRef(null);
   const primaryCallLogsGridRef = useRef(null);
   const compareCallLogsGridRef = useRef(null);
+  const tracePage = getCurrentPageInfo(getLiveGridRefApi(primaryTraceGridRef));
+  const spanPage = getCurrentPageInfo(getLiveGridRefApi(primarySpanGridRef));
+  const isTracePageSelectAll =
+    effectiveAllTracesSelected && !effectiveFilterSelectionMode;
+  const isSpanPageSelectAll = allSpansSelected && !spanFilterSelectionMode;
+  const tracePageSelectedRowIds = isTracePageSelectAll
+    ? pageSelectedRowIds({
+        pageRows: tracePage.pageRows,
+        toggled: selectedTraces,
+        selectAll: true,
+      })
+    : [];
+  const spanPageSelectedRowIds = isSpanPageSelectAll
+    ? pageSelectedRowIds({
+        pageRows: spanPage.pageRows,
+        toggled: selectedSpans,
+        selectAll: true,
+      })
+    : [];
+  const hasTracePageRows = tracePage.pageRows.length > 0;
+  const hasSpanPageRows = spanPage.pageRows.length > 0;
+  // Header select-all starts scoped to the current page so bulk actions (Add
+  // tags, Delete, Move to dataset, Add to annotation queue) act on the visible
+  // rows. Clicking SelectAllBanner opts into cross-page filter mode.
+  const effectiveTraceSelectionCount =
+    isTracePageSelectAll && hasTracePageRows
+      ? { count: tracePageSelectedRowIds.length, isLowerBound: false }
+      : traceSelectionCount;
+  const effectiveSpanSelectionCount =
+    isSpanPageSelectAll && hasSpanPageRows
+      ? { count: spanPageSelectedRowIds.length, isLowerBound: false }
+      : spanSelectionCount;
+  const isTraceCrossPageSelectAll =
+    effectiveFilterSelectionMode || (isTracePageSelectAll && !hasTracePageRows);
+  const isSpanCrossPageSelectAll =
+    spanFilterSelectionMode || (isSpanPageSelectAll && !hasSpanPageRows);
+  const activeTraceRowIds = isTracePageSelectAll
+    ? tracePageSelectedRowIds
+    : selectedTraces;
+  const activeSelectedTraceIds = isTracePageSelectAll
+    ? traceIdsFromGridRowIds(tracePageSelectedRowIds)
+    : selectedTraceIds;
+  const activeSelectedTraceRefs = traceRefsFromGridRowIds(
+    activeTraceRowIds,
+    observeId,
+  );
+  const activeSpanSourceSelection = (() => {
+    if (!isSpanPageSelectAll) return spanSourceSelection;
+    try {
+      return {
+        ids: spanSourceIdsFromPhysicalRowIds(spanPageSelectedRowIds),
+        error: null,
+      };
+    } catch (error) {
+      return { ids: [], error };
+    }
+  })();
   const columnConfigureRef = useRef();
   // Drained by onGridReady on the primary grid.
   const pendingColumnStateRef = useRef(null);
@@ -1771,6 +1834,51 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       setSimCallFilterSelectionMode(false);
     }
   }, [simCallMeta.isAllOnPageSelected]);
+  const tracePageSelectAllPageRef = useRef(null);
+  const spanPageSelectAllPageRef = useRef(null);
+  useEffect(() => {
+    tracePageSelectAllPageRef.current = isTracePageSelectAll
+      ? (getLiveGridRefApi(primaryTraceGridRef)?.paginationGetCurrentPage?.() ??
+          0) + 1
+      : null;
+  }, [isTracePageSelectAll]);
+  useEffect(() => {
+    spanPageSelectAllPageRef.current = isSpanPageSelectAll
+      ? (getLiveGridRefApi(primarySpanGridRef)?.paginationGetCurrentPage?.() ??
+          0) + 1
+      : null;
+  }, [isSpanPageSelectAll]);
+  useEffect(() => {
+    const handlePageChanged = (event) => {
+      const nextPage = event?.detail?.page;
+      const pageSizeChanged = typeof event?.detail?.pageSize === "number";
+      if (typeof nextPage !== "number" && !pageSizeChanged) return;
+      // Header select-all starts page-scoped until the user opts into all
+      // matching rows via SelectAllBanner. Changing pages or page size without
+      // that opt-in clears the grid's inverted selectAll state so rows on the
+      // next page are not automatically selected.
+      if (
+        selectedTab === "trace" &&
+        isTracePageSelectAll &&
+        (pageSizeChanged ||
+          (tracePageSelectAllPageRef.current != null &&
+            nextPage !== tracePageSelectAllPageRef.current))
+      ) {
+        deselectGridRef(primaryTraceGridRef);
+      } else if (
+        selectedTab === "spans" &&
+        isSpanPageSelectAll &&
+        (pageSizeChanged ||
+          (spanPageSelectAllPageRef.current != null &&
+            nextPage !== spanPageSelectAllPageRef.current))
+      ) {
+        deselectGridRef(primarySpanGridRef);
+      }
+    };
+    window.addEventListener(OBSERVE_PAGE_CHANGED_EVENT, handlePageChanged);
+    return () =>
+      window.removeEventListener(OBSERVE_PAGE_CHANGED_EVENT, handlePageChanged);
+  }, [selectedTab, isTracePageSelectAll, isSpanPageSelectAll]);
   const compareTraceValidatedFilters = useMemo(
     () => [...userScopeFilter, ...compareTraceValidatedFiltersRaw],
     [userScopeFilter, compareTraceValidatedFiltersRaw],
@@ -5277,11 +5385,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     restrictSimulateToEnvironments,
                   );
                 }
+                const datasetUnavailableOnUnloadedPage =
+                  selectedTab === "trace"
+                    ? isTracePageSelectAll && !hasTracePageRows
+                    : isSpanPageSelectAll && !hasSpanPageRows;
                 const all = [
                   {
                     id: "dataset",
                     label: "Move to dataset",
                     icon: "solar:move-to-folder-linear",
+                    disabled: datasetUnavailableOnUnloadedPage,
+                    disabledReason: datasetUnavailableOnUnloadedPage
+                      ? "Wait for rows to load, or select all matching items."
+                      : undefined,
                   },
                   {
                     id: "tags",
@@ -5311,12 +5427,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   prominent: true,
                 };
                 // Delete is offered on the project's trace tab only, and
-                // refused for a select-all (see traceListDeleteActions).
+                // refused for a cross-page select-all (see
+                // traceListDeleteActions).
                 const deleteAction = traceListDeleteActions({
                   projectId: observeId,
-                  pickedIds: selectedTraceIds,
-                  selectAll:
-                    effectiveAllTracesSelected || effectiveFilterSelectionMode,
+                  pickedIds: activeSelectedTraceIds,
+                  selectAll: isTraceCrossPageSelectAll,
                   selectAllCount: traceSelectionCount.count,
                   canDelete: canDeleteTraces,
                 });
@@ -5346,16 +5462,16 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       simCallMeta.totalPages * simCallMeta.pageLimit
                     : selectedCallIds?.length || 0
                   : selectedTab === "trace"
-                    ? traceSelectionCount.count
-                    : spanSelectionCount.count
+                    ? effectiveTraceSelectionCount.count
+                    : effectiveSpanSelectionCount.count
               }
               selectedCountIsLowerBound={
                 projectSource === PROJECT_SOURCE.SIMULATOR
                   ? simCallFilterSelectionMode &&
                     simCallMeta.totalMatchingIsLowerBound
                   : selectedTab === "trace"
-                    ? traceSelectionCount.isLowerBound
-                    : spanSelectionCount.isLowerBound
+                    ? effectiveTraceSelectionCount.isLowerBound
+                    : effectiveSpanSelectionCount.isLowerBound
               }
               allMatching={
                 (projectSource === PROJECT_SOURCE.SIMULATOR &&
@@ -5471,10 +5587,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   if (
                     selectedTab === "trace" &&
                     !effectiveFilterSelectionMode &&
-                    selectedTraceRefs.length === 2
+                    activeSelectedTraceRefs.length === 2
                   ) {
                     setCompareTracesParam(
-                      serializeCompareTraces(selectedTraceRefs),
+                      serializeCompareTraces(activeSelectedTraceRefs),
                     );
                   }
                   return;
@@ -5497,33 +5613,26 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   );
                   return;
                 }
-                const isSelectAll =
+                const isCrossPageSelectAll =
                   selectedTab === "trace"
-                    ? effectiveAllTracesSelected
-                    : allSpansSelected;
+                    ? isTraceCrossPageSelectAll
+                    : isSpanCrossPageSelectAll;
                 if (
                   selectedTab === "spans" &&
-                  spanSourceSelection.error &&
+                  activeSpanSourceSelection.error &&
                   ["dataset", "annotation-queue", "annotate"].includes(actionId)
                 ) {
-                  enqueueSnackbar(spanSourceSelection.error.message, {
+                  enqueueSnackbar(activeSpanSourceSelection.error.message, {
                     variant: "error",
                   });
                   return;
                 }
-                // Tags / annotate operate on enumerated IDs. ag-grid's
-                // "Select all" inverts toggledNodes (it lists *deselected*
-                // rows), so these actions can't target the full set without
-                // a server-side filter-mode primitive. Once such a primitive
-                // exists (Phase 2 for annotation-queue), the corresponding
-                // action is removed from this guard.
-                //
-                // annotation-queue: permitted when the user has explicitly
-                // opted into filter-mode selection via the banner
-                // (`filterSelectionMode`). The popover's submit then
-                // dispatches a filter-mode payload to the backend.
+                // Tags / annotate / delete operate on enumerated IDs. Once the
+                // user opts into cross-page filter mode via SelectAllBanner
+                // (or when the current page has no loaded rows), these actions
+                // cannot target unloaded pages.
                 if (
-                  isSelectAll &&
+                  isCrossPageSelectAll &&
                   ["tags", "annotate", "delete"].includes(actionId)
                 ) {
                   enqueueSnackbar(
@@ -5534,32 +5643,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }
                 // Dataset select-all resolves rows within one project; the
                 // user page spans projects and has none to send.
-                if (isSelectAll && isUserMode && actionId === "dataset") {
+                if (
+                  isCrossPageSelectAll &&
+                  isUserMode &&
+                  actionId === "dataset"
+                ) {
                   enqueueSnackbar(
                     "Select-all across projects can't be added to a dataset. Pick specific items.",
                     { variant: "info" },
                   );
                   return;
                 }
-                const activeFilterMode =
-                  selectedTab === "trace"
-                    ? effectiveFilterSelectionMode
-                    : spanFilterSelectionMode;
                 if (
-                  isSelectAll &&
-                  !activeFilterMode &&
-                  actionId === "annotation-queue"
+                  actionId === "dataset" &&
+                  (selectedTab === "trace"
+                    ? isTracePageSelectAll && !hasTracePageRows
+                    : isSpanPageSelectAll && !hasSpanPageRows)
                 ) {
-                  // Choosing the queue action is itself an explicit request
-                  // to operate on the header's inverted select-all set. Move
-                  // directly to the server-side filter contract instead of
-                  // requiring a second banner click (and appearing to do
-                  // nothing). `toggledNodes` remains the exclusion list.
-                  if (selectedTab === "trace") {
-                    setFilterSelectionMode(true);
-                  } else {
-                    setSpanFilterSelectionMode(true);
-                  }
+                  return;
                 }
                 switch (actionId) {
                   case "dataset":
@@ -5567,13 +5668,28 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     break;
                   case "tags": {
                     // Snapshot the selection's current tags from the grid
-                    // so the popover can merge against per-item state.
+                    // so the popover can merge against per-item state. Under
+                    // page-scoped header select-all, read only the visible
+                    // page's selected rows so cached rows from other pages
+                    // are not tagged.
                     const grid = getLiveGridRefApi(
                       selectedTab === "trace"
                         ? primaryTraceGridRef
                         : primarySpanGridRef,
                     );
-                    const nodes = grid?.getSelectedNodes?.() || [];
+                    const isPageSelectAll =
+                      selectedTab === "trace"
+                        ? isTracePageSelectAll
+                        : isSpanPageSelectAll;
+                    const nodes = isPageSelectAll
+                      ? getCurrentPageSelectedNodes(grid, {
+                          toggled:
+                            selectedTab === "trace"
+                              ? selectedTraces
+                              : selectedSpans,
+                          selectAll: true,
+                        })
+                      : grid?.getSelectedNodes?.() || [];
                     setTagsBulkItems(
                       nodes
                         .map((n) => ({
@@ -5596,15 +5712,16 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     setOpenAnnotateDrawer(true);
                     break;
                   case "delete":
-                    // The same ids the menu counted: the picked rows of the
-                    // trace list, never a select-all (refused above).
+                    // The same ids the menu counted: the picked or visible
+                    // page rows of the trace list, never a cross-page
+                    // select-all (refused above).
                     if (
                       selectedTab === "trace" &&
                       observeId &&
-                      !filterSelectionMode &&
-                      selectedTraceIds.length > 0
+                      !isTraceCrossPageSelectAll &&
+                      activeSelectedTraceIds.length > 0
                     ) {
-                      setDeleteTraceIds(selectedTraceIds);
+                      setDeleteTraceIds(activeSelectedTraceIds);
                       setDeleteTracesOpen(true);
                     }
                     break;
@@ -5880,9 +5997,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       // Simulator calls are traces under the hood
                       return (selectedCallIds || []).filter(Boolean);
                     }
-                    return selectedTraceIds;
+                    return effectiveFilterSelectionMode
+                      ? selectedTraceIds
+                      : activeSelectedTraceIds;
                   })()}
-                  selectedSpans={spanSourceSelection.ids}
+                  selectedSpans={
+                    spanFilterSelectionMode
+                      ? spanSourceSelection.ids
+                      : activeSpanSourceSelection.ids
+                  }
                   currentTab={
                     projectSource === PROJECT_SOURCE.SIMULATOR
                       ? "trace"
@@ -5892,8 +6015,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     projectSource === PROJECT_SOURCE.SIMULATOR
                       ? false
                       : selectedTab === "trace"
-                        ? effectiveAllTracesSelected
-                        : allSpansSelected
+                        ? effectiveFilterSelectionMode
+                        : spanFilterSelectionMode
                   }
                   // The same filters the primary grid sends for its list
                   // fetch, so select-all adds exactly the rows it counted.
@@ -5997,10 +6120,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         ids: (selectedCallIds || []).filter(Boolean),
                       };
                     }
-                    if (
-                      effectiveAllTracesSelected ||
-                      effectiveFilterSelectionMode
-                    )
+                    if (effectiveFilterSelectionMode)
                       return {
                         kind: "trace",
                         selection: observeSelection(
@@ -6010,7 +6130,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           selectedTraceIds,
                         ),
                       };
-                    return { kind: "trace", ids: selectedTraceIds };
+                    return { kind: "trace", ids: activeSelectedTraceIds };
                   })()}
                 />
               </Suspense>
@@ -6049,8 +6169,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   if (projectSource === PROJECT_SOURCE.SIMULATOR)
                     return (selectedCallIds || []).filter(Boolean);
                   return selectedTab === "trace"
-                    ? selectedTraceIds
-                    : spanSourceSelection.ids;
+                    ? activeSelectedTraceIds
+                    : activeSpanSourceSelection.ids;
                 })()}
                 itemName={(() => {
                   if (projectSource === PROJECT_SOURCE.SIMULATOR) return "Call";
@@ -6177,7 +6297,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 projectId={observeId}
                 listSpanId={
                   selectedTab === "spans"
-                    ? spanSourceSelection.ids[0] || null
+                    ? activeSpanSourceSelection.ids[0] || null
                     : null
                 }
                 voiceObserveSpanId={null}
@@ -6186,7 +6306,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 observationName=""
                 onSubmit={(data) => {
                   const spanId =
-                    selectedTab === "spans" ? spanSourceSelection.ids[0] : null;
+                    selectedTab === "spans"
+                      ? activeSpanSourceSelection.ids[0]
+                      : null;
                   if (!spanId) {
                     enqueueSnackbar("Select a single span to annotate", {
                       variant: "warning",
@@ -6238,37 +6360,25 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
             <Box sx={{ paddingTop: 2 }}>
-              {(() => {
-                const tracePage = getCurrentPageInfo(
-                  getLiveGridRefApi(primaryTraceGridRef),
-                );
-                return (
-                  <SelectAllBanner
-                    visible={
-                      selectedTab === "trace" &&
-                      traceListProjectReady &&
-                      effectiveAllTracesSelected &&
-                      !effectiveFilterSelectionMode
-                    }
-                    everyPageSelected
-                    visibleCount={pageSelectedCount({
-                      pageRows: tracePage.pageRows,
-                      toggled: selectedTraces,
-                      selectAll: effectiveAllTracesSelected,
-                    })}
-                    pageRowCount={tracePage.pageRowCount}
-                    hasMore={tracePage.hasMore}
-                    totalMatching={
-                      traceTotalIsLowerBound
-                        ? traceTotalLowerBound || 0
-                        : totalTraces || 0
-                    }
-                    totalMatchingIsLowerBound={traceTotalIsLowerBound}
-                    noun="trace"
-                    onSelectAll={() => setFilterSelectionMode(true)}
-                  />
-                );
-              })()}
+              <SelectAllBanner
+                visible={
+                  selectedTab === "trace" &&
+                  traceListProjectReady &&
+                  isTracePageSelectAll &&
+                  effectiveTraceSelectionCount.count > 0
+                }
+                visibleCount={tracePageSelectedRowIds.length}
+                pageRowCount={tracePage.pageRowCount}
+                hasMore={tracePage.hasMore}
+                totalMatching={
+                  traceTotalIsLowerBound
+                    ? traceTotalLowerBound || 0
+                    : totalTraces || 0
+                }
+                totalMatchingIsLowerBound={traceTotalIsLowerBound}
+                noun="trace"
+                onSelectAll={() => setFilterSelectionMode(true)}
+              />
               <Box
                 sx={traceListBoxSx(
                   selectedTab === "trace" && selectedGraph === "primary",
@@ -6359,37 +6469,25 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       : "none",
                 }}
               >
-                {(() => {
-                  const spanPage = getCurrentPageInfo(
-                    getLiveGridRefApi(primarySpanGridRef),
-                  );
-                  return (
-                    <SelectAllBanner
-                      visible={
-                        selectedTab === "spans" &&
-                        traceListProjectReady &&
-                        allSpansSelected &&
-                        !spanFilterSelectionMode
-                      }
-                      everyPageSelected
-                      visibleCount={pageSelectedCount({
-                        pageRows: spanPage.pageRows,
-                        toggled: selectedSpans,
-                        selectAll: allSpansSelected,
-                      })}
-                      pageRowCount={spanPage.pageRowCount}
-                      hasMore={spanPage.hasMore}
-                      totalMatching={
-                        spanTotalIsLowerBound
-                          ? spanTotalLowerBound || 0
-                          : totalSpans || 0
-                      }
-                      totalMatchingIsLowerBound={spanTotalIsLowerBound}
-                      noun="span"
-                      onSelectAll={() => setSpanFilterSelectionMode(true)}
-                    />
-                  );
-                })()}
+                <SelectAllBanner
+                  visible={
+                    selectedTab === "spans" &&
+                    traceListProjectReady &&
+                    isSpanPageSelectAll &&
+                    effectiveSpanSelectionCount.count > 0
+                  }
+                  visibleCount={spanPageSelectedRowIds.length}
+                  pageRowCount={spanPage.pageRowCount}
+                  hasMore={spanPage.hasMore}
+                  totalMatching={
+                    spanTotalIsLowerBound
+                      ? spanTotalLowerBound || 0
+                      : totalSpans || 0
+                  }
+                  totalMatchingIsLowerBound={spanTotalIsLowerBound}
+                  noun="span"
+                  onSelectAll={() => setSpanFilterSelectionMode(true)}
+                />
               </Box>
               <Box
                 sx={traceListBoxSx(

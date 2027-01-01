@@ -2717,6 +2717,7 @@ def _emit_eval_billing(
             or (
                 str(api_call_log_row.log_id) if api_call_log_row else str(uuid.uuid4())
             ),
+            workspace_id=ws_id,
         ):
             return
         billing_config = BillingConfig.get()
@@ -2880,6 +2881,20 @@ def _composite_failure_reason(error: BaseException) -> str:
     return _failure_reason(error, "composite_evaluation_failed")
 
 
+def _record_incomplete_composite(logger_kwargs: dict[str, Any], reason: str) -> None:
+    """Make a composite's result an error, because a child of it failed. The
+    children's own results stay in its metadata."""
+    message = f"Composite eval failed: {reason}"
+    logger_kwargs["output_metadata"]["error"] = reason
+    logger_kwargs["results_explanation"]["failure"] = True
+    logger_kwargs.update(
+        output_str="ERROR",
+        error=True,
+        error_message=message,
+        eval_explanation=message,
+    )
+
+
 class CrossOrganizationSpanTraceError(ValueError):
     """Raised when a span links to a trace outside its own organization."""
 
@@ -3007,7 +3022,10 @@ def _execute_composite_on_span(
     identically regardless of composite vs single.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     try:
         # CH 25.3 read when EVAL_SPAN_READ_SOURCE=clickhouse. Hybrid loader
@@ -3108,6 +3126,10 @@ def _execute_composite_on_span(
             "eval_type_id": None,
             "log_id": None,
         }
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            _record_incomplete_composite(logger_kwargs, incomplete)
+            value = "ERROR"
     except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
@@ -3157,7 +3179,10 @@ def _execute_composite_on_trace(
     EvalLogger row.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = custom_eval_config.eval_template
     org = trace.project.organization
@@ -3247,6 +3272,10 @@ def _execute_composite_on_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            _record_incomplete_composite(logger_kwargs, incomplete)
+            value = "ERROR"
     except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
@@ -3294,7 +3323,10 @@ def _execute_composite_on_session(
     evals' tools (e.g. explore_trace) see the right org scope.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = custom_eval_config.eval_template
     org = trace_session.project.organization
@@ -3388,6 +3420,10 @@ def _execute_composite_on_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            _record_incomplete_composite(logger_kwargs, incomplete)
+            value = "ERROR"
     except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {

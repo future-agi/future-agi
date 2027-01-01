@@ -180,7 +180,7 @@ export default function AlertsView({ isMainPage = false }) {
     return () => {
       setHasData(true);
     };
-  }, [initializeWithObserveId, observeId, selectedProject, setHasData]);
+  }, [initializeWithObserveId, observeId, setHasData]);
 
   const effectiveMainPage = isMainPage || mainPage;
   const canCreateAlerts = useCanCreateAlerts();
@@ -267,9 +267,9 @@ export default function AlertsView({ isMainPage = false }) {
   return (
     <Box
       sx={{
-        bgcolor: mainPage ? "background.paper" : "transparent",
+        bgcolor: effectiveMainPage ? "background.paper" : "transparent",
         height: "100%",
-        p: mainPage ? 2 : 0,
+        p: effectiveMainPage ? 2 : 0,
         display: "flex",
         flexDirection: "column",
         gap: 1.5,
@@ -277,7 +277,7 @@ export default function AlertsView({ isMainPage = false }) {
         minHeight: 0,
       }}
     >
-      {mainPage && (
+      {effectiveMainPage && (
         <PageHeader
           title="Alerts"
           description="Get notified on Slack or email when errors, latency, cost or eval scores cross a threshold."
@@ -285,11 +285,13 @@ export default function AlertsView({ isMainPage = false }) {
         />
       )}
       {!hasData ? (
-        <Suspense fallback={<EmptyAlertsSkeleton mainPage={mainPage} />}>
+        <Suspense
+          fallback={<EmptyAlertsSkeleton mainPage={effectiveMainPage} />}
+        >
           <EmptyAlerts
-            mainPage={mainPage}
+            mainPage={effectiveMainPage}
             onStartCreatingAlerts={() => {
-              if (mainPage) {
+              if (effectiveMainPage) {
                 handleOpenProjectModal();
               } else {
                 setCurrentTab(0);
@@ -300,7 +302,10 @@ export default function AlertsView({ isMainPage = false }) {
         </Suspense>
       ) : (
         <Suspense fallback={<AlertTableSkeleton />}>
-          <AlertsListView />
+          <AlertsListView
+            isMainPage={effectiveMainPage}
+            projectId={observeId}
+          />
         </Suspense>
       )}
       <Suspense>

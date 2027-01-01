@@ -523,6 +523,7 @@ func main() {
 		registry:       registry,
 		redis:          redisClient,
 		stateRedis:     stateRedis,
+		stateRoot:      stateRoot,
 		keyStore:       keyStore,
 		tenantStore:    tenantStore,
 		catalogStore:   catalogStore,

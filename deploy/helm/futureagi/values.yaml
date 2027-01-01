@@ -146,7 +146,7 @@ config:
 # uninstall, so a reinstall can still read encrypted data).
 # -----------------------------------------------------------------------------
 secrets:
-  # -- Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret.
+  # -- Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless agentccWebhookSecret is set) and GATEWAY_POOL_MASTER_KEY (unless gatewayPoolMasterKey is set). When agentccConnectors.enabled is true it must also contain AGENTCC_MCP_STATE_KEYS (at least 32 bytes). Empty: generated. Required with Argo CD, which cannot lookup the generated Secret.
   existingSecret: ""
   llm:
     # -- Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below.
@@ -977,6 +977,56 @@ fiCollector:
   affinity: {}
   # -- Topology spread constraints. Empty: the top-level `topologySpreadConstraints`.
   topologySpreadConstraints: []
+
+
+agentccConnectors:
+  # -- Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend.
+  enabled: false
+  # -- Replicas of the stateless connector runtime.
+  replicas: 2
+  # -- Seconds each runtime pod sleeps before stopping.
+  preStopSleepSeconds: 10
+  # -- Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain.
+  terminationGracePeriodSeconds: 40
+  # -- Allow the default private HTTP ClusterIP runtime URL. Set false only when runtime.url points at an HTTPS endpoint.
+  allowInsecureRuntimeURL: true
+  runtime:
+    # -- Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service.
+    url: ""
+  oauthClients:
+    # -- Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret.
+    existingSecret: ""
+    # -- Key in oauthClients.existingSecret containing the JSON document.
+    key: oauth-clients.json
+  mcpFeatures:
+    # -- [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. Off by default.
+    appRegistrationEnabled: false
+    # -- [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. Effective only when appRegistrationEnabled is true.
+    dcrOneClickEnabled: false
+    # -- [AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials and standard-key fallback for managed connectors. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution.
+    managedVendorEnabled: false
+    # -- [AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Also fall back to standard provider key variables (for example PERPLEXITY_API_KEY) for managed connectors. It is independently opt-in.
+    managedVendorBridgeStandardKeys: false
+  # -- Resources of each connector runtime pod.
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  # -- Pod annotations.
+  podAnnotations: {}
+  # -- Extra pod labels.
+  podLabels: {}
+  # -- Node selector. Empty: the top-level nodeSelector.
+  nodeSelector: {}
+  # -- Tolerations. Empty: the top-level tolerations.
+  tolerations: []
+  # -- Affinity. Empty: the top-level affinity.
+  affinity: {}
+  # -- Topology spread constraints. Empty: the top-level topologySpreadConstraints.
+  topologySpreadConstraints: []
+  # -- PodDisruptionBudget for the connector runtime.
+  pdb:
+    enabled: true
+    maxUnavailable: 1
 
 agentccGateway:
   image:

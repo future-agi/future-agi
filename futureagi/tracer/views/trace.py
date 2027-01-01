@@ -65,6 +65,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import HeavyListPagination
 from tfc.utils.serializer_fields import StringOrObjectField
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -633,17 +634,15 @@ def _trace_row_gate(
     return _TraceRowGate(gate, read=read)
 
 
-def _trace_list_row_tags(row: dict) -> Any:
-    """A trace list row's tags.
+def _trace_list_row_tags(row: dict) -> list[Any]:
+    """Return a list for the trace or voice-call list's tags cell.
 
-    With ``FI_SAVED_TAGS_ENABLED`` off, the value as read, as before saved
-    tags. With it on, a list parsed from the JSON text ClickHouse returns
-    (``parse_ingested_tags``): items keep their stored shape, an ingested list
-    the tag endpoints would refuse is kept as ingested, and unreadable text
-    gives no tags."""
+    ClickHouse stores ingested tags as JSON text.  Parsing is required with or
+    without saved tags enabled because the frontend treats a string as empty.
+    ``parse_ingested_tags`` preserves valid string/object items and safely
+    returns an empty list for malformed or missing values.
+    """
 
-    if not saved_tags_enabled():
-        return row.get("trace_tags") or []
     return parse_ingested_tags(row.get("trace_tags"))
 
 
@@ -2662,6 +2661,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = TraceSerializer
+    pagination_class = HeavyListPagination
 
     def _save_trace(self, serializer):
         row = dict(serializer.validated_data)
@@ -8284,6 +8284,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     # voice-call detail reads the span metadata for it
                     # (``span_call_links`` decodes it the same way).
                     "metadata": _span_metadata_object(arow.get("metadata")),
+                    "trace_tags": arow.get("trace_tags"),
                     # Only starts the evidence read; never served.
                     "has_resource_mark": arow.get("has_resource_mark"),
                 }
@@ -8461,6 +8462,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "id": trace_id,
                 "trace_id": trace_id,
                 "project_id": str(row.get("project_id") or project_id),
+                "tags": _trace_list_row_tags(attr_row),
                 "turn_count": voice_metrics.get("turn_count"),
                 "talk_ratio": voice_metrics.get("talk_ratio"),
                 "agent_talk_percentage": voice_metrics.get("agent_talk_percentage"),

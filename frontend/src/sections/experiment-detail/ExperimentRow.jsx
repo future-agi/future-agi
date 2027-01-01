@@ -594,7 +594,9 @@ const ExperimentRow = () => {
     .filter(Boolean)
     .sort()
     .pop();
-  const version = runs[0]?.dataset_version;
+  // A run can carry a version with no number: there is no `v…` to name or open.
+  const version =
+    runs[0]?.dataset_version?.number != null ? runs[0].dataset_version : null;
   const splits = runs[0]?.splits ?? [];
   const openVersion = () =>
     navigate(
@@ -1439,7 +1441,8 @@ const ExperimentRow = () => {
             </CustomTooltip>
           </Box>
         )}
-        {narrow && foldedText && (
+        {/* Splits alone have no action here; the name card lists them. */}
+        {narrow && (version || showBaselineChip) && (
           <>
             <CustomTooltip show size="small" arrow title="More actions">
               <IconButton

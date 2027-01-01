@@ -9,6 +9,7 @@
 // None of them sends a DSX-only field (`pending`, `dry_run`, `scope`).
 import axios, { endpoints } from "src/utils/axios";
 import { MAX_VERSION_SNAPSHOT_ROWS } from "src/sections/develop/snapshotSizeWarning";
+import { enqueueCellWrite } from "../cellWriteQueue";
 import { useChangeSetStore } from "./changeSetStore";
 
 /** The cell value as dev stores it from text: objects as JSON, null as "". */
@@ -43,19 +44,24 @@ export function replacesPendingCell(datasetId, rowId, columnId) {
   };
 }
 
-/** Write one cell now. Resolves with the response; rejects on a refusal. */
+/** Write one cell via the shared paced/retry queue. Resolves on save; rejects on refusal. */
 export function writeCellClassic({ datasetId, rowId, columnId, value }) {
   const stored = replacesPendingCell(datasetId, rowId, columnId);
-  return axios
-    .post(endpoints.develop.updateCellValue(datasetId), {
-      row_id: rowId,
-      column_id: columnId,
-      new_value: cellValueText(value),
-    })
-    .then((response) => {
-      stored();
-      return response;
-    });
+  const newValue = cellValueText(value);
+  return enqueueCellWrite({
+    datasetId,
+    rowId,
+    columnId,
+    displayValue: newValue,
+    write: () =>
+      axios.post(endpoints.develop.updateCellValue(datasetId), {
+        row_id: rowId,
+        column_id: columnId,
+        new_value: newValue,
+      }),
+    onSaved: stored,
+    retainOnExhaust: false,
+  });
 }
 
 /**

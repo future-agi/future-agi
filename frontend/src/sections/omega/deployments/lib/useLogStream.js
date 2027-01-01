@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
-import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
-
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
 import { isTransient } from "../api/queries";
 
@@ -208,15 +205,6 @@ export function useLogStream(
   }, [api, id, source, revision, replica, enabled, attempt]);
 
   const restart = useCallback(() => setAttempt((n) => n + 1), []);
-
-  const { confirmed } = useOmegaReauth();
-  const seen = useRef(confirmed);
-  const waits = isReauthNeeded(error);
-  useEffect(() => {
-    if (seen.current === confirmed) return;
-    seen.current = confirmed;
-    if (waits) restart();
-  }, [confirmed, waits, restart]);
 
   return {
     lines,

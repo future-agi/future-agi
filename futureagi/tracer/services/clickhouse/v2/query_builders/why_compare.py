@@ -133,49 +133,65 @@ def _trace_spans(start, kind) -> str:
                 0, attrs_string['gen_ai.operation.name'] = 'invoke_agent') AS token_flags
             FROM spans PREWHERE {hours} AND {marked}
             """  # noqa: S608 - fragments built in code; values are bound
+    span_hours = _hourly("latest_start_time", "100 * (latest_status = 'ERROR')")
+    usage_agg = usage_aggregate_sql(
+        prefix="latest_",
+        coverage="latest_usage_coverage",
+        materialized=True,
+    )
     return f"""
-        SELECT trace_id, toStartOfDay(min(latest_start_time), 'UTC') AS first_day,
-            {_RAN},
-            {_hourly("latest_start_time", "100 * (latest_status = 'ERROR')")} AS span_hours,
-            toFloat64(countIf(latest_status = 'ERROR')) AS errored,
-            toFloat64(count()) AS span_n, sum(latest_cost) AS cost_sum,
-            toFloat64(argMinIf(latest_latency_ms, {_ROOT_ORDER}, {_ROOT}))
-                AS latency_root,
-            toFloat64(countIf({_ROOT}) > 0) AS rooted,
-            toFloat64(countIf(latest_observation_type = 'llm')) AS llm_n,
-            toFloat64(ifNull(usage_completion_tokens, 0)) AS output_tokens_sum,
-            toFloat64(countIf(latest_observation_type = 'tool')) AS tool_n,
-            {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage")}
+        SELECT trace_id, first_day, prompts, models, releases, span_hours,
+            errored, span_n, cost_sum, latency_root, rooted, llm_n,
+            toFloat64(ifNull(usage_metrics.5, 0)) AS output_tokens_sum,
+            tool_n,
+            usage_metrics.2 AS usage_cost,
+            usage_metrics.3 AS usage_total_tokens,
+            usage_metrics.4 AS usage_prompt_tokens,
+            usage_metrics.5 AS usage_completion_tokens
         FROM (
-            SELECT trace_id, id AS latest_id,
-                observation_type AS latest_observation_type,
-                service_name AS latest_service_name,
-                argMax(tuple(start_time, parent_span_id, name, status,
-                    prompt_version_id, model, provider, ifNull(cost, 0),
-                    ifNull(total_tokens, 0), ifNull(prompt_tokens, 0),
-                    ifNull(completion_tokens, 0), ifNull(latency_ms, 0),
-                    is_deleted, token_flags, release), _version) AS latest_span,
-                latest_span.1 AS latest_start_time,
-                latest_span.2 AS latest_parent_span_id,
-                latest_span.3 AS latest_name,
-                latest_span.4 AS latest_status,
-                latest_span.5 AS latest_prompt_version_id,
-                latest_span.6 AS latest_model,
-                latest_span.7 AS latest_provider,
-                latest_span.8 AS latest_cost,
-                latest_span.9 AS latest_total_tokens,
-                latest_span.10 AS latest_prompt_tokens,
-                latest_span.11 AS latest_completion_tokens,
-                latest_span.12 AS latest_latency_ms,
-                latest_span.13 AS latest_is_deleted,
-                latest_span.14 AS latest_usage_coverage,
-                latest_span.15 AS latest_release
-            FROM ({spans}) AS versions
-            GROUP BY {_SPAN_KEY}
-        ) AS latest_spans
-        WHERE latest_is_deleted = 0
-          AND latest_start_time >= %({start})s AND latest_start_time < %(end)s
-        GROUP BY trace_id"""
+            SELECT trace_id, toStartOfDay(min(latest_start_time), 'UTC') AS first_day,
+                {_RAN},
+                {span_hours} AS span_hours,
+                toFloat64(countIf(latest_status = 'ERROR')) AS errored,
+                toFloat64(count()) AS span_n, sum(latest_cost) AS cost_sum,
+                toFloat64(argMinIf(latest_latency_ms, {_ROOT_ORDER}, {_ROOT}))
+                    AS latency_root,
+                toFloat64(countIf({_ROOT}) > 0) AS rooted,
+                toFloat64(countIf(latest_observation_type = 'llm')) AS llm_n,
+                toFloat64(countIf(latest_observation_type = 'tool')) AS tool_n,
+                {usage_agg}
+            FROM (
+                SELECT trace_id, id AS latest_id,
+                    observation_type AS latest_observation_type,
+                    service_name AS latest_service_name,
+                    argMax(tuple(start_time, parent_span_id, name, status,
+                        prompt_version_id, model, provider, ifNull(cost, 0),
+                        ifNull(total_tokens, 0), ifNull(prompt_tokens, 0),
+                        ifNull(completion_tokens, 0), ifNull(latency_ms, 0),
+                        is_deleted, token_flags, release), _version) AS latest_span,
+                    latest_span.1 AS latest_start_time,
+                    latest_span.2 AS latest_parent_span_id,
+                    latest_span.3 AS latest_name,
+                    latest_span.4 AS latest_status,
+                    latest_span.5 AS latest_prompt_version_id,
+                    latest_span.6 AS latest_model,
+                    latest_span.7 AS latest_provider,
+                    latest_span.8 AS latest_cost,
+                    latest_span.9 AS latest_total_tokens,
+                    latest_span.10 AS latest_prompt_tokens,
+                    latest_span.11 AS latest_completion_tokens,
+                    latest_span.12 AS latest_latency_ms,
+                    latest_span.13 AS latest_is_deleted,
+                    latest_span.14 AS latest_usage_coverage,
+                    latest_span.15 AS latest_release
+                FROM ({spans}) AS versions
+                GROUP BY {_SPAN_KEY}
+            ) AS latest_spans
+            WHERE latest_is_deleted = 0
+              AND latest_start_time >= %({start})s AND latest_start_time < %(end)s
+            GROUP BY trace_id
+        ) AS trace_usage
+        ARRAY JOIN trace_usage_metrics AS usage_metrics"""
 
 
 def _span_traces(kind) -> str:

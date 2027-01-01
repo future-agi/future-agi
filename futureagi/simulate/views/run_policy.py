@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
 from simulate.models import SimulationRunPolicy
+from simulate.selectors.build_cost import build_estimate_unavailable, estimate_build
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.run_policy import (
     SimulationRunPolicySerializer,
@@ -96,6 +97,7 @@ class SimulationRunPolicyView(CallersCreditUnitMixin, APIView):
                     "can_edit": can_edit,
                     "billing_active": False,
                     "limited_runs": [],
+                    "build_estimate": build_estimate_unavailable("billing_off"),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -117,6 +119,7 @@ class SimulationRunPolicyView(CallersCreditUnitMixin, APIView):
                 "can_edit": can_edit,
                 "billing_active": True,
                 "limited_runs": _limited_runs(),
+                "build_estimate": estimate_build(organization.id, workspace.id),
             },
             status=status.HTTP_200_OK,
         )
@@ -162,6 +165,7 @@ class SimulationRunPolicyView(CallersCreditUnitMixin, APIView):
                 "can_edit": True,
                 "billing_active": True,
                 "limited_runs": _limited_runs(),
+                "build_estimate": estimate_build(organization.id, workspace.id),
             },
             status=status.HTTP_200_OK,
         )

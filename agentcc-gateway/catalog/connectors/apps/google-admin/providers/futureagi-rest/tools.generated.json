@@ -1,24 +1,23 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.google.com/admin-sdk/directory/reference/rest",
-    "sha256": "68343e15b26dd781cdc4ee92390c29bcfa2b8e7b5525a6c28cadac5754ec54e9"
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/admin/directory/v1/admin-api.json",
+    "sha256": "315493e8f593891727853d60e41eeafac5820fa8f2f35edb6d18209b2d4d0898"
   },
   "tools": [
     {
       "name": "list_users",
-      "title": "List Google Workspace users",
-      "description": "List directory users in a Google Workspace domain or customer.",
+      "title": "List users",
+      "description": "List the users of a Google Workspace account. Give customer=my_customer for the whole account, or domain for one domain; query takes a directory search, for example orgUnitPath=/Sales. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/admin.directory.user",
-        "https://www.googleapis.com/auth/admin.directory.group"
+        "https://www.googleapis.com/auth/admin.directory.user"
       ],
       "operation": {
         "method": "GET",
@@ -29,44 +28,67 @@
         "properties": {
           "customer": {
             "type": "string",
-            "description": "Customer ID or 'my_customer'"
+            "description": "The account's customer id, or my_customer for the signed-in administrator's own."
           },
           "domain": {
             "type": "string",
-            "description": "Optional domain"
-          },
-          "query": {
-            "type": "string",
-            "description": "Directory search query"
+            "description": "The domain name. Use this field to get users from only one domain. To return all domains for a customer account, use the `customer` query parameter instead. Either the `customer` or the `domain` parameter must be provided."
           },
           "maxResults": {
             "type": "integer",
-            "description": "Max users",
+            "format": "int32",
+            "default": 100,
             "minimum": 1,
-            "maximum": 500
+            "maximum": 500,
+            "description": "Maximum number of results to return."
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "email",
+              "familyName",
+              "givenName"
+            ],
+            "description": "Property to use for sorting results."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Token to specify next page in the list. The page token is only valid for three days."
+          },
+          "query": {
+            "type": "string",
+            "description": "Query string for searching user fields. For more information on constructing user queries, see [Search for Users](https://developers.google.com/workspace/admin/directory/v1/guides/search-users)."
+          },
+          "showDeleted": {
+            "type": "string",
+            "description": "If set to `true`, retrieves the list of deleted users. (Default: `false`)"
+          },
+          "sortOrder": {
+            "type": "string",
+            "enum": [
+              "ASCENDING",
+              "DESCENDING"
+            ],
+            "description": "Whether to return results in ascending or descending order, ignoring case."
           }
         },
         "additionalProperties": false,
         "x-origin": "https://admin.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "get_user",
-      "title": "Get Google Workspace user",
-      "description": "Retrieve profile, org unit, and suspension status for a Workspace user.",
+      "title": "Read a user",
+      "description": "Read one Workspace user by primary email address, alias or user id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/admin.directory.user",
-        "https://www.googleapis.com/auth/admin.directory.group"
+        "https://www.googleapis.com/auth/admin.directory.user"
       ],
       "operation": {
         "method": "GET",
@@ -77,23 +99,20 @@
         "properties": {
           "userKey": {
             "type": "string",
-            "description": "User primary email, alias, or ID"
+            "description": "The primary email address, an alias or the user id."
           }
         },
-        "additionalProperties": false,
         "required": [
           "userKey"
         ],
+        "additionalProperties": false,
         "x-origin": "https://admin.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "create_user",
-      "title": "Create Google Workspace user",
-      "description": "Provision a new Google Workspace directory user.",
+      "title": "Create a user",
+      "description": "Create a Workspace user, for example {\"primaryEmail\": \"ada@example.com\", \"name\": {\"givenName\": \"Ada\", \"familyName\": \"Lovelace\"}, \"password\": \"...\", \"changePasswordAtNextLogin\": true}. This can use a paid licence.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -102,8 +121,7 @@
       },
       "posture": "ask",
       "scopes": [
-        "https://www.googleapis.com/auth/admin.directory.user",
-        "https://www.googleapis.com/auth/admin.directory.group"
+        "https://www.googleapis.com/auth/admin.directory.user"
       ],
       "operation": {
         "method": "POST",
@@ -112,45 +130,72 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "primaryEmail": {
-            "type": "string",
-            "description": "Primary email"
-          },
-          "name": {
+          "body": {
             "type": "object",
-            "description": "Object with givenName and familyName",
-            "additionalProperties": true
-          },
-          "password": {
-            "type": "string",
-            "description": "Initial password"
+            "description": "The user to create.",
+            "properties": {
+              "primaryEmail": {
+                "type": "string",
+                "description": "The user's primary email address. This property is required in a request to create a user account. The `primaryEmail` must be unique and cannot be an alias of another user."
+              },
+              "name": {
+                "type": "object",
+                "description": "Holds the given and family names of the user, and the read-only `fullName` value. The maximum number of characters in the `givenName` and in the `familyName` values is 60. In addition, name values support unicode/UTF-8 characters, and can contain spaces, letters (a-z), numbers (0-9), dashes (-), forward slashes (/), and periods (.). For more information about character usage rules, see the [administration help center](https://support.google.com/a/answer/9193374). Maximum allowed data size for this field is 1KB.",
+                "properties": {
+                  "givenName": {
+                    "type": "string",
+                    "description": "The user's first name. Required when creating a user account."
+                  },
+                  "familyName": {
+                    "type": "string",
+                    "description": "The user's last name. Required when creating a user account."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "givenName",
+                  "familyName"
+                ]
+              },
+              "password": {
+                "type": "string",
+                "description": "User's password"
+              },
+              "changePasswordAtNextLogin": {
+                "type": "boolean",
+                "description": "Indicates if the user is forced to change their password at next login. This setting doesn't apply when [the user signs in via a third-party identity provider](https://support.google.com/a/answer/60224)."
+              },
+              "orgUnitPath": {
+                "type": "string",
+                "description": "The full path of the parent organization associated with the user. If the parent organization is the top-level, it is represented as a forward slash (`/`)."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "primaryEmail",
+              "password"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
-          "primaryEmail",
-          "name",
-          "password"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://admin.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_groups",
-      "title": "List Google Workspace groups",
-      "description": "List email and security groups in Google Workspace.",
+      "title": "List groups",
+      "description": "List the groups of a Google Workspace account. Give customer=my_customer for the whole account, domain for one domain, or userKey for the groups one person is in. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/admin.directory.user",
         "https://www.googleapis.com/auth/admin.directory.group"
       ],
       "operation": {
@@ -162,33 +207,63 @@
         "properties": {
           "customer": {
             "type": "string",
-            "description": "Customer ID or 'my_customer'"
+            "description": "The account's customer id, or my_customer for the signed-in administrator's own."
           },
           "domain": {
             "type": "string",
-            "description": "Domain name"
+            "description": "The domain name. Use this field to get groups from only one domain. To return all domains for a customer account, use the `customer` query parameter instead."
+          },
+          "maxResults": {
+            "type": "integer",
+            "format": "int32",
+            "default": 200,
+            "minimum": 1,
+            "description": "Maximum number of results to return. Max allowed value is 200."
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "email"
+            ],
+            "description": "Column to use for sorting results"
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Token to specify next page in the list"
+          },
+          "query": {
+            "type": "string",
+            "description": "Query string search. Contains one or more search clauses, each with a field, operator, and value. For complete documentation, go to [Search for groups](https://developers.google.com/workspace/admin/directory/v1/guides/search-groups)."
+          },
+          "sortOrder": {
+            "type": "string",
+            "enum": [
+              "ASCENDING",
+              "DESCENDING"
+            ],
+            "description": "Whether to return results in ascending or descending order. Only of use when orderBy is also used"
+          },
+          "userKey": {
+            "type": "string",
+            "description": "Email or immutable ID of the user if only those groups are to be listed, the given user is a member of. If it's an ID, it should match with the ID of the user object. Cannot be used with the `customer` parameter."
           }
         },
         "additionalProperties": false,
         "x-origin": "https://admin.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_group_members",
-      "title": "List Google Group members",
-      "description": "List members belonging to a Google Workspace group.",
+      "title": "List group members",
+      "description": "List the members of a group by its email address or id. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/admin.directory.user",
         "https://www.googleapis.com/auth/admin.directory.group"
       ],
       "operation": {
@@ -200,17 +275,33 @@
         "properties": {
           "groupKey": {
             "type": "string",
-            "description": "Group email or ID"
+            "description": "The group's email address or id."
+          },
+          "includeDerivedMembership": {
+            "type": "boolean",
+            "description": "Whether to list indirect memberships. Default: false."
+          },
+          "maxResults": {
+            "type": "integer",
+            "format": "int32",
+            "default": 200,
+            "minimum": 1,
+            "description": "Maximum number of results to return. Max allowed value is 200."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Token to specify next page in the list."
+          },
+          "roles": {
+            "type": "string",
+            "description": "The `roles` query parameter allows you to retrieve group members by role. Allowed values are `OWNER`, `MANAGER`, and `MEMBER`."
           }
         },
-        "additionalProperties": false,
         "required": [
           "groupKey"
         ],
+        "additionalProperties": false,
         "x-origin": "https://admin.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

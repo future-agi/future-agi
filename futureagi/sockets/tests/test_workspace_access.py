@@ -13,6 +13,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
+from sockets.org_scope import organization_2fa_allowed
 from sockets.workspace_access import (
     NOT_FOUND,
     PERMISSION_DENIED,
@@ -25,6 +26,10 @@ def bypass_database_connection_management(monkeypatch):
     """Keep these mocked unit tests independent of Django's database wrapper."""
     monkeypatch.setattr(
         "sockets.workspace_access.database_sync_to_async", sync_to_async
+    )
+    monkeypatch.setattr(
+        "sockets.workspace_access.check_socket_org_2fa",
+        sync_to_async(organization_2fa_allowed),
     )
 
 

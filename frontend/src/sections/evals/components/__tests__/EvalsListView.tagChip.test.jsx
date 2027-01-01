@@ -40,13 +40,14 @@ describe("EvalsListView tag filter chips", () => {
       </QueryClientProvider>,
     );
 
-    const chip = screen.getByText("Red Teaming").closest(".MuiChip-root");
+    const label = "Security & Red Teaming";
+    const chip = screen.getByText(label).closest(".MuiChip-root");
     expect(chip).toHaveAttribute("aria-pressed", "false");
     expect(chip.className).toContain("MuiChip-outlined");
 
     await userEvent.click(chip);
 
-    const selected = screen.getByText("Red Teaming").closest(".MuiChip-root");
+    const selected = screen.getByText(label).closest(".MuiChip-root");
     expect(selected).toHaveAttribute("aria-pressed", "true");
     expect(selected.className).not.toMatch(
       /MuiChip-colorPrimary|MuiChip-filledPrimary/,

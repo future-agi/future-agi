@@ -44,7 +44,18 @@ vi.mock("src/components/iconify", () => ({
 }));
 
 vi.mock("../TagChip", () => ({
-  default: ({ name }) => <span data-testid="tag-chip">{name}</span>,
+  default: ({ name, onRemove }) => (
+    <span data-testid="tag-chip">
+      {name}
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`remove-${name}`}
+          onClick={onRemove}
+        />
+      )}
+    </span>
+  ),
 }));
 
 const PROJECT_TAGS = ["Production", "Project Beta", "billing", "billing-eu"];
@@ -114,6 +125,30 @@ describe("AddTagsPopover with a one-row selection", () => {
     ]);
   });
 
+  it("parses a legacy JSON-text tag list before adding a tag", async () => {
+    renderPopover({ traceId: "trace-1", currentTags: '["real","sdk"]' });
+
+    expect(screen.getByText("real")).toBeInTheDocument();
+    expect(screen.getByText("sdk")).toBeInTheDocument();
+    await addTag("hot");
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(tagNames(patch.mock.calls[0][1])).toEqual(["real", "sdk", "hot"]);
+  });
+
+  it("sends an intentional removal as a replacement list", async () => {
+    renderPopover({
+      traceId: "trace-1",
+      currentTags: ["real", "sdk"],
+    });
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "remove-sdk" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(tagNames(patch.mock.calls[0][1])).toEqual(["real"]);
+  });
+
   it("saves a selected span's tags to that span", async () => {
     renderPopover({
       bulkItems: [
@@ -178,6 +213,26 @@ describe("AddTagsPopover with a one-row selection", () => {
         { variant: "success" },
       ]),
     );
+  });
+
+  it("merges legacy JSON-text tags for every bulk item", async () => {
+    renderPopover({
+      bulkItems: [
+        { id: "trace-1", type: "trace", currentTags: '["real","sdk"]' },
+        { id: "trace-2", type: "trace", currentTags: '["prod"]' },
+      ],
+    });
+
+    await addTag("hot");
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    const sent = Object.fromEntries(
+      patch.mock.calls.map(([url, body]) => [url, tagNames(body)]),
+    );
+    expect(sent).toEqual({
+      [traceTagsUrl("trace-1")]: ["real", "sdk", "hot"],
+      [traceTagsUrl("trace-2")]: ["prod", "hot"],
+    });
   });
 
   it("says how many rows were tagged when the server refuses some", async () => {

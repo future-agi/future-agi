@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PropTypes from "prop-types";
 import { endOfDay } from "date-fns";
 import {
@@ -294,5 +294,149 @@ describe("CreateApiKey", () => {
     expect(serializedEvents).toContain("onboarding_next_step_clicked");
     expect(serializedEvents).not.toContain('"api"');
     expect(serializedEvents).not.toContain('"secret"');
+  });
+
+  describe("clipboard copy and manual fallback", () => {
+    let originalClipboard;
+    let execDescriptor;
+
+    const createKeyAndOpenSecretStep = async (props = {}) => {
+      renderDialog(props);
+      fireEvent.change(screen.getByLabelText(/Key name/), {
+        target: { value: "ci key" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      await screen.findByLabelText("API key");
+    };
+
+    beforeEach(() => {
+      originalClipboard = navigator.clipboard;
+      execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    });
+
+    afterEach(() => {
+      Object.assign(navigator, { clipboard: originalClipboard });
+      if (execDescriptor) {
+        Object.defineProperty(document, "execCommand", execDescriptor);
+      } else {
+        delete document.execCommand;
+      }
+    });
+
+    it("copies secret key via navigator.clipboard when available", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.assign(navigator, { clipboard: { writeText } });
+
+      await createKeyAndOpenSecretStep();
+      fireEvent.click(screen.getByRole("button", { name: "Copy secret key" }));
+
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret"));
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Copied to clipboard", {
+        variant: "success",
+      });
+      expect(screen.getByLabelText("Secret key")).toHaveValue("s**t");
+    });
+
+    it("copies via execCommand inside the dialog on plain HTTP", async () => {
+      Object.assign(navigator, { clipboard: undefined });
+      let textareaHost = null;
+      let copiedValue = "";
+      Object.defineProperty(document, "execCommand", {
+        configurable: true,
+        value: vi.fn(() => {
+          const active = document.activeElement;
+          textareaHost = active?.parentElement ?? null;
+          if (active instanceof HTMLTextAreaElement) {
+            copiedValue = active.value.slice(
+              active.selectionStart,
+              active.selectionEnd,
+            );
+          }
+          return true;
+        }),
+      });
+
+      await createKeyAndOpenSecretStep();
+      const copyBtn = screen.getByRole("button", { name: "Copy secret key" });
+      copyBtn.focus();
+      fireEvent.click(copyBtn);
+
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith("Copied to clipboard", {
+          variant: "success",
+        }),
+      );
+      expect(copiedValue).toBe("secret");
+      expect(textareaHost?.closest('[role="dialog"]')).not.toBeNull();
+    });
+
+    it("reveals selectable key and reports error when copy fails", async () => {
+      Object.assign(navigator, { clipboard: undefined });
+      Object.defineProperty(document, "execCommand", {
+        configurable: true,
+        value: vi.fn(() => false),
+      });
+
+      await createKeyAndOpenSecretStep();
+      fireEvent.click(screen.getByRole("button", { name: "Copy secret key" }));
+
+      await waitFor(() =>
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          /could not copy automatically/i,
+        ),
+      );
+      expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+        "Copied to clipboard",
+        expect.anything(),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        expect.stringMatching(/could not copy automatically/i),
+        { variant: "error" },
+      );
+
+      const secretInput = screen.getByLabelText("Secret key");
+      expect(secretInput).toHaveValue("secret");
+      expect(secretInput).not.toBeDisabled();
+      expect(secretInput).toHaveAttribute("readonly");
+    });
+
+    it("lets users manually reveal and hide keys without copying", async () => {
+      await createKeyAndOpenSecretStep();
+
+      expect(screen.getByLabelText("API key")).toHaveValue("a**i");
+      expect(screen.getByLabelText("API key")).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show API key" }));
+      const apiInput = screen.getByLabelText("API key");
+      expect(apiInput).toHaveValue("api");
+      expect(apiInput).not.toBeDisabled();
+      expect(apiInput).toHaveAttribute("readonly");
+
+      fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
+      expect(screen.getByLabelText("API key")).toHaveValue("a**i");
+      expect(screen.getByLabelText("API key")).toBeDisabled();
+    });
+
+    it("does not report snippet copied when clipboard copy fails", async () => {
+      Object.assign(navigator, { clipboard: undefined });
+      Object.defineProperty(document, "execCommand", {
+        configurable: true,
+        value: vi.fn(() => false),
+      });
+
+      await createKeyAndOpenSecretStep({ showTracingHandoff: true });
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          expect.stringMatching(/could not copy automatically/i),
+          { variant: "error" },
+        ),
+      );
+      expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+        "Snippet copied to clipboard",
+        expect.anything(),
+      );
+    });
   });
 });

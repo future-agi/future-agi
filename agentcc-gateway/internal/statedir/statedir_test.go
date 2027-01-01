@@ -658,3 +658,19 @@ func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
 		t.Fatalf("left after the removal: %v, %d bytes counted", left, d.used)
 	}
 }
+
+func TestRootPath(t *testing.T) {
+	var nilRoot *Root
+	if got := nilRoot.Path(); got != "" {
+		t.Fatalf("nil Root.Path() = %q, want empty", got)
+	}
+	dir := t.TempDir()
+	root, err := Open(dir, 1<<20)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer root.Close()
+	if got := root.Path(); got != dir {
+		t.Fatalf("Root.Path() = %q, want %q", got, dir)
+	}
+}

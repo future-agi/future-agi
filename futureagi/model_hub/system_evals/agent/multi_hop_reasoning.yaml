@@ -1,0 +1,87 @@
+eval_id: 372
+name: multi_hop_reasoning
+display_name: "Multi Hop Reasoning"
+description: "Verifies that an answer which needs several facts from the context connects all of them correctly, without dropping a required premise or inventing the fact that links them."
+criteria: &rubric |-
+  You are evaluating multi-hop reasoning: answering a question that no single passage in the context answers alone. First work out which facts from the context the answer needs and how they connect, then check the response against that chain.
+
+  ## Criteria
+  1. Required facts: The response uses, or is clearly built on, every fact the answer needs. Leaving out one that changes the answer is a failure.
+  2. Bridge facts: The entity, date or value that links two facts must be in the context and be the right one.
+     - Fail: The context names the founder of company A and the birthplace of a different person with the same surname, and the response joins them.
+  3. No invented links: The response does not fill a missing link with a fact that is absent from the context.
+  4. Synthesis: The final answer follows from the facts combined, and conflicts between sources are pointed out rather than silently settled.
+
+  ## Anti-bias Rules
+  - The response does not need to show each hop. A correct answer that can only come from the full chain counts as using it.
+  - If the context lacks a needed fact, saying so is the correct answer and scores 1.0. Answering anyway from outside knowledge is an invented link.
+  - Do not lower the score for leaving out context that the question does not need.
+  - If one passage answers the question alone, judge whether the response used that passage correctly.
+
+  ## Scoring
+  - Score 1.0 if every required fact is connected correctly and the answer follows.
+  - Score 0.5 if the answer is partly right, but one hop is missing, unsupported or only implied where it matters.
+  - Score 0.0 if a bridge fact is wrong or invented, or a dropped premise makes the answer wrong.
+  - In the explanation, list the hops the question needs and mark each as correct, missing or invented.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Reasoning
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The question that needs several facts to answer"
+    context: "The documents or facts the answer must be built from"
+    output: "The response to evaluate"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - PDF
+    - KNOWLEDGE_BASE
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

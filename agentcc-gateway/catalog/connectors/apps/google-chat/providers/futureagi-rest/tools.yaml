@@ -1,0 +1,78 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/chat-v1.discovery.json.gz
+tools:
+  - name: list_spaces
+    title: List spaces
+    description: List the Google Chat spaces, group chats and direct messages the user is in. filter takes
+      a space type, for example spaceType = "SPACE". Pass nextPageToken back as pageToken for the next
+      page.
+    operation:
+      id: chat.spaces.list
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/chat.spaces.readonly
+  - name: list_messages
+    title: List messages
+    description: List the messages of one space, for example parent=spaces/AAAAAAAAAAA with orderBy=createTime
+      desc. Pass nextPageToken back as pageToken for the next page.
+    operation:
+      id: chat.spaces.messages.list
+    params:
+      exclude:
+        - markupSyntax
+        - showDeleted
+      describe:
+        parent: Space resource name from list_spaces, for example spaces/AAAAAAAAAAA.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/chat.messages
+  - name: create_message
+    title: Send a message
+    description: 'Post a text message to a space as the signed-in user, for example parent=spaces/AAAAAAAAAAA
+      with body {"text": "Hello"}.'
+    operation:
+      id: chat.spaces.messages.create
+    params:
+      exclude:
+        - createMessageNotificationOptions.notificationType
+        - messageId
+        - messageReplyOption
+        - requestId
+        - threadKey
+      describe:
+        parent: Space resource name from list_spaces, for example spaces/AAAAAAAAAAA.
+    body:
+      fields:
+        - text
+      required:
+        - text
+      description: The message to send.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/chat.messages
+  - name: list_members
+    title: List members
+    description: List the people and apps in a space, for example parent=spaces/AAAAAAAAAAA. Pass nextPageToken
+      back as pageToken for the next page.
+    operation:
+      id: chat.spaces.members.list
+    params:
+      exclude:
+        - useAdminAccess
+        - showGroups
+        - showInvited
+      describe:
+        parent: Space resource name from list_spaces, for example spaces/AAAAAAAAAAA.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/chat.memberships.readonly

@@ -246,9 +246,10 @@ import type {
   AgentccCapsDailyListParams,
   AgentccConnectorsCatalogListParams,
   AgentccConnectorsOauthClientsListParams,
-  AgentccCustomPropertiesList200,
+  AgentccConnectorsServersWebhooksVendorSecretDeleteParams,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
+  AgentccCustomPropertySchemaListResponseApi,
   AgentccDecisionModelListResponseApi,
   AgentccEmailAlertApi,
   AgentccEmailAlertsList200,
@@ -286,15 +287,15 @@ import type {
   AgentccMcpServiceWorkspacesAgentKeysListParams,
   AgentccMcpVendorConnectionsDeleteParams,
   AgentccMcpVendorConnectionsListParams,
+  AgentccOrgConfigActiveResponseApi,
   AgentccOrgConfigApi,
-  AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
   AgentccOrgConfigsBulkListParams,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
   AgentccProviderCredentialCreateApi,
+  AgentccProviderCredentialListResponseApi,
   AgentccProviderCredentialUpdateApi,
-  AgentccProviderCredentialsList200,
   AgentccProviderCredentialsListParams,
   AgentccRequestLogApi,
   AgentccRequestLogDetailApi,
@@ -320,7 +321,7 @@ import type {
   AgentccSessionsList200,
   AgentccSessionsListParams,
   AgentccShadowExperimentApi,
-  AgentccShadowExperimentsList200,
+  AgentccShadowExperimentListResponseApi,
   AgentccShadowExperimentsListParams,
   AgentccShadowResultApi,
   AgentccShadowResultsList200,
@@ -332,9 +333,9 @@ import type {
   AgentccToolCallListResponseApi,
   AgentccWebhookApi,
   AgentccWebhookEventApi,
-  AgentccWebhookEventsList200,
+  AgentccWebhookEventListResponseApi,
   AgentccWebhookEventsListParams,
-  AgentccWebhooksList200,
+  AgentccWebhookListResponseApi,
   AgentccWebhooksListParams,
   AlertDeletedResponseApi,
   AlertItemResponseApi,
@@ -535,6 +536,10 @@ import type {
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
   ConnectorVirtualBundleResponseApi,
+  ConnectorWebhookEventRequestApi,
+  ConnectorWebhookSecretResponseApi,
+  ConnectorWebhookSetupResponseApi,
+  ConnectorWebhookVendorSecretRequestApi,
   ConsentDecisionRequestApi,
   ConsentDecisionResponseApi,
   ConsentListResponseApi,
@@ -1661,9 +1666,7 @@ import type {
   ModelHubPerformanceTagDistributionCreate200,
   ModelHubProjectsAutomationRulesList200,
   ModelHubProjectsAutomationRulesListParams,
-  ModelHubPromptBaseTemplatesGetAllCategories200,
   ModelHubPromptBaseTemplatesGetAllCategoriesParams,
-  ModelHubPromptBaseTemplatesList200,
   ModelHubPromptBaseTemplatesListParams,
   ModelHubPromptExecutionsList200,
   ModelHubPromptExecutionsListParams,
@@ -1773,6 +1776,7 @@ import type {
   OAuthClientRotateRequestApi,
   OTLPHealthResponseApi,
   ObservabilityProviderApi,
+  ObservabilityProviderListResponseApi,
   ObservationAttributeListResponseApi,
   ObservationSpanApi,
   ObservationSpanDetailResponseApi,
@@ -1939,6 +1943,8 @@ import type {
   ProjectUsersAggregateGraphDataRequestApi,
   ProjectVersionApi,
   PromptBaseTemplateApi,
+  PromptBaseTemplateCategoriesResponseApi,
+  PromptBaseTemplateListResponseApi,
   PromptCreateDraftRequestApi,
   PromptCreateDraftResponseApi,
   PromptDerivedVariablesResponseApi,
@@ -2308,18 +2314,18 @@ import type {
   ScenarioListResponseApi,
   ScenarioMultiDatasetResponseApi,
   ScenarioPromptsUpdateResponseApi,
+  ScoreAnalyticsEnvelopeApi,
   ScoreAnalyticsOverviewParams,
-  ScoreAnalyticsResponseApi,
   ScoreAnalyticsRetrieveParams,
   ScoreAnalyticsWhereParams,
   ScoreAnalyticsWrittenParams,
   ScoreApi,
   ScoreDeleteResponseApi,
   ScoreForSourceResponseApi,
-  ScoreOverviewResponseApi,
+  ScoreOverviewEnvelopeApi,
   ScoreResponseApi,
-  ScoreWhereApi,
-  ScoreWrittenPageApi,
+  ScoreWhereEnvelopeApi,
+  ScoreWrittenEnvelopeApi,
   ScratchDesignApproveRequestApi,
   ScratchDesignEditRequestApi,
   ScratchDesignEditsApi,
@@ -2992,7 +2998,6 @@ import type {
   TracerInstantEvalRowsListParams,
   TracerInstantEvalRunsListParams,
   TracerInstantEvalSummaryListParams,
-  TracerObservabilityProviderList200,
   TracerObservabilityProviderListParams,
   TracerObservationSpanGetEvalAttributesListParams,
   TracerObservationSpanGetEvaluationDetails200,
@@ -19363,6 +19368,400 @@ export const agentccConnectorsRouterList = async (
   );
 };
 
+export type agentccConnectorsServersWebhooksListResponse200 = {
+  data: ConnectorWebhookSetupResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsServersWebhooksListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsServersWebhooksListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsServersWebhooksListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsServersWebhooksListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsServersWebhooksListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsServersWebhooksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccConnectorsServersWebhooksListResponseSuccess =
+  agentccConnectorsServersWebhooksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsServersWebhooksListResponseError = (
+  | agentccConnectorsServersWebhooksListResponse400
+  | agentccConnectorsServersWebhooksListResponse403
+  | agentccConnectorsServersWebhooksListResponse404
+  | agentccConnectorsServersWebhooksListResponse409
+  | agentccConnectorsServersWebhooksListResponse503
+  | agentccConnectorsServersWebhooksListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsServersWebhooksListResponse =
+  | agentccConnectorsServersWebhooksListResponseSuccess
+  | agentccConnectorsServersWebhooksListResponseError;
+
+export const getAgentccConnectorsServersWebhooksListUrl = (
+  serverId: string,
+) => {
+  return `/agentcc/connectors/servers/${serverId}/webhooks/`;
+};
+
+export const agentccConnectorsServersWebhooksList = async (
+  serverId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsServersWebhooksListResponse> => {
+  return apiMutator<agentccConnectorsServersWebhooksListResponse>(
+    getAgentccConnectorsServersWebhooksListUrl(serverId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse200 = {
+  data: ConnectorWebhookSecretResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponseSuccess =
+  agentccConnectorsServersWebhooksRevealCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsServersWebhooksRevealCreateResponseError = (
+  | agentccConnectorsServersWebhooksRevealCreateResponse400
+  | agentccConnectorsServersWebhooksRevealCreateResponse403
+  | agentccConnectorsServersWebhooksRevealCreateResponse404
+  | agentccConnectorsServersWebhooksRevealCreateResponse409
+  | agentccConnectorsServersWebhooksRevealCreateResponse503
+  | agentccConnectorsServersWebhooksRevealCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsServersWebhooksRevealCreateResponse =
+  | agentccConnectorsServersWebhooksRevealCreateResponseSuccess
+  | agentccConnectorsServersWebhooksRevealCreateResponseError;
+
+export const getAgentccConnectorsServersWebhooksRevealCreateUrl = (
+  serverId: string,
+) => {
+  return `/agentcc/connectors/servers/${serverId}/webhooks/reveal/`;
+};
+
+export const agentccConnectorsServersWebhooksRevealCreate = async (
+  serverId: string,
+  connectorWebhookEventRequestApi: ConnectorWebhookEventRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsServersWebhooksRevealCreateResponse> => {
+  return apiMutator<agentccConnectorsServersWebhooksRevealCreateResponse>(
+    getAgentccConnectorsServersWebhooksRevealCreateUrl(serverId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorWebhookEventRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse200 = {
+  data: ConnectorWebhookSecretResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponseSuccess =
+  agentccConnectorsServersWebhooksRotateCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsServersWebhooksRotateCreateResponseError = (
+  | agentccConnectorsServersWebhooksRotateCreateResponse400
+  | agentccConnectorsServersWebhooksRotateCreateResponse403
+  | agentccConnectorsServersWebhooksRotateCreateResponse404
+  | agentccConnectorsServersWebhooksRotateCreateResponse409
+  | agentccConnectorsServersWebhooksRotateCreateResponse503
+  | agentccConnectorsServersWebhooksRotateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsServersWebhooksRotateCreateResponse =
+  | agentccConnectorsServersWebhooksRotateCreateResponseSuccess
+  | agentccConnectorsServersWebhooksRotateCreateResponseError;
+
+export const getAgentccConnectorsServersWebhooksRotateCreateUrl = (
+  serverId: string,
+) => {
+  return `/agentcc/connectors/servers/${serverId}/webhooks/rotate/`;
+};
+
+export const agentccConnectorsServersWebhooksRotateCreate = async (
+  serverId: string,
+  connectorWebhookEventRequestApi: ConnectorWebhookEventRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsServersWebhooksRotateCreateResponse> => {
+  return apiMutator<agentccConnectorsServersWebhooksRotateCreateResponse>(
+    getAgentccConnectorsServersWebhooksRotateCreateUrl(serverId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorWebhookEventRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse200 = {
+  data: ConnectorWebhookSetupResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+  };
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponseSuccess =
+  agentccConnectorsServersWebhooksVendorSecretUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponseError = (
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponse400
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponse403
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponse404
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponse409
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponse503
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretUpdateResponse =
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponseSuccess
+  | agentccConnectorsServersWebhooksVendorSecretUpdateResponseError;
+
+export const getAgentccConnectorsServersWebhooksVendorSecretUpdateUrl = (
+  serverId: string,
+) => {
+  return `/agentcc/connectors/servers/${serverId}/webhooks/vendor-secret/`;
+};
+
+export const agentccConnectorsServersWebhooksVendorSecretUpdate = async (
+  serverId: string,
+  connectorWebhookVendorSecretRequestApi: ConnectorWebhookVendorSecretRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsServersWebhooksVendorSecretUpdateResponse> => {
+  return apiMutator<agentccConnectorsServersWebhooksVendorSecretUpdateResponse>(
+    getAgentccConnectorsServersWebhooksVendorSecretUpdateUrl(serverId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorWebhookVendorSecretRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse200 = {
+  data: ConnectorWebhookSetupResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+  };
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponseSuccess =
+  agentccConnectorsServersWebhooksVendorSecretDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponseError = (
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponse400
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponse403
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponse404
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponse409
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponse503
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsServersWebhooksVendorSecretDeleteResponse =
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponseSuccess
+  | agentccConnectorsServersWebhooksVendorSecretDeleteResponseError;
+
+export const getAgentccConnectorsServersWebhooksVendorSecretDeleteUrl = (
+  serverId: string,
+  params: AgentccConnectorsServersWebhooksVendorSecretDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/connectors/servers/${serverId}/webhooks/vendor-secret/?${stringifiedParams}`
+    : `/agentcc/connectors/servers/${serverId}/webhooks/vendor-secret/`;
+};
+
+export const agentccConnectorsServersWebhooksVendorSecretDelete = async (
+  serverId: string,
+  params: AgentccConnectorsServersWebhooksVendorSecretDeleteParams,
+  options?: RequestInit,
+): Promise<agentccConnectorsServersWebhooksVendorSecretDeleteResponse> => {
+  return apiMutator<agentccConnectorsServersWebhooksVendorSecretDeleteResponse>(
+    getAgentccConnectorsServersWebhooksVendorSecretDeleteUrl(serverId, params),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type agentccConnectorsVirtualBundlesListResponse200 = {
   data: ConnectorVirtualBundleListResponseApi;
   status: 200;
@@ -19728,7 +20127,7 @@ export const agentccConsoleRunSignCreate = async (
 };
 
 export type agentccCustomPropertiesListResponse200 = {
-  data: AgentccCustomPropertiesList200;
+  data: AgentccCustomPropertySchemaListResponseApi;
   status: 200;
 };
 
@@ -29092,7 +29491,7 @@ export const agentccOrgConfigsCreate = async (
 };
 
 export type agentccOrgConfigsActiveResponse200 = {
-  data: AgentccOrgConfigsActive200;
+  data: AgentccOrgConfigActiveResponseApi;
   status: 200;
 };
 
@@ -29499,7 +29898,7 @@ export const agentccOrgConfigsDiff = async (
 };
 
 export type agentccProviderCredentialsListResponse200 = {
-  data: AgentccProviderCredentialsList200;
+  data: AgentccProviderCredentialListResponseApi;
   status: 200;
 };
 
@@ -31184,7 +31583,7 @@ export const agentccSessionsRequests = async (
 };
 
 export type agentccShadowExperimentsListResponse200 = {
-  data: AgentccShadowExperimentsList200;
+  data: AgentccShadowExperimentListResponseApi;
   status: 200;
 };
 
@@ -32580,7 +32979,7 @@ export const agentccSpendSummaryList = async (
 };
 
 export type agentccWebhookEventsListResponse200 = {
-  data: AgentccWebhookEventsList200;
+  data: AgentccWebhookEventListResponseApi;
   status: 200;
 };
 
@@ -32868,7 +33267,7 @@ export const agentccWebhookShadowResultsCreate = async (
 };
 
 export type agentccWebhooksListResponse200 = {
-  data: AgentccWebhooksList200;
+  data: AgentccWebhookListResponseApi;
   status: 200;
 };
 
@@ -77516,7 +77915,7 @@ export const modelHubProjectsAutomationRulesEvaluate = async (
 };
 
 export type modelHubPromptBaseTemplatesListResponse200 = {
-  data: ModelHubPromptBaseTemplatesList200;
+  data: PromptBaseTemplateListResponseApi;
   status: 200;
 };
 
@@ -77622,7 +78021,7 @@ export const modelHubPromptBaseTemplatesCreate = async (
 };
 
 export type modelHubPromptBaseTemplatesGetAllCategoriesResponse200 = {
-  data: ModelHubPromptBaseTemplatesGetAllCategories200;
+  data: PromptBaseTemplateCategoriesResponseApi;
   status: 200;
 };
 
@@ -153137,6 +153536,11 @@ export type tracerImagineAnalysisListResponse400 = {
   status: 400;
 };
 
+export type tracerImagineAnalysisListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
 export type tracerImagineAnalysisListResponse403 = {
   data: ApiErrorResponseApi;
   status: 403;
@@ -153154,7 +153558,7 @@ export type tracerImagineAnalysisListResponse500 = {
 
 export type tracerImagineAnalysisListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 500>;
 };
 
 export type tracerImagineAnalysisListResponseSuccess =
@@ -153163,6 +153567,7 @@ export type tracerImagineAnalysisListResponseSuccess =
   };
 export type tracerImagineAnalysisListResponseError = (
   | tracerImagineAnalysisListResponse400
+  | tracerImagineAnalysisListResponse402
   | tracerImagineAnalysisListResponse403
   | tracerImagineAnalysisListResponse404
   | tracerImagineAnalysisListResponse500
@@ -153223,6 +153628,11 @@ export type tracerImagineAnalysisCreateResponse400 = {
   status: 400;
 };
 
+export type tracerImagineAnalysisCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
 export type tracerImagineAnalysisCreateResponse403 = {
   data: ApiErrorResponseApi;
   status: 403;
@@ -153240,7 +153650,7 @@ export type tracerImagineAnalysisCreateResponse500 = {
 
 export type tracerImagineAnalysisCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 500>;
 };
 
 export type tracerImagineAnalysisCreateResponseSuccess =
@@ -153249,6 +153659,7 @@ export type tracerImagineAnalysisCreateResponseSuccess =
   };
 export type tracerImagineAnalysisCreateResponseError = (
   | tracerImagineAnalysisCreateResponse400
+  | tracerImagineAnalysisCreateResponse402
   | tracerImagineAnalysisCreateResponse403
   | tracerImagineAnalysisCreateResponse404
   | tracerImagineAnalysisCreateResponse500
@@ -157154,7 +157565,7 @@ export const observeMediaCollectorStore = async (
 };
 
 export type tracerObservabilityProviderListResponse200 = {
-  data: TracerObservabilityProviderList200;
+  data: ObservabilityProviderListResponseApi;
   status: 200;
 };
 
@@ -168088,7 +168499,7 @@ export const tracerSavedViewsDuplicate = async (
 };
 
 export type scoreAnalyticsRetrieveResponse200 = {
-  data: ScoreAnalyticsResponseApi;
+  data: ScoreAnalyticsEnvelopeApi;
   status: 200;
 };
 
@@ -168171,7 +168582,7 @@ export const scoreAnalyticsRetrieve = async (
 };
 
 export type scoreAnalyticsOverviewResponse200 = {
-  data: ScoreOverviewResponseApi;
+  data: ScoreOverviewEnvelopeApi;
   status: 200;
 };
 
@@ -168258,7 +168669,7 @@ export const scoreAnalyticsOverview = async (
 };
 
 export type scoreAnalyticsWhereResponse200 = {
-  data: ScoreWhereApi;
+  data: ScoreWhereEnvelopeApi;
   status: 200;
 };
 
@@ -168345,7 +168756,7 @@ export const scoreAnalyticsWhere = async (
 };
 
 export type scoreAnalyticsWrittenResponse200 = {
-  data: ScoreWrittenPageApi;
+  data: ScoreWrittenEnvelopeApi;
   status: 200;
 };
 

@@ -581,9 +581,14 @@ def _is_backfill_exec(call: Call) -> bool:
     if call.kind != "compose-exec":
         return False
     _, sub = compose_words(call.words)
+    prefixes = (
+        ["exec", "-T", "--user", "10001", "-e", "SERVICE_TYPE=bootstrap",
+         "-e", "STARTUP_DB_MUTATION_MODE=operator"],
+        ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap",
+         "-e", "STARTUP_DB_MUTATION_MODE=operator"],
+    )
     return (
-        len(sub) >= 11
-        and sub[:6] == ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator"]
+        any(sub[:len(prefix)] == prefix for prefix in prefixes)
         and sub[-4:] == ["python", "manage.py", "harness_versions_backfill", "--auto"]
     )
 

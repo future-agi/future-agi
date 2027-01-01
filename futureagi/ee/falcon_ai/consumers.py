@@ -2685,6 +2685,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     properties={
                         "source": "falcon_ai",
                         "source_id": conversation_id,
+                        "workspace_id": str(
+                            getattr(getattr(self, "workspace", None), "id", None) or ""
+                        ),
                         "model_used": model_used,
                         "input_tokens": input_tokens,
                         "output_tokens": output_tokens,
@@ -2735,6 +2738,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     properties={
                         "source": "falcon_ai",
                         "source_id": conversation_id,
+                        "workspace_id": str(
+                            getattr(getattr(self, "workspace", None), "id", None) or ""
+                        ),
                         "model_used": model_used,
                         "raw_cost_usd": str(cost_usd),
                         "pricing_source": "gateway_header",

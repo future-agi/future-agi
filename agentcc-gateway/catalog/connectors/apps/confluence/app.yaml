@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "confluence"
-version: "1.0.0"
+version: "1.1.0"
 name: "Confluence"
 description: "Read and publish Confluence Cloud spaces, pages, comments, and CQL wiki search via Confluence."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "knowledge-base"
   - "productivity"
 docsUrl: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
-defaultProvider: "futureagi-rest"
+defaultProvider: rovo-mcp
 lifecycle:
   status: "active"
 sources:

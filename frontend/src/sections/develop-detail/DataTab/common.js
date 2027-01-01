@@ -57,6 +57,7 @@ import { saveColumnRole } from "./DataGrid/columnRole";
 import { datatypeColumnMenuItems } from "src/sections/common/Values/columnMenuItems";
 import EmptyColumnHeader from "./DataGrid/EmptyColumnHeader";
 import { cellWriteDisplay } from "./cellWriteDisplay";
+import { enqueueCellWrite } from "./cellWriteQueue";
 import {
   extractChoiceArray,
   extractChoiceLabel,
@@ -297,6 +298,18 @@ export const parseDate = (value) => {
   // Last resort: new Date() constructor
   const date = new Date(str);
   return isNaN(date.getTime()) ? null : date;
+};
+
+// The one text form the cell API stores for a datetime (naive wall time).
+const DATETIME_CELL_FORMAT = "yyyy-MM-dd HH:mm:ss";
+
+/** Whether two cell values are the same date and time, to the second. */
+export const sameDatetimeCell = (a, b) => {
+  const text = (value) => {
+    const date = parseDate(value);
+    return date ? format(date, DATETIME_CELL_FORMAT) : "";
+  };
+  return text(a) === text(b);
 };
 
 const onConfigureDynamicColumn = (column) => {
@@ -552,6 +565,8 @@ export const getColumnConfig = ({
     cellEditorParams: {
       maxLength: 100000,
       values: colDataType === "boolean" ? ["true", "false"] : undefined,
+      // Edit the time with the date: a date-only input reads back midnight.
+      ...(colDataType === "datetime" ? { includeTime: true } : {}),
       onCellValueChanged,
     },
     cellEditorPopup: true,
@@ -596,6 +611,12 @@ export const getColumnConfig = ({
         }
 
         const cell = params.data[eachCol.id];
+        // The editor always hands back a new Date, so AG Grid takes a cell that
+        // was only opened for an edit. `false` says nothing changed: no
+        // cellValueChanged, no write, and the stored text stays as it is.
+        if (sameDatetimeCell(cell?.cell_value ?? cell?.cellValue, date)) {
+          return false;
+        }
         if (cell && "cell_value" in cell) {
           cell.cell_value = date;
         } else if (cell) {
@@ -834,63 +855,108 @@ export const cellWriter = ({ versioned, queryClient, dataset }) => {
     : onCellValueChangedWrapper(queryClient, dataset);
 };
 
-// Display ordering alone cannot stop an older request persisting last. Share
-// the queue across writer instances and row refreshes, keyed by server cell
-// identity rather than the grid's cell object. Unrelated cells stay parallel.
-const cellWriteQueues = new Map();
+const lastRetryNoticeEpisode = new Map();
+const lastExhaustedNoticeEpisode = new Map();
 
-const queueCellWrite = (dataset, rowId, columnId, write) => {
-  const key = JSON.stringify([
-    String(dataset),
-    String(rowId),
-    String(columnId),
-  ]);
-  const previous = cellWriteQueues.get(key);
-  // A rejected request must release the next edit too. Start an idle cell's
-  // request immediately, preserving the existing inline/dialog writer path.
-  const pending = previous ? previous.then(write, write) : write();
-  cellWriteQueues.set(key, pending);
-  const release = () => {
-    // An older completion must not remove a newer queued write.
-    if (cellWriteQueues.get(key) === pending) cellWriteQueues.delete(key);
-  };
-  pending.then(release, release);
-  return pending;
+const notifyCellWriteRetrying = (dataset, rateLimited, episode) => {
+  const ds = String(dataset);
+  if (lastRetryNoticeEpisode.get(ds) === episode) return;
+  lastRetryNoticeEpisode.set(ds, episode);
+  enqueueSnackbar(
+    rateLimited
+      ? "Rate limit reached. Your edits are kept and will save automatically."
+      : "Temporary save error. Your edits are kept and will retry automatically.",
+    {
+      variant: "warning",
+      preventDuplicate: true,
+    },
+  );
+};
+
+const notifyCellWriteExhausted = (dataset, rateLimited, episode) => {
+  const ds = String(dataset);
+  if (lastExhaustedNoticeEpisode.get(ds) === episode) return;
+  lastExhaustedNoticeEpisode.set(ds, episode);
+  enqueueSnackbar(
+    rateLimited
+      ? "Couldn't save edits after retrying (rate limited). Your typed values were kept — click Retry in the status bar."
+      : "Couldn't save edits after retrying. Your typed values were kept — click Retry in the status bar.",
+    {
+      variant: "error",
+      preventDuplicate: true,
+    },
+  );
+};
+
+const clearCellWriteNotices = (dataset) => {
+  const ds = String(dataset);
+  lastRetryNoticeEpisode.delete(ds);
+  lastExhaustedNoticeEpisode.delete(ds);
 };
 
 export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const handlerOnSuccess = params?.onSuccess;
 
-  const updateCellValue = async (payload, onSuccess, onError) => {
+  const updateCellValue = (payload, onSuccess, display, displayValue) => {
     const stored = replacesPendingCell(dataset, rowId, columnId);
-    try {
-      await queueCellWrite(dataset, rowId, columnId, () =>
+    enqueueCellWrite({
+      datasetId: dataset,
+      rowId,
+      columnId,
+      displayValue,
+      write: () =>
         axios.post(endpoints.develop.updateCellValue(dataset), payload),
-      );
-      stored();
-      onSuccess?.();
-      if (typeof handlerOnSuccess === "function") {
-        handlerOnSuccess();
-      }
-      // Invalidate JSON schema query when images are updated (to refresh maxImagesCount)
-      if (dataType === "images") {
-        queryClient.invalidateQueries({
-          queryKey: ["json-column-schema", dataset],
+      onSaved: () => {
+        stored();
+        // Mark cached dataset pages stale before callbacks so any refresh or
+        // subsequent search/filter reads the saved value without eager GETs.
+        queryClient?.invalidateQueries?.({
+          queryKey: ["dataset-detail", dataset],
+          refetchType: "none",
         });
-      }
-    } catch (e) {
-      logger.error("Failed to update cell:", e);
-      onError?.();
-      // A dataset set to reject answers which row and column broke its schema.
-      const reason =
-        e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
-      enqueueSnackbar(
-        `${reason || "Failed to update cell value."} Reverting to previous value.`,
-        {
-          variant: "error",
-        },
-      );
-    }
+        onSuccess?.();
+        if (typeof handlerOnSuccess === "function") {
+          handlerOnSuccess();
+        }
+        // Invalidate JSON schema query when images are updated (to refresh maxImagesCount)
+        if (dataType === "images") {
+          queryClient?.invalidateQueries?.({
+            queryKey: ["json-column-schema", dataset],
+          });
+        }
+      },
+      onSuperseded: () => {
+        display.superseded();
+      },
+      onRetryScheduled: ({ rateLimited, episode }) => {
+        notifyCellWriteRetrying(dataset, rateLimited, episode);
+      },
+      onExhausted: (e, { rateLimited, episode }) => {
+        logger.error("Failed to update cell after retries:", e);
+        display.preserved(displayValue);
+        notifyCellWriteExhausted(dataset, rateLimited, episode);
+      },
+      onPermanentError: (e) => {
+        logger.error("Failed to update cell:", e);
+        display.failed();
+        // A dataset set to reject answers which row and column broke its schema.
+        const reason =
+          e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
+        enqueueSnackbar(
+          `${reason || "Failed to update cell value."} Reverting to previous value.`,
+          {
+            variant: "error",
+          },
+        );
+      },
+      onDatasetRecovered: () => {
+        clearCellWriteNotices(dataset);
+        enqueueSnackbar("All pending cell edits saved.", {
+          variant: "success",
+          preventDuplicate: true,
+        });
+      },
+    }).catch(() => {});
   };
 
   if (params?.type === "cellValueChanged" && params?.source === undefined) {
@@ -923,7 +989,7 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
             const tempUrl = URL.createObjectURL(newValue);
             display.saved(tempUrl);
           },
-          display.failed,
+          display,
         );
       } else if (
         typeof newValue === "string" &&
@@ -932,7 +998,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: newValue },
           () => display.saved(newValue),
-          display.failed,
+          display,
+          newValue,
         );
       } else if (dataType === "datetime") {
         const isClear =
@@ -941,14 +1008,13 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         const date = isClear ? null : new Date(newValue);
         // format rejects invalid dates before the request; null is a clear,
         // not new Date(null), which would silently persist the Unix epoch.
-        const formattedDate = isClear
-          ? ""
-          : format(date, "yyyy-MM-dd HH:mm:ss");
+        const formattedDate = isClear ? "" : format(date, DATETIME_CELL_FORMAT);
 
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: formattedDate },
           () => display.saved(date),
-          display.failed,
+          display,
+          date,
         );
       } else if (dataType === "document") {
         updateCellValue(
@@ -957,7 +1023,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
             display.saved(newValue);
             gridApi?.refreshServerSide({});
           },
-          display.failed,
+          display,
+          newValue,
         );
       } else if (dataType === "integer") {
         const checked =
@@ -980,7 +1047,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: exactText },
           () => display.saved(exactText),
-          display.failed,
+          display,
+          exactText,
         );
       } else {
         const formattedValue =
@@ -991,7 +1059,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: formattedValue },
           () => display.saved(formattedValue),
-          display.failed,
+          display,
+          formattedValue,
         );
       }
     } catch (e) {

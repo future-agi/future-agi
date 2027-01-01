@@ -97,20 +97,6 @@ describe("secret form rules (EE credential-vault.ts + deployment injection names
     ).toBe("maybe");
   });
 
-  it("a write that waits for a sign-in check says nothing about a lost one before it", () => {
-    const copy = { refused: "nothing changed", unknown: "maybe" };
-    const waits = new OmegaError({ state: "reauth", status: 401 });
-    expect(afterFailure(waits, copy)).toBe("nothing changed");
-    expect(afterFailure(waits, { ...copy, resent: true })).toBe("maybe");
-    // A real refusal of the same entries is an answer.
-    expect(
-      afterFailure(new OmegaError({ state: "error", status: 400 }), {
-        ...copy,
-        resent: true,
-      }),
-    ).toBe("nothing changed");
-  });
-
   it("labels use and kinds without claiming more than the record says", () => {
     const lastUsedAt = "2026-12-27T03:28:00.000Z";
     expect(usageLabel({ bindingCount: 0 })).toBe("Not used yet");

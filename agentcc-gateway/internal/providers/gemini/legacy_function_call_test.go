@@ -17,7 +17,7 @@ func TestTranslateRequestNormalizesLegacyFunctionCall(t *testing.T) {
 		},
 	}
 
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 	if len(gr.Contents) != 3 {
 		t.Fatalf("len(gr.Contents) = %d, want 3", len(gr.Contents))
 	}

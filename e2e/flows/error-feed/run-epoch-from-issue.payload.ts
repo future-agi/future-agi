@@ -43,6 +43,13 @@ export const pick = (
   started_at: "2026-11-18T10:00:00Z",
 });
 
+// What the user said in the traces pick(1), pick(2) and pick(3) name, in order.
+export const PICK_MESSAGES = [
+  "Can I still get a refund after 45 days?",
+  "Refund the order I got in September.",
+  "I want my money back for order 6012.",
+];
+
 // AgentFixIssueDefaultsSerializer at the platform's values.
 export const DEFAULTS = {
   surfaces: [

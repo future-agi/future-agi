@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import _ from "lodash";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -148,14 +149,14 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       payload.sampling_contact_attribute = data.samplingContactAttribute || "";
       payload.pii_redaction_enabled = data.piiRedactionEnabled;
       payload.pii_redaction_mode = data.piiRedactionMode;
-      const customRules = data.piiCustomRules ?? [];
-      const existingCustomRules =
-        getProjectPiiSettings(projectDetail).piiCustomRules;
-      // Send an empty list only when clearing rules the project already had.
-      if (customRules.length || existingCustomRules.length) {
-        payload.pii_custom_rules = customRules.map(
-          ({ name, regex, replacement }) => ({ name, regex, replacement }),
-        );
+      const customRules = toRulePayload(data.piiCustomRules);
+      const existingCustomRules = toRulePayload(
+        getProjectPiiSettings(projectDetail).piiCustomRules,
+      );
+      // Send the rules only when they changed: a server that cannot check
+      // rules refuses them, and the other settings must still save.
+      if (!_.isEqual(customRules, existingCustomRules)) {
+        payload.pii_custom_rules = customRules;
       }
     }
     updateProject(payload);
@@ -309,7 +310,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                 <Typography typography="s2_1" color="text.secondary">
                   Applies to newly ingested traces only. Existing traces are
                   unchanged. Mask PII replaces detected personal information;
-                  hide inputs and outputs replaces their content with [hidden].
+                  hide inputs and outputs replaces their content with [hidden:
+                  io].
                 </Typography>
                 <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
                   <CustomPiiRulesField
@@ -566,6 +568,14 @@ ConfigureProject.propTypes = {
   refreshGrid: PropTypes.func,
   module: PropTypes.oneOf(["prototype", "observe"]),
 };
+
+function toRulePayload(rules) {
+  return (rules ?? []).map(({ name, regex, replacement }) => ({
+    name,
+    regex,
+    replacement,
+  }));
+}
 
 export function getSamplingRatePercent(projectDetail, module) {
   if (projectDetail == null) {

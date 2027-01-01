@@ -197,7 +197,12 @@ def test_an_eval_added_after_the_run_is_scored_shown_and_ranked(auth_client, fin
     assert ranked["values"][key] == pytest.approx(0.55)
     # Only the run that made the outputs, which has no scores, is not ranked.
     assert [row["run_id"] for row in board["unranked"]] == [str(run.id)]
-    assert board["left_out"] == {"no_value": 1, "not_finished": 0}
+    assert board["left_out"] == {
+        "no_value": 1,
+        "not_finished": 0,
+        "failed": 0,
+        "stopped": 0,
+    }
 
 
 def test_add_user_eval_with_an_experiment_reaches_its_runs_too(auth_client, finished):
@@ -427,7 +432,12 @@ def test_an_eval_added_to_finished_experiments_is_ranked_and_compared_as_one(
     assert {row["run_id"] for row in board["unranked"]} == {
         str(run.id) for run in unscored
     }
-    assert board["left_out"] == {"no_value": 3, "not_finished": 0}
+    assert board["left_out"] == {
+        "no_value": 3,
+        "not_finished": 0,
+        "failed": 0,
+        "stopped": 0,
+    }
 
     analysis = auth_client.get(
         f"/model-hub/datasets/{datasets[0]}/results/analysis/?runs={pair}"

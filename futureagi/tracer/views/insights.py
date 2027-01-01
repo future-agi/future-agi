@@ -20,7 +20,9 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+import math
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from itertools import islice
 
 import structlog
@@ -923,7 +925,15 @@ def _billing():
 
 
 def _charge(
-    org, cost_usd, source: str, source_id, *, unpriced=False, spend=None, models=None
+    org,
+    cost_usd,
+    source: str,
+    source_id,
+    *,
+    unpriced=False,
+    spend=None,
+    models=None,
+    workspace_id=None,
 ) -> None:
     """Charge a step's model spend as AI credits (a no-op without billing).
     ``spend`` puts its calls and tokens on the usage event, and its flag for
@@ -939,6 +949,7 @@ def _charge(
             spend=spend,
             unpriced=unpriced,
             models=models,
+            workspace_id=workspace_id,
         )
 
 
@@ -974,21 +985,49 @@ CREDIT_MESSAGES = {
 }
 
 
+def _usd_amount(credits: float) -> str:
+    """Server credits ($0.01 each) formatted in US dollars, matching frontend
+    ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00", "–")."""
+    value = float(credits)
+    if not math.isfinite(value):
+        return "–"
+    safe = max(0.0, value)
+    if 0 < safe < 1:
+        return "<$0.01"
+    whole = math.trunc(safe)
+    cents = whole + (1 if safe - whole >= 0.5 else 0)
+    usd = Decimal(str(float(cents) / 100))
+    with localcontext() as ctx:
+        exp = usd.as_tuple().exponent
+        extra = abs(exp) if isinstance(exp, int) else 0
+        ctx.prec = max(ctx.prec, len(usd.as_tuple().digits) + extra + 10)
+        quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"${quantized:,.2f}"
+
+
 def _credit_amount(credits: float, unit: str | None = None) -> str:
-    """Credits (cents) as the Ask page prints them: whole from 10 up, else to a
-    tenth. On a simulation run's ``calls``, in the $1 credits its page counts."""
+    """Display amount for refusal prose: US dollars on Observe/Insights Hub,
+    and $1 credits on a simulation run's ``calls``."""
     if unit == "calls":
         dollars = credits / 100
         text = f"{dollars:,.2f}" if dollars >= 0.01 else f"{dollars:.4f}"
         return text.rstrip("0").rstrip(".")
-    if credits >= 10:
-        return f"{credits:,.0f}"
-    return f"{credits:.1f}".rstrip("0").rstrip(".")
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else amount
 
 
 def _credit_count(credits: float, unit: str | None = None) -> str:
-    amount = _credit_amount(credits, unit)
-    return f"{amount} credit{'' if amount == '1' else 's'}"
+    if unit == "calls":
+        amount = _credit_amount(credits, unit)
+        return f"{amount} credit{'' if amount == '1' else 's'}"
+    return _usd_amount(credits)
+
+
+def _credit_words(credits: float, unit: str | None = None) -> str:
+    if unit == "calls":
+        return f"about {_credit_count(credits, unit)}"
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else f"about {amount}"
 
 
 def _credit_verdict(
@@ -1033,7 +1072,7 @@ def _credit_verdict(
             have = f"your budget limit allows {amount} more"
         else:
             have = f"you have {_credit_amount(left, unit) if some else 'none'} left"
-        needs = f"{what} needs about {_credit_count(needed, unit)}"
+        needs = f"{what} needs {_credit_words(needed, unit)}"
         message = f"{needs}; {have} this month."
         if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
             # Sign-up and added credits: none of them come back next month.
@@ -1543,7 +1582,8 @@ class InsightDraftView(InsightsLicenseRequired, APIView):
         draft, _, InsightModelError = modules
         data = request.validated_data
         org = _org(request)
-        if _project(request, data["project_id"]) is None:
+        project = _project(request, data["project_id"])
+        if project is None:
             return self._gm.not_found("Project not found")
         denied = _gate(self._gm, org)
         if denied:
@@ -1572,7 +1612,13 @@ class InsightDraftView(InsightsLicenseRequired, APIView):
                 str(exc),
                 code="insight_unavailable",
             )
-        _charge(org, result.pop("cost_usd", 0), "insights_draft", data["project_id"])
+        _charge(
+            org,
+            result.pop("cost_usd", 0),
+            "insights_draft",
+            data["project_id"],
+            workspace_id=project.workspace_id,
+        )
         return self._gm.success_response(result)
 
 
@@ -1603,6 +1649,7 @@ class InsightPreviewView(InsightsLicenseRequired, APIView):
             source_id=data["project_id"],
             project=project,
             project_id=str(data["project_id"]),
+            workspace_id=project.workspace_id,
         )
 
 
@@ -1618,6 +1665,7 @@ def preview_report(
     project_id="",
     engine=None,
     read_options=None,
+    workspace_id=None,
 ):
     """What a report would read from a few units: the gate, the rate limit,
     the credit check, the preview, and its charge. One sequence for Observe's
@@ -1676,6 +1724,7 @@ def preview_report(
         source_id,
         spend=spend,
         models=_ran_on(engine),
+        workspace_id=workspace_id,
     )
     return gm.success_response({"units": units})
 
@@ -2371,5 +2420,6 @@ def answer_report_question(gm, org, run, data):
         run.id,
         spend=spend,
         models=_ran_on(pinned(run.settings)),
+        workspace_id=getattr(run, "workspace_id", None),
     )
     return gm.success_response(answer)

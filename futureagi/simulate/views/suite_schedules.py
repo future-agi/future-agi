@@ -1,10 +1,11 @@
 from uuid import UUID
 
 from rest_framework import status, viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from accounts.permissions import RefusesSupportSession
 from simulate.serializers.suite_schedules import (
     SuiteScheduleCreateSerializer,
     SuiteScheduleHistoryResponseSerializer,
@@ -24,6 +25,12 @@ class SuiteScheduleViewSet(viewsets.ViewSet):
     """Daily or weekly runs of a named suite, their history and regression flags."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _not_found(self, message: str = "Environment not found") -> Response:
         return Response(

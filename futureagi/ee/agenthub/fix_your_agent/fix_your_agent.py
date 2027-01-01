@@ -19,7 +19,11 @@ from tfc.utils.evaluation_denials import (
     NothingMeasured,
     raise_if_evaluation_denied,
 )
-from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
+from tfc.utils.optimiser_errors import (
+    error_log_fields,
+    is_missing_prompt_opt,
+    neutral_provider_error_reason,
+)
 
 from .direct_evaluator import ExecutionModelCallFailed
 from .eval_scoring import ScoringTemplate as _ScoringTemplate
@@ -1366,6 +1370,12 @@ class FixYourAgent:
             api_key_provider,
         )
 
+        # A missing optional package fails here, before the baseline spends tokens.
+        if optimizer_type == "bayesian":
+            BayesianSearchOptimizer.ensure_dependencies()
+        elif optimizer_type == "gepa":
+            GEPAOptimizer.ensure_dependencies()
+
         # Copy, so the credential added below never lands in the caller's
         # (possibly persisted) configuration dict.
         optimizer_config = dict(optimizer_config or {})
@@ -1724,6 +1734,9 @@ class FixYourAgent:
             update_agent_optimiser_run_step(
                 agent_optimiser_run_steps, 3, status="failed", error=reason
             )
+            if isinstance(exc, ImportError) and is_missing_prompt_opt(exc):
+                # Our own text, or Python's; it names the package to install.
+                raise
             raise RuntimeError(
                 f"[FixYourAgent] Optimization failed for {optimizer_type}: {reason}"
             ) from None

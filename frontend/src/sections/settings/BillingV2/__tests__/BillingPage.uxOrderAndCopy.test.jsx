@@ -214,7 +214,7 @@ describe("Billing page UX ordering, collapsed secondary blocks, legacy retention
       ],
     });
     expect(
-      await screen.findByText("Shortening to 30d on 2027-01-06"),
+      await screen.findByText("Shortening to 30d on Jan 6, 2027"),
     ).toBeVisible();
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(
@@ -226,7 +226,7 @@ describe("Billing page UX ordering, collapsed secondary blocks, legacy retention
     const notices = screen.getByTestId("retention-closed-notices");
     expect(notices).toBeVisible();
     expect(notices).toHaveTextContent(
-      "Traces & spans: shortening to 30 days on 2027-01-06. Older data will be deleted.",
+      "Traces & spans: shortening to 30 days on Jan 6, 2027. Older data will be deleted.",
     );
     expect(notices).toHaveTextContent(
       "Extra retention, estimated for a full month: $4.20",

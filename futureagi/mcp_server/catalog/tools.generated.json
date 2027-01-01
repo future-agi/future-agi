@@ -2866,6 +2866,37 @@
               "jinja"
             ],
             "default": "mustache"
+          },
+          "model_params": {
+            "anyOf": [
+              {
+                "title": "Model params",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "title": "Reasoning effort",
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -2907,7 +2938,9 @@
             "data_injection",
             "summary",
             "error_localizer_enabled",
-            "template_format"
+            "template_format",
+            "model_params",
+            "reasoning_effort"
           ]
         }
       },
@@ -3245,6 +3278,37 @@
                 "type": "null"
               }
             ]
+          },
+          "model_params": {
+            "anyOf": [
+              {
+                "title": "Model params",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "title": "Reasoning effort",
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3292,7 +3356,9 @@
             "error_localizer_enabled",
             "publish",
             "is_draft",
-            "template_format"
+            "template_format",
+            "model_params",
+            "reasoning_effort"
           ]
         }
       },

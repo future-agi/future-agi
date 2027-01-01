@@ -466,14 +466,14 @@ describe("how much of a view to read", () => {
     ).toBeNull();
   });
 
-  it("prints credits whole from 10 up and to a tenth below", () => {
-    expect(creditCount(0.72)).toBe("0.7 credits");
-    expect(creditCount(1.04)).toBe("1 credit");
-    expect(creditCount(0)).toBe("0 credits");
-    expect(creditCount(9.96)).toBe("10 credits");
-    expect(creditCount(6000)).toBe("6,000 credits");
-    expect(creditWords(0.06)).toBe("about 0.1 credits");
-    expect(creditWords(60)).toBe("about 60 credits");
+  it("prints server credit-cents in US dollars", () => {
+    expect(creditCount(0.72)).toBe("<$0.01");
+    expect(creditCount(1.04)).toBe("$0.01");
+    expect(creditCount(0)).toBe("$0.00");
+    expect(creditCount(9.96)).toBe("$0.10");
+    expect(creditCount(6000)).toBe("$60.00");
+    expect(creditWords(0.06)).toBe("under $0.01");
+    expect(creditWords(60)).toBe("about $0.60");
   });
 
   it("reads the rows handed over by id", () => {

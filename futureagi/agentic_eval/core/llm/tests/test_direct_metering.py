@@ -285,6 +285,72 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
         ):
             self.assertEqual(meter._rates(model), (None, None))
 
+    def test_actual_prices_cached_prompt_tokens_accurately(self):
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+
+        model = "vertex_ai/gemini-3.8-flash"
+        usage = SimpleNamespace(
+            prompt_tokens=1000,
+            completion_tokens=200,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=400),
+        )
+        response = SimpleNamespace(usage=usage)
+        expected = calculate_total_cost(
+            model,
+            {
+                "prompt_tokens": 1000,
+                "completion_tokens": 200,
+                "cache_read_input_tokens": 400,
+            },
+            platform=True,
+        )["total_cost"]
+        uncached = calculate_total_cost(
+            model,
+            {"prompt_tokens": 1000, "completion_tokens": 200},
+            platform=True,
+        )["total_cost"]
+
+        actual = meter._actual(model, response)
+        self.assertIsNotNone(actual)
+        self.assertAlmostEqual(actual, expected)
+        self.assertLess(actual, uncached)
+
+    async def test_completed_stream_without_usage_fails_instead_of_unbilled_success(
+        self,
+    ):
+        job = make_job("generate")
+        payload = {
+            "messages": [{"role": "user", "content": "input fixture"}],
+            "model": "vertex_ai/gemini-3.8-flash",
+        }
+
+        async def stream():
+            c = chunk("done", final_usage=None)
+            c.choices[0].finish_reason = "stop"
+            yield c
+
+        manager = SimpleNamespace(send_generate_prompt_activity_message=AsyncMock())
+        with (
+            patch.object(meter, "_count", side_effect=lambda text: len(text.split())),
+            patch.object(meter, "_rates", return_value=(0.01, 0.02)),
+            self.assertRaisesRegex(ValueError, "did not report billable usage"),
+        ):
+            await meter.dispatch(
+                job,
+                payload,
+                AsyncMock(return_value=stream()),
+                consume=partial(meter.consume_stream, Mock(), manager, "final"),
+            )
+        self.assertNotIn(
+            "completed",
+            [
+                f.kwargs["status"]
+                for f in manager.send_generate_prompt_activity_message.await_args_list
+            ],
+        )
+
     async def test_a_finished_stream_returns_its_text_and_counts_its_usage(self):
         """A finished stream is one provider call and one priced row."""
         from agentic_eval.core.llm.llm import LLM

@@ -8,7 +8,7 @@ import { Box } from "@mui/material";
 const AnalyticsDetails = () => {
   const { testId, executionId } = useParams();
   const { data, isPending, isLoading } = useQuery({
-    queryKey: ["test-execution-analytics", testId],
+    queryKey: ["test-execution-analytics", testId, executionId],
     queryFn: () =>
       axios.get(endpoints.testExecutions.executionAnalytics(testId), {
         params: {

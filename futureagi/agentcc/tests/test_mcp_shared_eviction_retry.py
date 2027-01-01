@@ -69,7 +69,15 @@ class Gateway:
         self.on_call = None
         self._lock = threading.Lock()
 
-    def purge(self, org_id, server_id, user_id=None, *, revision=None):
+    def purge(
+        self,
+        org_id,
+        server_id,
+        user_id=None,
+        *,
+        revision=None,
+        disconnected=False,
+    ):
         with self._lock:
             self.calls.append((org_id, server_id, user_id, revision))
         if self.on_call is not None:

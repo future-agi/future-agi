@@ -23,8 +23,8 @@ describe("consoleGateCopy", () => {
     expect(consoleGateCopy(MINT_STATE.SIGNED_OUT).needsKey.title).toBe(
       "Your Future AGI session has ended",
     );
-    expect(consoleGateCopy(MINT_STATE.REAUTH).needsKey.title).toBe(
-      "Confirm it's you to open Omega Console",
+    expect(consoleGateCopy(MINT_STATE.SUPPORT).needsKey.title).toBe(
+      "A support session can't open Omega Console",
     );
     expect(consoleGateCopy(MINT_STATE.UNAVAILABLE).needsKey.title).toBe(
       "Omega Console can't sign you in right now",

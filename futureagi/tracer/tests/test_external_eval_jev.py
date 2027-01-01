@@ -397,13 +397,18 @@ def test_a_jev_composite_whose_children_fail_bills_nothing(
     auth_client, user, workspace, jev_gateway
 ):
     config = _composite_config(auth_client, user, workspace, [{}, {}])
-    error, events, post, _ = _execute(
+    error, events, post, send = _execute(
         config, typesafe=_gateway_error(403, "provider_key_rejected")
     )
-    assert error is None
+    assert isinstance(error, ValueError)
+    assert str(error).startswith("2 of 2 child evaluations failed. ")
+    assert "jev-child-0:" in str(error)
+    assert "jev-child-1:" in str(error)
     assert post.call_count == 2
+    send.assert_not_called()
     assert events == []
     config.refresh_from_db()
+    assert config.eval_results["aggregate_pass"] is not True
     assert [child["status"] for child in config.eval_results["children"]] == [
         "failed"
     ] * 2

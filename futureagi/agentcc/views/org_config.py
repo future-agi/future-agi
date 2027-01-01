@@ -39,6 +39,7 @@ from agentcc.serializers.guardrail_policy import (
     AgentccGuardrailPolicySerializer,
 )
 from agentcc.serializers.org_config import (
+    AgentccOrgConfigActiveResponseSerializer,
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
     InvalidKeyPolicy,
@@ -97,6 +98,7 @@ from agentcc.services.log_mode_offer import (
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
+from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
 from agentcc.services.mcp_console_save import prepared_mcp
 from agentcc.services.mcp_credentials import (
@@ -673,7 +675,9 @@ class AgentccOrgConfigViewSet(
                     # Not taken from the request: a new version keeps the
                     # active one's, credentials included, as every other
                     # config write does.
-                    managed_models=active.managed_models if active else {},
+                    managed_models=(
+                        active.managed_models if active else initial_managed_models(org)
+                    ),
                     tools=active.tools if active else {},
                     identity=active.identity if active else {},
                     is_active=True,
@@ -876,6 +880,7 @@ class AgentccOrgConfigViewSet(
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_activate_error", e)
 
+    @validated_request(responses={200: AgentccOrgConfigActiveResponseSerializer})
     @action(detail=False, methods=["get"])
     def active(self, request):
         """Get the currently active config for the requesting user's org."""

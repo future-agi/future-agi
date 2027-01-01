@@ -3572,6 +3572,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.public_query.builder": {
+        "PublicObserveQueryBuilder._TRACE_AGGREGATES_FROM_SQL": filed(
+            PROJECT_SET,
+            why="public Observe traces reads always scope to one visible project",
+        ),
         "PublicObserveQueryBuilder._TRACE_ROOTS_FROM_SQL": filed(
             PROJECT_SET,
             why="public Observe query builder always scopes to one visible project",
@@ -3579,6 +3583,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "PublicObserveQueryBuilder._slice_traces_source_sql": filed(
             PROJECT_SET,
             why="public Observe traces page always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder._window_traces_source_sql": filed(
+            PROJECT_SET,
+            why="public Observe traces window always scopes to one visible project",
         ),
         "PublicObserveQueryBuilder._span_page": filed(
             PROJECT_SET,
@@ -3906,6 +3914,9 @@ TOKEN_FILES = {
     "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
     "tracer/utils/workspace_scope.py": (
         "checks soft-deleted non-simulation projects in a stored workspace"
+    ),
+    "ee/agenthub/topics/billing.py": (
+        "resolves the workspace_id of a topics run's project, simulation projects included"
     ),
 }
 

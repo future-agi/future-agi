@@ -23,7 +23,6 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import _ from "lodash";
 import axios, { endpoints } from "src/utils/axios";
 import { useDeletePromptTemplate } from "src/api/develop/prompt";
 import { useDebounce } from "../../hooks/use-debounce";
@@ -33,6 +32,7 @@ import { usePromptStore } from "../workbench-v2/store/usePromptStore";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { PropertyName } from "../../utils/Mixpanel";
 import SideDrawer from "src/components/side-drawer";
+import { toCategoryOptions } from "./promptTemplateCategories";
 
 const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
   const [menuAnchor, setMenuAnchor] = useState(null);
@@ -312,13 +312,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
       return axios.get(endpoints.develop.runPrompt.categories);
     },
     enabled: !!open,
-    select: (d) =>
-      (d.data?.result || [])
-        .filter((c) => c !== null)
-        .map((c) => ({
-          name: c,
-          displayName: _.capitalize(c),
-        })),
+    select: (d) => toCategoryOptions(d.data?.result),
   });
 
   useEffect(() => {

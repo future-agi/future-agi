@@ -342,6 +342,64 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
   });
 
+  it("skips auto refresh while hidden and refreshes once on visible", () => {
+    vi.useFakeTimers();
+    h.getStorage.mockReturnValue(true);
+    const ownVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    const setVisibilityState = (state) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: state,
+      });
+    };
+    const events = [];
+    const listRefresh = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+
+    try {
+      setVisibilityState("hidden");
+      const view = render(
+        <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />,
+      );
+
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(events).toHaveLength(0);
+
+      setVisibilityState("visible");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(1);
+      expect(events[0]).toEqual({ observeId: "project-1" });
+
+      setVisibilityState("hidden");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(1);
+
+      setVisibilityState("visible");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(2);
+
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(events).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(events).toHaveLength(3);
+
+      view.unmount();
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      act(() => vi.advanceTimersByTime(20_000));
+      expect(events).toHaveLength(3);
+    } finally {
+      window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+      if (ownVisibility) {
+        Object.defineProperty(document, "visibilityState", ownVisibility);
+      } else {
+        delete document.visibilityState;
+      }
+    }
+  });
+
   it("turns auto refresh off when an explicit paginator leaves page one", () => {
     vi.useFakeTimers();
     h.getStorage.mockReturnValue(true);

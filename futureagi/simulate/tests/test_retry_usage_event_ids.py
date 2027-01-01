@@ -354,18 +354,26 @@ async def test_a_first_run_charges_each_error_localization_task_once(
     await _evaluate(call_execution, charges, workflow_run_id="run-1")
     events = await _localize(charges)
     tasks = await sync_to_async(_localization_tasks)(organization)
+    task_workspaces = await sync_to_async(
+        lambda: {
+            str(t.id): str(t.workspace_id or "")
+            for t in ErrorLocalizerTask.objects.filter(organization=organization)
+        }
+    )()
 
     assert sorted(tasks.values()) == ["playground", "simulate"]
     assert len(events) == len(charges.localizations) == 2
     assert {event.properties["source_id"] for event in events} == set(tasks)
     assert charges.refunds == []
     for event in events:
+        source_id = event.properties["source_id"]
         assert event.org_id == str(organization.id)
         assert event.event_type == _LOCALIZER
         assert event.amount == pytest.approx(_LOCALIZATION_COST * 100)
         assert event.properties == {
             "source": "error_localizer",
-            "source_id": event.properties["source_id"],
+            "source_id": source_id,
+            "workspace_id": task_workspaces[source_id],
             "raw_cost_usd": str(_LOCALIZATION_COST),
         }
 
@@ -562,6 +570,7 @@ async def test_a_first_voice_call_is_charged_once_by_its_minutes(
     assert event.properties == {
         "source": "simulate",
         "source_id": str(call_execution.id),
+        "workspace_id": str(call_execution.test_execution.run_test.workspace_id),
         "duration_seconds": 120,
         "billable_seconds": 120.0,
     }

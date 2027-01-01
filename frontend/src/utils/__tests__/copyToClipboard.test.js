@@ -128,4 +128,95 @@ describe("copyToClipboard", () => {
       expect(document.querySelector("textarea")).toBeNull();
     });
   });
+
+  describe("dialog focus-trap handling in execCommand fallback", () => {
+    let execDescriptor;
+    let dialog;
+    let copyButton;
+
+    beforeEach(() => {
+      Object.assign(navigator, { clipboard: undefined });
+      execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+      dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      copyButton = document.createElement("button");
+      dialog.appendChild(copyButton);
+      document.body.appendChild(dialog);
+      copyButton.focus();
+    });
+
+    afterEach(() => {
+      dialog.remove();
+      if (execDescriptor) {
+        Object.defineProperty(document, "execCommand", execDescriptor);
+      } else {
+        delete document.execCommand;
+      }
+    });
+
+    it("mounts the fallback textarea inside an open dialog", async () => {
+      let hostDuringCopy = null;
+      let selectedText = "";
+      Object.defineProperty(document, "execCommand", {
+        configurable: true,
+        value: vi.fn(() => {
+          const active = document.activeElement;
+          hostDuringCopy = active?.parentElement ?? null;
+          if (active instanceof HTMLTextAreaElement) {
+            selectedText = active.value.slice(
+              active.selectionStart,
+              active.selectionEnd,
+            );
+          }
+          return true;
+        }),
+      });
+
+      await expect(copyToClipboard("sk-live-secret")).resolves.toBe(true);
+
+      expect(hostDuringCopy).toBe(dialog);
+      expect(selectedText).toBe("sk-live-secret");
+      expect(document.activeElement).toBe(copyButton);
+      expect(dialog.querySelector("textarea")).toBeNull();
+    });
+
+    it("returns false when focus is stolen before copy", async () => {
+      const execMock = vi.fn(() => true);
+      Object.defineProperty(document, "execCommand", {
+        configurable: true,
+        value: execMock,
+      });
+      const stealFocus = (event) => {
+        if (event.target instanceof HTMLTextAreaElement) {
+          copyButton.focus();
+        }
+      };
+      document.addEventListener("focusin", stealFocus);
+      try {
+        await expect(copyToClipboard("sk-live-secret")).resolves.toBe(false);
+      } finally {
+        document.removeEventListener("focusin", stealFocus);
+      }
+
+      expect(execMock).not.toHaveBeenCalled();
+      expect(dialog.querySelector("textarea")).toBeNull();
+    });
+
+    it("falls back to execCommand when writeText rejects", async () => {
+      Object.assign(navigator, {
+        clipboard: {
+          writeText: vi.fn().mockRejectedValue(new Error("NotAllowedError")),
+        },
+      });
+      const execMock = vi.fn(() => true);
+      Object.defineProperty(document, "execCommand", {
+        configurable: true,
+        value: execMock,
+      });
+
+      await expect(copyToClipboard("sk-live-secret")).resolves.toBe(true);
+      expect(execMock).toHaveBeenCalledWith("copy");
+    });
+  });
 });

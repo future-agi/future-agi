@@ -31,7 +31,7 @@ logger = structlog.get_logger(__name__)
 BYO_EXECUTION_FEE_MICROS = 240
 MANAGED_EXECUTION_FEE_MICROS = 1500
 DEFAULT_MANAGED_TOOL_MARKUP_BPS = 0
-LAST_VERIFIED_DATE = "2026-12-13"
+LAST_VERIFIED_DATE = "2026-12-31"
 
 
 @dataclass(frozen=True)
@@ -349,6 +349,14 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         0,
         "2026-12-30",
         "https://www.weather.gov/documentation/services-web-api",
+    ),
+    ManagedToolPriceCard(
+        "context7",
+        "call",
+        "0.005",
+        0,
+        "2026-12-31",
+        "https://context7.com/plans",
     ),
 )
 

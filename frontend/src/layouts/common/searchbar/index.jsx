@@ -23,6 +23,7 @@ import Label from "src/components/label";
 import Iconify from "src/components/iconify";
 import Scrollbar from "src/components/scrollbar";
 import SearchNotFound from "src/components/search-not-found";
+import { localiseCap } from "src/utils/keymap";
 
 import ResultItem from "./result-item";
 import { useNavData } from "../../dashboard/config-navigation";
@@ -48,7 +49,7 @@ function Searchbar({ variant }) {
     setSearchQuery("");
   }, [search]);
 
-  // Cmd/Ctrl-K belongs to the app's one command palette, which also lists
+  // Cmd/Ctrl+K belongs to the app's one command palette, which also lists
   // every page this search finds (CommandPalette/AppPageCommands.jsx).
 
   const handleClick = useCallback(
@@ -102,8 +103,8 @@ function Searchbar({ variant }) {
       ));
   };
 
-  // Design system nav search: a 28px field in the sidebar that opens the
-  // same ⌘K dialog.
+  // Design system nav search: a 28px field in the sidebar that opens this
+  // dialog. Its cap names the command palette's key.
   const renderNavButton = (
     <Box
       component="button"
@@ -147,7 +148,7 @@ function Searchbar({ variant }) {
           color: "text.tertiary",
         }}
       >
-        ⌘K
+        {localiseCap("⌘K")}
       </Box>
     </Box>
   );
@@ -163,7 +164,7 @@ function Searchbar({ variant }) {
 
         {lgUp && (
           <Label sx={{ px: 0.75, fontSize: 11, color: "text.secondary" }}>
-            ⌘K
+            {localiseCap("⌘K")}
           </Label>
         )}
       </Stack>

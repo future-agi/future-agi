@@ -269,6 +269,28 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
     expect(mocks.lastPlaygroundProps?.useWorkingCopy).toBe(true);
   });
 
+  it("enables Save Version while a choice is still being renamed", async () => {
+    mocks.versions = { versions: [] };
+    mocks.data = {
+      ...mocks.data,
+      output_type: "deterministic",
+      choice_scores: { Yes: 1, No: 0 },
+    };
+    render(<EvalDetailPage />);
+    const saveVersion = () =>
+      screen.getByRole("button", { name: "Save Version" });
+    expect(saveVersion()).toBeDisabled();
+    // Changes made while the form is being filled in are not the user's.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+
+    fireEvent.change(screen.getAllByPlaceholderText("Choice name")[0], {
+      target: { value: "Definitely" },
+    });
+
+    // No blur yet: the cursor is still in the field.
+    expect(saveVersion()).toBeEnabled();
+  });
+
   it("loads the default version cleanly when has_unsaved_changes is false", () => {
     mocks.data.has_unsaved_changes = false;
     render(<EvalDetailPage />);

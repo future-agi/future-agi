@@ -206,6 +206,28 @@ export function j5Registration({ label, provenance, python, evidenceDir, native,
       cohort === 'configured' ? 'Configured precondition is reached through public interfaces on a separate retained setup ledger.' : 'Cold adoption starts from lockless repositories with real local instructions.'] };
 }
 
+// The rollout records a thrown probe as an error receipt. Never interpolate
+// arbitrary command output or filesystem paths into an assertion message.
+const PROBE_FAILURES = new Set([
+  'native_host_pin_required', 'expected_instructions_required', 'native_binary_changed',
+  'native_preimage_changed', 'unqualified_native_version', 'native_probe_modified_instructions',
+  'native_cleanup_failed', 'native_events_invalid',
+]);
+const COMMAND_FAILURE = /^native_(?:version|exec)_(?:spawn_e[a-z0-9]{1,15}|exit_[0-9]{1,3}|sig[a-z]{1,10}|output_limit|timeout|failed)$/;
+
+export function assertNativeCapture(receipt, expectedInstructions) {
+  const error = receipt?.error;
+  let reason = 'no_capture';
+  if (error != null) {
+    const errno = /^(E[A-Z0-9]{1,15}): /.exec(error);
+    if (errno) reason = `native_io_${errno[1].toLowerCase()}`;
+    else reason = PROBE_FAILURES.has(error) || COMMAND_FAILURE.test(error) ? error : 'probe_error';
+  }
+  assert.ok(error == null && Array.isArray(receipt?.requests) && Array.isArray(receipt.process_events),
+    `load_check_failed:${reason}`);
+  assertCodexBoundary({ requests: receipt.requests, events: receipt.process_events, expectedInstructions });
+}
+
 /** Synthetic orchestration is useful evidence, but never a native-load receipt. */
 export function requireNativeDelivery(observations, repositoryIds, versionId) {
   // The caller derives the planned population from the fixture: 33 followers,
@@ -760,8 +782,7 @@ class CampaignJourney {
       // re-checked by the oracle against the merged Git tree before it is recorded.
       for (const install of installs) {
         const receipt = loads.get(install.repository_id);
-        assert.ok(receipt?.requests && receipt.process_events, `load_check_failed:${receipt?.error ?? 'no_capture'}`);
-        assertCodexBoundary({ requests: receipt.requests, events: receipt.process_events, expectedInstructions: this.git.files(install.merge)['AGENTS.md'] });
+        assertNativeCapture(receipt, this.git.files(install.merge)['AGENTS.md']);
         const boundary = { evidence_class: 'synthetic fixture', ...receipt, scope: NATIVE_SCOPE };
         Object.assign(install, { discovery: boundary.discovery, delivery: boundary.delivery, source: boundary.source,
           scope: boundary.scope, artifact_sha256: await this.save(`native-${this.campaign.label}-${receipt.repository_id}`, boundary) });

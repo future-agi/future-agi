@@ -7,6 +7,7 @@ import { useRouter } from "src/routes/hooks";
 
 import { SplashScreen } from "src/components/loading-screen";
 
+import ServiceUnavailable from "./service-unavailable";
 import TooManyRequests from "./too-many-requests";
 import { useAuthContext } from "../hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
@@ -57,11 +58,24 @@ function readHandoffParam(hashParams, queryParams, name) {
 // ----------------------------------------------------------------------
 
 export default function AuthGuard({ children }) {
-  const { loading, startupWait } = useAuthContext();
+  const { loading, startupWait, startupUnavailable, retryStartup, initialize } =
+    useAuthContext();
 
   // The server refused the start-up read with 429 and it is asked again after
   // the wait (src/auth/startup-wait.js): say so instead of a splash without end.
   if (loading && startupWait) return <TooManyRequests waitMs={startupWait} />;
+
+  // Transient 5xx or network error during start-up: explain and retry instead
+  // of staying on the loading splash forever.
+  if (loading && startupUnavailable) {
+    return (
+      <ServiceUnavailable
+        waitMs={startupUnavailable.waitMs}
+        retrying={startupUnavailable.retrying}
+        onRetry={retryStartup || initialize}
+      />
+    );
+  }
 
   return <>{loading ? <SplashScreen /> : <Container> {children}</Container>}</>;
 }

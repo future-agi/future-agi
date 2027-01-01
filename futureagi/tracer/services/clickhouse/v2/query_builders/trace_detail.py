@@ -520,7 +520,11 @@ def retrieve_trace_detail_ch(
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.models.why import NOT_A_RESCORE_COPY
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        is_clickhouse_query_error,
+        is_read_budget_error,
+    )
     from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
     from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
     from tracer.services.clickhouse.v2.saved_tags_writer import (
@@ -532,6 +536,7 @@ def retrieve_trace_detail_ch(
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
+        TraceDetailReadUnavailable,
         read_saved_tags,
         read_trace_detail,
         read_trace_row_tags,
@@ -686,18 +691,25 @@ def retrieve_trace_detail_ch(
     # Tags saved through Observe replace the ingested tags, for a trace with a
     # Postgres row and for a collector-only one alike. An explicit empty saved
     # list shows no tags.
-    saved_trace_tags = read_saved_tags(
-        analytics=analytics,
-        project_id=project_id,
-        entity_type=ENTITY_TRACE,
-        entity_ids=[str(trace_id)],
-    ).get(str(trace_id))
-    saved_span_tags = read_saved_tags(
-        analytics=analytics,
-        project_id=project_id,
-        entity_type=ENTITY_SPAN,
-        entity_ids=[str(row.get("id", "")) for row in span_rows],
-    )
+    try:
+        saved_trace_tags = read_saved_tags(
+            analytics=analytics,
+            project_id=project_id,
+            entity_type=ENTITY_TRACE,
+            entity_ids=[str(trace_id)],
+        ).get(str(trace_id))
+        saved_span_tags = read_saved_tags(
+            analytics=analytics,
+            project_id=project_id,
+            entity_type=ENTITY_SPAN,
+            entity_ids=[str(row.get("id", "")) for row in span_rows],
+        )
+    except Exception as exc:
+        if is_read_budget_error(exc):
+            raise TraceDetailReadUnavailable("read_budget_exceeded") from None
+        if is_clickhouse_query_error(exc):
+            raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
+        raise
     if trace_data is not None and saved_trace_tags is not None:
         trace_data["tags"] = saved_trace_tags
     ingested_span_tags: dict[str, Any] = {}

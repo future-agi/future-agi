@@ -151,6 +151,51 @@ describe("OutputTypeConfig choice validation", () => {
   });
 });
 
+describe("OutputTypeConfig choice being typed", () => {
+  it.each(["deterministic", "percentage"])(
+    "%s: reports a new name before the field loses focus, and renames on blur",
+    (outputType) => {
+      const onChoiceDraftChange = vi.fn();
+      render(
+        <OutputTypeConfig
+          {...baseProps}
+          outputType={outputType}
+          choiceScores={{ Yes: 1, No: 0 }}
+          onChoiceDraftChange={onChoiceDraftChange}
+        />,
+      );
+      const [first] = screen.getAllByPlaceholderText("Choice name");
+
+      fireEvent.change(first, { target: { value: "Yes!" } });
+      expect(onChoiceDraftChange).toHaveBeenCalledTimes(1);
+      expect(baseProps.onChoiceScoresChange).not.toHaveBeenCalled();
+
+      fireEvent.blur(first);
+      expect(baseProps.onChoiceScoresChange).toHaveBeenCalledWith({
+        "Yes!": 1,
+        No: 0,
+      });
+    },
+  );
+
+  it.each(["", "   ", "Yes "])(
+    "does not report %j, which renames nothing",
+    (typed) => {
+      const onChoiceDraftChange = vi.fn();
+      render(
+        <OutputTypeConfig
+          {...baseProps}
+          choiceScores={{ Yes: 1, No: 0 }}
+          onChoiceDraftChange={onChoiceDraftChange}
+        />,
+      );
+      const [first] = screen.getAllByPlaceholderText("Choice name");
+      fireEvent.change(first, { target: { value: typed } });
+      expect(onChoiceDraftChange).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("OutputTypeConfig output type switch", () => {
   // The form as its hosts keep it, with the choice_scores they send.
   function Form({ outputType = "pass_fail", scores = {}, isJevModel, onSave }) {

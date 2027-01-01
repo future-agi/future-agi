@@ -23,6 +23,7 @@ import {
   sortLabel,
 } from "src/sections/experiment-detail/results/sortModel";
 import { readResultsState } from "src/sections/experiment-detail/results/useResultsUrlState";
+import { runShortName } from "src/sections/common/Runs/runLabel";
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { exportFileName, toCsv, toJson, toJsonl } from "./writers";
 
@@ -187,7 +188,7 @@ export function resultsMeta({ dataset, view, summary, exportedAt, scope }) {
     runs: runs.map((r) => ({
       run: runLabel(r),
       run_id: r.run_id,
-      name: r.name ?? r.experiment_name ?? null,
+      name: runShortName(r) || r.name || r.experiment_name || null,
       dataset_version: r.dataset_version?.number ?? null,
       // the capability contract: the run's real outcome (the one derivation), never its
       // stamp (a run whose rows all errored is Failed, never Completed).

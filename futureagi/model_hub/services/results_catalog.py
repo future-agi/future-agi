@@ -753,7 +753,41 @@ def planned_tries(plan):
     return max(counts.values())
 
 
-def recorded_target(run, native):
+def _prefetch_recorded_targets(runs):
+    prompt_ids = {
+        r.prompt_version_id
+        for r in runs
+        if r.task_kind == "prompt" and r.prompt_version_id
+    }
+    agent_ids = {
+        r.agent_version_id
+        for r in runs
+        if r.task_kind != "prompt" and r.agent_version_id
+    }
+    prompt_versions = {}
+    if prompt_ids:
+        from model_hub.models.run_prompt import PromptVersion
+
+        prompt_versions = {
+            v.pk: v
+            for v in PromptVersion.no_workspace_objects.filter(pk__in=prompt_ids)
+            .select_related("original_template")
+            .only("template_version", "original_template", "original_template__name")
+        }
+    graph_versions = {}
+    if agent_ids:
+        from agent_playground.models.graph_version import GraphVersion
+
+        graph_versions = {
+            v.pk: v
+            for v in GraphVersion.no_workspace_objects.filter(pk__in=agent_ids)
+            .select_related("graph")
+            .only("version_number", "graph", "graph__name")
+        }
+    return prompt_versions, graph_versions
+
+
+def recorded_target(run, native, *, prompt_versions=None, graph_versions=None):
     """The prompt or agent version a run made here ran, by name, with the ids
     that open it; None for any other run.
 
@@ -771,14 +805,23 @@ def recorded_target(run, native):
         # settings did not make them.
         return None
     if run.task_kind == "prompt":
-        from model_hub.models.run_prompt import PromptVersion
+        if prompt_versions is not None:
+            version = prompt_versions.get(run.prompt_version_id)
+        else:
+            from model_hub.models.run_prompt import PromptVersion
 
-        version = (
-            PromptVersion.no_workspace_objects.filter(pk=run.prompt_version_id)
-            .select_related("original_template")
-            .only("template_version", "original_template", "original_template__name")
-            .get()
-        )
+            version = (
+                PromptVersion.no_workspace_objects.filter(pk=run.prompt_version_id)
+                .select_related("original_template")
+                .only(
+                    "template_version",
+                    "original_template",
+                    "original_template__name",
+                )
+                .first()
+            )
+        if version is None:
+            return None
         model = (native.get("config") or {}).get("model") or {}
         template = version.original_template
         return {
@@ -792,14 +835,19 @@ def recorded_target(run, native):
                 "model_params": model.get("params") or {},
             },
         }
-    from agent_playground.models.graph_version import GraphVersion
+    if graph_versions is not None:
+        graph_version = graph_versions.get(run.agent_version_id)
+    else:
+        from agent_playground.models.graph_version import GraphVersion
 
-    graph_version = (
-        GraphVersion.no_workspace_objects.filter(pk=run.agent_version_id)
-        .select_related("graph")
-        .only("version_number", "graph", "graph__name")
-        .get()
-    )
+        graph_version = (
+            GraphVersion.no_workspace_objects.filter(pk=run.agent_version_id)
+            .select_related("graph")
+            .only("version_number", "graph", "graph__name")
+            .first()
+        )
+    if graph_version is None:
+        return None
     return {
         "target_type": "agent",
         "target": {
@@ -820,6 +868,8 @@ def project_run(
     progress=None,
     stopped=False,
     summary=None,
+    prompt_versions=None,
+    graph_versions=None,
 ):
     meta = run.metadata if isinstance(run.metadata, dict) else {}
     experiment = run.experiment if run.experiment_id else None
@@ -950,6 +1000,7 @@ def project_run(
     for key in (
         "source",
         "output_column_id",
+        "native_variant_id",
         "native_config_id",
         "prompt_config_id",
         "agent_config_id",
@@ -980,10 +1031,15 @@ def project_run(
         result["availability"].update(native["availability"])
     if "config" in include:
         result["config"] = native.get("config") if native else safe_config(run)
-    if "target" in include:
+    if "target" in include or "config" in include:
         # Under its own name: `target` and `target_type` also feed the keys and
         # version pairs that every read of runs must give alike.
-        result["recorded_target"] = recorded_target(run, native)
+        result["recorded_target"] = recorded_target(
+            run,
+            native,
+            prompt_versions=prompt_versions,
+            graph_versions=graph_versions,
+        )
     if "lineage" in include:
         result.update(
             parent_run_id=native.get("parent_run_id"),
@@ -1172,11 +1228,22 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
     counts = _counts_by_run([r.id for r in runs])
     summaries = result_summaries([r.id for r in runs if r.task_kind == "external"])
     metrics = catalog_metrics(runs) if "metrics" in include else {}
-    baseline_run = None
+    chosen = None
     if baseline_id:
         chosen = next((r for r in runs if str(r.id) == baseline_id), None)
         if chosen is None:
             chosen = checked_runs(dataset, [baseline_id])[0]
+    prompt_versions = None
+    graph_versions = None
+    if "target" in include or "config" in include:
+        prefetch_runs = (
+            [*runs, chosen]
+            if chosen is not None and all(r.id != chosen.id for r in runs)
+            else runs
+        )
+        prompt_versions, graph_versions = _prefetch_recorded_targets(prefetch_runs)
+    baseline_run = None
+    if chosen is not None:
         chosen_metrics = metrics.get(baseline_id)
         if "metrics" in include and chosen_metrics is None:
             chosen_metrics = catalog_metrics([chosen]).get(baseline_id)
@@ -1186,6 +1253,8 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
             counts=counts.get(chosen.id),
             metrics=chosen_metrics,
             progress=progress.get(baseline_id),
+            prompt_versions=prompt_versions,
+            graph_versions=graph_versions,
         )
     baseline = baseline_payload(pin if pin and str(pin.run_id) == baseline_id else None)
     baseline.update(
@@ -1206,6 +1275,8 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
                 progress=progress[str(r.id)],
                 stopped=str(r.id) in stopped,
                 summary=summaries.get(r.id),
+                prompt_versions=prompt_versions,
+                graph_versions=graph_versions,
             )
             for r in runs
         ],
@@ -1228,12 +1299,17 @@ def experiment_runs_detail(request, experiment, *, limit=500, offset=0):
         experiment.dataset_id,
         {
             "experiment_id": experiment.id,
-            "include": ["config", "lineage"],
+            "include": ["config", "lineage", "target"],
             "limit": min(max(limit, 1), 500),
             "offset": max(offset, 0),
         },
         include_unrecorded=True,
     )
+    # The run list carries only the immutable version id. Add the display
+    # number in one bulk query, matching leaderboard enrichment.
+    from model_hub.services.leaderboard_fields import enrich_dataset_version_numbers
+
+    enrich_dataset_version_numbers(experiment.dataset, page["results"])
     return {
         "runs": page["results"],
         "runs_total": page["count"],

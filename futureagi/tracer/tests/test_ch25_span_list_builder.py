@@ -103,6 +103,9 @@ def test_build_content_query_uses_typed_json_overflow_column():
     # The v2 typed column IS used directly (no toJSONString wrapping needed
     # for the span list builder since it returns the JSON column as-is)
     assert "attributes_extra" in sql
+    # Tags are hydrated with the same page identity so the list cell receives
+    # a parsed list instead of dropping the raw JSON text.
+    assert "tags" in sql
     # Pagination via parameterized id list (or literal in v1 base)
     assert len(params) > 0 or "%(content_span_ids)s" in sql
 

@@ -42,6 +42,7 @@ from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
     admitted_otel_spans,
     contains_id_token,
+    hide_io_in_otel_spans,
     log_span_id_collision,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
@@ -1788,6 +1789,9 @@ def bulk_create_observation_span_task(
                         model = get_attribute(attributes, "model_name")
                         if isinstance(model, str):
                             pricing_models[index] = model
+                # A project in hide_io mode keeps no content: it is hidden before
+                # the scan, which then reads only what is left.
+                hide_io_in_otel_spans(otel_data_list, pii_settings)
                 scrub_pii_in_span_batch(otel_data_list, pii_settings, pii_caches)
                 # The name, status message and metadata, as bulk create and the
                 # single-span path scrub them.

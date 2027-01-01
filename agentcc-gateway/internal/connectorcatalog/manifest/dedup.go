@@ -29,6 +29,9 @@ type DuplicateFinding struct {
 // Microsoft Teams both use the WorkIQ server but are separate products.
 // Pair keys are sorted alphabetically.
 var SharedMCPURLAllowlist = map[[2]string]string{
+	{"atlassian", "confluence"}:              "distinct Atlassian Confluence product sharing the official Rovo MCP endpoint",
+	{"atlassian", "jira"}:                    "distinct Atlassian Jira product sharing the official Rovo MCP endpoint",
+	{"confluence", "jira"}:                   "distinct Atlassian Jira and Confluence products sharing the official Rovo MCP endpoint",
 	{"microsoft-outlook", "microsoft-teams"}: "distinct Microsoft 365 products sharing the WorkIQ MCP endpoint",
 }
 

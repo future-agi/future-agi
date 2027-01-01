@@ -4,7 +4,7 @@ import React from "react";
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "src/utils/test-utils";
 import WidgetChart from "../WidgetChart";
-import { TABLE_BUCKET_LIMIT } from "../widgetUtils";
+import { TABLE_BUCKET_LIMIT, formatLocalBucketTimestamp } from "../widgetUtils";
 import {
   AGGREGATION_POLL_MAX_ATTEMPTS,
   AGGREGATION_POLLING_PAUSED_MESSAGE,
@@ -2772,8 +2772,12 @@ describe("WidgetChart — UTC bucket labels", () => {
         },
       },
     });
-    expect(html0).toContain("Dec 23, 2026 09:00");
-    expect(html1).toContain("Dec 23, 2026 10:00");
+    const expected0 = formatLocalBucketTimestamp(t0, "MMM d, yyyy HH:mm");
+    const expected1 = formatLocalBucketTimestamp(t1, "MMM d, yyyy HH:mm");
+    expect(expected0).not.toBe(expected1);
+    expect(lineOpts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(html0).toContain(expected0);
+    expect(html1).toContain(expected1);
 
     const stackedWidget = {
       ...lineWidget,
@@ -2782,8 +2786,9 @@ describe("WidgetChart — UTC bucket labels", () => {
     };
     render(<WidgetChart widget={stackedWidget} globalDateRange={null} />);
     const stackedOpts = h.apex.mock.calls.at(-1)[0].options;
-    expect(stackedOpts.tooltip.x.formatter(t0)).toBe("Dec 23, 2026 09:00");
-    expect(stackedOpts.tooltip.x.formatter(t1)).toBe("Dec 23, 2026 10:00");
+    expect(stackedOpts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(stackedOpts.tooltip.x.formatter(t0)).toBe(expected0);
+    expect(stackedOpts.tooltip.x.formatter(t1)).toBe(expected1);
   });
 
   it("uses response granularity rather than requested granularity when they differ", () => {
@@ -2827,7 +2832,238 @@ describe("WidgetChart — UTC bucket labels", () => {
     };
     render(<WidgetChart widget={widget} globalDateRange={null} />);
     const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.xaxis.labels.datetimeUTC).toBe(true);
     expect(opts.tooltip.x.formatter(w0)).toBe("Dec 07, 2026");
     expect(opts.tooltip.x.formatter(w1)).toBe("Dec 14, 2026");
+  });
+});
+
+describe("WidgetChart sub-day local timezone formatting", () => {
+  const makeResult = (granularity, timestamps) => ({
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        ...(granularity !== undefined ? { granularity } : {}),
+        metrics: [
+          {
+            name: "trace_count",
+            aggregation: "count",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              {
+                name: "Trace Count",
+                data: timestamps.map((timestamp, index) => ({
+                  timestamp,
+                  value: index + 1,
+                })),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.mutate.mockReset();
+    h.query.isPending = false;
+    h.query.isError = false;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("renders hourly chart and table in local time (Asia/Kolkata)", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const t0 = Date.parse("2026-12-23T09:00:00Z");
+    const t1 = Date.parse("2026-12-23T10:00:00Z");
+    h.query.data = makeResult("hour", [
+      "2026-12-23T09:00:00Z",
+      "2026-12-23T10:00:00Z",
+    ]);
+
+    const lineWidget = {
+      id: "w-ist-hour-line",
+      query_config: {
+        granularity: "hour",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "line" },
+    };
+    render(<WidgetChart widget={lineWidget} globalDateRange={null} />);
+    const lineOpts = h.apex.mock.calls.at(-1)[0].options;
+    expect(lineOpts.xaxis.labels.datetimeUTC).toBe(false);
+    const html = lineOpts.tooltip.custom({
+      series: [[1, 2]],
+      seriesIndex: 0,
+      dataPointIndex: 0,
+      w: {
+        globals: {
+          seriesNames: ["Trace Count"],
+          colors: ["rgb(37, 99, 235)"],
+          seriesX: [[t0, t1]],
+        },
+      },
+    });
+    expect(html).toContain("Dec 23, 2026 14:30");
+    expect(html).not.toContain("09:00");
+
+    const stackedWidget = {
+      ...lineWidget,
+      id: "w-ist-hour-stacked",
+      chart_config: { chart_type: "stacked_line" },
+    };
+    render(<WidgetChart widget={stackedWidget} globalDateRange={null} />);
+    const stackedOpts = h.apex.mock.calls.at(-1)[0].options;
+    expect(stackedOpts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(stackedOpts.tooltip.x.formatter(t0)).toBe("Dec 23, 2026 14:30");
+
+    const tableWidget = {
+      ...lineWidget,
+      id: "w-ist-hour-table",
+      chart_config: { chart_type: "table" },
+    };
+    render(<WidgetChart widget={tableWidget} globalDateRange={null} />);
+    expect(screen.getByText("Dec 23, 14:30")).toBeInTheDocument();
+    expect(screen.queryByText("Dec 23, 09:00")).not.toBeInTheDocument();
+  });
+
+  it("renders minute chart and table in local time (Asia/Kolkata)", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const t0 = Date.parse("2026-12-23T09:15:00Z");
+    const t1 = Date.parse("2026-12-23T09:16:00Z");
+    h.query.data = makeResult("minute", [
+      "2026-12-23T09:15:00Z",
+      "2026-12-23T09:16:00Z",
+    ]);
+
+    const chartWidget = {
+      id: "w-ist-min-line",
+      query_config: {
+        granularity: "minute",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "stacked_line" },
+    };
+    render(<WidgetChart widget={chartWidget} globalDateRange={null} />);
+    const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(opts.tooltip.x.formatter(t0)).toBe("Dec 23, 2026 14:45");
+    expect(opts.tooltip.x.formatter(t1)).toBe("Dec 23, 2026 14:46");
+
+    const tableWidget = {
+      ...chartWidget,
+      id: "w-ist-min-table",
+      chart_config: { chart_type: "table" },
+    };
+    render(<WidgetChart widget={tableWidget} globalDateRange={null} />);
+    expect(screen.getByText("14:45")).toBeInTheDocument();
+    expect(screen.queryByText("09:15")).not.toBeInTheDocument();
+  });
+
+  it("infers local sub-day formatting when granularity is auto", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const t0 = Date.parse("2026-12-23T09:00:00Z");
+    h.query.data = makeResult(undefined, [
+      "2026-12-23T09:00:00Z",
+      "2026-12-23T10:00:00Z",
+    ]);
+
+    const widget = {
+      id: "w-ist-auto",
+      query_config: {
+        granularity: "auto",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "stacked_line" },
+    };
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+    const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(opts.tooltip.x.formatter(t0)).toBe("Dec 23, 2026 14:30");
+  });
+
+  it("keeps UTC day buckets intact in America/Los_Angeles", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const dayTs = Date.parse("2026-12-15T00:00:00Z");
+    h.query.data = makeResult("day", ["2026-12-15T00:00:00Z"]);
+
+    const dayWidget = {
+      id: "w-la-day",
+      query_config: {
+        granularity: "day",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "stacked_line" },
+    };
+    render(<WidgetChart widget={dayWidget} globalDateRange={null} />);
+    const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.xaxis.labels.datetimeUTC).toBe(true);
+    expect(opts.tooltip.x.formatter(dayTs)).toBe("Dec 15, 2026");
+
+    const tableWidget = {
+      ...dayWidget,
+      id: "w-la-day-table",
+      chart_config: { chart_type: "table" },
+    };
+    render(<WidgetChart widget={tableWidget} globalDateRange={null} />);
+    expect(screen.getByText("Dec 15")).toBeInTheDocument();
+    expect(screen.queryByText("Dec 14")).not.toBeInTheDocument();
+  });
+
+  it("wires beforeMount midnight tick fix on dashboard charts", () => {
+    vi.stubEnv("TZ", "Asia/Calcutta");
+    h.query.data = makeResult("hour", [
+      "2026-12-31T18:00:00Z",
+      "2026-12-31T19:00:00Z",
+    ]);
+
+    const widget = {
+      id: "w-ist-midnight",
+      query_config: {
+        granularity: "hour",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "line" },
+    };
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+    const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(typeof opts.chart.events.beforeMount).toBe("function");
+
+    const ctx = {};
+    opts.chart.events.beforeMount(ctx);
+    ctx.timeScale = {
+      timeScaleArray: [],
+      generateHourScale() {
+        this.timeScaleArray.push({
+          position: 30,
+          value: 24,
+          unit: "day",
+          day: 1,
+          hour: 0,
+          year: 2026,
+          month: 0,
+        });
+      },
+    };
+    ctx.timeScale.generateHourScale({
+      firstVal: { minHour: 23, minMinute: 30, minSecond: 0 },
+      currentDate: 31,
+      currentMonth: 11,
+      currentYear: 2026,
+    });
+    expect(ctx.timeScale.timeScaleArray[0]).toMatchObject({
+      value: 1,
+      day: 1,
+      month: 0,
+      year: 2027,
+    });
   });
 });

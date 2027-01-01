@@ -1,4 +1,4 @@
-"""A session that begins with a password typed in the same request opens the Console."""
+"""Every session opens the Console; one that typed a password in the same request says when."""
 
 from __future__ import annotations
 
@@ -70,10 +70,10 @@ def _assert_opens(access, workspace, person):
     assert timezone.now().timestamp() - claims["auth_time"] < 60
 
 
-def _assert_asks_to_sign_in(access, workspace):
+def _assert_opens_without_a_check(access, workspace):
     answer = _open_console(access, workspace)
-    assert answer.status_code == 401, answer.content
-    assert answer.json()["code"] == "omega_reauthentication_required"
+    assert answer.status_code == 200, answer.content
+    assert "auth_time" not in claims_of(answer.json()["accessToken"])
 
 
 def _change_password(access, current):
@@ -87,7 +87,7 @@ def _change_password(access, current):
 
 def test_after_a_password_change(user, workspace):
     before = issue_tokens(user)["access"]
-    _assert_asks_to_sign_in(before, workspace)
+    _assert_opens_without_a_check(before, workspace)
 
     answer = _change_password(before, OLD)
 
@@ -98,7 +98,7 @@ def test_after_a_password_change(user, workspace):
 def test_a_wrong_current_password_marks_nothing(user, workspace):
     before = issue_tokens(user)["access"]
     assert _change_password(before, "not-the-password").status_code == 400
-    _assert_asks_to_sign_in(before, workspace)
+    _assert_opens_without_a_check(before, workspace)
 
 
 def _sign_up(**fields):
@@ -123,7 +123,7 @@ def test_after_the_first_sign_up():
 def test_a_sign_up_without_a_password_marks_nothing():
     access, workspace, person = _sign_up()
     assert not person.has_usable_password()
-    _assert_asks_to_sign_in(access, workspace)
+    _assert_opens_without_a_check(access, workspace)
 
 
 @pytest.fixture
@@ -184,4 +184,4 @@ def test_an_invitee_already_in_use_typed_no_password(invited, workspace):
     assert answer.status_code == 200, answer.content
     person.refresh_from_db()
     assert person.check_password(OLD)
-    _assert_asks_to_sign_in(answer.json()["access"], workspace)
+    _assert_opens_without_a_check(answer.json()["access"], workspace)

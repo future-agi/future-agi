@@ -1,19 +1,19 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://cloud.google.com/pubsub/docs/reference/rest",
-    "sha256": "26558fef629039fcd3a67d240f96659ae8081c866877a0beb0156dd517241329"
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/pubsub/v1/pubsub-api.json",
+    "sha256": "56856a98a80ccba45ab5cfd5971b8396c6739ba57ddddf61e90a466de0b5d1d3"
   },
   "tools": [
     {
       "name": "list_topics",
-      "title": "List GCP Pub/Sub topics",
-      "description": "List Pub/Sub topics in a Google Cloud project.",
+      "title": "List topics",
+      "description": "List the Pub/Sub topics of a project, for example project=projects/my-project. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -21,36 +21,37 @@
       ],
       "operation": {
         "method": "GET",
-        "path": "/v1/projects/{project}/topics"
+        "path": "/v1/{+project}/topics"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
           "project": {
             "type": "string",
-            "description": "GCP project ID"
+            "pattern": "^projects/[^/]+$",
+            "description": "The project, as projects/my-project."
           },
           "pageSize": {
             "type": "integer",
-            "description": "Page size",
-            "minimum": 1,
-            "maximum": 1000
+            "format": "int32",
+            "description": "Optional. Maximum number of topics to return."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Optional. The value returned by the last `ListTopicsResponse`; indicates that this is a continuation of a prior `ListTopics` call, and that the system should return the next page of data."
           }
         },
-        "additionalProperties": false,
         "required": [
           "project"
         ],
+        "additionalProperties": false,
         "x-origin": "https://pubsub.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "publish_messages",
-      "title": "Publish to GCP Pub/Sub topic",
-      "description": "Publish one or more base64-encoded messages to a Pub/Sub topic.",
+      "title": "Publish messages",
+      "description": "Publish messages to a topic. data is base64, for example {\"messages\": [{\"data\": \"SGVsbG8=\", \"attributes\": {\"source\": \"agent\"}}]}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -63,48 +64,71 @@
       ],
       "operation": {
         "method": "POST",
-        "path": "/v1/projects/{project}/topics/{topic}:publish"
+        "path": "/v1/{+topic}:publish"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
-          "project": {
-            "type": "string",
-            "description": "GCP project ID"
-          },
           "topic": {
             "type": "string",
-            "description": "Topic name"
+            "pattern": "^projects/[^/]+/topics/[^/]+$",
+            "description": "The topic, as projects/my-project/topics/my-topic."
           },
-          "messages": {
-            "type": "array",
-            "description": "PubsubMessage objects",
-            "items": {
-              "type": "object"
-            }
+          "body": {
+            "type": "object",
+            "description": "The messages to publish.",
+            "properties": {
+              "messages": {
+                "type": "array",
+                "description": "Required. The messages to publish.",
+                "items": {
+                  "type": "object",
+                  "description": "A message that is published by publishers and consumed by subscribers. The message must contain either a non-empty data field or at least one attribute. Note that client libraries represent this object differently depending on the language. See the corresponding [client library documentation](https://cloud.google.com/pubsub/docs/reference/libraries) for more information. See [quotas and limits] (https://cloud.google.com/pubsub/quotas) for more information about message limits.",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "format": "byte",
+                      "description": "Optional. The message data field. If this field is empty, the message must contain at least one attribute."
+                    },
+                    "attributes": {
+                      "type": "object",
+                      "description": "Optional. Attributes for this message. If this field is empty, the message must contain non-empty data. This can be used to filter messages on the subscription.",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "orderingKey": {
+                      "type": "string",
+                      "description": "Optional. If non-empty, identifies related messages for which publish order should be respected. If a `Subscription` has `enable_message_ordering` set to `true`, messages published with the same non-empty `ordering_key` value will be delivered to subscribers in the order in which they are received by the Pub/Sub system. All `PubsubMessage`s published in a given `PublishRequest` must specify the same `ordering_key` value. For more information, see [ordering messages](https://cloud.google.com/pubsub/docs/ordering)."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "messages"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
-          "project",
           "topic",
-          "messages"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://pubsub.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_subscriptions",
-      "title": "List GCP Pub/Sub subscriptions",
-      "description": "List Pub/Sub subscriptions in a GCP project.",
+      "title": "List subscriptions",
+      "description": "List the Pub/Sub subscriptions of a project, for example project=projects/my-project. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -112,35 +136,42 @@
       ],
       "operation": {
         "method": "GET",
-        "path": "/v1/projects/{project}/subscriptions"
+        "path": "/v1/{+project}/subscriptions"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
           "project": {
             "type": "string",
-            "description": "GCP project ID"
+            "pattern": "^projects/[^/]+$",
+            "description": "The project, as projects/my-project."
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Optional. Maximum number of subscriptions to return."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Optional. The value returned by the last `ListSubscriptionsResponse`; indicates that this is a continuation of a prior `ListSubscriptions` call, and that the system should return the next page of data."
           }
         },
-        "additionalProperties": false,
         "required": [
           "project"
         ],
+        "additionalProperties": false,
         "x-origin": "https://pubsub.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "pull_messages",
-      "title": "Pull GCP Pub/Sub messages",
-      "description": "Pull pending messages from a Pub/Sub subscription.",
+      "title": "Pull messages",
+      "description": "Take waiting messages from a subscription. They come back later unless acknowledge_messages is called with their ackId values, and other consumers do not see them meanwhile.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
@@ -148,47 +179,49 @@
       ],
       "operation": {
         "method": "POST",
-        "path": "/v1/projects/{project}/subscriptions/{subscription}:pull"
+        "path": "/v1/{+subscription}:pull"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
-          "project": {
-            "type": "string",
-            "description": "GCP project ID"
-          },
           "subscription": {
             "type": "string",
-            "description": "Subscription name"
+            "pattern": "^projects/[^/]+/subscriptions/[^/]+$",
+            "description": "The subscription, as projects/my-project/subscriptions/my-subscription."
           },
-          "maxMessages": {
-            "type": "integer",
-            "description": "Max messages",
-            "minimum": 1,
-            "maximum": 1000
+          "body": {
+            "type": "object",
+            "description": "How many messages to take.",
+            "properties": {
+              "maxMessages": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Required. The maximum number of messages to return for this request. Must be a positive integer. The Pub/Sub system may return fewer than the number specified."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "maxMessages"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
-          "project",
           "subscription",
-          "maxMessages"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://pubsub.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "acknowledge_messages",
-      "title": "Acknowledge GCP Pub/Sub messages",
-      "description": "Acknowledge processed ackIds on a Pub/Sub subscription.",
+      "title": "Acknowledge messages",
+      "description": "Mark pulled messages as handled by their ackId values, so that Pub/Sub does not deliver them again.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
@@ -196,37 +229,40 @@
       ],
       "operation": {
         "method": "POST",
-        "path": "/v1/projects/{project}/subscriptions/{subscription}:acknowledge"
+        "path": "/v1/{+subscription}:acknowledge"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
-          "project": {
-            "type": "string",
-            "description": "GCP project ID"
-          },
           "subscription": {
             "type": "string",
-            "description": "Subscription name"
+            "pattern": "^projects/[^/]+/subscriptions/[^/]+$",
+            "description": "The subscription, as projects/my-project/subscriptions/my-subscription."
           },
-          "ackIds": {
-            "type": "array",
-            "description": "Ack IDs to acknowledge",
-            "items": {
-              "type": "string"
-            }
+          "body": {
+            "type": "object",
+            "description": "The messages to acknowledge.",
+            "properties": {
+              "ackIds": {
+                "type": "array",
+                "description": "Required. The acknowledgment ID for the messages being acknowledged that was returned by the Pub/Sub system in the `Pull` response. Must not be empty.",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "ackIds"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
-          "project",
           "subscription",
-          "ackIds"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://pubsub.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

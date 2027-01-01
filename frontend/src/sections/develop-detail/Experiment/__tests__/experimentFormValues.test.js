@@ -7,6 +7,8 @@ import {
   valuesFromExperiment,
 } from "../experimentFormValues";
 import { flattenRuns } from "../runPlan";
+import { judgesOf } from "../costEstimateModel";
+import { cardChipsOf } from "../StepperComponentExperiment/evalCardModel-g7";
 
 const detail = {
   name: "Support agent v3 · 3 trials",
@@ -137,5 +139,78 @@ describe("experimentFormValues", () => {
     });
     expect(e.isDefault).toBe(true);
     expect(e.higherIsBetter).toBe(true);
+  });
+});
+
+describe("a code eval stored with a judge model", () => {
+  const code = { id: "uem", template_id: "t1", name: "is_refund_json" };
+  const expectNoJudge = (e) => {
+    expect(e.evalType).toBe("code");
+    expect(judgesOf([e])).toEqual([]);
+    expect(cardChipsOf(e).judge).toBeNull();
+  };
+
+  it("adds no judge from the dataset's own eval", () => {
+    expectNoJudge(
+      evalFromDatasetDefault({
+        ...code,
+        eval_type: "code",
+        model: "turing_large",
+      }),
+    );
+  });
+
+  it.each([
+    ["its type", { eval_type: "code" }],
+    [
+      "a custom code template",
+      { template_details: { config: { eval_type_id: "CustomCodeEval" } } },
+    ],
+    [
+      "a built-in code template",
+      { template_details: { config: { eval_type_id: "IsJson" } } },
+    ],
+    [
+      "WordCountInRange",
+      { template_details: { config: { eval_type_id: "WordCountInRange" } } },
+    ],
+    [
+      "OneLine",
+      { template_details: { config: { eval_type_id: "OneLine" } } },
+    ],
+    [
+      "CodeComplexity",
+      { template_details: { config: { eval_type_id: "CodeComplexity" } } },
+    ],
+  ])("adds no judge to a duplicate, known by %s", (_, extra) => {
+    const dup = valuesFromExperiment(
+      {
+        ...detail,
+        user_eval_metrics: [{ ...code, ...extra, model: "turing_large" }],
+      },
+      { mode: "duplicate" },
+    );
+    expectNoJudge(dup.userEvalMetrics[0]);
+  });
+
+  it("keeps the judge of an LLM eval, and names no type it was not told", () => {
+    const [e] = valuesFromExperiment(
+      {
+        ...detail,
+        user_eval_metrics: [
+          {
+            ...code,
+            model: "turing_large",
+            template_details: {
+              config: { eval_type_id: "CustomPromptEvaluator" },
+            },
+          },
+        ],
+      },
+      { mode: "duplicate" },
+    ).userEvalMetrics;
+    expect(e).not.toHaveProperty("evalType");
+    expect(judgesOf([e])).toHaveLength(1);
+    expect(cardChipsOf(e).judge).toBe("turing_large");
   });
 });

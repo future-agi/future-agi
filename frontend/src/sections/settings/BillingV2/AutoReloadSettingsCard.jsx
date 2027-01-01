@@ -18,8 +18,8 @@ import { enqueueSnackbar } from "notistack";
 import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
-import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
+import { rangeError, rangeText } from "./amountRange";
 import { creditKeys } from "./gateway-credits/api";
 import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
 import {
@@ -84,6 +84,10 @@ export default function AutoReloadSettingsCard() {
   const { canEdit } = useGatewayAdmin();
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
+
+  // Left out where there is nothing to explain: a field is then described by
+  // its limits.
+  const reasonProps = canEdit ? {} : { "aria-describedby": reasonId };
 
   const { data, isLoading, error, refetch, isRefetching } = useReloadSettings();
 
@@ -162,8 +166,25 @@ export default function AutoReloadSettingsCard() {
 
   const consentVersion = data.consent_version || DEFAULT_CONSENT_VERSION;
   const consentTerms = data.consent_terms || DEFAULT_CONSENT_TERMS;
-  const minAmount = data.min_amount_usd ?? 25;
-  const minThreshold = data.min_threshold_usd ?? 5;
+  const amountRange = {
+    min: data.min_amount_usd ?? 25,
+    max: data.max_amount_usd,
+  };
+  // In whole cents, unlike in the credits form: this endpoint takes no more.
+  const thresholdRange = {
+    min: data.min_threshold_usd ?? 5,
+    max: data.max_threshold_usd,
+  };
+  const amountError = rangeError(
+    amountUsd,
+    amountRange,
+    "Reload amount must be",
+  );
+  const thresholdError = rangeError(
+    thresholdUsd,
+    thresholdRange,
+    "Threshold must be",
+  );
   const hasPaymentMethod = data.has_payment_method !== false;
   const isManagedModelsDisabled =
     data.gateway_warning === "managed_models_disabled";
@@ -196,7 +217,7 @@ export default function AutoReloadSettingsCard() {
     Number(amountUsd) !== Number(data.amount_usd);
   const from = reloadChargesFrom(data.enabled ? data.idle_reason : null);
   const nextText =
-    last4 && changesTerms && Number(amountUsd) > 0
+    last4 && changesTerms && !amountError && !thresholdError
       ? `${from}, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()
       : "";
 
@@ -209,24 +230,14 @@ export default function AutoReloadSettingsCard() {
         );
         return;
       }
-      const parsedThreshold = Number(thresholdUsd);
-      const parsedAmount = Number(amountUsd);
-      if (!Number.isFinite(parsedThreshold) || parsedThreshold < minThreshold) {
-        setErrorMessage(
-          `Threshold must be at least ${fCurrency(minThreshold)}.`,
-        );
-        return;
-      }
-      if (!Number.isFinite(parsedAmount) || parsedAmount < minAmount) {
-        setErrorMessage(
-          `Reload amount must be at least ${fCurrency(minAmount)}.`,
-        );
+      if (thresholdError || amountError) {
+        setErrorMessage(thresholdError || amountError);
         return;
       }
       saveMutation.mutate({
         enabled: true,
-        threshold_usd: parsedThreshold,
-        amount_usd: parsedAmount,
+        threshold_usd: Number(thresholdUsd),
+        amount_usd: Number(amountUsd),
         consent_version: consentVersion,
         ...(data.default_payment_method_id
           ? { payment_method_id: data.default_payment_method_id }
@@ -376,10 +387,13 @@ export default function AutoReloadSettingsCard() {
               onChange={(e) => setThresholdUsd(e.target.value)}
               disabled={!canEdit}
               inputProps={{
-                min: minThreshold,
+                min: thresholdRange.min,
+                max: thresholdRange.max,
                 step: "1",
-                "aria-describedby": describedBy,
+                ...reasonProps,
               }}
+              error={!!thresholdError}
+              helperText={rangeText(thresholdRange)}
             />
             <TextField
               label="Auto-reload amount (USD)"
@@ -390,10 +404,13 @@ export default function AutoReloadSettingsCard() {
               onChange={(e) => setAmountUsd(e.target.value)}
               disabled={!canEdit}
               inputProps={{
-                min: minAmount,
+                min: amountRange.min,
+                max: amountRange.max,
                 step: "5",
-                "aria-describedby": describedBy,
+                ...reasonProps,
               }}
+              error={!!amountError}
+              helperText={rangeText(amountRange)}
             />
           </Stack>
 

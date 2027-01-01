@@ -129,6 +129,7 @@ class SqlWorkbenchProvisioningTests(unittest.TestCase):
             'warn() { printf "WARN %s\\n" "$*"; }\n'
             'DC="docker compose"\n'
             'APP_SVC="app"\n'
+            'APP_EXEC_USER="--user 10001"\n'
             'project_name="futureagi"\n'
             f"{block}\n"
         )

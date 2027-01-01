@@ -11,6 +11,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
@@ -31,12 +32,13 @@ func initCredits(d *wiringDeps) error {
 	}
 	plugin := creditsplugin.New(true, d.keyStore)
 	d.creditsPlugin = plugin
-	if spool := newSettlementSpool(d, "managed_credits"); spool != nil {
+	spool, spoolSource := openSettlementSpool(d, "managed_credits")
+	if spool != nil {
 		plugin.SetSettlementStore(spool)
 	}
-	if d.redis != nil && len(d.catalogSources) > 0 && strings.TrimSpace(os.Getenv(envSettlementSpoolDir)) == "" {
+	if d.redis != nil && len(d.catalogSources) > 0 && spoolSource == settlementSpoolTempDir {
 		slog.Warn("settlements that Redis did not take are kept in the temporary folder: set " + envSettlementSpoolDir +
-			" to a folder that outlives the gateway")
+			" (or " + config.EnvStateDir + ") to a persistent folder writable by uid 65532:65532 that outlives the gateway")
 	}
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{
@@ -160,27 +162,99 @@ func warnBalancesInMemory(keys *auth.KeyStore) {
 	}
 }
 
-const envSettlementSpoolDir = "AGENTCC_SETTLEMENT_SPOOL_DIR"
+const (
+	envSettlementSpoolDir    = "AGENTCC_SETTLEMENT_SPOOL_DIR"
+	stateDirSettlementSubdir = "settlement-spool"
+	tempDirSettlementSubdir  = "agentcc-gateway-settlement-spool"
+
+	settlementSpoolVolumeGuidance = "mount a persistent volume writable by uid 65532:65532 and set " +
+		envSettlementSpoolDir + " or " + config.EnvStateDir
+)
+
+type settlementSpoolSource int
+
+const (
+	settlementSpoolNone settlementSpoolSource = iota
+	settlementSpoolEnv
+	settlementSpoolStateDir
+	settlementSpoolTempDir
+)
+
+// resolveSettlementSpoolStateDir returns the configured persistent state directory for
+// the settlement spool, if any. It prefers an opened stateRoot, then
+// AGENTCC_STATE_DIR (matching config.StateDirConfig.loadEnv where an explicitly
+// empty value disables state_dir), then cfg.StateDir.Path.
+func resolveSettlementSpoolStateDir(d *wiringDeps) string {
+	if d != nil && d.stateRoot != nil {
+		if p := strings.TrimSpace(d.stateRoot.Path()); p != "" {
+			return p
+		}
+	}
+	if v, ok := os.LookupEnv(config.EnvStateDir); ok {
+		return strings.TrimSpace(v)
+	}
+	if d != nil && d.cfg != nil {
+		return strings.TrimSpace(d.cfg.StateDir.Path)
+	}
+	return ""
+}
 
 // newSettlementSpool returns a local-disk durable spool for failed settlements.
-// Uses AGENTCC_SETTLEMENT_SPOOL_DIR when configured, or a default temp spool
-// path when running with Redis so failed settlements survive both Redis
-// outages and gateway restarts without colliding across in-memory unit tests.
 func newSettlementSpool(d *wiringDeps, subdir string) billing.PendingSettlementStore {
-	base := strings.TrimSpace(os.Getenv(envSettlementSpoolDir))
-	if base == "" {
-		if d == nil || d.redis == nil {
-			return nil
-		}
-		base = filepath.Join(os.TempDir(), "agentcc-gateway-settlement-spool")
-	}
-	spool, err := billing.NewFileSettlementSpool(filepath.Join(base, subdir))
-	if err != nil {
-		slog.Warn("settlement spool unavailable; falling back to in-memory retry queue",
-			"component", subdir, "dir", base, "error", err)
-		return nil
-	}
+	spool, _ := openSettlementSpool(d, subdir)
 	return spool
+}
+
+// openSettlementSpool opens a local-disk durable spool for failed settlements
+// using the following precedence:
+//  1. AGENTCC_SETTLEMENT_SPOOL_DIR (<dir>/<subdir>) — highest precedence, works
+//     even without Redis.
+//  2. Configured state directory (stateRoot / AGENTCC_STATE_DIR / state_dir.path)
+//     under <stateDir>/settlement-spool/<subdir> when running with Redis.
+//  3. os.TempDir() under <TempDir>/agentcc-gateway-settlement-spool/<subdir>
+//     when running with Redis.
+//
+// When directory creation or write probing fails (for example in the scratch
+// container image running as uid 65532:65532 without a mounted writable path),
+// it logs an actionable warning and returns nil so startup degrades cleanly to
+// the in-memory retry queue.
+func openSettlementSpool(d *wiringDeps, subdir string) (billing.PendingSettlementStore, settlementSpoolSource) {
+	if envBase := strings.TrimSpace(os.Getenv(envSettlementSpoolDir)); envBase != "" {
+		dir := filepath.Join(envBase, subdir)
+		spool, err := billing.NewFileSettlementSpool(dir)
+		if err != nil {
+			slog.Warn("settlement spool unavailable; falling back to in-memory retry queue (failed settlements will be lost on restart): "+
+				settlementSpoolVolumeGuidance,
+				"component", subdir, "dir", dir, "error", err)
+			return nil, settlementSpoolNone
+		}
+		return spool, settlementSpoolEnv
+	}
+
+	if d == nil || d.redis == nil {
+		return nil, settlementSpoolNone
+	}
+
+	if stateDir := resolveSettlementSpoolStateDir(d); stateDir != "" {
+		dir := filepath.Join(stateDir, stateDirSettlementSubdir, subdir)
+		spool, err := billing.NewFileSettlementSpool(dir)
+		if err == nil {
+			return spool, settlementSpoolStateDir
+		}
+		slog.Warn("settlement spool under state dir unavailable; trying temporary folder: "+
+			settlementSpoolVolumeGuidance,
+			"component", subdir, "dir", dir, "error", err)
+	}
+
+	dir := filepath.Join(os.TempDir(), tempDirSettlementSubdir, subdir)
+	spool, err := billing.NewFileSettlementSpool(dir)
+	if err != nil {
+		slog.Warn("settlement spool unavailable; falling back to in-memory retry queue (failed settlements will be lost on restart): "+
+			settlementSpoolVolumeGuidance,
+			"component", subdir, "dir", dir, "error", err)
+		return nil, settlementSpoolNone
+	}
+	return spool, settlementSpoolTempDir
 }
 
 // warnEvictableSettlementRedis warns when the settlement Redis may evict the

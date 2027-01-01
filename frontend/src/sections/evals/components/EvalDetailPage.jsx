@@ -59,6 +59,7 @@ import {
   useCompositeDetail,
   useUpdateCompositeEval,
 } from "../hooks/useCompositeEval";
+import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import InstructionEditor from "./InstructionEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "./LLMPromptEditor";
@@ -99,7 +100,12 @@ import AgreementTab from "../alignment/AgreementTab";
 import BulkDeleteDialog from "./BulkDeleteDialog";
 import { EVAL_TAGS } from "../constant";
 import CustomTagInput from "./CustomTagInput";
-import { withPendingTag } from "./tagUtils";
+import {
+  categoryOf,
+  hasCategory,
+  toggleCategory,
+  withPendingTag,
+} from "./tagUtils";
 import JevOutputConfig from "./JevOutputConfig";
 import {
   buildJevMapping,
@@ -397,6 +403,10 @@ const EvalDetailPage = () => {
   }, []);
   // The composite's live detail (children, weights).
   const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
+  // Every input its children read, a Code child's signature included.
+  const compositeUnionKeys = useCompositeChildrenUnionKeys(
+    (isComposite && compositeDetail?.children) || undefined,
+  );
   // After a save the saved form is the default version: stop viewing the
   // one it was loaded from.
   const stopViewingVersion = useCallback(() => {
@@ -862,18 +872,11 @@ const EvalDetailPage = () => {
   // Extract variables for the test panel
   const variables = useMemo(() => {
     // Composite templates have no declared required_keys of their own —
-    // the authoritative list is the union of each child's required_keys
-    // (backend surfaces these on `CompositeDetailResponse.children`).
+    // the authoritative list is the union of each child's inputs.
     // Without this path the TestPlayground would show no inputs to map
     // and Run Composite would fire with an empty mapping, causing every
     // child to fail at runtime.
-    if (isComposite) {
-      const union = new Set();
-      (compositeDetail?.children || []).forEach((child) => {
-        (child?.required_keys || []).forEach((k) => union.add(k));
-      });
-      return [...union];
-    }
+    if (isComposite) return compositeUnionKeys;
     const requiredKeys =
       evalData?.config?.required_keys || evalData?.required_keys || [];
     // For code evals the instructions field is reused by the backend to
@@ -899,7 +902,7 @@ const EvalDetailPage = () => {
     evalData,
     evalType,
     isComposite,
-    compositeDetail,
+    compositeUnionKeys,
   ]);
 
   // The existing mapping/editor props retain their legacy names on the wire.
@@ -2066,6 +2069,7 @@ const EvalDetailPage = () => {
                         markDirty();
                       }}
                       onChoiceErrorChange={setChoiceError}
+                      onChoiceDraftChange={markDirty}
                       passThreshold={passThreshold}
                       onPassThresholdChange={(v) => {
                         setPassThreshold(v);
@@ -2171,27 +2175,14 @@ const EvalDetailPage = () => {
                       Tags
                     </Typography>
                     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-                      {/* Selected tags (from backend) + unselected curated tags.
+                      {/* Tags outside every category + the categories.
                       All chips share the same UI (icon + outlined/filled).
                       Selected = filled + primary. Unselected = outlined + default. */}
                       {(() => {
-                        const curatedValues = new Set(
-                          EVAL_TAGS.map((t) => t.value),
-                        );
-
                         // Icon mapping for backend semantic tags. Unknown tags
                         // get a generic bookmark/tag icon.
                         const BACKEND_TAG_ICONS = {
-                          SAFETY: "solar:shield-warning-linear",
-                          RAG: "solar:database-linear",
-                          HALLUCINATION: "solar:danger-circle-linear",
-                          CONVERSATION: "solar:chat-round-line-linear",
-                          CHAT: "solar:bot-linear",
-                          AUDIO: "solar:volume-loud-linear",
-                          TEXT: "solar:notes-linear",
-                          IMAGE: "solar:gallery-linear",
                           VIDEO: "solar:videocamera-linear",
-                          PDF: "mdi:file-pdf-box",
                           FUNCTION: "solar:programming-linear",
                           LLMS: "solar:brain-linear",
                           FUTURE_EVALS: "solar:stars-minimalistic-linear",
@@ -2203,10 +2194,7 @@ const EvalDetailPage = () => {
                             .replace(/_/g, " ")
                             .replace(/\b\w/g, (m) => m.toUpperCase());
 
-                        // Extra (backend-only) tags not in the curated list
-                        const extraTags = tags.filter(
-                          (t) => !curatedValues.has(t),
-                        );
+                        const extraTags = tags.filter((t) => !categoryOf(t));
 
                         const renderChip = ({
                           key,
@@ -2251,20 +2239,17 @@ const EvalDetailPage = () => {
                                 },
                               }),
                             )}
-                            {/* Curated tags (selected or not) */}
+                            {/* A category is selected by any tag it covers;
+                                those tags are saved as they are. */}
                             {EVAL_TAGS.map((tag) => {
-                              const selected = tags.includes(tag.value);
+                              const selected = hasCategory(tags, tag);
                               return renderChip({
                                 key: tag.value,
                                 icon: tag.icon,
                                 label: tag.label,
                                 selected,
                                 onClick: () => {
-                                  setTags((prev) =>
-                                    selected
-                                      ? prev.filter((t) => t !== tag.value)
-                                      : [...prev, tag.value],
-                                  );
+                                  setTags((prev) => toggleCategory(prev, tag));
                                   markDirty();
                                 },
                               });

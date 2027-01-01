@@ -1264,3 +1264,8 @@ class ProviderConnectionTestResultSerializer(serializers.Serializer):
 class ProviderConnectionTestResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ProviderConnectionTestResultSerializer()
+
+
+class AgentccProviderCredentialListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccProviderCredentialSerializer(many=True)

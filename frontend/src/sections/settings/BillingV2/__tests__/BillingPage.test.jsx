@@ -24,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     settings: {
       v2: {
         billingOverview: "/usage/v2/billing-overview/",
+        usageOverview: "/usage/v2/usage-overview/",
         invoices: "/usage/v2/invoices/",
         invoiceDetail: (id) => `/usage/v2/invoices/${id}/`,
         notifications: "/usage/v2/notifications/",
@@ -194,7 +195,7 @@ describe("BillingPageV2", () => {
     });
 
     // Invoice row visible
-    expect(screen.getByText("2026-03-01 — 2026-03-31")).toBeInTheDocument();
+    expect(screen.getByText("Mar 1 – 31, 2026")).toBeInTheDocument();
     expect(screen.getByText("Paid")).toBeInTheDocument();
   });
 
@@ -213,7 +214,7 @@ describe("BillingPageV2", () => {
     // Its cell and the rest of the invoice row stay recorded.
     const blocked = "[data-sentry-block], .ph-no-capture";
     expect(download.parentElement.closest(blocked)).toBeNull();
-    const period = screen.getByText("2026-03-01 — 2026-03-31");
+    const period = screen.getByText("Mar 1 – 31, 2026");
     expect(period.closest(blocked)).toBeNull();
   });
 
@@ -692,6 +693,10 @@ describe("BillingPageV2", () => {
       if (url.includes("spend-limit"))
         return Promise.resolve({
           data: { result: { hard_cap_usd: 450, alert_thresholds: [50, 80, 100] } },
+        });
+      if (url.includes("usage-overview"))
+        return Promise.resolve({
+          data: { result: { total_estimated_cost: 120 } },
         });
       return Promise.reject({ response: { status: 404 } });
     });

@@ -1613,14 +1613,46 @@ func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Durat
 		return context.WithTimeout(ctx, timeout)
 	}
 	release := func() {}
-	if _, asked := middleware.RequestTimeoutHeader(r); asked {
-		ctx, release = context.WithTimeout(ctx, timeout)
+	if r != nil {
+		if _, asked := middleware.RequestTimeoutHeader(r); asked {
+			ctx, release = context.WithTimeout(ctx, timeout)
+			ctx = models.WithExplicitTimeout(ctx, timeout)
+		}
 	}
 	ctx, cancel := models.WithStreamLimit(ctx, timeout)
 	return ctx, func() {
 		cancel()
 		release()
 	}
+}
+
+// withExplicitStreamModelTimeoutFor records an explicit routing.model_timeouts
+// value on ctx for a single streamed attempt so common.DoStream honors it above
+// a shorter provider client timeout. Routed streams attach this per attempt in
+// withModelAttemptTimeout/openRoutedStream so fallback models never inherit the
+// primary model's timeout. Caller timeout headers already attach explicit
+// timeout in withRequestTimeout and keep precedence.
+func (h *Handlers) withExplicitStreamModelTimeoutFor(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, asked, model string) context.Context {
+	if rc == nil || !rc.IsStream {
+		return ctx
+	}
+	if len(rc.RequestHeaders) > 0 {
+		if _, hasHeader := middleware.RequestTimeoutHeader(&http.Request{Header: rc.RequestHeaders}); hasHeader {
+			return ctx
+		}
+	}
+	ceiling := h.maxTimeout
+	if isAsyncJobContext(ctx) {
+		ceiling = 0
+	}
+	d, ok := h.resolveModelTimeoutFor(orgCfg, asked, ceiling)
+	if !ok {
+		d, ok = h.resolveModelTimeoutFor(orgCfg, model, ceiling)
+	}
+	if ok && d > 0 {
+		return models.WithExplicitTimeout(ctx, d)
+	}
+	return ctx
 }
 
 // clampTimeout holds d at server.max_request_timeout, the ceiling
@@ -1809,12 +1841,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
-	outerTimeout := timeout
-	if h.hasOuterFallbackPlan(rc) {
-		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
-			outerTimeout = ot
-		}
-	}
+	outerTimeout := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, req.Stream)
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
 	defer cancel()
 
@@ -1858,6 +1885,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
+		if postOuter := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, true); postOuter > models.StreamLimitTimeout(ctx) {
+			models.StreamSetTimeout(ctx, postOuter)
+		}
 		h.handleStream(ctx, w, rc, provider, orgCfg)
 	} else {
 		h.handleNonStream(ctx, w, rc, provider, orgCfg)
@@ -2344,7 +2374,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	// non-chat requests (embeddings, rerank, images, audio, OCR) served by
 	// another model than the one named would answer in another model's terms,
 	// and an embedding would land in another vector space.
-	if allowsResolutionFallback(rc) {
+	var primaryAPIErr *models.APIError
+	primaryNotServed := errors.As(err, &primaryAPIErr) && primaryAPIErr.NotServed
+	tryFallback := allowsResolutionFallback(rc)
+	if resting := accountsRestingFromContext(ctx); resting != nil && primaryNotServed {
+		if !shouldTryModelFallback(h.effectiveFailover(rules), rc, rules, resting) {
+			tryFallback = false
+		}
+	}
+	if tryFallback {
 		// refused is the first refusal of a skipped entry: when every entry
 		// that resolves is refused, the request gets the answer a direct
 		// request for it gets, not the resolution error.
@@ -2472,6 +2510,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			}
 		}
 		if refused != nil && declaresFallbackPlan(rc) {
+			if primaryNotServed {
+				answer := *refused
+				answer.NotServed = true
+				return nil, "", &answer
+			}
 			return nil, "", refused
 		}
 	}

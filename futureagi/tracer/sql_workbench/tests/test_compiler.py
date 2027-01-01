@@ -5,7 +5,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from tracer.sql_workbench.catalog import COLUMNS, Scope, sources
+from tracer.sql_workbench.catalog import COLUMNS, DESCRIPTIONS, Scope, sources
 from tracer.sql_workbench.compiler import (
     MAX_RESULT_ROWS,
     UnsafeQuery,
@@ -891,6 +891,15 @@ def test_the_gallery_covers_the_documented_analyses():
         assert wire["datasets"] == sorted(
             {table.name for table in validate(example.sql)[1]}
         )
+
+
+def test_no_text_says_first_seen_dates_a_session_or_user():
+    """The writers set first_seen again with every batch they store, so the
+    sessions and users datasets do not say who was active, or new, in a window."""
+    assert "count(DISTINCT session_id) on spans" in DESCRIPTIONS["sessions"]
+    assert "count(DISTINCT user_id) on spans" in DESCRIPTIONS["users"]
+    texts = [*DESCRIPTIONS.values(), *(example.description for example in EXAMPLES)]
+    assert not [text for text in texts if "first seen" in text]
 
 
 @pytest.mark.parametrize(

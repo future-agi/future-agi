@@ -341,6 +341,7 @@ def charge(
     properties: dict | None = None,
     recorded: tuple[float, datetime] | None = None,
     acknowledged: bool = False,
+    workspace_id=None,
 ) -> float:
     """Emit the usage event for model calls that cost ``cost_usd``. Returns
     the credits charged (0 when nothing was spent). Never raises: the user's
@@ -366,6 +367,7 @@ def charge(
             **extra,
             "source": source,
             "source_id": str(source_id),
+            "workspace_id": str(workspace_id or ""),
             **({"raw_cost_usd": str(cost_usd)} if recorded is None else {}),
             "fast_model": models.get(FAST) or "",
             "thinking_model": models.get(THINKING) or "",
@@ -417,4 +419,5 @@ def charge_run(run) -> float:
         event_id=str(uuid.uuid5(_EVENT_NAMESPACE, f"run:{run.id}")),
         unpriced=bool(flags.get("unpriced")),
         models=getattr(run, "models_used", None) or None,
+        workspace_id=getattr(run, "workspace_id", None),
     )

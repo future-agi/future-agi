@@ -13,14 +13,19 @@ import zlib
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any, Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 import structlog
 
 from simulate.temporal.utils.async_storage import MAX_AUDIO_FILE_SIZE
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
-from tfc.utils.ssrf_httpx import refuse_internal_name
+from tfc.utils.ssrf_httpx import (
+    pinned_async_client,
+    pinned_client,
+    refuse_internal_name,
+)
+from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -55,6 +60,17 @@ _URL_TYPE_TO_ARTIFACT: dict[str, str] = {
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
 VAPI_RETRY_AFTER_CAP_SECONDS = 300.0
+
+
+def _vapi_path_segment(value: str, name: str) -> str:
+    """Validate and percent-encode a single Vapi API URL path segment."""
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise ValueError(f"Invalid Vapi {name}.")
+    if any(
+        ch in "/\\?#%" or ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value
+    ):
+        raise ValueError(f"Invalid Vapi {name}.")
+    return quote(value, safe="")
 
 
 def _parse_retry_after_seconds(
@@ -130,7 +146,9 @@ class VapiRecordingService:
     @classmethod
     def build_artifact_url(cls, call_id: str, artifact_type: VapiArtifactType) -> str:
         """Build the authenticated endpoint URL for a call artifact."""
-        return f"{VAPI_API_BASE_URL}/call/{call_id}/{artifact_type}"
+        safe_call_id = _vapi_path_segment(call_id, "call_id")
+        safe_artifact_type = _vapi_path_segment(artifact_type, "artifact_type")
+        return f"{VAPI_API_BASE_URL}/call/{safe_call_id}/{safe_artifact_type}"
 
     @classmethod
     def artifact_for_url_type(cls, url_type: str) -> Optional[str]:
@@ -297,7 +315,11 @@ class VapiRecordingService:
         session = (
             nullcontext(client)
             if client is not None
-            else httpx.AsyncClient(follow_redirects=True, timeout=timeout_seconds)
+            else pinned_async_client(
+                follow_redirects=True,
+                timeout=timeout_seconds,
+                refuse_address=storage_endpoint_address,
+            )
         )
         async with session as http_client:
             try:
@@ -332,7 +354,11 @@ class VapiRecordingService:
         url = cls.build_artifact_url(call_id, artifact_type)
         headers = {"Authorization": f"Bearer {api_key}"}
 
-        with httpx.Client(follow_redirects=True, timeout=timeout_seconds) as client:
+        with pinned_client(
+            follow_redirects=True,
+            timeout=timeout_seconds,
+            refuse_address=storage_endpoint_address,
+        ) as client:
             try:
                 with client.stream("GET", url, headers=headers) as response:
                     cls._raise_for_artifact_response(response, call_id, artifact_type)
@@ -656,6 +682,7 @@ class VapiRecordingService:
                     timeout=timeout_seconds,
                     max_bytes=MAX_AUDIO_FILE_SIZE,
                     follow_redirects=True,
+                    refuse_address=storage_endpoint_address,
                 )
                 if response.status_code in (401, 403):
                     logger.warning(
@@ -695,6 +722,7 @@ class VapiRecordingService:
                     timeout=timeout_seconds,
                     max_bytes=MAX_AUDIO_FILE_SIZE,
                     follow_redirects=True,
+                    refuse_address=storage_endpoint_address,
                 )
                 if response.status_code in (401, 403):
                     last_error = CallLogFetchError(

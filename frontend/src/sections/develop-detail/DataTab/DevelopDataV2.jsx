@@ -60,6 +60,12 @@ import {
   toGridColumnDefs,
   onCellValueChangedWrapper,
 } from "./common";
+import {
+  applyPendingCellWrites,
+  getCellWriteDatasetVersion,
+  getCellWriteQueueStatus,
+  subscribeCellWriteQueue,
+} from "./cellWriteQueue";
 import { postProcessDatasetPopup } from "./DataGrid/postProcessDatasetPopup";
 import JsonCellEditor from "./DoubleClickEditCell/JsonCellEditor";
 import usePhone from "src/sections/common/ux/usePhone";
@@ -130,6 +136,7 @@ import {
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   clearDataGridFilters,
+  clearNonSnapshotFilters,
   getDataGridView,
   useDataGridUrlSync,
   useDataGridView,
@@ -186,6 +193,7 @@ import {
   versionCellTooltip,
   versionRowClassRules,
   useAsOfViewStore,
+  useSavedRowsShown,
 } from "./Versions/versionedSource";
 const PdfPreviewDrawer = lazy(() => import("src/components/PdfPreviewDrawer"));
 const TraceDetailDrawerV2 = lazy(
@@ -326,6 +334,10 @@ SelectionHeader.propTypes = {
   }).isRequired,
 };
 
+// SelectionHeader draws this grid's select-all checkbox. Without `false` the
+// Community grid adds its own beside any header a grid brings: two checkboxes.
+const ROW_SELECTION = { mode: "multiRow", headerCheckbox: false };
+
 const selectionColumnDef = {
   pinned: "left",
   lockPinned: true,
@@ -421,6 +433,8 @@ const pendingNewRows = (datasetId) =>
 
 // Reads a cancelled block may repeat before it is left to the next refresh.
 const MAX_CANCELLED_READS = 3;
+// Max immediate re-reads when a cell write commits while a read is in flight.
+const MAX_WRITE_RACE_READS = 2;
 
 export const getDataSource = (
   queryClient,
@@ -435,7 +449,78 @@ export const getDataSource = (
   onTotalRows = () => {},
 ) => {
   let active = true;
+  let destroyed = false;
   let gridApi;
+  let lastWriteVersion = getCellWriteDatasetVersion(datasetId);
+  let staleReadVersion = null;
+  let staleReadShownKey = null;
+  let lastExhaustedRefreshVersion = null;
+  let deferredDrainRefresh = false;
+  let editingStoppedBoundApi = null;
+
+  const isEditingAnyCell = (api) => (api?.getEditingCells?.()?.length ?? 0) > 0;
+
+  const clearEditingStoppedListener = () => {
+    if (editingStoppedBoundApi && !editingStoppedBoundApi.isDestroyed?.()) {
+      editingStoppedBoundApi.removeEventListener?.(
+        "cellEditingStopped",
+        onEditingStopped,
+      );
+    }
+    editingStoppedBoundApi = null;
+  };
+
+  const triggerDrainRefreshIfReady = () => {
+    if (!active) return;
+    const currentVersion = getCellWriteDatasetVersion(datasetId);
+    if (currentVersion !== lastWriteVersion) {
+      lastWriteVersion = currentVersion;
+      queryClient?.invalidateQueries?.({
+        queryKey: ["dataset-detail", datasetId],
+        refetchType: "none",
+      });
+    }
+    if (staleReadVersion === null) return;
+    const status = getCellWriteQueueStatus(datasetId);
+    if (status.pendingCount > 0) return;
+    if (currentVersion === staleReadVersion) return;
+    const api = gridApi;
+    if (!api || api.isDestroyed?.()) {
+      staleReadVersion = null;
+      staleReadShownKey = null;
+      deferredDrainRefresh = false;
+      clearEditingStoppedListener();
+      return;
+    }
+    if (isEditingAnyCell(api)) {
+      deferredDrainRefresh = true;
+      if (editingStoppedBoundApi !== api && api.addEventListener) {
+        clearEditingStoppedListener();
+        editingStoppedBoundApi = api;
+        api.addEventListener("cellEditingStopped", onEditingStopped);
+      }
+      return;
+    }
+    staleReadVersion = null;
+    staleReadShownKey = null;
+    deferredDrainRefresh = false;
+    clearEditingStoppedListener();
+    api.refreshServerSide?.({ purge: false });
+  };
+
+  function onEditingStopped() {
+    if (!deferredDrainRefresh) {
+      clearEditingStoppedListener();
+      return;
+    }
+    // Wait one microtask so Tab navigation into the next cell's editor is
+    // visible before deciding whether editing has ended.
+    Promise.resolve().then(() => {
+      if (!active || !deferredDrainRefresh) return;
+      triggerDrainRefreshIfReady();
+    });
+  }
+
   const unsubscribe = versioned
     ? queryClient.getQueryCache().subscribe((event) => {
         if (
@@ -447,12 +532,21 @@ export const getDataSource = (
           gridApi?.refreshServerSide({ purge: true });
       })
     : () => {};
+  const unsubscribeWrites = subscribeCellWriteQueue(triggerDrainRefreshIfReady);
   const source = {
     destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
       active = false;
+      staleReadVersion = null;
+      staleReadShownKey = null;
+      lastExhaustedRefreshVersion = null;
+      deferredDrainRefresh = false;
+      clearEditingStoppedListener();
       unsubscribe();
+      unsubscribeWrites();
     },
-    getRows: async (params, cancelledReads = 0) => {
+    getRows: async (params, cancelledReads = 0, writeRaceRetries = 0) => {
       gridApi = params.api;
       const { request } = params;
       const pageNumber = Math.max(
@@ -464,6 +558,7 @@ export const getDataSource = (
         versioned,
         sort: sortFor(request.sortModel),
       });
+      const isLiveRead = !shown.view;
       const pageOptions = {
         enabled: true,
         staleTime: 5 * 1000,
@@ -483,18 +578,78 @@ export const getDataSource = (
           pageNumber,
           pageOptions,
         );
+        const writesBefore = isLiveRead
+          ? getCellWriteQueueStatus(datasetId)
+          : null;
+        const versionBefore = isLiveRead
+          ? getCellWriteDatasetVersion(datasetId)
+          : 0;
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
-          cachedState?.data !== undefined && !cachedState.isInvalidated;
+          writeRaceRetries === 0 &&
+          cachedState?.data !== undefined &&
+          !cachedState.isInvalidated;
         const headerKey = getDatasetQueryKey(datasetId, 0, [], [], "");
         const before = queryClient.getQueryState(headerKey);
         const data = servedFromCache
           ? cachedState.data
           : await queryClient.fetchQuery({
               ...queryOptions,
+              ...(writeRaceRetries > 0 ? { staleTime: 0 } : {}),
               meta: { ...queryOptions.meta, errorHandled: true },
             });
         if (!active) return;
+
+        let hasUnsavedLiveWrites = false;
+        let schedulePostExhaustRefresh = false;
+        if (isLiveRead) {
+          const writesAfter = getCellWriteQueueStatus(datasetId);
+          const versionAfter = getCellWriteDatasetVersion(datasetId);
+          const writeCompletedDuringRead = versionAfter !== versionBefore;
+          hasUnsavedLiveWrites =
+            writesAfter.pendingCount > 0 || writesAfter.failedCount > 0;
+          const racedWithWrites =
+            writeCompletedDuringRead ||
+            writesBefore.pendingCount > 0 ||
+            writesBefore.failedCount > 0 ||
+            hasUnsavedLiveWrites;
+
+          if (racedWithWrites) {
+            queryClient?.invalidateQueries?.({
+              queryKey: queryOptions.queryKey,
+              exact: true,
+              refetchType: "none",
+            });
+          }
+
+          if (writeCompletedDuringRead && writesAfter.pendingCount === 0) {
+            if (writeRaceRetries < MAX_WRITE_RACE_READS) {
+              return source.getRows(
+                params,
+                cancelledReads,
+                writeRaceRetries + 1,
+              );
+            }
+            if (lastExhaustedRefreshVersion !== versionAfter) {
+              lastExhaustedRefreshVersion = versionAfter;
+              staleReadVersion =
+                staleReadShownKey === shown.key && staleReadVersion !== null
+                  ? Math.min(staleReadVersion, versionBefore)
+                  : versionBefore;
+              staleReadShownKey = shown.key;
+              schedulePostExhaustRefresh = true;
+            }
+          } else if (hasUnsavedLiveWrites) {
+            staleReadVersion =
+              staleReadShownKey === shown.key && staleReadVersion !== null
+                ? Math.min(staleReadVersion, versionBefore)
+                : versionBefore;
+            staleReadShownKey = shown.key;
+          } else if (staleReadShownKey !== shown.key) {
+            staleReadVersion = null;
+            staleReadShownKey = null;
+          }
+        }
         const result = data?.data?.result;
         const processingData = getResultIsProcessingData(result);
 
@@ -616,7 +771,13 @@ export const getDataSource = (
           if (getResultIsSyntheticDataset(result)) {
             updateProcessingSyntheticData(false);
           }
-          const fetchedRows = rows || [];
+          const rawRows = rows || [];
+          const fetchedRows =
+            isLiveRead && !processingData
+              ? applyPendingCellWrites(datasetId, rawRows, {
+                  sinceVersion: versionBefore,
+                })
+              : rawRows;
           const isLastPage = fetchedRows.length < DATASET_ROWS_LIMIT;
 
           // Pending new rows trail the last block, so server blocks keep
@@ -630,6 +791,11 @@ export const getDataSource = (
                 : fetchedRows,
             rowCount: totalRows + pendingRows.length,
           });
+          if (schedulePostExhaustRefresh) {
+            Promise.resolve().then(() => {
+              triggerDrainRefreshIfReady();
+            });
+          }
           // IT-R2 G5 P4: the rows an import just added are scrolled to and
           // flashed once.
           if (versioned && atEnd && pendingRows.length) {
@@ -648,7 +814,7 @@ export const getDataSource = (
           // perf #6: the first page renders alone; the next pages load when
           // the browser is idle (one page ahead on the first load, two
           // while scrolling), never in the first page's critical path.
-          if (!isLastPage) {
+          if (!isLastPage && !hasUnsavedLiveWrites) {
             const totalPages = totalRows
               ? Math.ceil(totalRows / DATASET_ROWS_LIMIT)
               : pageNumber + 1;
@@ -656,15 +822,25 @@ export const getDataSource = (
               pageNumber === 0
                 ? [pageNumber + 1]
                 : [pageNumber + 1, pageNumber + 2];
-            whenIdle(() =>
+            whenIdle(() => {
+              if (!active) return;
+              if (isLiveRead) {
+                const currentWrites = getCellWriteQueueStatus(datasetId);
+                if (
+                  currentWrites.pendingCount > 0 ||
+                  currentWrites.failedCount > 0
+                ) {
+                  return;
+                }
+              }
               ahead
                 .filter((page) => page < totalPages)
                 .forEach((page) => {
                   queryClient.prefetchQuery(
                     shownRowsQuery(queryClient, shown, page, pageOptions),
                   );
-                }),
-            );
+                });
+            });
           }
         }
       } catch (e) {
@@ -691,7 +867,7 @@ export const getDataSource = (
           // read. Dropping it leaves the block showing its old rows, so read
           // again, which takes the refetch's fresh page.
           if (cancelledReads < MAX_CANCELLED_READS)
-            return source.getRows(params, cancelledReads + 1);
+            return source.getRows(params, cancelledReads + 1, writeRaceRetries);
           return;
         }
         // A refusal can arrive after the filter, search, sort or version it was
@@ -1283,33 +1459,17 @@ const DevelopDataV2 = ({
     return () => stops.forEach((stop) => stop());
   }, [dataset, versioned, versionParam]);
 
-  useEffect(() => {
-    const dataSource = getDataSource(
-      queryClient,
-      dataset,
-      setFailedToGenerateData,
-      updateRefreshing,
-      updateProcessingSyntheticData,
-      overlayTimeoutRef,
-      versioned,
-      setReadFailure,
-      setFailureReason,
-      setDatasetTotalRows,
-    );
-    gridApiRef.current?.api?.setGridOption("serverSideDatasource", dataSource);
-  }, [
-    dataset,
-    datasetId,
-    queryClient,
-    setFailedToGenerateData,
-    setFailureReason,
-    updateRefreshing,
-    updateProcessingSyntheticData,
-    versioned,
-  ]);
+  const activeDataSourceRef = useRef(null);
 
-  const onGridReady = useCallback(
-    (params) => {
+  const destroyActiveDataSource = useCallback(() => {
+    activeDataSourceRef.current?.destroy?.();
+    activeDataSourceRef.current = null;
+  }, []);
+
+  const attachDataSource = useCallback(
+    (api) => {
+      if (!api || api.isDestroyed?.()) return null;
+      destroyActiveDataSource();
       const dataSource = getDataSource(
         queryClient,
         dataset,
@@ -1322,13 +1482,13 @@ const DevelopDataV2 = ({
         setFailureReason,
         setDatasetTotalRows,
       );
-      params.api.setGridOption("serverSideDatasource", dataSource);
-      params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
-      params.api.setGridOption("onColumnHeaderClicked", onHeaderClicked);
+      activeDataSourceRef.current = dataSource;
+      api.setGridOption("serverSideDatasource", dataSource);
+      return dataSource;
     },
     [
       dataset,
-      datasetId,
+      destroyActiveDataSource,
       queryClient,
       setFailedToGenerateData,
       setFailureReason,
@@ -1336,6 +1496,20 @@ const DevelopDataV2 = ({
       updateProcessingSyntheticData,
       versioned,
     ],
+  );
+
+  useEffect(() => {
+    attachDataSource(gridApiRef.current?.api);
+    return destroyActiveDataSource;
+  }, [attachDataSource, destroyActiveDataSource]);
+
+  const onGridReady = useCallback(
+    (params) => {
+      attachDataSource(params.api);
+      params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
+      params.api.setGridOption("onColumnHeaderClicked", onHeaderClicked);
+    },
+    [attachDataSource],
   );
 
   const {
@@ -1441,6 +1615,20 @@ const DevelopDataV2 = ({
     averageMetaData?.isProcessingData,
     asOf,
   ]);
+
+  // Every way to a version's saved rows (the chip, a link, Back, "Rows added
+  // after vN") and every way to set a filter over them ends here.
+  const savedRowsShown = useSavedRowsShown(dataset, versionParam) && versioned;
+  const datasetColumns = averageMetaData?.columnConfig;
+  useEffect(() => {
+    if (!savedRowsShown) return undefined;
+    const clear = () => clearNonSnapshotFilters(dataset, datasetColumns);
+    clear();
+    const stops = [useDevelopFilterStore, useDataGridViewStore].map((store) =>
+      store.subscribe(clear),
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [dataset, savedRowsShown, datasetColumns]);
 
   const {
     clearWaveSurferCache,
@@ -1735,12 +1923,17 @@ const DevelopDataV2 = ({
           });
           const headerKey = getDatasetQueryKey(dataset, 0, [], [], "");
           const before = queryClient.getQueryState(headerKey);
+          const writeVersionBefore = getCellWriteDatasetVersion(dataset);
           const data = await queryOptions.queryFn();
           // A page belongs only to the grid that requested it.
           if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
           const result = data?.data?.result;
           const processingData = getResultIsProcessingData(result);
-          const rows = processingData ? DUMMY_ROWS : result?.table;
+          const rows = processingData
+            ? DUMMY_ROWS
+            : applyPendingCellWrites(dataset, result?.table, {
+                sinceVersion: writeVersionBefore,
+              });
 
           const columnConfig = processingData
             ? getDefaultColDefs()
@@ -2338,11 +2531,7 @@ const DevelopDataV2 = ({
                     }
                     rowHeight={rowHeight}
                     rowSelection={
-                      _viewOptions.showCheckbox
-                        ? {
-                            mode: "multiRow",
-                          }
-                        : undefined
+                      _viewOptions.showCheckbox ? ROW_SELECTION : undefined
                     }
                     selectionColumnDef={selectionColumnDef}
                     ref={gridApiRef}

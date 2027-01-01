@@ -137,6 +137,7 @@ from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
 from agentcc.services.mcp_credentials import SERVER_ID, origin_of
+from agentcc.services.mcp_shared_oauth import _is_intuit_issuer
 from agentcc.services.mcp_user_credential_lifecycle import lock_identity
 from agentcc.services.org_config_writer import lock_org
 
@@ -145,6 +146,8 @@ logger = structlog.get_logger(__name__)
 Kind = AgentccMCPCredential.Kind
 Scope = AgentccMCPCredential.Scope
 Status = AgentccMCPCredential.Status
+
+NO_PKCE_VERIFIER = "pkce-disabled"
 
 CONNECT_TTL = timedelta(minutes=10)
 CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
@@ -259,6 +262,7 @@ class Discovery:
     # What the authorization server's own metadata lists. It may serve more than
     # this resource, so it is never asked for as a whole (``cap_scopes``).
     issuer_scopes: tuple[str, ...] = ()
+    pkce: bool = True
 
 
 @dataclass(frozen=True)
@@ -1629,11 +1633,12 @@ def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": redirect_uri,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
         "state": state,
         "resource": found.resource,
     }
+    if getattr(found, "pkce", True):
+        query["code_challenge"] = challenge
+        query["code_challenge_method"] = "S256"
     if not found.resource:
         del query["resource"]
     if found.scopes:
@@ -2132,7 +2137,7 @@ def _begin(
             raise ConnectRefused(
                 "connect_cancelled", "Disconnect cancelled this sign-in", 409
             )
-    verifier = secrets.token_urlsafe(48)
+    verifier = secrets.token_urlsafe(48) if getattr(found, "pkce", True) else None
     state = secrets.token_urlsafe(32)
     cookie = secrets.token_urlsafe(32)
     if mode != AgentccMCPConnectState.Mode.END_USER:
@@ -2149,11 +2154,13 @@ def _begin(
         # The stored hash authenticates the nonce and start binding together.
         # The browser cannot substitute a server binding or app without it.
         cookie = f"{cookie}.{server_binding}.{app_id}"
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-        .rstrip(b"=")
-        .decode()
-    )
+    challenge = ""
+    if verifier is not None:
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
     now = timezone.now()
     if end_user is None:
         AgentccMCPConnectState.objects.filter(
@@ -2175,7 +2182,9 @@ def _begin(
         cookie_hash=_hash(cookie),
         individual_authenticated=end_user is None,
         cancellation_generation=generation,
-        encrypted_verifier=encrypt_token(verifier),
+        # The encrypted field is deliberately non-null and rejects cleartext;
+        # use an encrypted marker for OAuth providers that do not issue PKCE.
+        encrypted_verifier=encrypt_token(verifier or NO_PKCE_VERIFIER),
         issuer=found.issuer,
         token_endpoint=found.token_endpoint,
         client_id=client.client_id,
@@ -2194,11 +2203,12 @@ def _begin(
         "response_type": "code",
         "client_id": client.client_id,
         "redirect_uri": row.redirect_uri,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
         "state": state,
         "resource": found.resource,
     }
+    if getattr(found, "pkce", True):
+        query["code_challenge"] = challenge
+        query["code_challenge_method"] = "S256"
     if not found.resource:
         del query["resource"]  # a declared OAuth 2 server (K2) names no resource
     if found.scopes:
@@ -2349,6 +2359,9 @@ def _complete_consumed(row, params, cookies, name, part):
     code = params.get("code")
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
+    row._callback_metadata = (
+        oauth_callback_metadata(params) if _is_intuit_issuer(row.issuer) else {}
+    )
     org, user = row.organization, row.user
     if hosted:
         return _complete_end_user(row, code, done)
@@ -2613,6 +2626,11 @@ def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": (
+            dict(getattr(row, "_callback_metadata", {}) or {})
+            if _is_intuit_issuer(row.issuer)
+            else {}
+        ),
         "origin": row.origin,
     }
     with transaction.atomic():
@@ -2722,9 +2740,11 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": row.redirect_uri,
-            "code_verifier": decrypt_token(row.encrypted_verifier),
             "resource": row.resource,
         }
+        verifier = decrypt_token(row.encrypted_verifier)
+        if verifier and verifier != NO_PKCE_VERIFIER:
+            form["code_verifier"] = verifier
         if not row.resource:
             del form["resource"]
     except Exception as error:  # noqa: BLE001 - boundary exception handling
@@ -2761,6 +2781,19 @@ def _client_error(response) -> str | None:
     ):
         return "invalid_client"
     return None
+
+
+def oauth_callback_metadata(params) -> dict[str, str]:
+    """Capture non-secret OAuth callback metadata used by provider paths."""
+    if not isinstance(params, Mapping):
+        return {}
+    realm = params.get("realmId")
+    if not isinstance(realm, str):
+        return {}
+    realm = realm.strip()
+    if not realm or len(realm) > 128 or not realm.isascii() or not realm.isalnum():
+        return {}
+    return {"realmId": realm}
 
 
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
@@ -2819,6 +2852,7 @@ def _store_tokens(
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": dict(getattr(row, "_callback_metadata", {}) or {}),
         "origin": row.origin,
     }
     with transaction.atomic():

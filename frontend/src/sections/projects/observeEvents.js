@@ -19,9 +19,11 @@ export const canRunPassiveListRefresh = (
   now = Date.now(),
 ) => now - lastPassiveRefreshAt >= minGapMs;
 
-export const dispatchObservePageChanged = (page) => {
+export const dispatchObservePageChanged = (page, detail = {}) => {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page } }),
+    new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, {
+      detail: { ...detail, page },
+    }),
   );
 };

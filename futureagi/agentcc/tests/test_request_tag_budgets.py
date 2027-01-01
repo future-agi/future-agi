@@ -413,3 +413,132 @@ def test_a_member_reads_the_organizations_spend_where_analytics_shows_it(
         assert result["organization_spend"] == pytest.approx(11.75)
     else:
         assert "organization_spend" not in result
+
+
+@pytest.mark.django_db
+def test_an_admin_sees_gateway_org_spend_when_unpriced_calls_exceed_logged_cost(
+    auth_client, organization
+):
+    from accounts.models.organization import Organization
+
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        budgets={
+            "enabled": True,
+            "org_limit": {"limit": 50, "on_exceed": "block"},
+            "org_period": "monthly",
+        },
+    )
+    org_key = str(organization.id)
+
+    # Zero logged DB cost (only unpriced calls), gateway counted $50.00.
+    with _gateway(
+        {"org_id": org_key, "org": {"period": "monthly", "spent_usd": 50.0}, "tags": {}}
+    ) as factory:
+        result = auth_client.get(SPEND, {"period": "monthly"}).json()["result"]
+    assert result["orgs"][org_key]["total_spend"] == pytest.approx(50.0)
+    assert "tag_spend" not in result
+    assert factory.return_value.get_tag_budgets.call_args.kwargs == {"timeout": 2.0}
+
+    # Logged DB cost ($1.44) plus conservative unpriced calls ($254.45 in gateway).
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        request_id="priced-1",
+        started_at=timezone.now(),
+        status_code=200,
+        cost=Decimal("1.44"),
+    )
+    with _gateway(
+        {
+            "org_id": org_key,
+            "org": {"period": "monthly", "spent_usd": 254.45},
+            "tags": {},
+        }
+    ):
+        result = auth_client.get(SPEND, {"period": "monthly"}).json()["result"]
+    assert result["orgs"][org_key]["total_spend"] == pytest.approx(254.45)
+
+    # Gateway spend lower than DB (e.g. after restart), different period, or error
+    # preserves logged DB spend.
+    for answer in (
+        {"org_id": org_key, "org": {"period": "monthly", "spent_usd": 0.5}, "tags": {}},
+        {"org_id": org_key, "org": {"period": "daily", "spent_usd": 500.0}, "tags": {}},
+        GatewayClientError("down", 502),
+    ):
+        with _gateway(answer):
+            result = auth_client.get(SPEND, {"period": "monthly"}).json()["result"]
+        assert result["orgs"][org_key]["total_spend"] == pytest.approx(1.44)
+
+    # Filtering to another org never queries the gateway or injects own org spend.
+    other_org = Organization.objects.create(name="Other Spend Org")
+    with _gateway(
+        {"org_id": org_key, "org": {"period": "monthly", "spent_usd": 50.0}, "tags": {}}
+    ) as factory:
+        result = auth_client.get(
+            SPEND, {"period": "monthly", "org_id": str(other_org.id)}
+        ).json()["result"]
+    assert result["orgs"] == {}
+    factory.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_member_sees_gateway_org_spend_in_default_workspace(organization, workspace):
+    from agentcc.tests.test_spend_summary import _jwt_client, _make_org_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        budgets={"enabled": True, "org_limit": 50, "hard_limit": True},
+    )
+    member = _make_org_user(
+        organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        workspace=workspace,
+    )
+    client = _jwt_client(member)
+    client.defaults["HTTP_X_WORKSPACE_ID"] = str(workspace.pk)
+    with _gateway(
+        {
+            "org_id": str(organization.id),
+            "org": {"period": "monthly", "spent_usd": 50.0},
+            "tags": {},
+        }
+    ):
+        result = client.get(SPEND, {"period": "monthly"}).json()["result"]
+    assert result["orgs"] == {}
+    assert "tag_spend" not in result
+    assert result["organization_spend"] == pytest.approx(50.0)
+
+
+@pytest.mark.django_db
+def test_admin_token_seed_caller_does_not_query_gateway(organization):
+    from rest_framework.test import APIClient
+
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        budgets={
+            "enabled": True,
+            "org_limit": 50,
+            "hard_limit": True,
+            **_tags(OLD),
+        },
+    )
+    token = "0123456789abcdef0123456789abcdef"
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    with (
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", token),
+        patch("agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN", token),
+        _gateway({"org": {"period": "monthly", "spent_usd": 50.0}, "tags": {}}) as gw,
+    ):
+        reply = client.get(SPEND, {"period": "monthly"})
+    assert reply.status_code == 200
+    gw.assert_not_called()

@@ -7,7 +7,6 @@ import { MALFORMED_RESPONSE } from "src/sections/omega/shared/omegaClient";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared/omegaStates";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
-import { isUncertain } from "../api/idempotency";
 import {
   deploymentKeys,
   newIdempotencyKey,
@@ -15,7 +14,6 @@ import {
   useCredentials,
 } from "../api/queries";
 import { activeNames, canManageSecretsFor } from "../lib/secretForm";
-import { isNotSent } from "../lib/switchover";
 
 /**
  * Vault writes for the Deployments tab. An Idempotency-Key belongs to one
@@ -29,10 +27,6 @@ import { isNotSent } from "../lib/switchover";
  * dropped on success and on `reset`, when the dialog's own form drops it.
  * Success re-reads the workspace's credential list. Values are never cached
  * or logged.
- *
- * `resent`: a send since the dialog opened got no clear answer, so the secret
- * may have changed. It stays true for edited entries as well: the dialog speaks
- * of the secret, not of one request.
  */
 function useVaultWrite(kind, run, firstSend) {
   const api = useDeploymentsApi();
@@ -40,7 +34,6 @@ function useVaultWrite(kind, run, firstSend) {
   const scope = currentWorkspaceId ?? "none";
   const queryClient = useQueryClient();
   const intent = useRef(null);
-  const unanswered = useRef(false);
   const mutation = useMutation({
     mutationFn: async (variables) => {
       const request = JSON.stringify(variables);
@@ -59,12 +52,7 @@ function useVaultWrite(kind, run, firstSend) {
         if (intent.current === current) intent.current = null;
         throw error;
       }
-      try {
-        return await run(api, variables, { idempotencyKey: current.key });
-      } catch (error) {
-        if (isUncertain(error) && !isNotSent(error)) unanswered.current = true;
-        throw error;
-      }
+      return run(api, variables, { idempotencyKey: current.key });
     },
     retry: retryIdempotent,
     retryDelay: 400,
@@ -74,7 +62,6 @@ function useVaultWrite(kind, run, firstSend) {
     gcTime: 0,
     onSuccess: async () => {
       intent.current = null;
-      unanswered.current = false;
       await queryClient.invalidateQueries({
         queryKey: deploymentKeys.credentials(scope),
       });
@@ -82,10 +69,9 @@ function useVaultWrite(kind, run, firstSend) {
   });
   const reset = () => {
     intent.current = null;
-    unanswered.current = false;
     mutation.reset();
   };
-  return { ...mutation, reset, resent: unanswered.current };
+  return { ...mutation, reset };
 }
 
 /**

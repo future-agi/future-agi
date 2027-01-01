@@ -234,6 +234,9 @@ def _emit_external_eval_usage(
                         {
                             "source": "tracer",
                             "source_id": str(config.id),
+                            "workspace_id": str(
+                                getattr(config, "workspace_id", None) or ""
+                            ),
                             **token_usage_properties(log_config.get("token_usage", {})),
                         },
                     ),
@@ -270,7 +273,10 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     _validate_external_platform_destination(config)
 
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = config.eval_template
     child_links = list(
@@ -344,6 +350,10 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     }
     config.save(update_fields=["eval_results", "updated_at"])
 
+    incomplete = incomplete_composite_reason(parent, outcome)
+    if incomplete is not None:
+        # Fails the run: the score of the other children is never sent.
+        raise ValueError(incomplete)
     _send_eval_result(config, value, reason)
 
 
@@ -509,6 +519,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
                     if api_call_log_row is not None
                     else str(config.id)
                 ),
+                workspace_id=getattr(config, "workspace_id", None),
             )
         except Exception:
             # Metering failure must not break the action, but a successful

@@ -20,13 +20,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import MemberWorkspaceAuthentication
+from accounts.models.audit_log import AuditAction, AuditScope
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import (
     Workspace,
     WorkspaceMembership,
-    admitted_seat_level,
     seat_admits_workspace_admin,
 )
 from accounts.permissions import (
@@ -981,6 +981,9 @@ class InviteCreateAPIView(APIView):
         # Workspace access follows the org membership. An account that is
         # active in another org waits for its accept here as well.
         is_existing_active = not new_account and org_membership.is_active
+        in_every_workspace = (
+            was_active_member and target_user.has_global_workspace_access(organization)
+        )
         unfiltered_ws_qs = WorkspaceMembership._base_manager
         for ws_entry in workspace_access:
             ws_id = ws_entry.get("workspace_id")
@@ -1001,13 +1004,17 @@ class InviteCreateAPIView(APIView):
                         )
                         .first()
                     )
-                    if seat is not None and admitted_seat_level(seat) >= ws_level:
-                        # Adding a member to workspaces never lowers a role they
-                        # already hold in one of them. Edit role does that.
+                    if seat is not None:
+                        # An invite never changes the role a member already
+                        # holds in a workspace, up or down. Edit role does that.
                         if seat.organization_membership_id != org_membership.pk:
                             unfiltered_ws_qs.filter(pk=seat.pk).update(
                                 organization_membership=org_membership
                             )
+                        continue
+                    if in_every_workspace:
+                        # An organization Admin or Owner has access through that
+                        # role. A seat would only outlast it, at the invited role.
                         continue
                 unfiltered_ws_qs.update_or_create(
                     workspace=workspace,
@@ -1022,6 +1029,22 @@ class InviteCreateAPIView(APIView):
                         "deleted_at": None,
                     },
                 )
+                if was_active_member:
+                    # An invite that waits for its accept, or that brings a
+                    # removed member back, is audited as "member.invited" with
+                    # its workspaces. A current member gets no such entry.
+                    log_audit(
+                        organization=organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.pk,
+                        changes={
+                            "workspace_id": str(workspace.pk),
+                            "role": ws_role,
+                            "level": ws_level,
+                        },
+                        actor=inviter,
+                    )
             except Workspace.DoesNotExist:
                 continue
         return target_user
@@ -2109,6 +2132,7 @@ class MemberRemoveAPIView(APIView):
         )
 
         created_gateway_keys: list[dict[str, str]] = []
+        disabled_api_key_count = 0
         try:
             with transaction.atomic():
                 # Last owner guard: the target's account and the legacy Owner
@@ -2185,17 +2209,11 @@ class MemberRemoveAPIView(APIView):
                     _offers_for_account(target_account, organization).update(
                         status=InviteStatus.CANCELLED
                     )
-                    from accounts.key_cache import publish_key_revocation
-                    from accounts.models.user import OrgApiKey
+                    from accounts.key_cache import disable_member_org_keys_on_commit
 
-                    for api_key, secret_key in OrgApiKey.no_workspace_objects.filter(
-                        user_id=target_account.id,
-                        organization=organization,
-                    ).values_list("api_key", "secret_key"):
-                        if api_key:
-                            transaction.on_commit(
-                                partial(publish_key_revocation, api_key, secret_key)
-                            )
+                    disabled_api_key_count = disable_member_org_keys_on_commit(
+                        target_account.id, organization
+                    )
                     from accounts.services.gateway_key_refs import (
                         revoke_member_gateway_keys_in_atomic,
                         revoke_member_mcp_oauth_grants,
@@ -2314,23 +2332,14 @@ class MemberRemoveAPIView(APIView):
                         # a later invite starts fresh and brings a removed member back.
                         pending_invites.update(status=InviteStatus.CANCELLED)
 
-                        # Evict cached collector snapshots for this member's personal
-                        # keys in this organization on commit without affecting keys
-                        # held in other organizations.
-                        from accounts.key_cache import publish_key_revocation
-                        from accounts.models.user import OrgApiKey
+                    # Permanently disable this member's personal and minted API
+                    # keys in this organization and evict collector caches on
+                    # commit without affecting system keys or other orgs.
+                    from accounts.key_cache import disable_member_org_keys_on_commit
 
-                        for (
-                            api_key,
-                            secret_key,
-                        ) in OrgApiKey.no_workspace_objects.filter(
-                            user_id=target_membership.user_id,
-                            organization=organization,
-                        ).values_list("api_key", "secret_key"):
-                            if api_key:
-                                transaction.on_commit(
-                                    partial(publish_key_revocation, api_key, secret_key)
-                                )
+                    disabled_api_key_count = disable_member_org_keys_on_commit(
+                        target_membership.user_id, organization
+                    )
 
                     from accounts.services.gateway_key_refs import (
                         revoke_member_gateway_keys_in_atomic,
@@ -2362,15 +2371,18 @@ class MemberRemoveAPIView(APIView):
             )
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
+        audit_changes: dict[str, object] = {
+            "role": audit_role,
+            "level": audit_level,
+        }
+        if disabled_api_key_count:
+            audit_changes["disabled_api_keys"] = disabled_api_key_count
         log_audit(
             organization=organization,
             action="member.removed",
             scope="organization",
             target_id=user_id,
-            changes={
-                "role": audit_role,
-                "level": audit_level,
-            },
+            changes=audit_changes,
         )
 
         return gm.success_response(

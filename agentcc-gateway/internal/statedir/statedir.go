@@ -90,6 +90,14 @@ func Open(path string, maxBytes int64) (*Root, error) {
 	return &Root{path: path, maxBytes: maxBytes, lock: lock, holds: 1}, nil
 }
 
+// Path is where the state folder is, or empty when r is nil.
+func (r *Root) Path() string {
+	if r == nil {
+		return ""
+	}
+	return r.path
+}
+
 // Hold keeps the folder locked until one more Close: for a second part of the
 // gateway that writes to it until its own end.
 func (r *Root) Hold() {

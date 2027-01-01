@@ -47,7 +47,9 @@ import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import ContractPriceNote from "../BillingV2/ContractPriceNote";
+import { formatUtcRange } from "../BillingV2/contractDates";
 import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
+import { billingUnit } from "../billingUnits";
 import CreditBalance from "./CreditBalance";
 import MonthlyCreditsLeft from "./MonthlyCreditsLeft";
 import KeptDataNotMeasured from "./KeptDataNotMeasured";
@@ -74,10 +76,14 @@ import {
 import {
   addonNames,
   appliedCredits,
+  commitmentName,
+  commitmentPeriod,
   feeParts,
   hasStatementTotals,
+  isYearlyFeePaid,
   periodDue,
   statementLines,
+  yearlyFeeText,
 } from "./statement-figures";
 import { fMoney } from "./usage-pricing";
 import {
@@ -1055,11 +1061,14 @@ export function buildUsageCSV(
     periodLabel,
     d.display_name,
     d.current_usage,
-    d.display_unit,
+    billingUnit(d.display_unit),
     d.free_allowance == null
       ? ""
       : getPeriodAllowance(d.free_allowance, periodMonthCount),
-    d.projected_usage,
+    // A month cannot end below what is already used.
+    d.projected_usage == null
+      ? d.projected_usage
+      : Math.max(d.projected_usage, d.current_usage || 0),
     d.estimated_cost,
     d.key ? familyForDimension(d.key).label : "",
     // The whole of a shared allowance is on each of its meters.
@@ -1173,20 +1182,16 @@ export function resolveEffectiveBillingPeriodEnd(apiEndStr, periodEndYYYYMM) {
   return apiEndStr;
 }
 
+// The calendar day of a date or a time, as it is written.
+const isoDay = (value) =>
+  String(value ?? "")
+    .trim()
+    .slice(0, 10);
+
 // eslint-disable-next-line react-refresh/only-export-components
 export function formatBillingPeriodRange(startStr, endStr) {
-  const start = parseIsoDateParts(startStr);
-  const end = parseIsoDateParts(endStr);
-  if (start && end) {
-    if (start.year === end.year && start.month === end.month) {
-      return `${start.day} – ${end.day} ${end.month} ${end.year}`;
-    }
-    if (start.year === end.year) {
-      return `${start.day} ${start.month} – ${end.day} ${end.month} ${end.year}`;
-    }
-    return `${start.day} ${start.month} ${start.year} – ${end.day} ${end.month} ${end.year}`;
-  }
-  if (start) return `${start.day} ${start.month} ${start.year}`;
+  const range = formatUtcRange(isoDay(startStr), isoDay(endStr));
+  if (range) return range;
   if (startStr && endStr) return `${startStr} – ${endStr}`;
   return startStr || "";
 }
@@ -1620,7 +1625,7 @@ export default function UsageSummaryV2({ credits = null }) {
                 label={
                   <LoadingValue
                     loading={loading}
-                  >{`${daysRemaining} days left`}</LoadingValue>
+                  >{`${daysRemaining} ${daysRemaining === 1 ? "day" : "days"} left`}</LoadingValue>
                 }
                 size="small"
                 variant="outlined"
@@ -1725,7 +1730,7 @@ export default function UsageSummaryV2({ credits = null }) {
               )}
             </>
           )}
-          {!isRange && due.isYearly && (
+          {!isRange && due.isYearly && yearlyFeeText(displayOverview) && (
             <Typography
               variant="caption"
               color="text.secondary"
@@ -1733,11 +1738,17 @@ export default function UsageSummaryV2({ credits = null }) {
               mt={0.5}
               data-testid="usage-yearly-plan"
             >
-              Your yearly plan is already paid. It covers{" "}
-              <LoadingValue loading={loading}>
-                {fMoney(commitmentUsd)}
-              </LoadingValue>{" "}
-              of platform usage each month
+              {yearlyFeeText(displayOverview)}
+              {isYearlyFeePaid(displayOverview) && (
+                <>
+                  . It covers{" "}
+                  <LoadingValue loading={loading}>
+                    {fMoney(commitmentUsd)}
+                  </LoadingValue>{" "}
+                  of platform usage{" "}
+                  {commitmentPeriod(displayOverview)?.during ?? "each month"}
+                </>
+              )}
             </Typography>
           )}
           {!isRange && planFeeUsd > 0 && (
@@ -1753,7 +1764,7 @@ export default function UsageSummaryV2({ credits = null }) {
                 {fMoney(planFeeUsd)}
               </LoadingValue>{" "}
               {commitmentUsd > 0
-                ? `left of your ${fMoney(commitmentUsd)} monthly commitment`
+                ? `left of your ${commitmentName(displayOverview)}`
                 : "platform fee"}
             </Typography>
           )}
@@ -1976,7 +1987,7 @@ export default function UsageSummaryV2({ credits = null }) {
                       : null,
                     planFeeUsd > 0
                       ? commitmentUsd > 0
-                        ? `${fMoney(planFeeUsd)} left of your ${fMoney(commitmentUsd)} monthly commitment`
+                        ? `${fMoney(planFeeUsd)} left of your ${isRange ? `${fMoney(commitmentUsd)} monthly commitment` : commitmentName(displayOverview)}`
                         : `Platform fee ${fMoney(planFeeUsd)}`
                       : null,
                     fees.addons > 0

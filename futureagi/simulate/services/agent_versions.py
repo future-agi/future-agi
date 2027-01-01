@@ -1962,6 +1962,7 @@ def build_preflight(
     from simulate.services.code_archives import archive_scope_q
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
+        SIMULATION_RUNNER_UNAVAILABLE_CODE,
         VERSION_UNOWNED,
         connected_agent,
         credential_file_names,
@@ -2049,7 +2050,21 @@ def build_preflight(
             )
         elif ready:
             version_status = "ok"
-            version_message = f"{label} is ready"
+            preflight_report = (
+                runtime.preflight_report
+                if isinstance(runtime.preflight_report, Mapping)
+                else {}
+            )
+            if (
+                preflight_report.get("skipped")
+                and preflight_report.get("reason") == SIMULATION_RUNNER_UNAVAILABLE_CODE
+            ):
+                version_message = (
+                    f"{label} is ready (preflight check skipped because the "
+                    "simulation_runner worker queue is not enabled on this install)"
+                )
+            else:
+                version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
             version_status = "in_progress"
             version_message = f"{label} is still checking. Wait for the check to pass before building."

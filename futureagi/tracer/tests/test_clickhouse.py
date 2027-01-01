@@ -3251,14 +3251,20 @@ class TestTimeSeriesQueryBuilder:
         assert query.count("max(graph_bucket_match_") == 2
 
     @pytest.mark.parametrize(
-        ("column_id", "filter_type", "filter_value", "expects_root_witness"),
+        (
+            "column_id",
+            "filter_type",
+            "filter_value",
+            "expects_root_witness",
+            "expected_match_count",
+        ),
         [
-            ("latency", "number", 1, True),
-            ("total_tokens", "number", 1, True),
-            ("name", "text", "root-name", True),
-            ("model", "text", "gpt-4", False),
-            ("status", "text", "ok", True),
-            ("span_name", "text", "child-name", False),
+            ("latency", "number", 1, True, 1),
+            ("total_tokens", "number", 1, True, 1),
+            ("name", "text", "root-name", True, 1),
+            ("model", "text", "gpt-4", False, 1),
+            ("status", "text", "ok", True, 2),
+            ("span_name", "text", "child-name", False, 1),
         ],
     )
     def test_exact_trace_graph_preserves_root_only_metric_boundary(
@@ -3267,6 +3273,7 @@ class TestTimeSeriesQueryBuilder:
         filter_type,
         filter_value,
         expects_root_witness,
+        expected_match_count,
     ):
         from datetime import UTC, datetime
 
@@ -3305,12 +3312,19 @@ class TestTimeSeriesQueryBuilder:
         assert counted == ") > 0"
         query += bars
         assert (root_clause in query) is expects_root_witness
-        assert query.count("FROM spans") == 1
+        if column_id == "status":
+            assert "AND trace_id NOT IN (" in query
+            assert "status IN %(graph_live_error_status_values)s" in query
+            assert "upperUTF8(toString(ifNull(latest_status, ''))) = 'ERROR'" in query
+            assert "HAVING graph_match_0 = 1" in query
+            assert "AND graph_match_1 = 0" in query
+        else:
+            assert query.count("FROM spans") == 1
         assert "FROM spans FINAL" not in query
         assert "argMax(" in query
         assert "OVER (PARTITION BY trace_id) AS graph_match_" not in query
-        assert query.count("AS graph_bucket_match_") == 1
-        assert query.count("max(graph_bucket_match_") == 1
+        assert query.count("AS graph_bucket_match_") == expected_match_count
+        assert query.count("max(graph_bucket_match_") == expected_match_count
 
 
 @pytest.mark.unit
@@ -8001,7 +8015,10 @@ class TestVoiceCallListPhase1bMigration:
         assert "FROM spans FINAL" not in query
         assert "FROM spans" in query
         assert "tracer_observation_span" not in query
-        assert query.count("argMax(") == 1
+        base_query, trace_join = query.split("LEFT ANY JOIN", maxsplit=1)
+        assert base_query.count("argMax(") == 1
+        assert "FROM traces" in trace_join
+        assert trace_join.count("argMax(") == 2
         assert (
             "argMax(tuple(start_time, parent_span_id, is_deleted, "
             "project_version_id, _version,"

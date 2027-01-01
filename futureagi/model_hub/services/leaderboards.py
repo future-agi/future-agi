@@ -284,6 +284,46 @@ def page_info(count, query):
     }
 
 
+def _leaderboard_run_name(run):
+    raw = run.get("name")
+    text = raw.strip() if isinstance(raw, str) else ""
+    label = run.get("label")
+    recorded = run.get("recorded_target")
+    if not isinstance(recorded, dict):
+        return raw
+    target_type = recorded.get("target_type")
+    target = recorded.get("target")
+    if not isinstance(target, dict):
+        return raw
+    if target_type == "prompt":
+        prompt_label = " ".join(
+            part
+            for part in (
+                target.get("prompt_name"),
+                target.get("prompt_version_name"),
+            )
+            if part
+        )
+        model = target.get("model") or ""
+        if not prompt_label:
+            return raw
+        if (
+            not text
+            or text == label
+            or (model and text.casefold() == str(model).strip().casefold())
+        ):
+            return f"{model} · {prompt_label}" if model else prompt_label
+    elif target_type == "agent":
+        agent_label = " ".join(
+            part
+            for part in (target.get("graph_name"), target.get("version_name"))
+            if part
+        )
+        if agent_label and (not text or text == label):
+            return agent_label
+    return raw
+
+
 def read_board(board, sources, query):
     datasets, runs, definitions = sources
     definition, unavailable = visible_definition(definition_of(board), datasets)
@@ -318,11 +358,18 @@ def read_board(board, sources, query):
         matched = [r for r in runs if predicate(filter_fields(r, definitions))]
     except ValueError as exc:
         matched, error = [], str(exc)
-    rows, unranked, unfinished = [], [], 0
+    rows, unranked = [], []
+    left_out = {"no_value": 0, "not_finished": 0, "failed": 0, "stopped": 0}
     key = definition["sort"]["column"]
     for run in matched:
-        if status_of(run) not in {"Completed", "PartialCompleted"}:
-            unfinished += 1
+        run_status = status_of(run)
+        if run_status not in {"Completed", "PartialCompleted"}:
+            if run_status == "Failed":
+                left_out["failed"] += 1
+            elif run_status in {"Cancelled", "Stopped"}:
+                left_out["stopped"] += 1
+            else:
+                left_out["not_finished"] += 1
             continue
         row = {
             field: run.get(field)
@@ -339,6 +386,7 @@ def read_board(board, sources, query):
                 "created_at",
             )
         }
+        row["name"] = _leaderboard_run_name(run)
         row.update(rank=None, values={}, n={})
         for col in columns:
             row["values"][col["key"]], row["n"][col["key"]] = metric(run, col["key"])
@@ -364,6 +412,7 @@ def read_board(board, sources, query):
             current_rank = position
             last_value = value
         row["rank"] = current_rank
+    left_out["no_value"] = len(unranked)
     snapshot = revision(
         [
             definition,
@@ -371,7 +420,9 @@ def read_board(board, sources, query):
             columns,
             rows,
             unranked,
-            unfinished,
+            left_out["not_finished"],
+            left_out["failed"],
+            left_out["stopped"],
             len(matched),
             error,
         ],
@@ -385,7 +436,7 @@ def read_board(board, sources, query):
         "columns": columns,
         "rows": [r for r in page if r["rank"] is not None],
         "unranked": [r for r in page if r["rank"] is None],
-        "left_out": {"no_value": len(unranked), "not_finished": unfinished},
+        "left_out": left_out,
         "matched": len(matched),
         "filter_error": error,
         **info,

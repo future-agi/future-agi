@@ -1228,7 +1228,7 @@ def _gallery_oracles(tenant):
     )
     cohorts = defaultdict(set)
     for span in spans:
-        cohort = users[span.user][1].date()
+        cohort = min(s.start for s in by_user[span.user]).date()
         cohorts[(cohort.isoformat(), (span.start.date() - cohort).days)].add(span.user)
     oracles["retention-cohorts"] = (
         ["cohort_day", "days_later", "active_users"],
@@ -1274,6 +1274,93 @@ def test_every_gallery_example_returns_the_expected_rows(live):
         assert actual == wanted, (example.id, actual, wanted)
         # No foreign identifier or foreign-scale value leaks into any example.
         assert "foreign" not in repr(result["rows"]), example.id
+
+
+def _example(example_id):
+    from tracer.sql_workbench.examples import EXAMPLES
+
+    return next(e.sql for e in EXAMPLES if e.id == example_id)
+
+
+def test_user_examples_count_child_spans_without_a_user_id():
+    """Langfuse and many SDKs put the user, and the session, on the root span
+    only, while the child spans have the cost."""
+    with provisioned(label="root_user") as (live, admin):
+        user, session, start = uuid4(), uuid4(), live.scope.start + timedelta(hours=1)
+        nobody = uuid4()
+        rows = [
+            ("root", "t-1", session, user, 0.0),
+            ("llm-1", "t-1", None, None, 4.0),
+            ("llm-2", "t-1", None, None, 5.0),
+            ("other-root", "t-2", nobody, None, 0.0),
+            ("other-llm", "t-2", None, None, 7.0),
+        ]
+        admin.execute(
+            f"INSERT INTO {live.scope.database}.spans (project_id,org_id,id,trace_id,trace_session_id,end_user_id,cost,start_time) VALUES",
+            [
+                (live.owned.project, live.owned.org, *row, start + timedelta(seconds=i))
+                for i, row in enumerate(rows)
+            ],
+        )
+        with_a_user = sum(s.cost for s in live.owned.spans) + 9.0
+        spend = live.rows(_example("costly-users-ranked"))
+        assert spend[0] == [str(user), 9.0, 3, 1, round(9.0 / with_a_user, 4)]
+        # The trace without any user belongs to nobody.
+        assert sum(row[1] for row in spend) == pytest.approx(with_a_user)
+        counts = {row[0]: row[1:] for row in live.rows(_example("sessions-per-user"))}
+        assert counts[str(user)] == [None, 1, 3]
+        assert None not in counts
+
+
+def test_first_seen_moves_with_later_batches_and_no_example_dates_users_by_it():
+    """A later batch can set first_seen to the time when it is stored."""
+    from tracer.services.clickhouse.v2 import curated_writer as writer
+
+    with provisioned(label="first_seen") as (live, admin):
+        tenant, database = live.owned, live.scope.database
+        cohorts = live.rows(_example("retention-cohorts"))
+        assert cohorts
+        user, external, _ = tenant.users[0]
+        session, session_name, first, _ = tenant.sessions[0]
+        end_user = writer.CuratedEndUser(
+            tenant.project, user, tenant.org, external, None, "hash"
+        )
+        stored = {
+            "end_users": dict(
+                zip(
+                    writer._END_USER_COLUMNS,
+                    writer._curated_end_user_to_row(end_user),
+                    strict=True,
+                )
+            ),
+            "trace_sessions": dict(
+                zip(
+                    writer._TRACE_SESSION_COLUMNS,
+                    writer._curated_session_to_row(
+                        writer.CuratedSession(tenant.project, session, session_name)
+                    ),
+                    strict=True,
+                )
+            ),
+        }
+        for table, row in stored.items():
+            # This fixture names the merge version _version and has no hash.
+            row["_version"] = int(row.pop("version").timestamp())
+            row.pop("user_id_hash", None)
+            admin.execute(
+                f"INSERT INTO {database}.{table} ({', '.join(row)}) VALUES",
+                [tuple(row.values())],
+            )
+        now_scope = replace(live.scope, end=datetime.now(UTC) + timedelta(hours=1))
+        for dataset, item in (("users", user), ("sessions", session)):
+            sql = f"SELECT first_seen FROM {dataset} WHERE id = toUUID('{item}')"
+            # Gone from the window it was active in, and dated by the last batch.
+            assert live.rows(sql) == []
+            seen = live.run(sql, now_scope)["rows"][0][0]
+            assert datetime.fromisoformat(str(seen)).replace(tzinfo=UTC) > (
+                first + timedelta(days=1)
+            )
+        assert live.rows(_example("retention-cohorts")) == cohorts
 
 
 @pytest.mark.parametrize("primary_key", ["org_id", "tuple()"])

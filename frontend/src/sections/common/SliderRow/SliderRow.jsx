@@ -37,6 +37,12 @@ const SliderRow = ({
     field.onChange(field.value - (rest.step || 1));
   };
 
+  const sliderAriaLabel =
+    rest["aria-label"] ??
+    (typeof label === "string" && label.trim()
+      ? label.trim()
+      : fieldName || "Slider");
+
   return (
     <Box
       sx={{
@@ -80,7 +86,7 @@ const SliderRow = ({
       <Box sx={sliderContainerStyles}>
         <ModelOptionSlider
           {...rest}
-          aria-label="Temperature"
+          aria-label={sliderAriaLabel}
           valueLabelDisplay="auto"
           valueLabelFormat={(value) => value?.toFixed(2)}
           size="medium"

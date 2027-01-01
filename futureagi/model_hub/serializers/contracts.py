@@ -9,6 +9,10 @@ from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from agent_playground.templates.code_execution import CODE_LANGUAGES, MAX_CODE_CHARS
+from agentic_eval.core.utils.reasoning_capabilities import (
+    REASONING_EFFORT_LEVELS,
+    validate_judge_model_params,
+)
 from evaluations.decision_models import is_decision_model
 from model_hub.constants import (
     MAX_DATASET_COLUMN_CONCURRENCY,
@@ -43,6 +47,13 @@ from tracer.serializers.filters import (
     json_object_query_param_field,
     parse_filter_list_payload,
 )
+
+
+def _validate_judge_model_params_object(value: Any) -> None:
+    try:
+        validate_judge_model_params(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
 
 
 def _validate_choice_scores_object(value: Any) -> None:
@@ -2229,6 +2240,12 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     check_internet = serializers.BooleanField()
     error_localizer_enabled = serializers.BooleanField()
     template_format = serializers.CharField()
+    model_params = serializers.JSONField(required=False, allow_null=True)
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
     aggregation_enabled = serializers.BooleanField()
     aggregation_function = serializers.CharField()
     composite_child_axis = serializers.CharField(required=False, allow_blank=True)
@@ -2905,6 +2922,16 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         required=False,
         default="mustache",
     )
+    model_params = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        validators=[_validate_judge_model_params_object],
+    )
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
@@ -3047,6 +3074,16 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     is_draft = serializers.BooleanField(required=False, default=False)
     template_format = serializers.ChoiceField(
         choices=["mustache", "jinja"],
+        required=False,
+        allow_null=True,
+    )
+    model_params = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        validators=[_validate_judge_model_params_object],
+    )
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
         required=False,
         allow_null=True,
     )
@@ -3737,16 +3774,28 @@ class DeleteRowsRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if attrs.get("selection") is None:
-            return attrs
-        if attrs.get("row_ids") or attrs.get("selected_all_rows"):
+        selection = attrs.get("selection")
+        selected_all_rows = bool(attrs.get("selected_all_rows"))
+        confirmed_count = attrs.get("confirmed_count")
+
+        if selection is not None and (attrs.get("row_ids") or selected_all_rows):
             raise serializers.ValidationError(
                 {"selection": "Send selection, or row_ids, not both."}
             )
-        if attrs.get("confirmed_count") is None:
-            raise serializers.ValidationError(
-                {"confirmed_count": "Send the number of rows that was confirmed."}
-            )
+
+        if selection is not None or selected_all_rows:
+            if confirmed_count is None:
+                raise serializers.ValidationError(
+                    {"confirmed_count": "Send the number of rows that was confirmed."}
+                )
+            raw = self.initial_data
+            if isinstance(raw, dict) and not hasattr(raw, "getlist"):
+                raw_count = raw.get("confirmed_count")
+                if isinstance(raw_count, bool) or not isinstance(raw_count, int):
+                    raise serializers.ValidationError(
+                        {"confirmed_count": "A valid integer is required."}
+                    )
+
         return attrs
 
 
@@ -3775,7 +3824,9 @@ class AddAsNewDatasetRequestSerializer(serializers.Serializer):
 
 
 class AddRowsFromFileRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
+    # Let the view turn a zero-byte upload into a clean domain error instead
+    # of exposing DRF's internal ``file:`` field prefix.
+    file = serializers.FileField(allow_empty_file=True)
     dataset_id = serializers.UUIDField()
     model_type = serializers.CharField(required=False, allow_blank=True)
 

@@ -8,7 +8,7 @@
 schema: "connector-manifest/v1#provider"
 app: attio
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -68,3 +68,78 @@ sources:
     url: https://app.attio.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-11
 x-omega: { ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Attio-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+# Attio documents exactly one event per delivery today and says batching may come; recheck this record if it does.
+triggers:
+  events:
+    - event: "record.created"
+      description: "This event is fired whenever a record is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Attio-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/events/0/id/record_id"
+        eventTypePointer: "/events/0/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.attio.com/rest-api/webhook-reference/record-events/recordcreated", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.attio.com/rest-api/webhook-reference/record-events/recordcreated", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.attio.com/rest-api/webhook-reference/record-events/recordcreated", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.attio.com/rest-api/webhook-reference/record-events/recordcreated", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.attio.com/rest-api/webhook-reference/record-events/recordcreated", fetchedAt: 2026-12-31 }
+    - event: "note.created"
+      description: "This event is fired whenever a note is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Attio-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/events/0/id/note_id"
+        eventTypePointer: "/events/0/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.attio.com/rest-api/webhook-reference/note-events/notecreated", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.attio.com/rest-api/webhook-reference/note-events/notecreated", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.attio.com/rest-api/webhook-reference/note-events/notecreated", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.attio.com/rest-api/webhook-reference/note-events/notecreated", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.attio.com/rest-api/webhook-reference/note-events/notecreated", fetchedAt: 2026-12-31 }
+    - event: "task.created"
+      description: "This event is fired whenever a task is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Attio-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/events/0/id/task_id"
+        eventTypePointer: "/events/0/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.attio.com/rest-api/webhook-reference/task-events/taskcreated", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.attio.com/rest-api/webhook-reference/task-events/taskcreated", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.attio.com/rest-api/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.attio.com/rest-api/webhook-reference/task-events/taskcreated", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.attio.com/rest-api/webhook-reference/task-events/taskcreated", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.attio.com/rest-api/webhook-reference/task-events/taskcreated", fetchedAt: 2026-12-31 }

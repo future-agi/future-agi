@@ -165,3 +165,62 @@ func TestABackgroundResponseKeepsItsTagsWithABudget(t *testing.T) {
 		t.Errorf("its log entry names tags: %v", late.Agent.Tags)
 	}
 }
+
+func TestAdminReadsWhatOrgBudgetCounted(t *testing.T) {
+	const admin = "admin-test-token"
+	srv, keys, tenants, budget := keyBudgetGateway(t)
+	srv.cfg.Admin.Token = admin
+	key, raw := keys.Create("ward-org", "alice", nil, nil, map[string]string{"org_id": "org-a"})
+	key.KeyType = "internal"
+	tenants.Set("org-a", &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{
+		Enabled: true, OrgLimit: 50, OrgPeriod: "monthly", DefaultPeriod: "daily", HardLimit: true,
+	}})
+
+	readOrg := func() (int, *orgBudgetSpend) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/-/orgs/org-a/budgets/tags", nil)
+		r.Header.Set("Authorization", "Bearer "+admin)
+		w := httptest.NewRecorder()
+		srv.AdminHandler().ServeHTTP(w, r)
+		var answer struct {
+			Org *orgBudgetSpend `json:"org"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		return w.Code, answer.Org
+	}
+
+	w := callerAPIReq(t, srv, http.MethodPost, "/v1/chat/completions", raw, map[string]any{
+		"model": "gpt-4o", "max_tokens": 4, "messages": []map[string]string{{"role": "user", "content": "hi"}},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("chat = %d: %s", w.Code, w.Body)
+	}
+
+	code, org := readOrg()
+	if code != http.StatusOK || org == nil || org.Period != "monthly" || org.SpentUSD == nil || *org.SpentUSD <= 0 {
+		t.Fatalf("live org budget spend = %d, %+v", code, org)
+	}
+
+	// Verify exact counter query parameters and conservative unpriced counter values.
+	var gotArgs [4]string
+	srv.SetBudgetLevelSpend(func(orgID, level, key, period string) (float64, bool) {
+		gotArgs = [4]string{orgID, level, key, period}
+		return 50.0, true
+	})
+	code, org = readOrg()
+	if code != http.StatusOK || org == nil || org.SpentUSD == nil || *org.SpentUSD != 50.0 {
+		t.Fatalf("custom org spend = %d, %+v", code, org)
+	}
+	if gotArgs != [4]string{"org-a", "org", "", "monthly"} {
+		t.Errorf("budgetLevelSpend args = %v, want [org-a org  monthly]", gotArgs)
+	}
+
+	// While startup spend seeding is held, unknown spend is omitted.
+	srv.SetBudgetLevelSpend(budget.LevelSpend)
+	budget.RequireSpendSeed()
+	if _, org = readOrg(); org != nil {
+		t.Errorf("org spend reported while seed held: %+v", org)
+	}
+}

@@ -55,6 +55,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.exceptions import ValidationError as RequestValidationError
 from rest_framework.generics import CreateAPIView
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -327,6 +328,7 @@ from model_hub.services.gateway_provider_keys import (
 )
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
 from model_hub.services.knowledge_base_scope import (
+    filter_and_rank_knowledge_base_search,
     shown_knowledge_base_status,
     with_indexed_content,
 )
@@ -352,6 +354,7 @@ from model_hub.utils.api_column_request import (
     VECTOR_DB_UNAVAILABLE_MESSAGE,
     VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
+    agent_operation_metadata,
     check_client_address,
     check_weaviate_address,
     conditional_api_config_error,
@@ -401,7 +404,7 @@ from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
-from model_hub.utils.workspace_scope import request_organization
+from model_hub.utils.workspace_scope import request_organization, workspace_filter
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
@@ -1435,6 +1438,8 @@ class AddRowsFromFile(CreateAPIView):
 
             if not file:
                 return self._gm.bad_request(get_error_message("NO_FILE_UPLOADED"))
+            if file.size == 0:
+                return self._gm.bad_request("The submitted file is empty.")
 
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if not dataset:
@@ -3408,7 +3413,11 @@ class GetDatasetTableView(APIView):
 
                     status = column.status
                     metadata = {"run_prompt": False, "run_prompt_id": []}
-                    column_metadata = sanitize_operation_metadata(column)
+                    column_metadata = (
+                        agent_operation_metadata(column)
+                        if getattr(request, "mcp_response", False)
+                        else sanitize_operation_metadata(column)
+                    )
                     # Historical columns can have NULL (and JSONField can
                     # technically contain a non-object). Presentation
                     # metadata is optional; it must not make an otherwise
@@ -6810,13 +6819,34 @@ class UpdateColumnNameView(APIView):
                 ):
                     run_prompter.save(update_fields=["run_prompt_config"])
 
-                # Update all prompt versions associated with this run prompter
-                prompt_template = run_prompter.prompt
-                if prompt_template:
-                    from model_hub.models.prompts import PromptVersion
+                # Update prompt versions when the run prompter carries a
+                # template reference. RunPrompter no longer has a ``prompt``
+                # foreign key, so support both legacy prompt-like objects and
+                # the template id stored in newer run prompt configurations.
+                prompt_template = getattr(run_prompter, "prompt", None)
+                prompt_template_id = getattr(run_prompter, "prompt_id", None)
+                if prompt_template_id is None and prompt_template is not None:
+                    prompt_template_id = getattr(prompt_template, "id", None)
+                if prompt_template_id is None:
+                    run_prompt_config = run_prompter.run_prompt_config or {}
+                    if isinstance(run_prompt_config, dict):
+                        prompt_template_id = run_prompt_config.get(
+                            "prompt_template_id"
+                        ) or run_prompt_config.get("prompt_id")
 
-                    prompt_versions = PromptVersion.objects.filter(
-                        prompt=prompt_template,
+                if prompt_template is not None or prompt_template_id is not None:
+                    prompt_versions = PromptVersion.no_workspace_objects.filter(
+                        workspace_filter(
+                            dataset.workspace,
+                            field_name="original_template__workspace",
+                        ),
+                        **(
+                            {"original_template": prompt_template}
+                            if prompt_template is not None
+                            else {"original_template_id": prompt_template_id}
+                        ),
+                        original_template__organization=dataset.organization,
+                        original_template__deleted=False,
                         deleted=False,
                     )
 
@@ -7790,8 +7820,17 @@ class UpdateColumnTypeView(APIView):
 
             elif new_data_type == DataTypeChoices.BOOLEAN.value:
                 regex_pattern = r"^(true|True|TRUE|1|yes|Yes|YES|Passed|Passed|PASSED|false|False|FALSE|0|no|No|NO|Failed|Failed|FAILED)$"
-                valid_cells = cells.filter(value__iregex=regex_pattern).all()[:100]
-                invalid_cells = cells.exclude(value__iregex=regex_pattern).all()
+                empty_values = Q(value__isnull=True) | Q(value__regex=r"^\s*$")
+                valid_cells = (
+                    cells.filter(value__iregex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()[:100]
+                )
+                invalid_cells = (
+                    cells.exclude(value__iregex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()
+                )
 
                 validation_result["valid_conversion_samples"] = {
                     cell.value: (
@@ -7801,39 +7840,51 @@ class UpdateColumnTypeView(APIView):
                     )
                     for cell in valid_cells
                 }
-                validation_result["invalid_count"] = cells.exclude(
-                    value__iregex=regex_pattern
-                ).count()
+                validation_result["invalid_count"] = invalid_cells.count()
                 validation_result["invalid_values"] = [
                     cell.value for cell in invalid_cells[:100]
                 ]
 
             elif new_data_type == DataTypeChoices.INTEGER.value:
                 regex_pattern = r"^\-?\d*\.?\d+$"
-                valid_cells = cells.filter(value__regex=regex_pattern).all()[:100]
-                invalid_cells = cells.exclude(value__regex=regex_pattern).all()
+                empty_values = Q(value__isnull=True) | Q(value__regex=r"^\s*$")
+                valid_cells = (
+                    cells.filter(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()[:100]
+                )
+                invalid_cells = (
+                    cells.exclude(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()
+                )
 
                 validation_result["valid_conversion_samples"] = {
                     cell.value: int(float(cell.value)) for cell in valid_cells
                 }
-                validation_result["invalid_count"] = cells.exclude(
-                    value__regex=regex_pattern
-                ).count()
+                validation_result["invalid_count"] = invalid_cells.count()
                 validation_result["invalid_values"] = [
                     cell.value for cell in invalid_cells[:100]
                 ]
 
             elif new_data_type == DataTypeChoices.FLOAT.value:
                 regex_pattern = r"^\-?\d*\.?\d+$"
-                valid_cells = cells.filter(value__regex=regex_pattern).all()[:100]
-                invalid_cells = cells.exclude(value__regex=regex_pattern).all()
+                empty_values = Q(value__isnull=True) | Q(value__regex=r"^\s*$")
+                valid_cells = (
+                    cells.filter(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()[:100]
+                )
+                invalid_cells = (
+                    cells.exclude(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()
+                )
 
                 validation_result["valid_conversion_samples"] = {
                     cell.value: float(cell.value) for cell in valid_cells
                 }
-                validation_result["invalid_count"] = cells.exclude(
-                    value__regex=regex_pattern
-                ).count()
+                validation_result["invalid_count"] = invalid_cells.count()
                 validation_result["invalid_values"] = [
                     cell.value for cell in invalid_cells[:100]
                 ]
@@ -7844,7 +7895,7 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
-                    if not cell.value:
+                    if cell.value is None or not str(cell.value).strip():
                         continue
 
                     dt = _parse_datetime_value(cell.value, allow_unix_timestamp=True)
@@ -7867,7 +7918,9 @@ class UpdateColumnTypeView(APIView):
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     try:
-                        if cell.value and cell.value.strip().startswith("["):
+                        if cell.value is None or not str(cell.value).strip():
+                            continue
+                        if str(cell.value).strip().startswith("["):
                             json_value = json.loads(cell.value)
                             if isinstance(json_value, list):
                                 valid_conversion_samples[cell.value] = json.dumps(
@@ -7894,7 +7947,9 @@ class UpdateColumnTypeView(APIView):
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     try:
-                        stripped = cell.value.strip() if cell.value else ""
+                        stripped = str(cell.value).strip() if cell.value else ""
+                        if not stripped:
+                            continue
                         if stripped.startswith(("{", "[")):
                             json_value = json.loads(stripped)
                             if isinstance(json_value, (dict, list)):
@@ -7925,9 +7980,10 @@ class UpdateColumnTypeView(APIView):
                 base64_pattern = r"^data:image\/[a-zA-Z]+;base64,"
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
-                    if cell.value and (
-                        re.match(url_pattern, cell.value)
-                        or re.match(base64_pattern, cell.value)
+                    if cell.value is None or not str(cell.value).strip():
+                        continue
+                    if re.match(url_pattern, cell.value) or re.match(
+                        base64_pattern, cell.value
                     ):
                         valid_conversion_samples[cell.value] = "Valid image URL/base64"
                     else:
@@ -8238,14 +8294,24 @@ class DatatypeConverter:
 
         return False
 
+    @staticmethod
+    def _is_blank_cell_value(value):
+        """Return whether a cell contains a blank or whitespace-only value."""
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    @staticmethod
+    def _preserve_blank_cell_value(value):
+        """Preserve ``None`` and normalize empty or whitespace strings to ``""``."""
+        return None if value is None else ""
+
     def _convert_cell_to_text(self, cell):
         """Convert to text - always succeeds"""
         return cell.value, {}
 
     def _convert_cell_to_boolean(self, cell):
         """Convert to boolean — accept only explicit boolean representations."""
-        if cell.value is None or str(cell.value).strip() == "":
-            raise ValueError("Empty value cannot be converted to boolean")
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
 
         true_pattern = r"^(true|1|yes|passed)$"
         false_pattern = r"^(false|0|no|failed)$"
@@ -8261,6 +8327,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_integer(self, cell):
         """Convert to integer"""
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
         # Check for empty or default empty values (but not "false" - that's real data)
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to integer")
@@ -8273,6 +8341,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_float(self, cell):
         """Convert to float"""
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
         # Check for empty or default empty values (but not "false" - that's real data)
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to float")
@@ -8287,6 +8357,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_datetime(self, cell):
         """Convert to datetime"""
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
         # Check for empty or default empty values
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to datetime")
@@ -8299,8 +8371,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_array(self, cell):
         """Convert to array (JSON array)"""
-        if cell.value is None or str(cell.value).strip() == "":
-            raise ValueError("Empty value cannot be converted to array")
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
 
         try:
             cell_value = str(cell.value).strip()
@@ -8323,8 +8395,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_json(self, cell):
         """Convert to JSON (JSON object or array)"""
-        if cell.value is None or str(cell.value).strip() == "":
-            raise ValueError("Empty value cannot be converted to JSON")
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
 
         try:
             cell_value = str(cell.value).strip()
@@ -8367,6 +8439,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_image(self, cell):
         """Convert to image - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8400,6 +8474,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_images(self, cell):
         """Convert to images (multiple) - uploads each image to S3 and stores as JSON array"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8442,6 +8518,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_document(self, cell):
         """Convert to document - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8461,6 +8539,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_audio(self, cell):
         """Convert to audio - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if not cell.value:
             return None, {}
 
@@ -8514,74 +8594,36 @@ class DownloadDatasetView(APIView):
         )
 
         try:
-            # Get all columns in the correct order
-            _exp_sources = [
-                SourceChoices.EXPERIMENT.value,
-                SourceChoices.EXPERIMENT_EVALUATION.value,
-                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-            ]
-            column_order = dataset.column_order or []
-            if column_order:
-                from django.db.models import Case, IntegerField, Value, When
+            from django.utils.http import content_disposition_header
 
-                order_cases = [
-                    When(id=uuid.UUID(col_id), then=Value(idx))
-                    for idx, col_id in enumerate(column_order)
-                ]
-                columns = (
-                    Column.objects.filter(dataset_id=dataset_id, deleted=False)
-                    .annotate(
-                        custom_order=Case(
-                            *order_cases,
-                            default=Value(len(column_order)),
-                            output_field=IntegerField(),
-                        )
-                    )
-                    .order_by("custom_order")
-                )
-            else:
-                columns = Column.objects.filter(
-                    dataset_id=dataset_id, deleted=False
-                ).order_by("id")
-            if dataset.source != DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value:
-                columns = columns.exclude(source__in=_exp_sources)
-
-            # Create DataFrame
-            rows = Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
-
-            # Initialize data dictionary with empty lists of the correct length
-            num_rows = rows.count()
-            data = {col.name: ["" for _ in range(num_rows)] for col in columns}
-
-            # Fetch all cells in bulk to improve performance
-            cells = Cell.objects.filter(
-                row__in=rows, column__in=columns, deleted=False
-            ).select_related("row", "column")
-
-            # Create a mapping of (row_id, column_id) to cell value
-            cell_mapping = {
-                (str(cell.row_id), str(cell.column_id)): cell.value for cell in cells
-            }
-
-            # Fill the data dictionary
-            for idx, row in enumerate(rows):
-                for col in columns:
-                    value = cell_mapping.get((str(row.id), str(col.id)), "")
-                    data[col.name][idx] = value if value is not None else ""
-
-            df = pd.DataFrame(data)
-
-            # Convert to CSV buffer
-            buffer = io.BytesIO()
-            df.to_csv(buffer, index=False, encoding="utf-8")
-            buffer.seek(0)
-
-            # Create the response with the file
-            filename = f"{dataset.name or 'dataset'}.csv"
-            response = FileResponse(
-                buffer, as_attachment=True, filename=filename, content_type="text/csv"
+            from accounts.stream_access import (
+                IncrementalStreamingHttpResponse,
+                stream_while_member,
+            )
+            from model_hub.services.dataset_csv_export import (
+                export_filename,
+                ordered_export_columns,
+                stream_dataset_csv_chunks,
+                terminate_csv_stream_on_error,
             )
 
+            columns = ordered_export_columns(dataset)
+            primed_chunks = stream_dataset_csv_chunks(dataset, columns)
+            guarded_chunks = stream_while_member(
+                primed_chunks,
+                request,
+                dataset.organization_id,
+            )
+            chunks = terminate_csv_stream_on_error(
+                guarded_chunks,
+                dataset_id=dataset.id,
+            )
+            response = IncrementalStreamingHttpResponse(chunks, content_type="text/csv")
+            filename = export_filename(dataset.name)
+            disposition = content_disposition_header(True, filename)
+            response["Content-Disposition"] = (
+                disposition or 'attachment; filename="dataset.csv"'
+            )
             return response
         except (OperationalError, InterfaceError):
             raise
@@ -8778,6 +8820,8 @@ class GetEvalsListView(APIView):
                     "eval_recommendations", ["Deterministic Evals"]
                 )
             if use_cases:
+                from model_hub.utils.eval_list import has_any_tag
+
                 all_items = []
                 for use_case in use_cases:
                     all_items.extend(USE_CASE_MAPPING.get(use_case, []))
@@ -8787,10 +8831,7 @@ class GetEvalsListView(APIView):
                 for eval_item in all_evals:
                     if eval_item.get("name") in eval_filters:
                         filtered_evals.append(eval_item)
-                    elif any(
-                        use_case in eval_item.get("eval_template_tags", [])
-                        for use_case in use_cases
-                    ):
+                    elif has_any_tag(eval_item.get("eval_template_tags"), use_cases):
                         filtered_evals.append(eval_item)
                 all_evals = filtered_evals
 
@@ -9032,14 +9073,12 @@ class GetEvalsListView(APIView):
                     deleted=False,
                 )
             user_evals = user_evals.filter(
-                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
                 template__deleted=False,
             )
         else:
             # Filter by show_in_sidebar even when user_evals is provided
             user_evals = user_evals.filter(
-                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
             )
 
@@ -14186,6 +14225,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
 
         except (serializers.ValidationError, ValidationError):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_FEEDBACK"))
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in lsubmitting the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -14220,6 +14261,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
             raise
         except (serializers.ValidationError, ValidationError):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_FEEDBACK"))
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -14506,6 +14549,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                 }
             )
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in submitting the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -18430,7 +18475,9 @@ class CreateKnowledgeBaseView(APIView):
             "files_with_issues": files_with_issues,
         }
 
-    def create_files_and_upload(self, files, user, kb_id, org_id=None):
+    def create_files_and_upload(
+        self, files, user, kb_id, org_id=None, workspace_id=None
+    ):
         from concurrent.futures import ThreadPoolExecutor
 
         files = list(files)
@@ -18493,7 +18540,14 @@ class CreateKnowledgeBaseView(APIView):
         if org_id:
             for file_id, size in zip(created_files, file_sizes, strict=True):
                 transaction.on_commit(
-                    partial(emit_kb_storage_usage, org_id, kb_id, file_id, size),
+                    partial(
+                        emit_kb_storage_usage,
+                        org_id,
+                        kb_id,
+                        file_id,
+                        size,
+                        workspace_id,
+                    ),
                     robust=True,
                 )
 
@@ -18875,7 +18929,13 @@ class CreateKnowledgeBaseView(APIView):
                 else:
                     # Create file records and start S3 upload (fire-and-forget)
                     created_files = self.create_files_and_upload(
-                        uploaded_files, created_by, kb.id, org_id=str(org.id)
+                        uploaded_files,
+                        created_by,
+                        kb.id,
+                        org_id=str(org.id),
+                        workspace_id=getattr(
+                            getattr(request, "workspace", None), "id", None
+                        ),
                     )
 
                     kb.files.set(Files.objects.filter(id__in=created_files["files"]))
@@ -18995,7 +19055,12 @@ class CreateKnowledgeBaseView(APIView):
                 if files:
                     # All files valid - create records and start S3 upload
                     created_files = self.create_files_and_upload(
-                        files, user, kb_instance.id, org_id=str(org.id)
+                        files,
+                        user,
+                        kb_instance.id,
+                        org_id=str(org.id),
+                        workspace_id=kb_instance.workspace_id
+                        or getattr(getattr(request, "workspace", None), "id", None),
                     )
 
                     kb_instance.files.add(
@@ -19043,6 +19108,7 @@ class CreateKnowledgeBaseView(APIView):
                 )
 
             target_kbs = KnowledgeBaseFile.objects.filter(
+                _request_workspace_filter(request),
                 id__in=kb_ids,
                 organization=org,
                 deleted=False,
@@ -19144,7 +19210,7 @@ class GetKnowledgeBaseDetailsView(APIView):
                         return self._gm.success_response({})
 
                 if search:
-                    kbs = kbs.filter(name__icontains=search)
+                    kbs = filter_and_rank_knowledge_base_search(kbs, search)
 
                 serializer = KnowledgeBaseFileSerializer(kbs, many=True)
 
@@ -19265,7 +19331,7 @@ class ListKnowledgeBaseDetailsView(APIView):
                 deleted=False,
             )
             if search:
-                kbs = kbs.filter(name__icontains=search)
+                kbs = filter_and_rank_knowledge_base_search(kbs, search)
 
             if status == "indexed":
                 # Usable for synthetic data: at least one file is indexed.

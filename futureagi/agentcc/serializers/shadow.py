@@ -58,3 +58,8 @@ class AgentccShadowResultSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+
+class AgentccShadowExperimentListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccShadowExperimentSerializer(many=True)

@@ -308,6 +308,21 @@ const BudgetsConfigTab = ({
       )}
 
       {enabled && (
+        <Typography
+          component="p"
+          typography="s3"
+          color="text.secondary"
+          data-testid="budgets-unpriced-models-note"
+          sx={{ mb: 1.5 }}
+        >
+          Under blocking (hard) budgets, calls to models without a price count
+          conservatively (at the highest prior call, or the full budget limit if
+          no priced call has been recorded yet). Add model prices under Custom
+          pricing below to count them at actual cost.
+        </Typography>
+      )}
+
+      {enabled && (
         <Box
           sx={{
             border: "1px solid",
@@ -499,7 +514,8 @@ const BudgetsConfigTab = ({
         sx={{ mb: 1.5 }}
       >
         Override default model pricing for cost calculations, for negotiated
-        enterprise rates or self-hosted models.
+        enterprise rates or self-hosted models. Add prices for unpriced models
+        here so blocking budgets count them at actual cost.
       </Typography>
 
       <FormControlLabel

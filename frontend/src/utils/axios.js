@@ -37,6 +37,7 @@ import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
+import { OLD_API_REAUTH_CODE } from "./omega-old-api";
 
 // ----------------------------------------------------------------------
 //
@@ -211,7 +212,9 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
 const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
 
 const OMEGA_SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange";
-const OMEGA_REAUTHENTICATION_REQUIRED_CODE = "omega_reauthentication_required";
+// Refusals of a session that still works on every other page. This API sends
+// support_session with 403, which ends no session here.
+const LIVE_SESSION_REFUSALS = new Set(["support_session", OLD_API_REAUTH_CODE]);
 
 const requestPathname = (config) => {
   try {
@@ -222,11 +225,9 @@ const requestPathname = (config) => {
   }
 };
 
-const isOmegaReauthenticationRequired = (error) => {
+const isOmegaRefusingLiveSession = (error) => {
   if (error?.response?.status !== RESPONSE_CODES.UNAUTHORIZED) return false;
-  if (error?.response?.data?.code !== OMEGA_REAUTHENTICATION_REQUIRED_CODE) {
-    return false;
-  }
+  if (!LIVE_SESSION_REFUSALS.has(error?.response?.data?.code)) return false;
   const path = requestPathname(error?.config).replace(/\/+$/, "");
   return path.endsWith(OMEGA_SESSION_EXCHANGE_PATH);
 };
@@ -465,12 +466,10 @@ axiosInstance.interceptors.response.use(
       return axiosInstance(originalRequest);
     }
 
-    // Omega session exchange refuses non-interactive/stale browser sessions
-    // (SSO, refreshed, or past max interactive age) with 401
-    // omega_reauthentication_required while the host session itself is still
-    // valid. Exempt it so non-remember-me users are not logged out and
-    // remember-me/SSO sessions do not refresh into another refusal.
-    const omegaReauthRequired = isOmegaReauthenticationRequired(error);
+    // A 401 of the Omega session exchange means that this session is over, as
+    // everywhere else, except for the codes that refuse a live one: those
+    // neither refresh nor sign the tab out.
+    const omegaRefusesLiveSession = isOmegaRefusingLiveSession(error);
 
     // Handle 401 and try refresh
     if (
@@ -481,7 +480,7 @@ axiosInstance.interceptors.response.use(
       url !== endpoints.auth.logout &&
       !originalRequest?._retry &&
       !signedOutOnSharedLink &&
-      !omegaReauthRequired
+      !omegaRefusesLiveSession
     ) {
       const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();
@@ -3415,6 +3414,10 @@ export const endpoints = {
     connectorOAuthClient: (credentialId) =>
       apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
         credential_id: credentialId,
+      }),
+    connectorWebhooks: (serverId) =>
+      apiPath("/agentcc/connectors/servers/{server_id}/webhooks/", {
+        server_id: serverId,
       }),
     connectorAdd: (appId) =>
       apiPath("/agentcc/connectors/apps/{app_id}/add/", {
