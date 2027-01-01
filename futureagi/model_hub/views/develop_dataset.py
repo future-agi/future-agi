@@ -8593,39 +8593,22 @@ class DownloadDatasetView(APIView):
             id=dataset_id,
         )
 
+        from rest_framework.exceptions import PermissionDenied
+
+        from model_hub.services.dataset_csv_export import (
+            DatasetCSVFileResponse,
+            DatasetCSVTooLarge,
+        )
+
         try:
-            from django.utils.http import content_disposition_header
-
-            from accounts.stream_access import (
-                IncrementalStreamingHttpResponse,
-                stream_while_member,
+            return DatasetCSVFileResponse(request, dataset)
+        except DatasetCSVTooLarge:
+            return self._gm.custom_error_response(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                "This dataset exceeds the CSV download size limit.",
+                code="dataset_csv_too_large",
             )
-            from model_hub.services.dataset_csv_export import (
-                export_filename,
-                ordered_export_columns,
-                stream_dataset_csv_chunks,
-                terminate_csv_stream_on_error,
-            )
-
-            columns = ordered_export_columns(dataset)
-            primed_chunks = stream_dataset_csv_chunks(dataset, columns)
-            guarded_chunks = stream_while_member(
-                primed_chunks,
-                request,
-                dataset.organization_id,
-            )
-            chunks = terminate_csv_stream_on_error(
-                guarded_chunks,
-                dataset_id=dataset.id,
-            )
-            response = IncrementalStreamingHttpResponse(chunks, content_type="text/csv")
-            filename = export_filename(dataset.name)
-            disposition = content_disposition_header(True, filename)
-            response["Content-Disposition"] = (
-                disposition or 'attachment; filename="dataset.csv"'
-            )
-            return response
-        except (OperationalError, InterfaceError):
+        except (OperationalError, InterfaceError, PermissionDenied):
             raise
         except Exception:
             logger.exception("dataset_download_failed")
