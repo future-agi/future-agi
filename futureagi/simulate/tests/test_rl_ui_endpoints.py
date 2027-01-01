@@ -2797,24 +2797,19 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
             request_digest=f"held-out-{env.id.hex[:6]}",
         )
 
-    # A finished policy-only held-out summary reads its trials and its exposure count.
-    per_held_out = 2
-    # A running one reads its trials, its trials in flight and its exposure count.
-    per_running = 3
+    # Finished policy-only held-out summaries are batched per page (O(1) queries
+    # regardless of how many evaluations are shown). Adding one or more running
+    # policy-only evaluations adds a single batched in-flight count query.
+    running_batch_query = 1
 
     def queries(params=""):
-        """The read's queries less the cost of the held-out results it shows."""
+        """Total queries for the workspace runs list."""
         # Warm once: the first read after a change fills per-process caches.
         assert signed_in_client.get(WORKSPACE_RUNS + params).status_code == 200
         with CaptureQueriesContext(connection) as captured:
             body = signed_in_client.get(WORKSPACE_RUNS + params)
         assert body.status_code == 200
-        shown = [
-            row
-            for row in body.json()["results"]
-            if row["run"] and row["run"]["held_out"]
-        ]
-        return len(captured.captured_queries) - per_held_out * len(shown)
+        return len(captured.captured_queries)
 
     finished = with_attempts(lock)
     one = queries()
@@ -2858,7 +2853,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
     finished.state = RlEvaluation.State.RUNNING
     finished.request_digest = "held-out-running"
     finished.save(force_insert=True)
-    assert queries() == one + per_running
+    assert queries() == one + running_batch_query
     # The versions are the finished result's, not the running one's (it names none yet).
     row = next(
         row["run"]
@@ -3680,10 +3675,9 @@ def test_workspace_runs_mix_built_and_ready_with_fixed_query_count(
     def qcount(qs):
         assert cli.get(WORKSPACE_RUNS + qs).status_code == 200
         with CaptureQueriesContext(connection) as cap:
-            res = cli.get(WORKSPACE_RUNS + qs).json()["results"]
-        return len(cap.captured_queries) - 2 * sum(
-            1 for r in res if r["run"] and r["run"]["held_out"]
-        )
+            resp = cli.get(WORKSPACE_RUNS + qs)
+        assert resp.status_code == 200
+        return len(cap.captured_queries)
 
     first_tr = add(suites[0], 10)
     one = qcount("?page_size=200")

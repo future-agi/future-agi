@@ -20,20 +20,36 @@ import hashlib
 import hmac
 import json
 import uuid
-from collections import Counter
-from collections.abc import Mapping
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
 from django.utils import timezone
 
-from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
+from simulate.models import (
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+    RlEvaluation,
+    RlEvaluationTrial,
+    RlTrainingRun,
+)
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
 from simulate.services import rl_corpora, rl_harness, rl_runs, rl_sessions
@@ -107,9 +123,16 @@ class _Target:
 
 
 def _hosted_target(
-    request, env_name: str | None, *, harness: Mapping[str, Any] | None = None
+    request,
+    env_name: str | None,
+    *,
+    harness: Mapping[str, Any] | None = None,
+    lock: HarnessLockedVersion | None = None,
 ) -> _Target:
-    lock = rl_runs._authored_lock(request, env_name)
+    if lock is None:
+        lock = rl_runs._authored_lock(request, env_name)
+    elif lock.unlocked_at is not None:
+        raise _refuse("not_locked", "This environment has no active lock.", 409)
     environment = lock.environment
     if harness is not None:
         rl_runs._require_harness_eligible(environment)
@@ -142,8 +165,21 @@ def held_out_gates(*, is_ready: bool) -> tuple[bool, bool]:
     )
 
 
-def _policy_target(request, env_name: str | None) -> _Target:
-    playable = rl_sessions.resolve_playable(request, env_name)
+def _policy_target(
+    request,
+    env_name: str | None,
+    *,
+    lock: HarnessLockedVersion | None = None,
+    suite_release: Any = None,
+) -> _Target:
+    if lock is not None:
+        if lock.unlocked_at is not None:
+            raise _refuse("not_locked", "This environment has no active lock.", 409)
+        playable = rl_sessions.resolve_playable_for_lock(lock)
+    elif suite_release is not None:
+        playable = rl_sessions.Playable.of_release(suite_release)
+    else:
+        playable = rl_sessions.resolve_playable(request, env_name)
     lock = playable.lock
     if lock is not None and not settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY:
         raise _refuse(
@@ -352,6 +388,8 @@ def start_evaluation(
     auto_started: bool = False,
     idempotency_key: str | None = None,
     env_name: str | None = None,
+    lock: HarnessLockedVersion | None = None,
+    suite_release: Any = None,
     request=None,
 ) -> tuple[RlEvaluation, bool]:
     """Start a blind test evaluation, or return the one this request repeats. ``body`` is the
@@ -405,9 +443,16 @@ def start_evaluation(
     # A run finish or the run page resolved: its kind is refused before its environment is.
     _require_run_kind(training_run, mode)
     if mode == HOSTED_AGENT:
-        target = _hosted_target(target_request, resolved_env_name, harness=harness)
+        target = _hosted_target(
+            target_request, resolved_env_name, harness=harness, lock=lock
+        )
     else:
-        target = _policy_target(target_request, resolved_env_name)
+        target = _policy_target(
+            target_request,
+            resolved_env_name,
+            lock=lock,
+            suite_release=suite_release,
+        )
     run_name = body.get("training_run")
     if training_run is None and run_name:
         from simulate.services.rl_training_runs import training_run_of
@@ -456,6 +501,22 @@ def start_evaluation(
     )
     digest = _digest(body, target.target_key, getattr(effective_workspace, "id", None))
     with transaction.atomic():
+        # Lock the training run row BEFORE the organization advisory lock so every
+        # caller (finish_training_run, start_evaluation, delete_run, delete_workspace_runs)
+        # acquires RlTrainingRun -> rl-test-eval-org in the same order.
+        if training_run is not None:
+            locked_run = (
+                RlTrainingRun.no_workspace_objects.select_for_update()
+                .filter(id=training_run.id, deleted=False)
+                .first()
+            )
+            if locked_run is None:
+                raise _refuse(
+                    "training_run_not_found",
+                    f"No training run named '{training_run.name}'.",
+                    404,
+                )
+            training_run = locked_run
         # One lock per organization covers idempotency, dedupe and both caps.
         advisory_xact_lock(f"rl-test-eval-org:{target.organization.id}")
         evaluations = RlEvaluation.no_workspace_objects.filter(
@@ -775,6 +836,16 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
     )
 
     with transaction.atomic():
+        if training_run_obj is not None:
+            locked_run = (
+                RlTrainingRun._base_manager.select_for_update()
+                .filter(id=training_run_obj.id, organization=environment.organization)
+                .first()
+            )
+            if locked_run is None or locked_run.deleted:
+                _record_auto_held_out_error(run, "The training run was deleted.")
+                return None
+            training_run_obj = locked_run
         advisory_xact_lock(f"rl-test-eval-org:{environment.organization_id}")
         existing = RlEvaluation.no_workspace_objects.filter(
             organization=environment.organization, idempotency_key=idempotency_key
@@ -922,13 +993,25 @@ def _assigned_harness(
     return None
 
 
-def _hosted_counts(evaluation: RlEvaluation) -> Counts:
+def _hosted_counts(
+    evaluation: RlEvaluation,
+    *,
+    test_keys_cache: dict[uuid.UUID, set[str]] | None = None,
+) -> Counts:
     """Each trial of the evaluation's run, scored with the train reward rule. A task the run
     could not play counts as ungraded ``task_unservable``, so the total stays the split's."""
     from simulate.services.hosted_harness import (
         PLATFORM_FAILURE_DOMAINS,
         TERMINAL_JOB_STATES,
     )
+
+    def _lock_test_keys(lock_id: uuid.UUID) -> set[str]:
+        if test_keys_cache is not None and lock_id in test_keys_cache:
+            return test_keys_cache[lock_id]
+        keys = set(locked_version_splits(lock_id).test_keys)
+        if test_keys_cache is not None:
+            test_keys_cache[lock_id] = keys
+        return keys
 
     counts = Counts()
     harnesses = list(getattr(evaluation, "harnesses", None) or [])
@@ -941,9 +1024,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
             evaluation.state in _TERMINAL_STATES
             and evaluation.locked_version_id is not None
         ):
-            for task_key in sorted(
-                locked_version_splits(evaluation.locked_version_id).test_keys
-            ):
+            for task_key in sorted(_lock_test_keys(evaluation.locked_version_id)):
                 counts.per_task[task_key] = TaskCounts(ungraded=per_task_trials)
                 for h_name in harnesses:
                     for _ in range(evaluation.trials):
@@ -953,9 +1034,15 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
         return counts
     live = run.state not in TERMINAL_JOB_STATES
     played: set[str] = set()
-    for execution in run.scenario_executions.select_related(
-        "source_scenario", "receipt", "call_execution"
-    ):
+    prefetched = getattr(run, "_prefetched_objects_cache", {})
+    executions = (
+        run.scenario_executions.all()
+        if "scenario_executions" in prefetched
+        else run.scenario_executions.select_related(
+            "source_scenario", "receipt", "call_execution"
+        )
+    )
+    for execution in executions:
         task_key = execution.source_scenario.scenario_key
         played.add(task_key)
         receipt = getattr(execution, "receipt", None)
@@ -1004,7 +1091,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     if (
         not live or evaluation.state in _TERMINAL_STATES
     ) and evaluation.locked_version_id is not None:
-        test_keys = locked_version_splits(evaluation.locked_version_id).test_keys
+        test_keys = _lock_test_keys(evaluation.locked_version_id)
         for unplayed_key in sorted(test_keys - played):
             counts.per_task.setdefault(
                 unplayed_key, TaskCounts()
@@ -1180,9 +1267,8 @@ def _live_counts(evaluation: RlEvaluation) -> Counts:
     return cast(Counts, counts(evaluation))
 
 
-def _counts_of(evaluation: RlEvaluation) -> Counts:
+def _finalize_counts(evaluation: RlEvaluation, live: Counts) -> Counts:
     if evaluation.state in _TERMINAL_STATES:
-        live = _live_counts(evaluation)
         return Counts(
             graded=evaluation.graded,
             passed=evaluation.passed,
@@ -1193,7 +1279,61 @@ def _counts_of(evaluation: RlEvaluation) -> Counts:
             per_task=live.per_task,
             harness_episodes=live.harness_episodes,
         )
-    return _live_counts(evaluation)
+    return live
+
+
+def _counts_of(evaluation: RlEvaluation) -> Counts:
+    return _finalize_counts(evaluation, _live_counts(evaluation))
+
+
+def _counts_by_evaluation(
+    evaluations: Sequence[RlEvaluation],
+) -> dict[uuid.UUID, Counts]:
+    result: dict[uuid.UUID, Counts] = {}
+    policy_evals = [ev for ev in evaluations if ev.mode != HOSTED_AGENT]
+    hosted_evals = [ev for ev in evaluations if ev.mode == HOSTED_AGENT]
+
+    if policy_evals:
+        live_by_id: dict[uuid.UUID, Counts] = {ev.id: Counts() for ev in policy_evals}
+        for (
+            eval_id,
+            task,
+            state,
+            reward,
+            code,
+        ) in RlEvaluationTrial.no_workspace_objects.filter(
+            evaluation_id__in=list(live_by_id.keys()),
+            state__in=(
+                RlEvaluationTrial.State.GRADED,
+                RlEvaluationTrial.State.UNGRADED,
+            ),
+        ).values_list("evaluation_id", "task", "state", "reward", "ungraded_code"):
+            live_by_id[eval_id].add(
+                reward if state == RlEvaluationTrial.State.GRADED else None,
+                code,
+                task_key=task,
+            )
+        for ev in policy_evals:
+            result[ev.id] = _finalize_counts(ev, live_by_id[ev.id])
+
+    if hosted_evals:
+        with_runs = [ev for ev in hosted_evals if ev.run_id is not None]
+        if with_runs:
+            prefetch_related_objects(
+                with_runs,
+                Prefetch(
+                    "run__scenario_executions",
+                    queryset=HostedHarnessExecution.objects.select_related(
+                        "source_scenario", "receipt", "call_execution"
+                    ),
+                ),
+            )
+        test_keys_cache: dict[uuid.UUID, set[str]] = {}
+        for ev in hosted_evals:
+            result[ev.id] = _finalize_counts(
+                ev, _hosted_counts(ev, test_keys_cache=test_keys_cache)
+            )
+    return result
 
 
 def exposures_of(evaluation: RlEvaluation) -> int:
@@ -1206,6 +1346,41 @@ def exposures_of(evaluation: RlEvaluation) -> int:
             )
         ).count()
     )
+
+
+def _exposures_by_evaluation(
+    evaluations: Sequence[RlEvaluation],
+) -> dict[uuid.UUID, int]:
+    pairs = {(ev.organization_id, ev.target_key) for ev in evaluations}
+    if not pairs:
+        return {}
+    org_ids = {org_id for org_id, _ in pairs}
+    target_keys = {target_key for _, target_key in pairs}
+    timestamps_by_pair: dict[tuple[Any, str], list[datetime]] = defaultdict(list)
+    for org_id, target_key, created_at in (
+        _exposed(
+            RlEvaluation.no_workspace_objects.filter(
+                organization_id__in=org_ids,
+                target_key__in=target_keys,
+            )
+        )
+        .order_by("created_at")
+        .values_list("organization_id", "target_key", "created_at")
+    ):
+        pair = (org_id, target_key)
+        if pair in pairs and created_at is not None:
+            timestamps_by_pair[pair].append(created_at)
+    return {
+        ev.id: (
+            bisect_right(
+                timestamps_by_pair[(ev.organization_id, ev.target_key)],
+                ev.created_at,
+            )
+            if ev.created_at is not None
+            else 0
+        )
+        for ev in evaluations
+    }
 
 
 def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
@@ -1221,6 +1396,36 @@ def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
         .annotate(n=Count("id"))
     )
     return by_state.get("running", 0), by_state.get("pending", 0)
+
+
+def _in_flight_by_evaluation(
+    evaluations: Sequence[RlEvaluation],
+) -> dict[uuid.UUID, tuple[int, int]]:
+    running_ids = [
+        ev.id
+        for ev in evaluations
+        if ev.mode == RlEvaluation.Mode.POLICY_ONLY
+        and ev.state == RlEvaluation.State.RUNNING
+    ]
+    if not running_ids:
+        return {}
+    counts_map: dict[uuid.UUID, dict[str, int]] = defaultdict(dict)
+    for eval_id, state, count in (
+        RlEvaluationTrial.no_workspace_objects.filter(
+            evaluation_id__in=running_ids,
+            state__in=("running", "pending"),
+        )
+        .values_list("evaluation_id", "state")
+        .annotate(n=Count("id"))
+    ):
+        counts_map[eval_id][state] = count
+    return {
+        eval_id: (
+            counts_map[eval_id].get("running", 0),
+            counts_map[eval_id].get("pending", 0),
+        )
+        for eval_id in running_ids
+    }
 
 
 def _mean_reward(
@@ -1243,14 +1448,17 @@ def held_out_pass_rate(evaluation: RlEvaluation) -> float | None:
     return round(evaluation.passed / evaluation.graded, 4)
 
 
-def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
-    """What a trainer reads: counts, a rate, a range, and (once terminal) opaque per-task pass
-    counts. Never task names, transcripts, or judge reasons."""
+def _render_evaluation_view(
+    evaluation: RlEvaluation,
+    *,
+    counts: Counts,
+    running: int,
+    waiting: int,
+    test_exposures: int,
+) -> dict[str, Any]:
     from simulate.services.run_compare import wilson_interval
 
-    counts = _counts_of(evaluation)
     total = evaluation.total
-    running, waiting = _in_flight_of(evaluation)
     min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
     coverage_too_low = counts.graded * 100 < total * min_coverage
     harnesses = list(getattr(evaluation, "harnesses", None) or [])
@@ -1323,7 +1531,7 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         "per_harness": per_harness_out,
         "coverage_too_low": coverage_too_low,
         "limited_validation": evaluation.test_tasks < HELD_BACK_VERIFIED_MIN,
-        "test_exposures": exposures_of(evaluation),
+        "test_exposures": test_exposures,
         "reward_definition": (
             REWARD_DEFINITION
             if evaluation.mode == HOSTED_AGENT
@@ -1337,11 +1545,48 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
     }
 
 
+def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
+    """What a trainer reads: counts, a rate, a range, and (once terminal) opaque per-task pass
+    counts. Never task names, transcripts, or judge reasons."""
+    counts = _counts_of(evaluation)
+    running, waiting = _in_flight_of(evaluation)
+    return _render_evaluation_view(
+        evaluation,
+        counts=counts,
+        running=running,
+        waiting=waiting,
+        test_exposures=exposures_of(evaluation),
+    )
+
+
+def evaluation_views(
+    evaluations: Sequence[RlEvaluation],
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """Batch version of ``evaluation_view`` with constant queries per evaluation kind."""
+    unique = list({ev.id: ev for ev in evaluations}.values())
+    if not unique:
+        return {}
+    counts_map = _counts_by_evaluation(unique)
+    in_flight_map = _in_flight_by_evaluation(unique)
+    exposures_map = _exposures_by_evaluation(unique)
+    return {
+        ev.id: _render_evaluation_view(
+            ev,
+            counts=counts_map[ev.id],
+            running=in_flight_map.get(ev.id, (0, 0))[0],
+            waiting=in_flight_map.get(ev.id, (0, 0))[1],
+            test_exposures=exposures_map[ev.id],
+        )
+        for ev in unique
+    }
+
+
 __all__ = [
     "advance_all",
     "advance_one",
     "evaluation_of",
     "evaluation_view",
+    "evaluation_views",
     "start_evaluation",
     "start_hosted_auto_evaluation",
 ]

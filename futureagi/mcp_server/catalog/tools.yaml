@@ -1082,6 +1082,7 @@ tools:
     operation: {method: GET, path: "/simulate/api/rl/v1/runs/{run_id}/episodes/"}
     access: read
     requires_api_key: true
+    omit_parameters: [include_tool_calls]
     pagination:
       limit: {maximum: 100}
     response: {unwrap: null, omit: [episodes.transcript]}

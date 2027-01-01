@@ -508,3 +508,43 @@ def test_a_list_query_filter_takes_one_value_a_list_or_null():
     assert not agents.is_valid({"agent_type": "fax"})
     assert not agents.is_valid({"agent_type": ["voice", "fax"]})
     assert not agents.is_valid({"source": "not-a-source"})
+
+
+def test_omit_parameters_drops_optional_query_params_and_rejects_invalid(tmp_path):
+    catalog = {
+        "expected_tool_count": 1,
+        "tools": [
+            {
+                "name": "list_rl_run_episodes",
+                "group": "simulation",
+                "description": "List episodes without transcripts.",
+                "operation": {
+                    "method": "GET",
+                    "path": "/simulate/api/rl/v1/runs/{run_id}/episodes/",
+                },
+                "access": "read",
+                "omit_parameters": ["include_tool_calls"],
+            }
+        ],
+    }
+    path = tmp_path / "omit-ok.json"
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+    manifest = generate_tool_manifest(CONTRACT_PATH, path)
+    tool = manifest["tools"][0]
+    assert "include_tool_calls" not in tool["inputSchema"]["properties"]
+    assert "include_tool_calls" not in tool["request"]["parameters"]["query"]
+
+    for bad_omit in (["does_not_exist"], ["run_id"], []):
+        bad_catalog = {
+            "expected_tool_count": 1,
+            "tools": [
+                {
+                    **catalog["tools"][0],
+                    "omit_parameters": bad_omit,
+                }
+            ],
+        }
+        bad_path = tmp_path / f"omit-bad-{len(bad_omit)}.json"
+        bad_path.write_text(json.dumps(bad_catalog), encoding="utf-8")
+        with pytest.raises(ToolGenerationError):
+            generate_tool_manifest(CONTRACT_PATH, bad_path)

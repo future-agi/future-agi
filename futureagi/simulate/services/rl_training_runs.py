@@ -270,23 +270,71 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
     policy = body.get("policy")
     checkpoint_id = checkpoint or run.last_checkpoint
     resolved_env_name = ""
+    resolved_lock = None
+    resolved_suite_release = None
     if policy is not None:
         if not checkpoint_id:
             raise _label_invalid("checkpoint is required when policy is provided.")
         if run.environment is not None:
-            active_lock = (
+            env_locks = list(
                 rl_sessions.active_locks(request)
                 .filter(environment=run.environment)
                 .select_related("environment", "environment_version", "suite_version")
-                .first()
             )
-            if active_lock is not None:
-                resolved_env_name = rl_sessions.Playable.of(
-                    active_lock
-                ).public_name or environment_name(run.environment)
+            if not env_locks:
+                raise HostedHarnessError(
+                    "not_locked",
+                    "This environment has no active lock.",
+                    status_code=409,
+                )
+            pin_lock_id, pin_release_digest = rl_sessions.pin_from_request(request)
+            if pin_lock_id is not None:
+                active_lock = next(
+                    (item for item in env_locks if str(item.id).lower() == pin_lock_id),
+                    None,
+                )
+                if active_lock is None:
+                    raise HostedHarnessError(
+                        "lock_mismatch",
+                        f"Environment {environment_name(run.environment)!r} is not on"
+                        f" locked version {pin_lock_id!r}.",
+                        status_code=409,
+                    )
+            elif pin_release_digest is not None:
+                matched = [
+                    item
+                    for item in env_locks
+                    if rl_sessions.lock_matches_digest(item, pin_release_digest)
+                ]
+                if not matched:
+                    raise HostedHarnessError(
+                        "lock_mismatch",
+                        f"Environment {environment_name(run.environment)!r} is not on"
+                        f" release digest {pin_release_digest!r}.",
+                        status_code=409,
+                    )
+                if len(matched) > 1:
+                    raise HostedHarnessError(
+                        "lock_mismatch",
+                        f"Environment {environment_name(run.environment)!r} has"
+                        f" multiple active locks for release digest"
+                        f" {pin_release_digest!r}; pass"
+                        " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                        status_code=409,
+                    )
+                active_lock = matched[0]
             else:
-                resolved_env_name = environment_name(run.environment)
+                active_lock = env_locks[0]
+            rl_sessions.verify_lock_pin(request, active_lock)
+            resolved_lock = active_lock
+            resolved_env_name = rl_sessions.Playable.of(
+                active_lock
+            ).public_name or environment_name(run.environment)
         elif run.suite_release is not None:
+            resolved_suite_release = run.suite_release
+            rl_sessions.verify_request_pin(
+                request, rl_sessions.Playable.of_release(run.suite_release)
+            )
             resolved_env_name = (
                 f"{run.suite_release.environment.name}"
                 f"{rl_sessions.READY_NAME_SEPARATOR}"
@@ -299,19 +347,31 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
                 status_code=404,
             )
 
-    target_state = (
-        RlTrainingRun.State.CANCELLED
-        if str(body.get("state") or "").strip().lower() == "cancelled"
-        else RlTrainingRun.State.FINISHED
-    )
-
     with transaction.atomic():
+        locked_run = (
+            RlTrainingRun.no_workspace_objects.select_for_update()
+            .filter(id=run.id, deleted=False)
+            .first()
+        )
+        if locked_run is None:
+            raise HostedHarnessError(
+                "training_run_not_found",
+                f"No training run named '{name}'.",
+                status_code=404,
+            )
+        if locked_run.state == RlTrainingRun.State.CANCELLED:
+            raise HostedHarnessError(
+                "training_run_cancelled",
+                "This training run was cancelled and cannot be finished.",
+                status_code=409,
+            )
+        run = locked_run
         update_fields: list[str] = []
         if checkpoint and checkpoint != run.last_checkpoint:
             run.last_checkpoint = checkpoint
             update_fields.append("last_checkpoint")
-        if run.state != target_state:
-            run.state = target_state
+        if run.state != RlTrainingRun.State.FINISHED:
+            run.state = RlTrainingRun.State.FINISHED
             if run.finished_at is None:
                 run.finished_at = timezone.now()
                 update_fields.append("finished_at")
@@ -349,6 +409,8 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
             auto_started=True,
             idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
             env_name=resolved_env_name,
+            lock=resolved_lock,
+            suite_release=resolved_suite_release,
             request=request,
         )
         return {

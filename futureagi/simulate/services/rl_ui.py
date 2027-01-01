@@ -11,7 +11,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Func, IntegerField, Q
 
 from simulate.models import (
     CallLogEntry,
@@ -212,14 +212,27 @@ def delete_run(
         run.delete()
 
 
+class _JsonbArrayLength(Func):
+    function = "jsonb_array_length"
+    template = (
+        "CASE WHEN jsonb_typeof(%(expressions)s) = 'array' "
+        "THEN jsonb_array_length(%(expressions)s) ELSE 0 END"
+    )
+    output_field = IntegerField()
+
+
 def _base_sessions_qs(
     target: rl_ui_runs.UiTarget,
     *,
     defer_fields: tuple[str, ...] = ("moves", "first_message"),
+    annotate_moves_count: bool = False,
 ):
-    return rl_ui_runs.target_sessions_qs(
+    qs = rl_ui_runs.target_sessions_qs(
         target, defer_fields=defer_fields
     ).select_related("locked_version")
+    if annotate_moves_count:
+        qs = qs.annotate(_moves_count=_JsonbArrayLength("moves"))
+    return qs
 
 
 def _filtered_sessions_and_runs(
@@ -227,9 +240,14 @@ def _filtered_sessions_and_runs(
     run_filter: _RunFilter,
     *,
     defer_fields: tuple[str, ...] = ("moves", "first_message"),
+    annotate_moves_count: bool = False,
 ) -> tuple[list[RlSession], list[HostedHarnessJob]]:
     """Return outside-agent sessions and hosted-agent runs matching ``run_filter``."""
-    sessions_qs = _base_sessions_qs(target, defer_fields=defer_fields)
+    sessions_qs = _base_sessions_qs(
+        target,
+        defer_fields=defer_fields,
+        annotate_moves_count=annotate_moves_count,
+    )
     runs_qs = rl_ui_runs.target_hosted_jobs_qs(target)
 
     if run_filter.kind == "untagged":
@@ -904,7 +922,10 @@ def attempts(
     result_filter = (request.query_params.get("result") or "").strip() or None
 
     sessions, runs = _filtered_sessions_and_runs(
-        target, run_filter, defer_fields=("first_message",)
+        target,
+        run_filter,
+        defer_fields=("moves", "first_message"),
+        annotate_moves_count=True,
     )
     executions = _executions_for_runs(runs)
 
@@ -971,7 +992,7 @@ def attempts(
                 **_weighted_reward_fields(session),
                 "status": session.outcome,
                 "not_scored_reason": not_scored_reason,
-                "steps": len(session.moves or []),
+                "steps": int(getattr(session, "_moves_count", 0) or 0),
                 "credits": rl_credits.format_credits(
                     session_credits_map.get(session.id)
                 ),

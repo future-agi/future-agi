@@ -436,6 +436,28 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
                     and param.get("name") == "Idempotency-Key"
                 )
             ]
+        if "omit_parameters" in entry:
+            omit_params = entry["omit_parameters"]
+            if (
+                not isinstance(omit_params, list)
+                or not omit_params
+                or not all(isinstance(p, str) and p for p in omit_params)
+            ):
+                raise ToolGenerationError(f"Invalid omit_parameters for {name}")
+            omitted_set = set(omit_params)
+            available_optional = {
+                param.get("name")
+                for param in parameters
+                if param.get("in") != "path" and not param.get("required", False)
+            }
+            unknown = sorted(omitted_set - available_optional)
+            if unknown:
+                raise ToolGenerationError(
+                    f"Cannot omit unknown or required parameter(s) for {name}: {', '.join(unknown)}"
+                )
+            parameters = [
+                param for param in parameters if param.get("name") not in omitted_set
+            ]
         # A path parameter can take another name in the tool when the body has a
         # field of the same name, such as an environment `{id}` beside an actor `id`.
         for old, new in (entry.get("path_names") or {}).items():
