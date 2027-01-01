@@ -6,7 +6,7 @@ import structlog
 
 from accounts.models import User
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
-from agentic_eval.core.llm.llm import LLM, VertexCredentialsMissingError
+from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.types import (
     PromptGenerateLLMResponse,
@@ -234,18 +234,21 @@ class PromptGenerator:
     _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        try:
+        # Lazily constructed in _get_llm() when not configured upfront via
+        # configure_prompt_generator_llm(), so construction never fails eagerly
+        # on deployment-specific SDK client requirements.
+        self.llm: Any = None
+        self.organization_id: str | None = None
+
+    def _get_llm(self) -> Any:
+        if self.llm is None:
             self.llm = LLM(
                 model_name=self._config.model_name,
                 temperature=self._config.temperature,
                 max_tokens=self._config.max_tokens,
                 provider=self._config.provider,
             )
-        except VertexCredentialsMissingError:
-            # Self-hosted deployments without gateway or Vertex credentials
-            # attach their deployment fallback in configure_prompt_generator_llm().
-            self.llm = None
-        self.organization_id = None
+        return self.llm
 
     def generate_prompt(self, payload, call_log_row) -> dict[str, Any]:
         try:
@@ -393,7 +396,7 @@ class PromptGenerator:
         current_activity: str | None = None,
     ) -> str:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",
@@ -420,7 +423,7 @@ class PromptGenerator:
         current_activity: str | None = None,
     ) -> dict:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -451,7 +454,7 @@ class PromptGenerator:
     ) -> str:
         """Combined analysis + validation in a single LLM call."""
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",
@@ -492,7 +495,7 @@ class PromptGenerator:
 
             if ws_manager:
                 response = await _get_llm_response_async(
-                    self.llm,
+                    self._get_llm(),
                     messages,
                     True,
                     "generation_id",
@@ -528,7 +531,7 @@ class PromptGenerator:
 
             if ws_manager:
                 response = await _get_llm_response_async(
-                    self.llm,
+                    self._get_llm(),
                     messages,
                     True,
                     "generation_id",
@@ -568,7 +571,7 @@ class PromptGenerator:
 
             if ws_manager:
                 response = await _get_llm_response_async(
-                    self.llm,
+                    self._get_llm(),
                     messages,
                     True,
                     "generation_id",
@@ -589,7 +592,7 @@ class PromptGenerator:
         self, description: str, analysis: str, original_prompt: str
     ) -> dict:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -1176,7 +1179,7 @@ class PromptGenerator:
         response = ""
         if ws_manager:
             result = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1216,7 +1219,7 @@ class PromptGenerator:
         response = ""
         if ws_manager:
             result = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1260,7 +1263,7 @@ class PromptGenerator:
         response = ""
         if ws_manager:
             result = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1288,7 +1291,7 @@ class PromptGenerator:
         """Step 1: Understand user intention for prompt improvement (Sync)."""
         logger.info("Analyzing user intention for prompt improvement (Sync)")
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1319,7 +1322,7 @@ class PromptGenerator:
         """Step 2: Identify what to change vs what to preserve (Sync)."""
         logger.info("Identifying changes and preservation requirements (Sync)")
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1352,7 +1355,7 @@ class PromptGenerator:
         """Step 3: Execute the prompt improvement (Sync)."""
         logger.info("Executing prompt improvement (Sync)")
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1402,7 +1405,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1433,7 +1436,7 @@ class PromptGenerator:
             f"Generating planning for original prompt: {original_prompt} and improvement suggestions: {improvement_suggestions}"
         )
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1478,7 +1481,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 msg_type,
@@ -1507,7 +1510,7 @@ class PromptGenerator:
             )
 
         logger.info(f"Validating planning: {planning}")
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1553,7 +1556,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1584,7 +1587,7 @@ class PromptGenerator:
         logger.info(
             f"Generating prompt for original prompt: {original_prompt} and planning: {planning} and examples: {examples}"
         )
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1624,7 +1627,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1653,7 +1656,7 @@ class PromptGenerator:
         logger.info(
             f"Generating refinement planning for original prompt: {initial_prompt}"
         )
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1696,7 +1699,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1727,7 +1730,7 @@ class PromptGenerator:
         logger.info(
             f"Generating refinement prompt for original prompt: {original_prompt} and refinement planning: {refinement_planning} and examples: {examples}"
         )
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
@@ -1750,15 +1753,18 @@ class PromptSuggestionGenerator:
     _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        try:
+        self.llm: Any = None
+        self.organization_id: str | None = None
+
+    def _get_llm(self) -> Any:
+        if self.llm is None:
             self.llm = LLM(
                 model_name=self._config.model_name,
                 temperature=self._config.temperature,
                 max_tokens=self._config.max_tokens,
                 provider=self._config.provider,
             )
-        except VertexCredentialsMissingError:
-            self.llm = None
+        return self.llm
 
     def _prompt_suggestion(self, payload):
         prompt = payload.get("prompt")
@@ -1774,7 +1780,7 @@ class PromptSuggestionGenerator:
 
     def _generate_planning(self, prompt: str, example: str, feedback: str) -> str:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",
@@ -1794,7 +1800,7 @@ class PromptSuggestionGenerator:
         self, prompt: str, example: str, analysis: str
     ) -> str:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",
@@ -1811,7 +1817,7 @@ class PromptSuggestionGenerator:
 
     def _optimize_suggestion(self, generated_suggestion: str) -> str:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",

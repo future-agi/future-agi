@@ -20,6 +20,7 @@ calling the gateway or LiteLLM with an empty model ID.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,16 +95,16 @@ def _has_platform_gateway() -> bool:
 
 
 def _has_vertex_credentials() -> bool:
-    """Return True when direct Vertex AI credentials point to a non-empty file."""
+    """Return True when direct Vertex AI credentials point to a non-empty JSON object."""
     creds_path = (os.getenv("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
     project = (os.getenv("GOOGLE_CLOUD_PROJECT") or "").strip()
     if not creds_path or not project:
         return False
     try:
-        raw = Path(creds_path).read_text(encoding="utf-8").strip()
-    except OSError:
+        parsed = json.loads(Path(creds_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
-    return bool(raw and raw != "{}")
+    return isinstance(parsed, dict) and bool(parsed)
 
 
 def resolve_prompt_generate_llm_config(
@@ -129,15 +130,34 @@ def resolve_prompt_generate_llm_config(
             os.getenv("PROMPT_GENERATE_PROVIDER") or ""
         ).strip().lower() or _infer_provider(override_model)
         env_var_map = {p: env_var for p, _, env_var, _ in FALLBACK_PROVIDER_SPECS}
-        env_key = (
-            None
-            if has_gateway
-            else (
-                _lookup_env_key(env_var_map[override_provider])
-                if override_provider in env_var_map
-                else None
-            )
-        )
+        env_key: str | None = None
+        if not has_gateway:
+            if override_provider in env_var_map:
+                env_key = _lookup_env_key(env_var_map[override_provider])
+                if not env_key:
+                    raise PromptGenerateCredentialsError(
+                        f"PROMPT_GENERATE_MODEL={override_model!r} requires "
+                        f"{env_var_map[override_provider]} to be configured when "
+                        "the internal AI Gateway is not enabled."
+                    )
+            elif override_provider == DEFAULT_PLATFORM_PROVIDER:
+                if not _has_vertex_credentials():
+                    raise PromptGenerateCredentialsError(
+                        f"PROMPT_GENERATE_MODEL={override_model!r} requires "
+                        "valid GOOGLE_APPLICATION_CREDENTIALS and "
+                        "GOOGLE_CLOUD_PROJECT when the internal AI Gateway "
+                        "is not enabled."
+                    )
+            elif override_provider == "groq":
+                env_key = _lookup_env_key("GORQ_API_KEY") or _lookup_env_key(
+                    "GROQ_API_KEY"
+                )
+                if not env_key:
+                    raise PromptGenerateCredentialsError(
+                        f"PROMPT_GENERATE_MODEL={override_model!r} requires "
+                        "GORQ_API_KEY to be configured when the internal AI "
+                        "Gateway is not enabled."
+                    )
         return ResolvedPromptGenerateLLM(
             provider=override_provider,
             model_name=override_model,

@@ -8,7 +8,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
-from functools import partial, wraps
+from functools import wraps
 from types import SimpleNamespace
 from typing import Any
 
@@ -601,12 +601,13 @@ class LLM:
                 self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
                 openai_key = self.provider_api_keys.get("openai")
-                self.llm_client = OpenAI(
-                    api_key=openai_key if isinstance(openai_key, str) else None
-                )
-                self.llm_client_async = AsyncOpenAI(
-                    api_key=openai_key if isinstance(openai_key, str) else None
-                )
+                if isinstance(openai_key, str) and openai_key:
+                    self.llm_client = OpenAI(api_key=openai_key)
+                    self.llm_client_async = AsyncOpenAI(api_key=openai_key)
+                else:
+                    # Leave direct SDK clients unset when no OpenAI key is configured;
+                    # internal gateway routing still works without a direct vendor key.
+                    self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
         elif self.provider == "anthropic":
             if isinstance(api_key, dict):
                 anthropic_key: str | None = _dict_api_key(api_key)
@@ -717,18 +718,37 @@ class LLM:
             self._missing_vertex_variable = next(
                 (name for name in VERTEX_ENV_VARIABLES if not os.getenv(name)), None
             )
+            self._vertex_client_init_error: Exception | None = None
             if self._missing_vertex_variable is not None:
                 # No direct client. A gateway can still serve the calls; with
                 # no gateway either, this is refused below.
                 self.llm_client = None  # type: ignore[assignment]
                 self.llm_client_async = None  # type: ignore[assignment]
             else:
-                self.llm_client = genai.Client(
-                    http_options=HttpOptions(api_version="v1")
-                )  # type: ignore[assignment]
-                self.llm_client_async = genai.Client(
-                    http_options=HttpOptions(api_version="v1")
-                )  # type: ignore[assignment]
+                vertex_location = (
+                    ModelConfigs.get_vertex_location(self.model_name)
+                    or os.getenv("GOOGLE_CLOUD_LOCATION")
+                    or "global"
+                )
+                try:
+                    self.llm_client = genai.Client(
+                        vertexai=True,
+                        project=os.getenv("GOOGLE_CLOUD_PROJECT"),
+                        location=vertex_location,
+                        http_options=HttpOptions(api_version="v1"),
+                    )  # type: ignore[assignment]
+                    self.llm_client_async = genai.Client(
+                        vertexai=True,
+                        project=os.getenv("GOOGLE_CLOUD_PROJECT"),
+                        location=vertex_location,
+                        http_options=HttpOptions(api_version="v1"),
+                    )  # type: ignore[assignment]
+                except Exception as exc:
+                    # Invalid/placeholder local Vertex credentials must not prevent
+                    # gateway-backed LLM instances from initializing.
+                    self._vertex_client_init_error = exc
+                    self.llm_client = None  # type: ignore[assignment]
+                    self.llm_client_async = None  # type: ignore[assignment]
 
         # Initialize gateway client for internal LLM routing (all providers)
         self._gateway_client = None
@@ -758,6 +778,9 @@ class LLM:
 
         if self._gateway_client is None and self._async_gateway_client is None:
             self._require_vertex_credentials()
+            vertex_init_err = getattr(self, "_vertex_client_init_error", None)
+            if vertex_init_err is not None:
+                raise vertex_init_err
 
     def _require_vertex_credentials(self) -> None:
         """Raise when a direct Vertex AI request has no deployment credentials.
@@ -1133,6 +1156,28 @@ class LLM:
             )
             return None
 
+    def _uses_caller_api_key(self) -> bool:
+        """True when an explicit caller/org BYOK credential is set (not a deployment env var)."""
+        if getattr(self, "_caller_supplied_api_key", None) is not None:
+            return True
+        raw_key = getattr(self, "api_key", None)
+        if isinstance(raw_key, dict):
+            return True
+        if not hasattr(self, "_caller_supplied_api_key") or getattr(
+            self, "org_id", None
+        ):
+            return bool(raw_key)
+        return False
+
+    @staticmethod
+    def _is_cloud_deployment() -> bool:
+        try:
+            from ee.usage.deployment import DeploymentMode
+
+            return bool(DeploymentMode.is_cloud())
+        except Exception:
+            return False
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -1175,11 +1220,12 @@ class LLM:
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
 
-        if getattr(self, "api_key", None):
+        if self._uses_caller_api_key():
             return self._try_org_byok_gateway_completion(
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
-        if not getattr(self, "_gateway_client", None):
+        base_gateway_client = getattr(self, "_gateway_client", None)
+        if base_gateway_client is None:
             return None
 
         extra_headers = {}
@@ -1192,12 +1238,12 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
-        from agentcc.services.platform_key import is_org_rule_refusal
+        from agentcc.services.platform_key import is_gateway_policy_refusal
 
         last_error: BaseException | None = None
         all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
-            gateway_client = self._gateway_client
+            gateway_client = base_gateway_client
             if deadline_monotonic is not None:
                 remaining = deadline_monotonic - time.monotonic()
                 if remaining <= 0:
@@ -1223,7 +1269,9 @@ class LLM:
             try:
                 response = gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
-                if is_org_rule_refusal(gw_err):
+                if isinstance(
+                    gw_err, ProviderRequestRefusalError
+                ) or is_gateway_policy_refusal(gw_err):
                     raise
                 last_error = gw_err
                 if not _is_gateway_transport_error(gw_err):
@@ -1377,11 +1425,12 @@ class LLM:
         if managed_response is not None:
             return managed_response
 
-        if getattr(self, "api_key", None):
+        if self._uses_caller_api_key():
             return await self._try_org_byok_gateway_completion_async(
                 payload, tools=tools
             )
-        if not getattr(self, "_async_gateway_client", None):
+        gateway_client = getattr(self, "_async_gateway_client", None)
+        if gateway_client is None:
             return None
 
         extra_headers = {}
@@ -1394,18 +1443,22 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
-        from agentcc.services.platform_key import is_org_rule_refusal
+        from agentcc.services.platform_key import is_gateway_policy_refusal
 
+        last_gw_err: Exception | None = None
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
                 return await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    self._async_gateway_client.chat.completions.create,
+                    gateway_client.chat.completions.create,
                     **kwargs,
                 )
             except Exception as gw_err:
-                if is_org_rule_refusal(gw_err):
+                last_gw_err = gw_err
+                if isinstance(
+                    gw_err, ProviderRequestRefusalError
+                ) or is_gateway_policy_refusal(gw_err):
                     raise
                 logger.warning(
                     "async_gateway_attempt_failed",
@@ -1418,6 +1471,13 @@ class LLM:
                 )
                 if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
                     await asyncio.sleep(self.GATEWAY_RETRY_BACKOFF[attempt])
+        if (
+            self._is_cloud_deployment()
+            and direct_job is not None
+            and last_gw_err is not None
+        ):
+            self._raise_if_non_retryable_client_error(last_gw_err)
+            raise last_gw_err
         return None
 
     async def _try_gateway_stream_async(
@@ -1427,18 +1487,20 @@ class LLM:
         direct_job=None,
         ws_manager=None,
         current_activity: str | None = None,
+        on_stream_start=None,
     ) -> Any | None:
         """Stream an internal platform completion through the AgentCC gateway.
 
         Returns the final streamed text when ``direct_job`` is active (after
         ``direct_metering.consume_stream`` has emitted all WebSocket frames and
         recorded exact usage), the open async stream when ``direct_job`` is
-        ``None``, or ``None`` if the gateway cannot open the stream and the
-        caller may fall back to direct provider streaming.
+        ``None``, or ``None`` if the gateway cannot open the stream on a
+        non-Cloud deployment that may fall back to direct provider streaming.
         """
-        if getattr(self, "api_key", None):
+        if self._uses_caller_api_key():
             return None
-        if not getattr(self, "_async_gateway_client", None):
+        gateway_client = getattr(self, "_async_gateway_client", None)
+        if gateway_client is None:
             return None
 
         stream_payload = dict(payload)
@@ -1461,7 +1523,15 @@ class LLM:
             extra_headers=extra_headers or None,
         )
 
-        from agentcc.services.platform_key import is_org_rule_refusal
+        from agentcc.services.platform_key import is_gateway_policy_refusal
+
+        def _must_fail_closed(err: BaseException) -> bool:
+            return (
+                isinstance(err, ProviderRequestRefusalError)
+                or is_gateway_policy_refusal(err)
+                or self._is_non_retryable_client_error(err)[0]
+                or self._is_cloud_deployment()
+            )
 
         if direct_job is not None:
             stream_started = False
@@ -1469,6 +1539,8 @@ class LLM:
             async def _consume_gateway_stream(call, stream):
                 nonlocal stream_started
                 stream_started = True
+                if callable(on_stream_start):
+                    on_stream_start()
                 return await direct_metering.consume_stream(
                     self, ws_manager, current_activity or "", call, stream
                 )
@@ -1477,14 +1549,17 @@ class LLM:
                 return await direct_metering.dispatch(
                     direct_job,
                     kwargs,
-                    self._async_gateway_client.chat.completions.create,
+                    gateway_client.chat.completions.create,
                     consume=_consume_gateway_stream,
                     **kwargs,
                 )
             except asyncio.CancelledError:
                 raise
             except Exception as gw_err:
-                if stream_started or is_org_rule_refusal(gw_err):
+                if stream_started:
+                    raise
+                if _must_fail_closed(gw_err):
+                    self._raise_if_non_retryable_client_error(gw_err)
                     raise
                 logger.warning(
                     "async_gateway_stream_failed",
@@ -1494,11 +1569,12 @@ class LLM:
                 return None
 
         try:
-            return await self._async_gateway_client.chat.completions.create(**kwargs)
+            return await gateway_client.chat.completions.create(**kwargs)
         except asyncio.CancelledError:
             raise
         except Exception as gw_err:
-            if is_org_rule_refusal(gw_err):
+            if _must_fail_closed(gw_err):
+                self._raise_if_non_retryable_client_error(gw_err)
                 raise
             logger.warning(
                 "async_gateway_stream_failed",
@@ -1515,6 +1591,7 @@ class LLM:
         type: str | None,
         uuid: str | None,
         current_activity: str | None,
+        on_stream_start=None,
     ) -> str:
         """Consume an async OpenAI-compatible stream and forward chunks to ``ws_manager``."""
         import inspect
@@ -1525,6 +1602,8 @@ class LLM:
         usage_chunk = None
 
         try:
+            if callable(on_stream_start):
+                on_stream_start()
             # Send started message
             if type in ("improve_id", "improve_prompt"):
                 await ws_manager.send_improve_prompt_activity_message(
@@ -1566,6 +1645,10 @@ class LLM:
                                     if await ws_manager.is_improve_prompt_stopped(
                                         uuid or ""
                                     ):
+                                        if usage_chunk is not None:
+                                            self._record_call(
+                                                usage_chunk, cost_response=None
+                                            )
                                         await ws_manager.send_improve_prompt_activity_message(
                                             improve_id=uuid or "",
                                             current_activity=current_activity or "",
@@ -1573,11 +1656,15 @@ class LLM:
                                             chunk=response_content,
                                             chunk_pos=chunk_pos,
                                         )
-                                        return response_content
+                                        raise asyncio.CancelledError
                                 elif type in ("generation_id", "generate_prompt"):
                                     if await ws_manager.is_generate_prompt_stopped(
                                         uuid or ""
                                     ):
+                                        if usage_chunk is not None:
+                                            self._record_call(
+                                                usage_chunk, cost_response=None
+                                            )
                                         await ws_manager.send_generate_prompt_activity_message(
                                             generation_id=uuid or "",
                                             current_activity=current_activity or "",
@@ -1585,7 +1672,7 @@ class LLM:
                                             chunk=response_content,
                                             chunk_pos=chunk_pos,
                                         )
-                                        return response_content
+                                        raise asyncio.CancelledError
 
                                 # Send chunk via ws_manager
                                 if type in ("improve_id", "improve_prompt"):
@@ -1616,6 +1703,8 @@ class LLM:
                                         "current_activity": current_activity,
                                     }
                                     await ws_manager._send_to_channel(message)
+                except asyncio.CancelledError:
+                    raise
                 except Exception as e:
                     logger.exception(f"An error occurred during streaming: {str(e)}")
                     raise e
@@ -1978,9 +2067,6 @@ class LLM:
         refused: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
-                if self.provider == "vertex_ai":
-                    payload.pop("max_tokens", None)
-
                 litellm.set_verbose = False
                 managed_transport = self._requires_managed_transport(
                     payload.get("model")
@@ -2026,6 +2112,9 @@ class LLM:
                             raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
+
+                    if self.provider == "vertex_ai":
+                        payload.pop("max_tokens", None)
 
                     self._require_vertex_credentials()
                     if streaming:
@@ -2372,12 +2461,16 @@ class LLM:
             return self._managed_route_content(response)
 
         refused: Exception | None = None
+        stream_committed = False
+        cloud_gateway_failed: Exception | None = None
+
+        def _mark_stream_committed() -> None:
+            nonlocal stream_committed
+            stream_committed = True
+
         for attempt in range(MAX_RETRIES):
             direct_metering.check_live(direct_job)
             try:
-                if self.provider == "vertex_ai":
-                    payload.pop("max_tokens", None)
-
                 litellm.set_verbose = False
                 managed_transport = self._requires_managed_transport(
                     payload.get("model")
@@ -2433,7 +2526,7 @@ class LLM:
                                 raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
-                    elif not getattr(self, "api_key", None) and getattr(
+                    elif not self._uses_caller_api_key() and getattr(
                         self, "_async_gateway_client", None
                     ):
                         gw_stream = await self._try_gateway_stream_async(
@@ -2441,6 +2534,7 @@ class LLM:
                             direct_job=direct_job,
                             ws_manager=ws_manager,
                             current_activity=current_activity,
+                            on_stream_start=_mark_stream_committed,
                         )
                         if gw_stream is not None:
                             if direct_job is not None:
@@ -2453,7 +2547,11 @@ class LLM:
                                 type=type,
                                 uuid=uuid,
                                 current_activity=current_activity,
+                                on_stream_start=_mark_stream_committed,
                             )
+
+                    if self.provider == "vertex_ai":
+                        payload.pop("max_tokens", None)
 
                     self._require_vertex_credentials()
                     if streaming and ws_manager:
@@ -2477,18 +2575,18 @@ class LLM:
                         payload.setdefault(key_arg, key_val)
 
                     direct_stream = direct_job is not None and streaming
+
+                    async def _consume_direct_stream(call, stream):
+                        _mark_stream_committed()
+                        return await direct_metering.consume_stream(
+                            self, ws_manager, current_activity or "", call, stream
+                        )
+
                     response = await direct_metering.dispatch(
                         direct_job,
                         payload,
                         litellm.acompletion,
-                        consume=partial(
-                            direct_metering.consume_stream,
-                            self,
-                            ws_manager,
-                            current_activity or "",
-                        )
-                        if direct_stream
-                        else None,
+                        consume=_consume_direct_stream if direct_stream else None,
                         **payload,
                         drop_params=True,
                         timeout=LITELLM_REQUEST_TIMEOUT,
@@ -2506,6 +2604,7 @@ class LLM:
                             type=type,
                             uuid=uuid,
                             current_activity=current_activity,
+                            on_stream_start=_mark_stream_committed,
                         )
 
                     self._validate_judge_choice(response)
@@ -2523,10 +2622,21 @@ class LLM:
                 raise
             except Exception as e:
                 direct_metering.check_live(direct_job)
+                if stream_committed:
+                    raise
                 if self._requires_managed_transport(payload.get("model")):
                     if direct_job is not None:
                         raise ValueError("Direct prompt provider failed") from None
                     raise
+                from agentcc.services.platform_key import is_gateway_policy_refusal
+
+                if is_gateway_policy_refusal(e) or (
+                    self._is_cloud_deployment()
+                    and not self._uses_caller_api_key()
+                    and getattr(self, "_async_gateway_client", None) is not None
+                    and (direct_job is not None or (streaming and ws_manager))
+                ):
+                    cloud_gateway_failed = e
                 if direct_job is not None:
                     logger.warning(
                         "direct_prompt_provider_error",
@@ -2557,6 +2667,10 @@ class LLM:
                     break
 
                 await asyncio.sleep(RETRY_DELAY)
+
+        if cloud_gateway_failed is not None:
+            self._raise_if_non_retryable_client_error(cloud_gateway_failed)
+            raise cloud_gateway_failed
 
         try:
             if direct_job is not None:

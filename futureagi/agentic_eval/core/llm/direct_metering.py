@@ -57,6 +57,8 @@ def _actual(model, response):
         return None
     try:
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            billable_count,
+            cached_prompt_tokens,
             calculate_total_cost,
         )
 
@@ -66,6 +68,14 @@ def _actual(model, response):
         }
         if any(type(value) is not int or value < 0 for value in tokens.values()):
             return None
+        cache_read = min(cached_prompt_tokens(usage), tokens["prompt_tokens"])
+        cache_create = int(
+            billable_count(getattr(usage, "cache_creation_input_tokens", 0))
+        )
+        if cache_read:
+            tokens["cache_read_input_tokens"] = cache_read
+        if cache_create:
+            tokens["cache_creation_input_tokens"] = cache_create
         catalog = calculate_total_cost(model, tokens, platform=True)
         cost = catalog["total_cost"]
         if catalog["pricing_source"] == "default":
@@ -144,6 +154,8 @@ async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
         choice = response.choices[0] if getattr(response, "choices", None) else None
         if getattr(choice, "finish_reason", None) != "stop":
             raise ValueError("Prompt provider did not confirm completion")
+        if not call.has_usage or call.row["actual_cost"] is None:
+            raise ValueError("Prompt provider did not report billable usage")
         return response
     except asyncio.CancelledError:
         call.interrupt()
@@ -184,6 +196,8 @@ async def consume_stream(llm, manager, activity, call, stream):
             pos += 1
         if finish_reason != "stop":
             raise ValueError("Prompt provider did not confirm completion")
+        if not call.has_usage or call.row["actual_cost"] is None:
+            raise ValueError("Prompt provider did not report billable usage")
         if usage_chunk is not None:
             llm._record_call(usage_chunk, cost_response=None)
         # Stage only the position. The manager releases this activity with

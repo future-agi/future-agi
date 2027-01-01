@@ -4710,11 +4710,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 request.user, "organization", None
             )
             org_id = str(org_obj.id) if org_obj is not None else None
-            ws_id = (
-                str(request.workspace.id)
-                if getattr(request, "workspace", None) is not None
-                else None
-            )
+            workspace = getattr(request, "workspace", None)
+            ws_id = str(workspace.id) if workspace is not None else None
             prompt_agent = PromptSuggestionGenerator()
             try:
                 configure_prompt_generator_llm(
@@ -4724,7 +4721,143 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             except PromptGenerateCredentialsError as exc:
                 return self._gm.bad_request(str(exc))
-            optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
+
+            # Admit and meter Prompt Suggestions against AI credits.
+            _check_usage: Any = None
+            _BillingEventType: Any = None
+            _UsageEvent: Any = None
+            _BillingConfig: Any = None
+            _emit: Any = None
+            _refund: Any = None
+            _llm_usage_properties: Any = None
+            try:
+                from ee.usage.schemas.event_types import (
+                    BillingEventType as _BillingEventType,
+                )
+                from ee.usage.schemas.events import UsageEvent as _UsageEvent
+                from ee.usage.services.config import BillingConfig as _BillingConfig
+                from ee.usage.services.emitter import emit as _emit
+                from ee.usage.services.metering import check_usage as _check_usage
+                from ee.usage.utils.event_properties import (
+                    llm_usage_properties as _llm_usage_properties,
+                )
+                from ee.usage.utils.usage_entries import (
+                    refund_cost_for_api_call as _refund,
+                )
+            except ImportError:
+                pass
+
+            if (
+                callable(_check_usage)
+                and _BillingEventType is not None
+                and org_obj is not None
+            ):
+                usage_check = _check_usage(
+                    str(org_obj.id),
+                    _BillingEventType.AI_PROMPT_IMPROVEMENT,
+                )
+                if not usage_check.allowed:
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
+                        {
+                            "message": usage_check.reason or "Usage limit exceeded",
+                            "error_code": "USAGE_LIMIT_EXCEEDED",
+                        },
+                    )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
+
+            call_log_row = None
+            if log_and_deduct_cost_for_api_request is not None and org_obj is not None:
+                input_text = f"{prompt}\n{explanation}"
+                call_log_row = log_and_deduct_cost_for_api_request(
+                    org_obj,
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    config={
+                        "input_tokens": (
+                            count_text_tokens(input_text)
+                            if callable(count_text_tokens)
+                            else 0
+                        )
+                    },
+                    source="analyze_prompt",
+                    workspace=workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
+                ):
+                    return self._gm.bad_request(
+                        get_error_message("INSUFFICIENT_CREDITS")
+                    )
+
+            try:
+                optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
+            except Exception:
+                if call_log_row is not None:
+                    call_log_row.status = APICallStatusChoices.ERROR.value
+                    call_log_row.save(update_fields=["status"])
+                    if (
+                        callable(_refund)
+                        and getattr(call_log_row, "deducted_cost", 0) > 0
+                    ):
+                        _refund(call_log_row)
+                raise
+
+            if call_log_row is not None:
+                existing_cfg = call_log_row.config or {}
+                if isinstance(existing_cfg, str):
+                    try:
+                        existing_cfg = json.loads(existing_cfg)
+                    except ValueError:
+                        existing_cfg = {}
+                existing_cfg["output_tokens"] = (
+                    count_text_tokens(str(optimized_suggestion or ""))
+                    if callable(count_text_tokens)
+                    else 0
+                )
+                call_log_row.config = json.dumps(existing_cfg, default=str)
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save(update_fields=["config", "status"])
+
+            agent_llm = getattr(prompt_agent, "llm", None)
+            if (
+                org_obj is not None
+                and agent_llm is not None
+                and callable(_emit)
+                and _UsageEvent is not None
+                and _BillingEventType is not None
+                and _BillingConfig is not None
+            ):
+                llm_cost = getattr(agent_llm, "cost", None) or {}
+                actual_cost = llm_cost.get("total_cost")
+                if actual_cost is not None:
+                    usage_props = (
+                        _llm_usage_properties(prompt_agent)
+                        if callable(_llm_usage_properties)
+                        else {}
+                    )
+                    _emit(
+                        _UsageEvent(
+                            event_id=single_run_event_id(),
+                            org_id=str(org_obj.id),
+                            event_type=_BillingEventType.AI_PROMPT_IMPROVEMENT,
+                            amount=_BillingConfig.get().calculate_ai_credits(
+                                actual_cost
+                            ),
+                            properties={
+                                "source": "analyze_prompt",
+                                "workspace_id": str(ws_id or ""),
+                                "raw_cost_usd": str(actual_cost),
+                                **usage_props,
+                            },
+                        )
+                    )
+                else:
+                    logger.error(
+                        "analyze_prompt_billing_reconciliation",
+                        organization_id=str(org_obj.id),
+                    )
 
             # Return the analysis results
             return self._gm.success_response(
