@@ -488,17 +488,6 @@ const c8SignedOut = {
     secondary: signIn,
   },
 };
-const c8ReauthRequired = {
-  ...c8OverService,
-  check: {
-    ...c8OverService.check,
-    lines: [
-      `Couldn't confirm availability — tried ${t}`,
-      "Future AGI needs a recent check that it's you. Confirm it's you if the page asks, then check again.",
-    ],
-    secondary: null,
-  },
-};
 
 const omegaAgent = {
   ...base,
@@ -623,7 +612,6 @@ export {
   c6,
   c7,
   c8OverService,
-  c8ReauthRequired,
   c8SignedOut,
   check,
   confirmed,

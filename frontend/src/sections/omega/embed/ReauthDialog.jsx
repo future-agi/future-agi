@@ -40,13 +40,23 @@ const ANY_METHOD = Object.freeze({
   password: true,
   passkey: true,
   provider: null,
+  singleSignOn: false,
 });
 
-// What the dialog says and offers. Someone who signs in with Google, GitHub or
+// What the dialog says and offers. A session of the organization's single
+// sign-on can make no such check, so nothing is offered in it, not even for an
+// account that has a password. Someone who signs in with Google, GitHub or
 // Microsoft can have neither a password nor a passkey. Signing in there again
 // is not a step-up, so the dialog does not offer it: a passkey is the way.
 function describeWays({ reason, methods, passkeySupported }) {
-  const { password, provider } = methods;
+  const { password, provider, singleSignOn } = methods;
+  if (singleSignOn) {
+    return {
+      password: false,
+      passkey: false,
+      explanation: `${REAUTH_NEEDS[reason]} Your organization's single sign-on started this session, so it can't make that check. To run a command, sign out and sign in with your own password or passkey.`,
+    };
+  }
   const passkey = methods.passkey && passkeySupported;
   if (passkey || (password && !provider)) return { password, passkey };
   if (password) {
@@ -133,6 +143,7 @@ export function useReauthPrompt({
           password: read.password,
           passkey: read.passkey === true,
           provider: read.provider ?? null,
+          singleSignOn: read.singleSignOn === true,
         };
       }
     } catch {
@@ -216,7 +227,10 @@ export function useReauthPrompt({
 
   // Back on this tab, maybe with the passkey just added in the settings.
   const canGainPasskey =
-    shown?.phase === "choose" && passkeySupported && !ways.passkey;
+    shown?.phase === "choose" &&
+    passkeySupported &&
+    !ways.passkey &&
+    !shown.methods.singleSignOn;
   useEffect(() => {
     if (!canGainPasskey) return undefined;
     const look = () => {
@@ -254,31 +268,20 @@ export default function ReauthDialog({
   title,
   phase,
   explanation = "Confirm it's you to continue.",
-  note,
   password: takesPassword = true,
   passkey,
   settingsNote,
-  signInLabel,
-  leaving = false,
   onPassword,
   onPasskey,
-  onSignIn,
   onOpenSettings,
   onCancel,
 }) {
   const [password, setPassword] = useState("");
-  const working = phase === "working" || leaving;
+  const working = phase === "working";
   const failed = phase === "failed";
   const checking = phase === "checking";
   return (
-    // Once the provider is opening there is nothing left to cancel: closing
-    // this would not stop the sign-out that follows.
-    <ClosableDialog
-      open
-      onClose={leaving ? undefined : onCancel}
-      maxWidth="xs"
-      fullWidth
-    >
+    <ClosableDialog open onClose={onCancel} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         {title}
       </DialogTitle>
@@ -294,11 +297,6 @@ export default function ReauthDialog({
           )}
           {!failed && !checking && (
             <>
-              {note && (
-                <Typography variant="body2" color="error" role="alert">
-                  {note}
-                </Typography>
-              )}
               {takesPassword && (
                 <TextField
                   size="small"
@@ -328,23 +326,6 @@ export default function ReauthDialog({
                   Use a passkey
                 </Button>
               )}
-              {onSignIn && (
-                <Stack spacing={0.5}>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="inherit"
-                    disabled={working}
-                    onClick={() => onSignIn()}
-                  >
-                    {signInLabel}
-                  </Button>
-                  <Typography variant="s2" color="text.secondary">
-                    Signing in again leaves this page and brings you back to it.
-                    Copy what you typed first.
-                  </Typography>
-                </Stack>
-              )}
               {onOpenSettings && (
                 <Stack spacing={0.5}>
                   <Button
@@ -370,7 +351,6 @@ export default function ReauthDialog({
           size="small"
           variant="outlined"
           color="inherit"
-          disabled={leaving}
           onClick={onCancel}
         >
           {failed ? "Close" : "Cancel"}
@@ -397,20 +377,13 @@ ReauthDialog.propTypes = {
     .isRequired,
   /** What this is for, or why this account cannot confirm yet. */
   explanation: PropTypes.string,
-  /** Why the last try did not work, above the fields for the next one. */
-  note: PropTypes.string,
   /** Offer the password field; off for an account that has none. */
   password: PropTypes.bool,
   passkey: PropTypes.bool,
   /** Below the way to the profile settings: what to do there. */
   settingsNote: PropTypes.string,
-  signInLabel: PropTypes.string,
-  /** The new sign-in is opening: nothing else can be started or cancelled. */
-  leaving: PropTypes.bool,
   onPassword: PropTypes.func.isRequired,
   onPasskey: PropTypes.func.isRequired,
-  /** Offer a new sign-in too, named by `signInLabel`; none without it. */
-  onSignIn: PropTypes.func,
   /** Offer the profile settings, where a passkey is added; none without it. */
   onOpenSettings: PropTypes.func,
   onCancel: PropTypes.func.isRequired,

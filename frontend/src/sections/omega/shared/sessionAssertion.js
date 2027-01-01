@@ -1,14 +1,9 @@
 import axios from "src/utils/axios";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { OLD_API_REAUTH_CODE } from "src/utils/omega-old-api";
 
-import {
-  OMEGA_STATE,
-  OmegaError,
-  describeBody,
-  isReauthNeeded,
-} from "./omegaStates";
+import { OMEGA_STATE, OmegaError, describeBody } from "./omegaStates";
 import { customerCopy, retryAfterSeconds } from "./omegaReasons";
-import { accepted, begin, refused } from "./reauthSignal";
 
 /**
  * Customer assertions come from FutureAGI's own backend:
@@ -25,8 +20,8 @@ export const OMEGA_AUDIENCE = "omega-squad";
 export const SESSION_EXCHANGE_PATH = uncontractedApiPath(
   "/accounts/omega/session-exchange/",
 );
-/** The session is good, and its last password or passkey check is too old. */
-export const REAUTH_REQUIRED_CODE = "omega_reauthentication_required";
+/** A session support started for the person: live, but never the person's own. */
+export const SUPPORT_SESSION_CODE = "support_session";
 
 /**
  * Status, body and headers of a failed exchange, whichever way it was thrown.
@@ -58,10 +53,10 @@ export function exchangeAnswer(error) {
 
 /**
  * The exchange's refusals in Future AGI copy. 401: the browser session ended
- * (the host's login flow takes over), or, by its code, Omega wants a recent
- * check that it's this person. 403: a viewer, no compatible role, or a
- * stale or foreign workspace selection. 429: too many sign-ins this minute.
- * 503 or no answer: Omega is not available on this backend right now.
+ * (the host's login flow takes over). 403: support started the session, a
+ * viewer, no compatible role, or a stale or foreign workspace selection.
+ * 429: too many sign-ins this minute. 503, no answer, or an older API that
+ * refuses a live session: Omega is not available on this backend right now.
  */
 function mintFailure({ status, body, headers }) {
   const { code } = describeBody(body);
@@ -73,10 +68,9 @@ function mintFailure({ status, body, headers }) {
       ? headers.get("retry-after")
       : headers?.["retry-after"];
   const retryAfter = retryAfterSeconds(header, body);
-  if (status === 401 && code === REAUTH_REQUIRED_CODE) {
-    return new OmegaError({ state: OMEGA_STATE.REAUTH, status, code });
-  }
-  if (status === 401) {
+  const isSupport =
+    (status === 401 || status === 403) && code === SUPPORT_SESSION_CODE;
+  if (status === 401 && !isSupport && code !== OLD_API_REAUTH_CODE) {
     return new OmegaError({
       state: OMEGA_STATE.SIGNED_OUT,
       status,
@@ -84,7 +78,8 @@ function mintFailure({ status, body, headers }) {
     });
   }
   let mapped;
-  if (status === 403)
+  if (isSupport) mapped = SUPPORT_SESSION_CODE;
+  else if (status === 403)
     mapped =
       code === "omega_viewer_not_admitted" ? code : "session_exchange_refused";
   else if (status === 429) mapped = "session_exchange_throttled";
@@ -118,9 +113,6 @@ function keyTimeout(changes) {
 }
 
 /**
- * Every request of the tabs gets its key here, so this is also where the page
- * learns that Omega wants a confirmation, and that it got one (reauthSignal.js).
- *
  * @param {{ post?: (url: string, body: object, config: object) => Promise<{ data: object }>, now?: () => number }} [deps]
  * @returns {(request?: { changes?: boolean }) => Promise<{ token: string, expiresAt: number }>}
  */
@@ -129,7 +121,6 @@ export function createAssertionMinter({
   now = () => Date.now(),
 } = {}) {
   return async function mintAssertion({ changes = false } = {}) {
-    const request = begin();
     let response;
     try {
       response = await post(
@@ -138,9 +129,7 @@ export function createAssertionMinter({
         { timeout: keyTimeout(changes) },
       );
     } catch (error) {
-      const failure = mintFailure(exchangeAnswer(error));
-      if (isReauthNeeded(failure)) refused(request, { changes });
-      throw failure;
+      throw mintFailure(exchangeAnswer(error));
     }
     const data = response?.data || {};
     if (
@@ -156,7 +145,6 @@ export function createAssertionMinter({
           "Future AGI couldn't start an Omega session just now. Try again in a moment.",
       });
     }
-    accepted(request);
     const lifetime = Number.isInteger(data.expiresIn) ? data.expiresIn : 0;
     return { token: data.accessToken, expiresAt: now() + lifetime * 1000 };
   };

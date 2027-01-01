@@ -16,7 +16,6 @@ import { useSnackbar } from "notistack";
 import { Link as RouterLink } from "react-router-dom";
 
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
-import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
 import { replayBlockProps } from "src/utils/replay-block";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
@@ -340,14 +339,11 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
 
   const putWithoutQuestion = async (payload) => {
     const change = JSON.stringify(payload);
-    const wasUnanswered = unansweredRef.current === change;
     unansweredRef.current = "";
     try {
       return await putScaling(payload);
     } catch (err) {
-      // Turned back for a confirmation, it says nothing about the one before.
-      if (isRetryable(err) || (wasUnanswered && isReauthNeeded(err)))
-        unansweredRef.current = change;
+      if (isRetryable(err)) unansweredRef.current = change;
       throw err;
     }
   };

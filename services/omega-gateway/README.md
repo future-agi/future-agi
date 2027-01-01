@@ -331,7 +331,11 @@ opaque FutureAGI browser access token in `Authorization: Bearer …` and the bod
   with `Retry-After`. The observe-target lookup is limited to 60 a minute per API key, counted
   before the secret is compared, and the secret is compared in constant time after a lookup by
   the key's public id.
-- Refused: API keys, cookies alone, refresh/revoked/expired tokens, inactive users, and
+- Any browser session Future AGI itself still accepts is accepted, however the person signed in
+  (password, passkey, social, SAML) and however long ago. `auth_time` is present only when Future
+  AGI checked a credential itself, and may be old. A check dated in the future is left out.
+- Refused: cookies alone, refresh/revoked/expired tokens, sessions support started (`403`, code
+  `support_session`), password reset links, inactive users, and
   `X-Organization-Id`/`X-Workspace-Id` selections that differ from the resolved context.
 - Off (503) unless `OMEGA_SQUAD_DELEGATION_ISSUER` (https), `OMEGA_SQUAD_DELEGATION_KEY_ID`
   and `OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE` (absolute path to a regular RSA-2048+ PEM

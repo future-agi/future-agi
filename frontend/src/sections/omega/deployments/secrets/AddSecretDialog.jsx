@@ -10,7 +10,6 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 
 import {
   SECRET_KINDS,
@@ -37,7 +36,6 @@ export default function AddSecretDialog({
   const [form, setForm] = useState(EMPTY);
   const [tried, setTried] = useState(false);
   const add = useAddSecret();
-  const note = useReauthNote(add.error, "Press Save secret to save it.");
   const problems = addSecretProblems(form, takenNames);
   const show = (field) =>
     tried || form[field] ? problems[`${field}Error`] : null;
@@ -122,11 +120,9 @@ export default function AddSecretDialog({
               severity="error"
               variant="outlined"
               data-testid="add-secret-error"
-              action={note?.action}
             >
-              {note?.text ?? add.error.message}{" "}
+              {add.error.message}{" "}
               {afterFailure(add.error, {
-                resent: add.resent,
                 refused: "Nothing was saved.",
                 unknown: "Save again: the vault adds the same entry only once.",
               })}

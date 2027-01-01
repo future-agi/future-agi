@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
-import { errorToShow } from "src/sections/omega/shared/omegaStates";
 
 import { useActivity } from "../api/queries";
 import SandboxErrorState from "../components/SandboxErrorState";
@@ -121,7 +120,7 @@ function detailText(line, { done }) {
 export default function ActivityTab({ sandbox }) {
   const activity = useActivity(sandbox.id);
   if (activity.isLoading) return <LoadingRows rows={4} />;
-  const error = errorToShow(activity);
+  const error = activity.error;
   if (error)
     return (
       <SandboxErrorState

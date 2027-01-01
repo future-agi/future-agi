@@ -9,7 +9,6 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 
 import { afterFailure } from "../lib/secretForm";
 import { useRevokeSecret } from "./useSecrets";
@@ -27,7 +26,6 @@ export default function DeleteSecretDialog({ secret: open, onClose }) {
   const secret = open ?? last.current;
   const [typed, setTyped] = useState("");
   const revoke = useRevokeSecret();
-  const note = useReauthNote(revoke.error, "Press Delete to delete it.");
   const used = secret?.bindingCount ?? 0;
   const unused = secret?.lastUsedAt
     ? "Nothing uses it now."
@@ -52,7 +50,12 @@ export default function DeleteSecretDialog({ secret: open, onClose }) {
     );
 
   return (
-    <ClosableDialog open={Boolean(open)} onClose={close} maxWidth="xs" fullWidth>
+    <ClosableDialog
+      open={Boolean(open)}
+      onClose={close}
+      maxWidth="xs"
+      fullWidth
+    >
       <DialogTitle
         sx={{ typography: "m1", fontWeight: 600, overflowWrap: "anywhere" }}
       >
@@ -86,11 +89,9 @@ export default function DeleteSecretDialog({ secret: open, onClose }) {
             severity="error"
             variant="outlined"
             data-testid="delete-secret-error"
-            action={note?.action}
           >
-            {note?.text ?? revoke.error.message}{" "}
+            {revoke.error.message}{" "}
             {afterFailure(revoke.error, {
-              resent: revoke.resent,
               refused: "The secret is unchanged.",
               unknown:
                 "If it did not go through, the secret is unchanged. Deleting again is safe.",

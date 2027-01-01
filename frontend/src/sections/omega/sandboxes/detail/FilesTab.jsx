@@ -16,8 +16,6 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import { OMEGA_STATE } from "src/sections/omega/shared";
-import { errorToShow } from "src/sections/omega/shared/omegaStates";
-import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 
 import {
   sandboxKeys,
@@ -569,8 +567,7 @@ export default function FilesTab({ sandbox }) {
   const [asking, setAsking] = useState(false);
   const [sort, setSort] = useState(null);
   const listing = useFileList(sandbox.id, dir, live);
-  const readError = errorToShow(listing);
-  const { needed } = useOmegaReauth();
+  const readError = listing.error;
   const api = useSandboxesApi();
   const canEdit = !sandbox.readOnly;
   // Whether this reader can edit sandbox settings; it picks the next step when sandboxes are off.
@@ -677,7 +674,7 @@ export default function FilesTab({ sandbox }) {
   const ready = listState === "ready";
   // The remedy the list's error panel offers for its failure (Reload wins, as
   // there), so New file never offers a retry that panel calls useless.
-  const listCopy = listing.error ? errorCopy(listing.error, { needed }) : null;
+  const listCopy = listing.error ? errorCopy(listing.error) : null;
   const remedy = listCopy?.reload ? "reload" : listCopy?.retry ? "retry" : null;
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
   // Each upload replaces a same-named file, so one that would asks first. A

@@ -3,7 +3,9 @@
 // token handed back. Nothing is kept or logged.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createStepUp } from "../reauth-stepup";
+import axios from "src/utils/axios";
+
+import { createStepUp, readStepUpMethods } from "../reauth-stepup";
 
 const TOKEN = "omega_delegate_fixture.token";
 const OPTIONS = { challenge: "abc", session_id: "sess-1" };
@@ -140,5 +142,27 @@ describe("passkey support", () => {
     expect(
       createStepUp({ browserSupportsWebAuthn: () => false }).passkeySupported(),
     ).toBe(false);
+  });
+});
+
+describe("what a session can step up with", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const refused = (code) =>
+    vi.spyOn(axios, "get").mockRejectedValue({ statusCode: 403, code });
+
+  it("is nothing in a session the organization's single sign-on started", async () => {
+    refused("saml_scoped_session");
+    await expect(readStepUpMethods()).resolves.toEqual({
+      password: false,
+      passkey: false,
+      singleSignOn: true,
+    });
+  });
+
+  it("stays unknown after any other refusal", async () => {
+    refused("permission_denied");
+    await expect(readStepUpMethods()).rejects.toMatchObject({
+      code: "permission_denied",
+    });
   });
 });

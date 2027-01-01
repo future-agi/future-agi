@@ -187,41 +187,29 @@ describe("the session exchange through the host axios instance", () => {
     }
   });
 
-  it("a sign-in check that is too old is no ended session, and the host signs nobody out for it", async () => {
+  it("a support session is no ended session, and the host signs nobody out for it", async () => {
     const error = await mintVia(
       answer(
-        401,
+        403,
         envelope(
-          "authentication_error",
-          "omega_reauthentication_required",
-          "Sign in again to use Omega.",
+          "permission_error",
+          "support_session",
+          "A session started by support cannot use Omega.",
         ),
       ),
     );
     expect(error).toMatchObject({
-      state: OMEGA_STATE.REAUTH,
-      status: 401,
-      code: "omega_reauthentication_required",
+      state: OMEGA_STATE.REFUSED,
+      status: 403,
+      code: "support_session",
     });
     // One exchange: no token refresh, no second try.
     expect(seen).toHaveLength(1);
     for (const copyOf of [sandboxErrorCopy, deploymentErrorCopy]) {
       const copy = copyOf(error);
-      expect(copy.title).toBe("This page needs a recent sign-in check");
-      expect(`${copy.title} ${copy.description}`).not.toMatch(
-        /session has ended|signed out/i,
-      );
-      expect(copy).toMatchObject({
-        description: error.message,
-        retry: true,
-      });
-      expect(copy.signIn).toBeFalsy();
-      // While the strip is there, it has the button: no dead "Try again".
-      const withStrip = copyOf(error, { needed: true });
-      expect(withStrip.description).toBe(
-        "Use the button at the top of the page.",
-      );
-      expect(withStrip.retry).toBeFalsy();
+      expect(copy.title).toBe("A support session can't use Omega");
+      expect(copy.description).toBe(error.message);
+      expect(copy.signIn ?? copy.retry ?? copy.reload).toBeUndefined();
     }
   });
 
