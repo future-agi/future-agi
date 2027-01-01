@@ -153,26 +153,54 @@ type HeaderSource interface {
 	Header(ctx context.Context) (http.Header, error)
 }
 
-// sourceTransport sets each request's credential headers from a
-// HeaderSource as it is sent, over next.
+// RequestTemplateSource is an optional extension of HeaderSource for dynamic
+// credentials (such as platform-managed vendor MCP keys) that may place a
+// secret in a custom header or query parameter and require per-request
+// credtemplate origin-pinning and secret scrubbing.
+type RequestTemplateSource interface {
+	HeaderSource
+	Template(ctx context.Context, rawURL string) (*credtemplate.Template, error)
+}
+
+// SensitiveHeaderSource is an optional extension of HeaderSource reporting
+// non-Authorization header names its requests may attach so the egress guard
+// strips them on redirects and redacts them in logs.
+type SensitiveHeaderSource interface {
+	SensitiveHeaders() []string
+}
+
+// sourceTransport sets each request's credential headers (or per-request
+// credtemplate placement) from a HeaderSource as it is sent, over next.
 type sourceTransport struct {
 	next http.RoundTripper
 	src  HeaderSource
 }
 
 func (t sourceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	h, err := t.src.Header(req.Context())
-	if err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
+	next := t.next
+	if ts, ok := t.src.(RequestTemplateSource); ok {
+		tpl, err := ts.Template(req.Context(), req.URL.String())
+		if err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
 		}
-		return nil, err
+		next = tpl.RoundTripper(next)
+	} else {
+		h, err := t.src.Header(req.Context())
+		if err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
+		}
+		req = req.Clone(req.Context())
+		for name, values := range h {
+			req.Header[http.CanonicalHeaderKey(name)] = slices.Clone(values)
+		}
 	}
-	req = req.Clone(req.Context())
-	for name, values := range h {
-		req.Header[http.CanonicalHeaderKey(name)] = slices.Clone(values)
-	}
-	return t.next.RoundTrip(req)
+	return next.RoundTrip(req)
 }
 
 // NewHTTPTransport creates a transport for an HTTP-based MCP server at url,
@@ -207,14 +235,7 @@ type guardedClients interface {
 func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 	var c *http.Client
 	if g, ok := dialer.(guardedClients); ok {
-		sensitive := []string{"Authorization"}
-		if auth.Header != "" {
-			sensitive = append(sensitive, auth.Header)
-		}
-		if auth.Template != nil {
-			sensitive = append(sensitive, auth.Template.HeaderNames()...)
-		}
-		c = g.HTTPClient(0, sensitive...)
+		c = g.HTTPClient(0, auth.sensitiveHeaders()...)
 		if tr, ok := c.Transport.(*http.Transport); ok {
 			tr.ResponseHeaderTimeout = 0
 		}

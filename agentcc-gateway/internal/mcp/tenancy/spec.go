@@ -51,9 +51,10 @@ type spec struct {
 	builtin string
 	// builtinIDs are the ids tried in Deps.Builtins, in order.
 	builtinIDs    []string
-	managed       bool
-	managedVendor bool
-	perUser       bool
+	managed          bool
+	managedVendor    bool
+	managedPlacement *managedAuthPlacement
+	perUser          bool
 	// sharedOAuth: the client pins the org's signed-in OAuth grant from
 	// Deps.SharedCredentials. signedIn means the pushed config names
 	// that account as active, so the server can connect.
@@ -251,6 +252,14 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 	}
 	if sp.managedVendor {
 		fp["managed_vendor"] = true
+		if placement := catalogManagedPlacement(cat, s.CatalogRef); placement != nil {
+			sp.managedPlacement = placement
+			fp["managed_placement"] = map[string]string{
+				"in":     placement.in,
+				"name":   placement.name,
+				"prefix": placement.prefix,
+			}
+		}
 	}
 	sp.fp = fingerprint(fp)
 	return sp, nil
@@ -445,4 +454,60 @@ func uniq(ids ...string) []string {
 		}
 	}
 	return out
+}
+
+type managedAuthPlacement struct {
+	in     string
+	name   string
+	prefix string
+}
+
+// catalogManagedPlacement returns the single secret header or query placement
+// declared on a managed_vendor provider's manifest, or nil when absent (e.g.
+// default Bearer or REST managed providers served through restmcp).
+func catalogManagedPlacement(cat credtemplate.Catalog, catalogRef string) *managedAuthPlacement {
+	if cat == nil || catalogRef == "" {
+		return nil
+	}
+	app, rest, ok := strings.Cut(catalogRef, "/")
+	if !ok || app == "" {
+		return nil
+	}
+	provider, _, _ := strings.Cut(rest, "@")
+	if provider == "" {
+		return nil
+	}
+	_, declared, ok := cat.CredentialParts(app, provider)
+	if !ok || len(declared) == 0 {
+		return nil
+	}
+	var secret *credtemplate.Declared
+	for i := range declared {
+		d := &declared[i]
+		if d.Customer || d.Host != nil {
+			return nil
+		}
+		if !d.Secret {
+			continue
+		}
+		if secret != nil {
+			return nil
+		}
+		secret = d
+	}
+	if secret == nil || secret.Name == "" {
+		return nil
+	}
+	if secret.In != credtemplate.InHeader && secret.In != credtemplate.InQuery {
+		return nil
+	}
+	prefix := ""
+	if secret.In == credtemplate.InHeader {
+		prefix = secret.Prefix
+	}
+	return &managedAuthPlacement{
+		in:     string(secret.In),
+		name:   secret.Name,
+		prefix: prefix,
+	}
 }
