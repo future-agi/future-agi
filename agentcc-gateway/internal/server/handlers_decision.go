@@ -285,8 +285,6 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 					a.ErrorClass = ""
 					a.ErrorOrigin = ""
 					a.Usage = usage
-					a.PromptTokens = usage.PromptTokens
-					a.CompletionTokens = usage.CompletionTokens
 					if missingUsage {
 						a.Unanswered = true
 						a.DispatchedWithoutUsage = true
