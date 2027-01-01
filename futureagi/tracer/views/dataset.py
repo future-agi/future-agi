@@ -39,6 +39,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 from tracer.models.topics import Topic
 from tracer.serializers.dataset import (
+    AddToExistingDatasetObserveResponseSerializer,
     AddToExistingDatasetObserveSerializer,
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
@@ -413,8 +414,13 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 f"Error creating the dataset observe {str(e)}"
             )
 
+    @swagger_auto_schema(
+        request_body=AddToExistingDatasetObserveSerializer,
+        responses={200: AddToExistingDatasetObserveResponseSerializer},
+    )
     @action(detail=False, methods=["post"])
     def add_to_existing_dataset(self, request, *args, **kwargs):
+        """Add selected trace spans to the existing dataset named by dataset_id."""
         try:
             serializer = AddToExistingDatasetObserveSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)

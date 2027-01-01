@@ -2,6 +2,7 @@ from typing import Any
 
 import structlog
 from django.db.models import QuerySet
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
@@ -15,8 +16,12 @@ from agentcc.request_log_scope import (
     OrganizationRequestLogScopeMixin,
     reads_organization_request_logs,
 )
+from agentcc.serializers.contracts import AgentccGuardrailRulesResponseSerializer
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
-from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
+from agentcc.serializers.request_queries import (
+    GatewayGuardrailRulesQuerySerializer,
+    GatewayOverviewQuerySerializer,
+)
 from agentcc.services.analytics import (
     ChartWindowTooLarge,
     get_cache_savings,
@@ -265,10 +270,19 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             logger.exception("analytics_guardrail_overview_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @action(detail=False, methods=["get"], url_path="guardrail-rules")
+    @swagger_auto_schema(
+        query_serializer=GatewayGuardrailRulesQuerySerializer,
+        responses={200: AgentccGuardrailRulesResponseSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="guardrail-rules",
+        pagination_class=None,
+    )
     @limit_read_time
     def guardrail_rules(self, request):
-        """Per-rule guardrail trigger breakdown."""
+        """List the guardrail rules that fired in the time window, all at once."""
         try:
             period_start, period_end, _ = parse_time_range(request.query_params)
             result = get_guardrail_rules(self.get_queryset(), period_start, period_end)

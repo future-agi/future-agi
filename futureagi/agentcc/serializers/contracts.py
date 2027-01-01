@@ -1199,3 +1199,20 @@ class AgentccDecisionModelListSerializer(serializers.Serializer):
 class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccDecisionModelListSerializer()
+
+
+class AgentccGuardrailRuleSerializer(serializers.Serializer):
+    rule = serializers.CharField(help_text="Name of the guardrail rule that fired.")
+    trigger_count = serializers.IntegerField()
+    block_count = serializers.IntegerField()
+    warn_count = serializers.IntegerField()
+    avg_latency_ms = serializers.FloatField(allow_null=True)
+
+
+class AgentccGuardrailRulesResultSerializer(serializers.Serializer):
+    rules = AgentccGuardrailRuleSerializer(many=True)
+
+
+class AgentccGuardrailRulesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccGuardrailRulesResultSerializer()

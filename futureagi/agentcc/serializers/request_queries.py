@@ -41,6 +41,17 @@ class GatewayOverviewQuerySerializer(serializers.Serializer):
     )
 
 
+class GatewayGuardrailRulesQuerySerializer(serializers.Serializer):
+    start = serializers.DateTimeField(
+        required=False, help_text="Window start; 24 hours before end by default."
+    )
+    end = serializers.DateTimeField(
+        required=False, help_text="Window end; now by default."
+    )
+    granularity = serializers.CharField(required=False)
+    api_key_id = _api_key_id_field()
+
+
 class _StatusCodeListField(serializers.CharField):
     def get_value(self, dictionary):
         # An explicit ?status_code= is invalid, not an omitted optional filter.

@@ -134,3 +134,19 @@ class AddToExistingDatasetObserveSerializer(serializers.Serializer):
         _check_list_topic(attrs)
         _require_project_for_select_all(attrs)
         return attrs
+
+
+class AddToExistingDatasetObserveResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    dataset_name = serializers.CharField(required=False)
+    status = serializers.CharField()
+    message = serializers.CharField()
+    schema_enforced = serializers.BooleanField(required=False)
+    added = serializers.IntegerField(required=False)
+    skipped = serializers.IntegerField(required=False)
+    rows_created = serializers.IntegerField(required=False)
+
+
+class AddToExistingDatasetObserveResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AddToExistingDatasetObserveResultSerializer()

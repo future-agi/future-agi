@@ -23350,15 +23350,24 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "page": {
-            "type": "integer",
-            "description": "A page number within the paginated result set."
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Window start; 24 hours before end by default."
           },
-          "limit": {
-            "type": "integer",
-            "description": "Number of results to return per page.",
-            "minimum": 1,
-            "maximum": 100
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Window end; now by default."
+          },
+          "granularity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "api_key_id": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Gateway key id (not the API key's UUID primary key)."
           }
         },
         "additionalProperties": false
@@ -23375,8 +23384,10 @@
         "parameters": {
           "path": [],
           "query": [
-            "page",
-            "limit"
+            "start",
+            "end",
+            "granularity",
+            "api_key_id"
           ],
           "body": []
         }

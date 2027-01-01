@@ -816,6 +816,11 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
         return var_names
 
 
+class PromptVersionDefaultResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptHistoryExecutionSerializer()
+
+
 class PromptVersionSerializer(_ScopedPromptVersionSerializer):
     class Meta:
         model = PromptVersion

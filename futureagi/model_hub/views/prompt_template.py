@@ -56,6 +56,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied
@@ -140,6 +141,7 @@ from model_hub.serializers.prompt_template import (
     PromptHistoryExecutionSerializer,
     PromptTemplateFilter,
     PromptTemplateSerializer,
+    PromptVersionDefaultResponseSerializer,
     SingleEvaluationConfigSerializer,
     UploadFileSerializer,
     UserResponseSchemaSerializer,
@@ -4416,12 +4418,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
 
+    @swagger_auto_schema(
+        request_body=VersionDefaultSerializer,
+        responses={200: PromptVersionDefaultResponseSerializer},
+    )
     @action(detail=True, methods=["post"])
     def set_default(self, request, pk=None):
         """
         Set a specific version of a prompt template as default, named by
-        version_name ("v3") or by version_id. A version of another template
-        answers 400.
+        version_name ("v3") or by version_id, and answer the version. A
+        version of another template answers 400.
         """
         template = self.get_object()
         serializer = VersionDefaultSerializer(data=request.data)
