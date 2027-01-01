@@ -564,6 +564,31 @@ class TestCodeAgentAdaptation:
         assert "test-anthropic-key" not in str(job.payload)
         assert PlatformSecretResolver().resolve(job) == VALUES
 
+    def test_every_name_saved_with_the_agent_goes_with_it(self, submit, monkeypatch):
+        from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+
+        saved = {
+            **VALUES,
+            "CLAUDE_CODE_USE_BEDROCK": "1",
+            "ENV": "production",
+            "GIT_SHA": "a" * 40,
+            "LD_LIBRARY_PATH": "/opt/lib",
+            "NODE_OPTIONS": "--max-old-space-size=4096",
+            "TMPDIR": "/var/tmp",
+        }
+        monkeypatch.setattr(
+            harness_agent_versions,
+            "_version_values",
+            lambda organization_id, version_id: dict(saved),
+        )
+
+        response = submit()
+
+        assert response.status_code == 202, response.content
+        job = HostedHarnessJob.no_workspace_objects.get(idempotency_key="adapt-code")
+        assert sorted(job.payload["agent"]["secret_refs"]) == sorted(saved)
+        assert PlatformSecretResolver().resolve(job) == saved
+
     def test_a_connection_given_for_a_code_agent_is_refused(self, submit):
         response = submit(
             agent={

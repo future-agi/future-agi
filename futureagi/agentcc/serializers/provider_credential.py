@@ -14,6 +14,7 @@ from rest_framework import serializers
 
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.serializers.contracts import MAX_PROVIDER_LIMIT
 from agentcc.services.credential_manager import (
     NON_SECRET_CREDENTIAL_SETTINGS,
     SECRET_CREDENTIAL_FIELDS,
@@ -156,11 +157,11 @@ def allows_keyless_system_one(provider_name, api_format, base_url):
         return False
     host = urlsplit(url).hostname.lower().rstrip(".")
     name = provider_name.lower()
-    if name.startswith(("typesafe", "perplexity", "openai")):
+    if name.startswith(("typesafe", "perplexity", "openai", "openrouter")):
         return False
     return not any(
         host == vendor or host.endswith("." + vendor)
-        for vendor in ("typesafe.ai", "perplexity.ai", "openai.com")
+        for vendor in ("typesafe.ai", "perplexity.ai", "openai.com", "openrouter.ai")
     )
 
 
@@ -174,10 +175,14 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
     default_timeout_seconds = serializers.IntegerField(
-        min_value=0, required=False, default=60
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=60
     )
-    max_concurrent = serializers.IntegerField(min_value=0, required=False, default=100)
-    conn_pool_size = serializers.IntegerField(min_value=0, required=False, default=100)
+    max_concurrent = serializers.IntegerField(
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=100
+    )
+    conn_pool_size = serializers.IntegerField(
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=100
+    )
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
@@ -222,9 +227,9 @@ def holds_saved_credentials(instance):
 
     A row whose credentials cannot be read counts as holding one, and so does
     one that holds a secret-named value in extra_config (saved before those
-    were refused there).
+    were refused there). The key hint kept there is not a secret.
     """
-    if secret_keys_in(instance.extra_config):
+    if secret_keys_in(strip_key_hint(instance.extra_config)):
         return True
     data = saved_credentials(instance)
     if data is None:
@@ -732,6 +737,23 @@ def stated_api_path_prefix(extra_config):
     return None
 
 
+def passes_unknown_options(extra_config):
+    """Whether the gateway passes every picture and sound option on for this row."""
+    if not isinstance(extra_config, Mapping):
+        return False
+    try:
+        settings = ProviderConfig.model_validate(
+            {
+                key: extra_config[key]
+                for key in ("pass_unknown_options", "passUnknownOptions")
+                if key in extra_config
+            }
+        )
+    except ContractValidationError:
+        return False
+    return bool(settings.pass_unknown_options)
+
+
 def normalized_api_path_prefix(prefix):
     """``prefix`` as the gateway applies it (EffectiveAPIPathPrefix).
 
@@ -1002,6 +1024,18 @@ def sent_credentials(initial_data, attrs):
     return sent if isinstance(sent, Mapping) else attrs["credentials"]
 
 
+def api_key_text_error(credentials):
+    """Why ``api_key`` cannot be sent in an HTTP header, or ``None``."""
+    api_key = credentials.get("api_key")
+    if isinstance(api_key, str) and not api_key.isascii():
+        return (
+            "The API key contains a character that cannot be sent to the provider, "
+            "such as a curly quote or an accented letter. Copy the key from the "
+            "provider again."
+        )
+    return None
+
+
 def new_credentials_error(credentials, provider_name, api_format, base_url=None):
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
@@ -1025,6 +1059,8 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     if reason := nul_character_error(credentials, "credentials"):
         return reason
     if reason := masked_value_error(credentials):
+        return reason
+    if reason := api_key_text_error(credentials):
         return reason
     if reason := credential_name_error(credentials):
         return reason
@@ -1103,18 +1139,23 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     models_list = serializers.ListField(child=serializers.CharField(), required=False)
 
     class LimitField(serializers.IntegerField):
-        def to_internal_value(self, data):
-            value = super().to_internal_value(data)
-            if value < 0 and (
-                not self.field_name
-                or value != getattr(self.parent.instance, self.field_name, None)
-            ):
-                self.fail("min_value", min_value=0)
-            return value
+        def __init__(self, **kwargs):
+            super().__init__(min_value=0, **kwargs)
 
-    default_timeout_seconds = LimitField(required=False)
-    max_concurrent = LimitField(required=False)
-    conn_pool_size = LimitField(required=False)
+        def run_validators(self, value):
+            if (
+                isinstance(value, int)
+                and value < 0
+                and self.field_name
+                and self.parent is not None
+                and value == getattr(self.parent.instance, self.field_name, None)
+            ):
+                return
+            super().run_validators(value)
+
+    default_timeout_seconds = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
+    max_concurrent = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
+    conn_pool_size = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
     extra_config = serializers.DictField(required=False)
     is_active = serializers.BooleanField(required=False)
 
@@ -1223,3 +1264,8 @@ class ProviderConnectionTestResultSerializer(serializers.Serializer):
 class ProviderConnectionTestResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ProviderConnectionTestResultSerializer()
+
+
+class AgentccProviderCredentialListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccProviderCredentialSerializer(many=True)

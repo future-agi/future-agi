@@ -119,13 +119,14 @@ func TestR7ConfigEndpointFields(t *testing.T) {
 		Storage               *string `json:"storage"`
 		DefaultMaxConcurrency *int    `json:"default_max_concurrency"`
 		MaxBodyBytes          *int    `json:"max_body_bytes"`
+		ResultRetentionS      *int    `json:"result_retention_s"`
 	}
 	if err := json.Unmarshal(out["batch"], &batch); err != nil {
 		t.Fatalf("batch block %s: %v", out["batch"], err)
 	}
 	if batch.Storage == nil || *batch.Storage != "memory" || batch.DefaultMaxConcurrency == nil || *batch.DefaultMaxConcurrency != 10 ||
-		batch.MaxBodyBytes == nil || *batch.MaxBodyBytes != 10485760 {
-		t.Errorf("batch = %s, want storage memory, default_max_concurrency 10, max_body_bytes 10485760", out["batch"])
+		batch.MaxBodyBytes == nil || *batch.MaxBodyBytes != 10485760 || batch.ResultRetentionS == nil || *batch.ResultRetentionS != 3600 {
+		t.Errorf("batch = %s, want storage memory, default_max_concurrency 10, max_body_bytes 10485760, result_retention_s 3600", out["batch"])
 	}
 
 	for _, secret := range []string{r7ConfigAdmin, r7ConfigProviderKey, r7ConfigWebhook, r7ConfigCPToken} {
@@ -186,6 +187,7 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 		c.MCP.Enabled = true
 		c.MCP.VirtualServersEnabled = true
 		c.MCP.CatalogEnabled = true
+		c.MCP.UpstreamOAuthEnabled = true
 		c.MCP.ManagedServers = map[string]config.ManagedMCPServerConfig{
 			"search": {URL: "https://search.example.com/mcp"},
 		}
@@ -197,6 +199,9 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 		Enabled               *bool `json:"enabled"`
 		VirtualServersEnabled *bool `json:"virtual_servers_enabled"`
 		CatalogEnabled        *bool `json:"catalog_enabled"`
+		UpstreamOAuthEnabled  *bool `json:"upstream_oauth_enabled"`
+		ClientOAuthEnabled    *bool `json:"client_oauth_enabled"`
+		K2AppsEnabled         *bool `json:"k2_apps_enabled"`
 		ManagedServersCount   *int  `json:"managed_servers_count"`
 	}
 	if err := json.Unmarshal(out["mcp"], &mcpBlock); err != nil {
@@ -205,6 +210,9 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 	if mcpBlock.Enabled == nil || !*mcpBlock.Enabled ||
 		mcpBlock.VirtualServersEnabled == nil || !*mcpBlock.VirtualServersEnabled ||
 		mcpBlock.CatalogEnabled == nil || !*mcpBlock.CatalogEnabled ||
+		mcpBlock.UpstreamOAuthEnabled == nil || !*mcpBlock.UpstreamOAuthEnabled ||
+		mcpBlock.ClientOAuthEnabled == nil || *mcpBlock.ClientOAuthEnabled ||
+		mcpBlock.K2AppsEnabled == nil || *mcpBlock.K2AppsEnabled ||
 		mcpBlock.ManagedServersCount == nil || *mcpBlock.ManagedServersCount != 1 {
 		t.Fatalf("unexpected mcp block: %s", out["mcp"])
 	}

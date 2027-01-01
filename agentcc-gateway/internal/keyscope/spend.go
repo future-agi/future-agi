@@ -1,7 +1,9 @@
 package keyscope
 
 import (
+	"crypto/rand"
 	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -15,7 +17,11 @@ const spendLevel = "agent_key"
 // one counter per (org, level, key, period), in USD, that every replica
 // reads and adds to.
 type SharedSpend interface {
-	RecordSpend(org, level, key, period, model string, cost float64) (float64, bool)
+	// RecordSpendOnce counts cost once for one id, also when it is sent again soon.
+	RecordSpendOnce(id, org, level, key, period, model string, cost float64) (float64, bool)
+	// RecordLateSpend counts cost once for a call that waited for it, also when other
+	// gateways book the call too.
+	RecordLateSpend(id, org, level, key, period, model string, cost float64) bool
 	GetSpend(org, level, key, period string) (float64, map[string]float64, bool)
 	Available() bool
 }
@@ -29,10 +35,37 @@ type Spend struct {
 
 	mu    sync.Mutex
 	local map[spendKey]periodSpend
-	// unsent is each grant's spend the shared store failed to take: a grant
+	// open is each grant's spend that the shared store did not confirm: a grant
 	// never resets, so a lost charge would be lost for its whole life. Reads
 	// add it, and the grant's next charge carries it to the store.
-	unsent map[spendKey]int64
+	open map[spendKey]*openSpend
+}
+
+// openSpend is spend that the shared store did not confirm.
+type openSpend struct {
+	// sent may be counted already, so each is sent again with its id and amount.
+	sent []charge
+	// waiting was never sent.
+	waiting int64
+	// sending is set while a call sends it, one for each key.
+	sending bool
+}
+
+type charge struct {
+	id     string
+	micros int64
+	late   bool // of a call that waited for its cost: id is the call's
+}
+
+func (o *openSpend) micros() int64 {
+	if o == nil {
+		return 0
+	}
+	sum := o.waiting
+	for _, c := range o.sent {
+		sum += c.micros
+	}
+	return sum
 }
 
 // SpentUnreadable is what Spent returns for a grant whose shared counter
@@ -48,7 +81,7 @@ type periodSpend struct {
 
 // NewSpend returns a spend store over shared, which may be nil.
 func NewSpend(shared SharedSpend) *Spend {
-	return &Spend{shared: shared, local: make(map[spendKey]periodSpend), unsent: make(map[spendKey]int64)}
+	return &Spend{shared: shared, local: make(map[spendKey]periodSpend), open: make(map[spendKey]*openSpend)}
 }
 
 // storePeriod is the shared store's period for b: a grant's is the store's
@@ -76,13 +109,14 @@ func storePeriod(b Budget) string {
 func (s *Spend) Spent(orgID, keyID string, b Budget, now time.Time) int64 {
 	if s.shared != nil {
 		if s.shared.Available() {
+			// Before the counter: a charge that is confirmed meanwhile is in both, not in none.
+			s.mu.Lock()
+			open := s.open[spendKey{orgID, keyID}].micros()
+			s.mu.Unlock()
 			if usd, _, ok := s.shared.GetSpend(orgID, spendLevel, keyID, storePeriod(b)); ok {
 				micros := int64(math.Round(usd * 1_000_000))
 				if !b.Resets() {
-					s.mu.Lock()
-					micros += s.unsent[spendKey{orgID, keyID}]
-					s.mu.Unlock()
-					return micros
+					return micros + open
 				}
 				return max(micros, s.localSpent(orgID, keyID, b, now))
 			}
@@ -112,21 +146,56 @@ func (s *Spend) Record(orgID, keyID string, b Budget, micros int64, now time.Tim
 	}
 	k := spendKey{orgID, keyID}
 	if s.shared != nil {
-		send := micros
-		if !b.Resets() {
-			s.mu.Lock()
-			send += s.unsent[k]
-			delete(s.unsent, k)
-			s.mu.Unlock()
-		}
-		// A reply lost after Redis applied the charge counts it twice: over,
-		// never under, the grant's cap.
-		if _, ok := s.shared.RecordSpend(orgID, spendLevel, keyID, storePeriod(b), "", float64(send)/1_000_000); !ok && !b.Resets() {
-			s.mu.Lock()
-			s.unsent[k] += send
-			s.mu.Unlock()
+		if b.Resets() {
+			s.send(k, b, charge{id: rand.Text(), micros: micros})
+		} else {
+			s.recordGrant(k, b, micros)
 		}
 	}
+	s.recordLocal(k, b, micros, now)
+}
+
+// RecordLate is Record for the call id, which waited for its cost. With again another
+// gateway, or this one before, may have counted it: then only the shared store gets it,
+// which counts it once. It reports false when the budget may miss it.
+func (s *Spend) RecordLate(id string, again bool, orgID, keyID string, b Budget, micros int64, now time.Time) bool {
+	if micros <= 0 {
+		return true
+	}
+	k, c := spendKey{orgID, keyID}, charge{id, micros, true}
+	if !again {
+		s.recordLocal(k, b, micros, now)
+	}
+	if s.shared == nil {
+		return false
+	}
+	sent := s.send(k, b, c)
+	if b.Resets() {
+		return sent
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sent {
+		// The store has it now. While a call sends what is open, that call takes it out.
+		if o := s.open[k]; o != nil && !o.sending {
+			o.sent = slices.DeleteFunc(o.sent, func(x charge) bool { return x == c })
+			if o.micros() == 0 {
+				delete(s.open, k)
+			}
+		}
+		return true
+	}
+	if s.open[k] == nil {
+		s.open[k] = &openSpend{}
+	}
+	if !slices.Contains(s.open[k].sent, c) {
+		s.open[k].sent = append(s.open[k].sent, c)
+	}
+	return true // the grant's next call sends it, and Spent has it until then
+}
+
+// recordLocal adds micros to this gateway's own count.
+func (s *Spend) recordLocal(k spendKey, b Budget, micros int64, now time.Time) {
 	start := b.PeriodStart(now).Unix()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,14 +207,79 @@ func (s *Spend) Record(orgID, keyID string, b Budget, micros int64, now time.Tim
 	s.local[k] = p
 }
 
+// send adds c to the shared store and reports whether the store confirmed it.
+func (s *Spend) send(k spendKey, b Budget, c charge) bool {
+	usd := float64(c.micros) / 1_000_000
+	if c.late {
+		return s.shared.RecordLateSpend(c.id, k.org, spendLevel, k.key, storePeriod(b), "", usd)
+	}
+	_, ok := s.shared.RecordSpendOnce(c.id, k.org, spendLevel, k.key, storePeriod(b), "", usd)
+	return ok
+}
+
+// sendOpenFor is how long one call sends what other calls left open.
+const sendOpenFor = 100 * time.Millisecond
+
+// recordGrant sends micros at once when nothing is open. Else it leaves micros with what is
+// open, and sends that when no other call does. What it does not send in sendOpenFor stays
+// for the grant's next call, and Spent of this gateway counts it until then. A charge that
+// is sent again after its id has left the store can count twice: over, never under, the
+// grant's cap. That goes for the charge of a call that waited for its cost, too.
+func (s *Spend) recordGrant(k spendKey, b Budget, micros int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open[k] == nil {
+		c := charge{id: rand.Text(), micros: micros}
+		if s.sendUnlocked(k, b, c) {
+			return
+		}
+		if s.open[k] == nil {
+			s.open[k] = &openSpend{}
+		}
+		s.open[k].sent = append(s.open[k].sent, c)
+		return
+	}
+	o := s.open[k]
+	o.waiting += micros
+	if o.sending {
+		return
+	}
+	o.sending = true
+	defer func() { o.sending = false }()
+	for start := time.Now(); ; {
+		if len(o.sent) == 0 {
+			if o.waiting == 0 {
+				delete(s.open, k)
+				return
+			}
+			o.sent, o.waiting = []charge{{id: rand.Text(), micros: o.waiting}}, 0
+		}
+		if !s.sendUnlocked(k, b, o.sent[0]) {
+			return
+		}
+		o.sent = o.sent[1:]
+		if o.micros() > 0 && time.Since(start) > sendOpenFor {
+			return
+		}
+	}
+}
+
+// sendUnlocked is send for a caller that holds the lock, without the lock.
+func (s *Spend) sendUnlocked(k spendKey, b Budget, c charge) bool {
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	return s.send(k, b, c)
+}
+
 // UnreachableSpend is the shared store of a replica whose configured store
 // is not connected: never available, so a grant fails closed and a resetting
 // budget counts on this replica.
 type UnreachableSpend struct{}
 
-func (UnreachableSpend) RecordSpend(_, _, _, _, _ string, _ float64) (float64, bool) {
+func (UnreachableSpend) RecordSpendOnce(_, _, _, _, _, _ string, _ float64) (float64, bool) {
 	return -1, false
 }
+func (UnreachableSpend) RecordLateSpend(_, _, _, _, _, _ string, _ float64) bool { return false }
 func (UnreachableSpend) GetSpend(_, _, _, _ string) (float64, map[string]float64, bool) {
 	return 0, nil, false
 }

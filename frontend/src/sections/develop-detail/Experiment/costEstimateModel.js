@@ -26,6 +26,7 @@ import { catalogEntry } from "src/sections/common/RunSources/catalog";
 import {
   billsJudgeCall,
   judgeCallUsd,
+  isUnpricedJudge,
   judgeModelOf,
   ENGINE_PRICED_MEDIA,
   engineEtaMinutes,
@@ -225,19 +226,32 @@ export function targetsOf(promptConfig, opts = {}) {
 
 /**
  * LLM-judge evals of the form (Checks are free), each priced at its judge
- * model (options-truth L3 G3; the default judge when none is named).
+ * model (options-truth L3 G3; the default judge when none is named). One at a
+ * model without a price (`unpriced`) adds nothing: another model's price says
+ * nothing of it.
  */
-export function judgesOf(evals) {
+export function judgesOf(evals, { customPrices = null } = {}) {
   return (evals ?? []).filter(billsJudgeCall).flatMap((e) =>
     // integration S13: a typed eval makes its own judge calls a row, each at its
     // judge (a jury's seats, a decision tree's questions; a remote none).
-    (estimateJudgeModelsOf(e) ?? [null]).map((m) => ({
-      type: "judge",
-      // L5 G3: the eval's own judge, else the default judge (gpt-4o-mini).
-      judge_model: m ?? judgeModelOf(e) ?? DEFAULT_JUDGE,
-      cost_per_call: judgeCallUsd(m ?? judgeModelOf(e)),
-    })),
+    (estimateJudgeModelsOf(e) ?? [null]).map((m) => {
+      const own = m ?? judgeModelOf(e);
+      const unpriced = isUnpricedJudge(own, { customPrices });
+      return {
+        type: "judge",
+        // L5 G3: the eval's own judge, else the default judge (gpt-4o-mini).
+        judge_model: own ?? DEFAULT_JUDGE,
+        cost_per_call: unpriced ? 0 : judgeCallUsd(own, { customPrices }),
+        ...(unpriced ? { unpriced } : {}),
+      };
+    }),
   );
+}
+
+/** What the judges without a price say of themselves, or null without any. */
+function unpricedJudgesText(calls, models) {
+  if (!calls) return null;
+  return `${n(calls)} judge ${calls === 1 ? "call" : "calls"} at ${models.join(", ")}: price unknown, not in the sum`;
 }
 
 // The slow end of a duration range: a try's p90 is about 1.5× its p50 for
@@ -269,6 +283,19 @@ export function aboutTime(seconds) {
 }
 
 const n = (x) => Number(x).toLocaleString("en-US");
+// `rows` is one number, or one per run in run order (carry over: a run whose
+// settings changed runs every row beside one that runs only the new rows).
+const rowsOfRun = (rows, i) =>
+  Math.max(0, Math.round(Number(Array.isArray(rows) ? rows[i] : rows) || 0));
+const mostRows = (rows) =>
+  Array.isArray(rows)
+    ? Math.max(0, ...rows.map((_, i) => rowsOfRun(rows, i)))
+    : rowsOfRun(rows);
+/** `24`, or `4 / 24` when the runs differ (in run order). */
+const rowsText = (rows) =>
+  Array.isArray(rows)
+    ? rows.map((_, i) => n(rowsOfRun(rows, i))).join(" / ")
+    : n(rowsOfRun(rows));
 /** `1 try` · `60 tries` (v2.1 data:rows:these grammar). */
 export const triesText = (x) => `${n(x)} ${Number(x) === 1 ? "try" : "tries"}`;
 const MEDIA_KINDS = new Set(["tts", "stt", "image"]);
@@ -302,8 +329,11 @@ export function costLine({
   customPrices = null,
   mediaUnits = null,
 }) {
-  const targets = targetsOf(promptConfig, { customPrices, mediaUnits });
-  const r = Math.max(0, Math.round(Number(rows) || 0));
+  const targets = targetsOf(promptConfig, { customPrices, mediaUnits }).map(
+    (target, i) =>
+      Array.isArray(rows) ? { ...target, rows: rowsOfRun(rows, i) } : target,
+  );
+  const r = mostRows(rows);
   const t = Math.max(1, Math.round(Number(trials) || 1));
   if (!targets.length || !r) return null;
   // v2.1 (review:headline, one estimator): a prompt or agent try is priced
@@ -315,13 +345,13 @@ export function costLine({
     rows: r,
     trials: t,
     targets,
-    evals: judgesOf(evals),
+    evals: judgesOf(evals, { customPrices }),
     history: priced,
   });
   // One story for every surface (IT-R2 G1 P6, options-truth L3 G3).
   const story = runEstimateLines({
     cards: promptConfig,
-    rows: r,
+    rows,
     trials: t,
     estimate: est,
     history: priced,
@@ -346,7 +376,7 @@ export function costLine({
           lines.some((l) => l.group !== "platform"),
         );
   const parts = [
-    `${n(est.calls)} ${callsWord(targets)} (${n(r)} rows × ${triesPart}${runsPart})`,
+    `${n(est.calls)} ${callsWord(targets)} (${rowsText(rows)} rows × ${triesPart}${runsPart})`,
   ];
   const platform = lines.filter(
     (l) =>
@@ -378,10 +408,13 @@ export function costLine({
   if (http) parts.push(`Cost depends on ${ENDPOINT_WORD[endpointType]}`);
   else if (!platform.length && !provider.length)
     parts.push("≈ $0 in Future AGI");
-  if (est.judge_calls)
+  const unknown = est.unpriced_judge_calls ?? 0;
+  if (est.judge_calls > unknown)
     parts.push(
-      `judges ${n(est.judge_calls)} calls · ≈ ${formatUsd(story?.judgeUsd ?? est.judge_cost_usd)}`,
+      `judges ${n(est.judge_calls - unknown)} calls · ≈ ${formatUsd(story?.judgeUsd ?? est.judge_cost_usd)}`,
     );
+  if (unknown)
+    parts.push(unpricedJudgesText(unknown, est.unpriced_judge_models));
   const timeText = story?.minutes
     ? minutesText(story.minutes)
     : aboutTime(est.seconds);
@@ -462,25 +495,39 @@ export const savedVersionIdOf = (values, savedVersions) =>
   null;
 
 /**
- * Whether a `Start from` source ran on an older dataset version than the one
- * this experiment runs on (the only case rows can carry over).
+ * Whether the server can carry rows from a `Start from` source: every choice of
+ * rows but the source's own saved version, which is run again as it is.
+ * `currentRows`: the form runs the dataset's current rows, which have no
+ * version number or id to compare, so the server compares row by row.
  */
-export const carryMoved = ({ source, versionNumber, versionId }) => {
+export const carryMoved = ({
+  source,
+  versionNumber,
+  versionId,
+  currentRows = false,
+}) => {
   if (!source?.experimentId) return false;
   // A launch build's saved versions have no numbers: the picked one is known
   // by id, and it moved unless it is the version the source ran on.
   if (versionId) return !source.versionId || source.versionId !== versionId;
+  if (currentRows) return true;
   return Number(source.versionNumber) < Number(versionNumber);
 };
 
 /**
- * What the carry-over toggle shows: `unchanged` (the dataset version did not
- * move), `checking` (the server has not counted yet), `none` (the server
+ * What the carry-over toggle shows: `unchanged` (the source ran on this same
+ * version), `checking` (the server has not counted yet), `none` (the server
  * carries nothing; `reason` says why) or `carry` (rows carry).
  * `preview` is the server's read-only count: `{carried, toRun, variants}`.
  */
-export function carryOverState({ source, versionNumber, versionId, preview }) {
-  if (!carryMoved({ source, versionNumber, versionId }))
+export function carryOverState({
+  source,
+  versionNumber,
+  versionId,
+  currentRows,
+  preview,
+}) {
+  if (!carryMoved({ source, versionNumber, versionId, currentRows }))
     return { kind: "unchanged" };
   if (!preview) return { kind: "checking" };
   if (!(Number(preview.carried) > 0)) {
@@ -494,21 +541,23 @@ export function carryOverState({ source, versionNumber, versionId, preview }) {
 /**
  * `Start from` carry-over (R2-SPEC §5.3.1): rows the server found unchanged
  * since the source experiment are carried; the rest run. The counts are the
- * server's (`preview`), never worked out here from row totals.
- * @returns {{carried, toRun, runs, attempts, usd, text, mineNote}|null}
+ * server's (`preview`), never worked out here from row totals. `rows` is what
+ * every estimate prices: one number, or one per run when the runs differ.
+ * @returns {{carried, toRun, rows, runs, attempts, usd, text}|null}
  */
 export function carryOverLine({
   source,
   versionNumber,
   versionId,
+  currentRows,
   preview,
   promptConfig,
   trials,
   history,
 }) {
   if (
-    carryOverState({ source, versionNumber, versionId, preview }).kind !==
-    "carry"
+    carryOverState({ source, versionNumber, versionId, currentRows, preview })
+      .kind !== "carry"
   )
     return null;
   const carried = Math.max(0, Math.round(Number(preview.carried) || 0));
@@ -516,10 +565,15 @@ export function carryOverLine({
   const targets = targetsOf(promptConfig);
   if (!targets.length) return null;
   const t = Math.max(1, Math.round(Number(trials) || 1));
+  // One count per run, in the order the runs were sent.
+  const each =
+    preview.variants?.length === targets.length ? preview.variants : [];
+  const mixed = new Set(each.map((v) => v.toRun)).size > 1;
+  const rows = mixed ? each.map((v) => v.toRun) : toRun;
   // options-truth L3 G3: the carry line prices exactly what the Review
   // headline prices for the new rows (one story, per-run tries and caps).
   const line = toRun
-    ? costLine({ promptConfig, rows: toRun, trials: t, evals: [], history })
+    ? costLine({ promptConfig, rows, trials: t, evals: [], history })
     : null;
   const est = line?.estimate ?? { calls: 0, cost_usd: 0 };
   const lines = line?.story?.lines ?? [];
@@ -536,17 +590,35 @@ export function carryOverLine({
       ? `${triesEach.map(n).join(" / ")} tries`
       : `${n(t)} ${t === 1 ? "trial" : "trials"}`;
   const label = source.label ?? "the source";
+  // A run that keeps nothing says why, by its letter.
+  const letters = mixed
+    ? flattenRuns(promptConfig ?? []).map((r) => r.letter)
+    : [];
+  const why = mixed
+    ? each
+        .map((v, i) =>
+          v.carried || !v.reason
+            ? null
+            : `${letters[i] ?? `Run ${i + 1}`} runs every row: ${v.reason}`,
+        )
+        .filter(Boolean)
+    : [];
+  const kept = rowsText(mixed ? each.map((v) => v.carried) : carried);
   const text =
-    `Carry over ${n(carried)} unchanged rows from ${label} (same configs, same row text) · ` +
-    `run ${n(toRun)} new rows × ${n(targets.length)} ${targets.length === 1 ? "run" : "runs"} × ${triesPart} = ${n(est.calls)} attempts · ` +
-    `≈ ${formatUsd(inFagi)} in Future AGI` +
-    (provider > 0
-      ? ` · ≈ ${formatUsd(provider)} billed by your provider`
-      : "") +
-    (unpriced ? " · runs without a priced model are not included." : ".");
+    `Carry over ${kept} unchanged rows from ${label} (same configs, same row text) · ` +
+    (toRun
+      ? `run ${rowsText(rows)} new rows × ${n(targets.length)} ${targets.length === 1 ? "run" : "runs"} × ${triesPart} = ${n(est.calls)} attempts · ` +
+        `≈ ${formatUsd(inFagi)} in Future AGI` +
+        (provider > 0
+          ? ` · ≈ ${formatUsd(provider)} billed by your provider`
+          : "") +
+        (unpriced ? " · runs without a priced model are not included." : ".")
+      : "no row runs again.") +
+    why.map((x) => ` ${x}.`).join("");
   return {
     carried,
     toRun,
+    rows,
     runs: targets.length,
     attempts: est.calls,
     usd: inFagi + provider,
@@ -559,7 +631,14 @@ export function carryOverLine({
  * version): one function for the footer, Details and Review, so the
  * headline prices only the new rows when carry is on.
  */
-export function carryOf({ values, versions, savedVersions, history, preview }) {
+export function carryOf({
+  values,
+  versions,
+  savedVersions,
+  currentRows,
+  history,
+  preview,
+}) {
   if (values?.startFrom?.carryOver === false) return null;
   const latest = Math.max(0, ...(versions ?? []).map((v) => v.number));
   const version =
@@ -569,11 +648,23 @@ export function carryOf({ values, versions, savedVersions, history, preview }) {
     source: values?.startFrom,
     versionNumber: version,
     versionId: savedVersionIdOf(values, savedVersions),
+    currentRows,
     preview,
     promptConfig: values?.promptConfig,
     trials: values?.trials,
     history,
   });
+}
+
+/**
+ * Review's headline when every row keeps its result. The evaluations still
+ * score the Expected answers column of the new copy of the rows, and that is
+ * charged as in any experiment.
+ */
+export function allCarriedLine(values, rowNoun = "row") {
+  return values?.columnId && values?.userEvalMetrics?.length
+    ? `No run is repeated: every ${rowNoun} keeps its earlier result. The evaluations still score the Expected answers column on every ${rowNoun}, and that is charged`
+    : `Nothing runs again: every ${rowNoun} keeps its earlier result`;
 }
 
 // Who bills a judge model: Future AGI's own judges (turing_*), else the
@@ -696,9 +787,13 @@ export function reviewLine({ taskSuite = false, ...p }) {
   const line = costLine(p);
   if (!line) return null;
   const targets = targetsOf(p.promptConfig);
-  const r = Math.max(0, Math.round(Number(p.rows) || 0));
+  const r = mostRows(p.rows);
   const t = Math.max(1, Math.round(Number(p.trials) || 1));
   const k = targets.length;
+  // Rows summed over the runs: each run plays its own.
+  const sum = Array.isArray(p.rows)
+    ? p.rows.reduce((s, _, i) => s + rowsOfRun(p.rows, i), 0)
+    : r * k;
   const unit = taskSuite ? ["task", "tasks"] : ["row", "rows"];
   const tr = taskSuite ? ["try", "tries"] : ["trial", "trials"];
   const pl = (x, [one, many]) => `${n(x)} ${x === 1 ? one : many}`;
@@ -710,7 +805,7 @@ export function reviewLine({ taskSuite = false, ...p }) {
     ? `≈ ${fmtCost(line.total ?? (est.cost_usd ?? 0) + (est.judge_cost_usd ?? 0))}${line.rough ? " (rough)" : ""}`
     : "≈ $0 in Future AGI";
   return {
-    text: `Run ${pl(r, unit)} × ${pl(t, tr)} × ${pl(k, ["run", "runs"])} = ${pl(r * t * k, ["attempt", "attempts"])} · ${cost} · ${line.timeText}`,
+    text: `Run ${rowsText(p.rows)} ${r === 1 ? unit[0] : unit[1]} × ${pl(t, tr)} × ${pl(k, ["run", "runs"])} = ${pl(sum * t, ["attempt", "attempts"])} · ${cost} · ${line.timeText}`,
     overBudget: line.overBudget,
     line,
   };
@@ -928,9 +1023,8 @@ export function runEstimateLines({
         priced: m.priced,
       }))
     : flattenRuns(cards ?? []);
-  const r = Math.max(0, Math.round(Number(rows) || 0));
   const t = Math.max(1, Math.round(Number(trials) || 1));
-  if (!runs.length || !r) return null;
+  if (!runs.length || !mostRows(rows)) return null;
   let expected = 0;
   let worst = 0;
   let capKnown = false;
@@ -961,7 +1055,7 @@ export function runEstimateLines({
     const name = r4?.entryName ?? run.name;
     const sb = sandboxEffect(r4);
     const runTries = runTriesOf(card, t);
-    const tries = r * runTries;
+    const tries = rowsOfRun(rows, i) * runTries;
     const at = resolvedAtOnce(card, {
       maxConcurrency,
       sandboxMax: sb.maxAtOnce,
@@ -1207,8 +1301,16 @@ export function runEstimateLines({
   }
   expected += judgeUsd;
   worst += judgeUsd;
-  const judges = judgeUsd
-    ? `${judgesWho(judgeModels)} ≈ ${estCost(judgeUsd)}${judgeCalls ? ` (${n(judgeCalls)} judge calls${judgeModels.length ? ` at ${judgeModels.join(", ")}` : ""})` : ""}${
+  // The judges at a model without a price, whose share of the calls it is.
+  const unpricedCalls = estimate?.judge_calls
+    ? Math.round(
+        (judgeCalls * (estimate.unpriced_judge_calls ?? 0)) /
+          estimate.judge_calls,
+      )
+    : 0;
+  const pricedCalls = judgeCalls - unpricedCalls;
+  const pricedJudges = judgeUsd
+    ? `${judgesWho(judgeModels)} ≈ ${estCost(judgeUsd)}${pricedCalls ? ` (${n(pricedCalls)} judge calls${judgeModels.length ? ` at ${judgeModels.join(", ")}` : ""})` : ""}${
         judgeModels.some(isDecisionModel)
           ? ` · ${judgeModels.filter(isDecisionModel).join(", ")} ${
               judgeModels.filter(isDecisionModel).length > 1
@@ -1218,6 +1320,13 @@ export function runEstimateLines({
           : ""
       }`
     : null;
+  const judges =
+    [
+      pricedJudges,
+      unpricedJudgesText(unpricedCalls, estimate?.unpriced_judge_models),
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
   // One line when two harness runs differ a lot (≥ 1.5×), with the why.
   const gaps = [];
   const byCost = [...harnessCosts].sort((a, b) => b.perTry - a.perTry);
@@ -1255,8 +1364,9 @@ export function runEstimateLines({
   const without = unpricedMedia
     ? ` (without ${unpricedMedia} ${unpricedMedia === 1 ? "run" : "runs"} not priced before ${unpricedMedia === 1 ? "it runs" : "they run"})`
     : "";
+  const withoutJudges = unpricedCalls ? " without judges, price unknown" : "";
   const head = [
-    `Expected ≈ ${money(expected)}${roughWord}${breakdown}${without}`,
+    `Expected ≈ ${money(expected)}${roughWord}${breakdown}${without}${withoutJudges}`,
     capKnown ? `worst case ${money(worst)} (caps)` : null,
     longest ? minutesText(longest) : null,
   ].filter(Boolean);
@@ -1276,7 +1386,7 @@ export function runEstimateLines({
     .join(" · ");
   // The footer's one line (never clipped at 1280 px): same numbers.
   const short = [
-    `≈ ${money(expected)}${roughWord}`,
+    `≈ ${money(expected)}${roughWord}${withoutJudges}`,
     // S5: 2 significant figures, never $0 (a $0.05 cap is `worst $0.050`).
     capKnown ? `worst ${money(worst >= 10 ? Math.round(worst) : worst)}` : null,
     longest

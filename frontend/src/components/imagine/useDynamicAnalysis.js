@@ -1,6 +1,40 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import axios, { endpoints } from "src/utils/axios";
+import { RESPONSE_CODES } from "src/utils/constants";
+import {
+  getRefusalMessage,
+  getUpgradeRequiredMessage,
+} from "src/utils/errorUtils";
+import { isShowableText } from "src/utils/safeMessage";
 import useImagineStore, { analysisKey } from "./useImagineStore";
+
+const failedAnalysisText = (analysis) =>
+  `*Analysis failed: ${analysis.error || "Unknown error"}. Click Rerun to retry.*`;
+
+// A usage refusal can name a budget, its limit and who can raise it.
+const REFUSAL_MAX_LENGTH = 500;
+
+const isPaymentRequired = (err) =>
+  (err?.statusCode ?? err?.response?.status) ===
+  RESPONSE_CODES.PAYMENT_REQUIRED;
+
+// What a widget shows when its analysis was not started. A 402 says why (no
+// credits, a pause, the plan) in the server's words.
+const notStartedText = (err) => {
+  if (!isPaymentRequired(err)) {
+    return "*Analysis could not be started. Click Rerun to retry.*";
+  }
+  const data = err?.response?.data || err;
+  const reason =
+    getRefusalMessage(err) ||
+    getUpgradeRequiredMessage(err) ||
+    [data.message, data.upgrade_cta?.text]
+      .filter((text) => isShowableText(text, { maxLength: REFUSAL_MAX_LENGTH }))
+      .map((text) => (/[.!?]$/.test(text) ? text : `${text}.`))
+      .join(" ") ||
+    "Your organization needs credits or a plan that includes AI analysis.";
+  return `**Analysis not run.** ${reason}`;
+};
 
 /**
  * Background analysis for dynamic widgets via REST API + DB polling.
@@ -20,7 +54,9 @@ export default function useDynamicAnalysis(
   { traceId, projectId, savedViewId },
 ) {
   const triggeredRef = useRef(new Set());
+  const rerunInFlightRef = useRef(new Set());
   const pollIntervalRef = useRef(null);
+  const mountedRef = useRef(true);
 
   // Requests and polling belong to one saved view on one trace: start over
   // when either changes. Declared before the trigger so it never clears a
@@ -31,6 +67,7 @@ export default function useDynamicAnalysis(
     if (scope === scopeRef.current) return;
     scopeRef.current = scope;
     triggeredRef.current.clear();
+    rerunInFlightRef.current.clear();
     if (pollIntervalRef.current) {
       clearInterval(pollIntervalRef.current);
       pollIntervalRef.current = null;
@@ -52,11 +89,15 @@ export default function useDynamicAnalysis(
     });
 
     if (!needsRun.length) {
-      // Nothing to trigger — but check if there are pending results in DB to poll
-      const hasPending = widgets.some(
-        (w) =>
-          w.dynamicAnalysis && !store.getAnalysis(savedViewId, traceId, w.id),
-      );
+      // Nothing to trigger — check if there are pending results in DB to poll,
+      // excluding widgets whose rerun POST has not returned yet.
+      const hasPending = widgets.some((w) => {
+        if (!w.dynamicAnalysis) return false;
+        if (store.getAnalysis(savedViewId, traceId, w.id)) return false;
+        return !rerunInFlightRef.current.has(
+          analysisKey(savedViewId, traceId, w.id),
+        );
+      });
       if (hasPending && !pollIntervalRef.current) {
         startPolling(traceId, savedViewId, pollIntervalRef);
       }
@@ -84,16 +125,70 @@ export default function useDynamicAnalysis(
 
   // Cleanup on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (pollIntervalRef.current) {
         clearInterval(pollIntervalRef.current);
         pollIntervalRef.current = null;
       }
     };
   }, []);
+
+  /**
+   * Trigger re-analysis for a single widget (Rerun button), under the canvas's
+   * own saved view. Shares triggeredRef with the automatic trigger so clearing
+   * the cache never fires a duplicate non-rerun POST or premature poll.
+   */
+  return useCallback(
+    async (widget) => {
+      if (!widget?.dynamicAnalysis?.prompt || !traceId || !savedViewId) {
+        return false;
+      }
+
+      const key = analysisKey(savedViewId, traceId, widget.id);
+      const callScope = `${savedViewId}::${traceId}`;
+      triggeredRef.current.add(key);
+      rerunInFlightRef.current.add(key);
+
+      // Clear cache so skeleton shows
+      useImagineStore
+        .getState()
+        .setAnalysis(savedViewId, traceId, widget.id, null);
+
+      let refused = false;
+      try {
+        refused = await triggerAnalysis(
+          [widget],
+          traceId,
+          savedViewId,
+          projectId,
+          { rerun: true },
+        );
+      } finally {
+        rerunInFlightRef.current.delete(key);
+        // After a refusal there is nothing new to wait for, and the earlier
+        // answer still in the DB would replace the reason.
+        if (!refused && mountedRef.current && scopeRef.current === callScope) {
+          startPolling(traceId, savedViewId, pollIntervalRef);
+        }
+      }
+
+      return true;
+    },
+    [traceId, projectId, savedViewId],
+  );
 }
 
-async function triggerAnalysis(widgets, traceId, savedViewId, projectId) {
+// Start analysis for these widgets. Resolves to true when the server refused
+// it with a 402.
+async function triggerAnalysis(
+  widgets,
+  traceId,
+  savedViewId,
+  projectId,
+  { rerun = false } = {},
+) {
   try {
     const response = await axios.post(endpoints.imagineAnalysis.trigger, {
       saved_view_id: savedViewId,
@@ -103,24 +198,54 @@ async function triggerAnalysis(widgets, traceId, savedViewId, projectId) {
         widget_id: w.id,
         prompt: w.dynamicAnalysis.prompt,
       })),
+      ...(rerun ? { rerun: true } : {}),
     });
 
-    // If any already completed (cached in DB from previous run), store them
+    // Store completed (cached) or immediately failed items from the POST response
     const analyses = response.data?.result?.analyses || [];
     const store = useImagineStore.getState();
     analyses.forEach((a) => {
+      const widgetId = a.widgetId || a.widget_id;
       if (a.status === "completed" && a.content) {
+        store.setAnalysis(savedViewId, traceId, widgetId, a.content);
+      } else if (a.status === "failed") {
         store.setAnalysis(
           savedViewId,
           traceId,
-          a.widgetId || a.widget_id,
-          a.content,
+          widgetId,
+          failedAnalysisText(a),
         );
       }
     });
+    return false;
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error("Failed to trigger analysis:", err);
+    // The whole request is refused, also for widgets that already have an
+    // answer in the DB: those keep it. A rerun asked for a new one.
+    const saved = rerun ? [] : await fetchAnalyses(traceId, savedViewId);
+    const store = useImagineStore.getState();
+    widgets.forEach((w) => {
+      const analysis = saved.find((a) => (a.widgetId || a.widget_id) === w.id);
+      if (analysis?.status === "completed" && analysis.content) {
+        store.setAnalysis(savedViewId, traceId, w.id, analysis.content);
+      } else if (!analysis || analysis.status === "failed") {
+        store.setAnalysis(savedViewId, traceId, w.id, notStartedText(err));
+      }
+      // Otherwise it is running already, and polling brings its result.
+    });
+    return isPaymentRequired(err);
+  }
+}
+
+async function fetchAnalyses(traceId, savedViewId) {
+  try {
+    const response = await axios.get(endpoints.imagineAnalysis.poll, {
+      params: { saved_view_id: savedViewId, trace_id: traceId },
+    });
+    return response.data?.result?.analyses || [];
+  } catch {
+    return [];
   }
 }
 
@@ -148,7 +273,7 @@ function startPolling(traceId, savedViewId, intervalRef) {
             savedViewId,
             traceId,
             widgetId,
-            `*Analysis failed: ${a.error || "Unknown error"}. Click Rerun to retry.*`,
+            failedAnalysisText(a),
           );
         } else {
           allDone = false;
@@ -169,24 +294,4 @@ function startPolling(traceId, savedViewId, intervalRef) {
       }
     }
   }, 3000);
-}
-
-/**
- * Trigger re-analysis for a single widget (Rerun button), under the canvas's
- * own saved view. Does nothing for a view that is not saved yet.
- */
-export function runAnalysis(widget, { traceId, projectId, savedViewId }) {
-  if (!widget?.dynamicAnalysis?.prompt || !traceId || !savedViewId) {
-    return false;
-  }
-
-  const store = useImagineStore.getState();
-
-  // Clear cache so skeleton shows
-  store.setAnalysis(savedViewId, traceId, widget.id, null);
-
-  // Trigger via API
-  triggerAnalysis([widget], traceId, savedViewId, projectId);
-
-  return true;
 }

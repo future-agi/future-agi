@@ -40,7 +40,7 @@ def _rollup(**changes):
         "first_llm_model": "openai/gpt-4o-mini",
         "first_llm_provider": "OpenAI",
         "first_llm_input": '[{"role":"user","content":"Summarise Hamlet."}]',
-        "first_llm_output": '{"role":"assistant","content":"Revenge."}',
+        "last_llm_output": '{"role":"assistant","content":"Revenge."}',
         **changes,
     }
 
@@ -147,9 +147,27 @@ def test_absent_rollup_cost_reports_no_price_status():
 
 def test_privacy_mode_generation_leaves_content_empty():
     row = _root_row()
-    apply_trace_rollup(row, _rollup(first_llm_input="", first_llm_output=""))
+    apply_trace_rollup(row, _rollup(first_llm_input="", last_llm_output=""))
     assert (row["input"], row["output"]) == ("", "")
     assert row["total_tokens"] == 61
+
+
+@pytest.mark.parametrize(
+    ("first_input", "last_output", "expected_input", "expected_output"),
+    [
+        ("user prompt", "final answer", "user prompt", "final answer"),
+        ("user prompt", "", "user prompt", ""),
+        ("", "final answer", "", "final answer"),
+    ],
+)
+def test_empty_root_pairs_first_llm_input_with_last_llm_output(
+    first_input, last_output, expected_input, expected_output
+):
+    row = _root_row()
+    apply_trace_rollup(
+        row, _rollup(first_llm_input=first_input, last_llm_output=last_output)
+    )
+    assert (row["input"], row["output"]) == (expected_input, expected_output)
 
 
 def _identity():
@@ -204,7 +222,11 @@ def test_only_the_opted_in_content_replay_carries_the_rollup():
     )
     assert "input_length" in rolled and "output_length" in rolled
     assert rolled.count("argMax(tuple(input, output), _version)") == 1
+    assert "AS rollup_first_llm_key" in rolled
+    assert "AS rollup_last_llm_key" in rolled
     assert "AND observation_type = 'llm'" in rolled
+    assert "AS rollup_error_count" in rolled
+    assert "tupleElement(rollup_row, 17) AS trace_rollup_error_count" in rolled
     assert rolled.count(") AS trace_rollup_rows") == 1
 
 
@@ -214,29 +236,46 @@ def test_rollup_rides_on_content_replay_only():
 
 
 @pytest.mark.parametrize("root_status", ["OK", "UNSET", ""])
-def test_all_failed_tool_calls_mark_trace_status_error(root_status):
+@pytest.mark.parametrize(
+    "error_rollup",
+    [
+        {"trace_rollup_error_count": 1},
+        {
+            "trace_rollup_error_count": 1,
+            "trace_rollup_tool_count": 2,
+            "trace_rollup_failed_tool_count": 1,
+        },
+        {
+            "trace_rollup_error_count": 2,
+            "trace_rollup_tool_count": 2,
+            "trace_rollup_failed_tool_count": 2,
+        },
+        {"trace_rollup_tool_count": 2, "trace_rollup_failed_tool_count": 1},
+        {"trace_rollup_tool_count": 2, "trace_rollup_failed_tool_count": 2},
+    ],
+)
+def test_any_failed_span_marks_trace_status_error(root_status, error_rollup):
     row = _root_row(status=root_status)
-    apply_trace_rollup(
-        row,
-        _rollup(trace_rollup_tool_count=2, trace_rollup_failed_tool_count=2),
-    )
+    apply_trace_rollup(row, _rollup(**error_rollup))
     assert row["status"] == "ERROR"
 
 
 @pytest.mark.parametrize(
-    ("tool_count", "failed_tool_count"),
+    ("error_count", "tool_count", "failed_tool_count"),
     [
-        (0, 0),
-        (2, 0),
-        (2, 1),
-        (None, None),
+        (0, 0, 0),
+        (0, 2, 0),
+        (None, None, None),
     ],
 )
-def test_mixed_or_absent_tool_calls_preserve_root_status(tool_count, failed_tool_count):
+def test_error_free_trace_preserves_root_status(
+    error_count, tool_count, failed_tool_count
+):
     row = _root_row(status="OK")
     apply_trace_rollup(
         row,
         _rollup(
+            trace_rollup_error_count=error_count,
             trace_rollup_tool_count=tool_count,
             trace_rollup_failed_tool_count=failed_tool_count,
         ),
@@ -244,10 +283,14 @@ def test_mixed_or_absent_tool_calls_preserve_root_status(tool_count, failed_tool
     assert row["status"] == "OK"
 
 
-def test_explicit_root_error_status_preserved_when_tools_succeed():
+def test_explicit_root_error_status_preserved_when_rollup_reports_zero_errors():
     row = _root_row(status="ERROR")
     apply_trace_rollup(
         row,
-        _rollup(trace_rollup_tool_count=2, trace_rollup_failed_tool_count=0),
+        _rollup(
+            trace_rollup_error_count=0,
+            trace_rollup_tool_count=2,
+            trace_rollup_failed_tool_count=0,
+        ),
     )
     assert row["status"] == "ERROR"

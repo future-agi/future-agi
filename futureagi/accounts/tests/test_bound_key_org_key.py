@@ -1,6 +1,9 @@
 """Only organization-wide callers read the organization key with an API key."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -89,10 +92,9 @@ def test_a_signed_in_admin_reads_the_organization_key():
     assert response.status_code == status.HTTP_200_OK, response.data
 
 
-def _mint(client, name):
-    response = client.post(
-        "/accounts/key/generate_secret_key/", {"key_name": name}, format="json"
-    )
+def _mint(client, name, **data):
+    data = {"key_name": name, **data}
+    response = client.post("/accounts/key/generate_secret_key/", data, format="json")
     assert response.status_code == status.HTTP_200_OK, response.data
     return OrgApiKey.no_workspace_objects.get(name=name)
 
@@ -123,10 +125,47 @@ def test_a_key_minted_without_a_workspace_bound_caller_is_not_bound():
     assert _read_organization_key(minted).status_code == status.HTTP_200_OK
 
 
+def test_an_expiring_key_cannot_read_an_existing_system_key():
+    key = _admin_key()
+    expiry = timezone.now() + timedelta(hours=2)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(
+        workspace=None, expires_at=expiry
+    )
+    OrgApiKey.no_workspace_objects.create(
+        name="Synthetic system key",
+        organization=key.organization,
+        type="system",
+    )
+    key.refresh_from_db()
+
+    response = _read_organization_key(key)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert response.data["code"] == "expiring_api_key_system_key_forbidden"
+
+
+def test_an_expiring_key_cannot_create_an_organization_system_key():
+    key = _admin_key()
+    expiry = timezone.now() + timedelta(hours=2)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(
+        workspace=None, expires_at=expiry
+    )
+    key.refresh_from_db()
+
+    response = _read_organization_key(key)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert response.data["code"] == "expiring_api_key_system_key_forbidden"
+    assert not OrgApiKey.no_workspace_objects.filter(
+        organization=key.organization, type="system"
+    ).exists()
+
+
 def test_a_session_mints_a_user_key_in_its_selected_workspace(auth_client, workspace):
     minted = _mint(auth_client, "minted-by-session")
 
     assert minted.workspace_id == workspace.id
+    assert minted.expires_at is None
     response = _read_organization_key(minted)
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
 
@@ -170,3 +209,85 @@ def test_a_workspace_member_mints_and_manages_a_key_in_a_non_default_workspace()
         assert disabled.status_code == status.HTTP_200_OK, disabled.data
     finally:
         client.stop_workspace_injection()
+
+
+def test_an_expiring_key_mints_a_key_with_the_same_expiry_when_omitted():
+    key = _admin_key()
+    expiry = timezone.now() + timedelta(hours=2)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(expires_at=expiry)
+    key.refresh_from_db()
+
+    minted = _mint(_key_client(key), "minted-with-inherited-expiry")
+
+    assert minted.expires_at == expiry
+
+
+def test_an_expiring_key_mints_a_key_with_the_same_explicit_expiry():
+    key = _admin_key()
+    expiry = timezone.now() + timedelta(hours=2)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(expires_at=expiry)
+    key.refresh_from_db()
+
+    minted = _mint(
+        _key_client(key),
+        "minted-with-explicit-equal-expiry",
+        expires_at=expiry.isoformat(),
+    )
+
+    assert minted.expires_at == expiry
+
+
+def test_an_expiring_key_mints_a_key_with_a_shorter_expiry():
+    key = _admin_key()
+    caller_expiry = timezone.now() + timedelta(hours=2)
+    requested_expiry = timezone.now() + timedelta(hours=1)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(expires_at=caller_expiry)
+
+    minted = _mint(
+        _key_client(key),
+        "minted-with-shorter-expiry",
+        expires_at=requested_expiry.isoformat(),
+    )
+
+    assert minted.expires_at == requested_expiry
+
+
+def test_an_expiring_key_mints_a_key_with_null_expiry_at_its_own_expiry():
+    key = _admin_key()
+    expiry = timezone.now() + timedelta(hours=2)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(expires_at=expiry)
+    key.refresh_from_db()
+
+    minted = _mint(_key_client(key), "minted-with-null-expiry", expires_at=None)
+
+    assert minted.expires_at == expiry
+
+
+def test_an_expiring_key_cannot_mint_a_key_with_a_longer_expiry():
+    key = _admin_key()
+    caller_expiry = timezone.now() + timedelta(hours=1)
+    requested_expiry = timezone.now() + timedelta(hours=2)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(expires_at=caller_expiry)
+
+    response = _key_client(key).post(
+        "/accounts/key/generate_secret_key/",
+        {
+            "key_name": "rejected-longer-expiry",
+            "expires_at": requested_expiry.isoformat(),
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "expires_at" in response.data["details"]
+    assert not OrgApiKey.no_workspace_objects.filter(
+        name="rejected-longer-expiry"
+    ).exists()
+
+
+def test_a_non_expiring_key_mints_a_non_expiring_key():
+    key = _admin_key()
+
+    minted = _mint(_key_client(key), "minted-without-expiry")
+
+    assert minted.expires_at is None

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: elegantsupport
+version: 1.0.0
+name: Elegant Support
+description: 'Open-source helpdesk your AI agents work in: search, read and reply to support conversations.'
+vendor:
+  name: Elegant Support
+  domains:
+  - elegantsupport.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://elegantsupport.ai/helpdesk-mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://elegantsupport.ai/helpdesk-mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

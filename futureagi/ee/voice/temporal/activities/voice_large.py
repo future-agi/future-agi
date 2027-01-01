@@ -38,6 +38,7 @@ from temporalio.exceptions import ApplicationError
 
 from ee.voice.exceptions import (
     CallDataFetchError,
+    CallNotPlacedError,
     PermanentCallDataFetchError,
     VapiCallDataFetchError,
     VapiPermanentCallDataFetchError,
@@ -233,10 +234,13 @@ def _is_confirmed_pre_dial_rejection(exc: BaseException) -> bool:
     """Return True only when the error proves the provider did not dial.
 
     HTTP 4xx responses other than 408 (request timeout) confirm the provider
-    rejected the trigger without placing a call. Network timeouts, 5xx
-    responses, missing call IDs, and unknown errors are ambiguous and keep
-    the marker so Temporal retries cannot double-dial.
+    rejected the trigger without placing a call, and CallNotPlacedError says so
+    itself. Network timeouts, 5xx responses, missing call IDs, and unknown
+    errors are ambiguous and keep the marker so Temporal retries cannot
+    double-dial.
     """
+    if isinstance(exc, CallNotPlacedError):
+        return True
     status_code: object = getattr(exc, "status_code", None)
     if status_code is None:
         response: object = getattr(exc, "response", None)
@@ -929,7 +933,7 @@ async def fetch_and_persist_call_result(
                 "Skipping fetch_and_persist_call_result for eval-only child %s",
                 input.call_id,
             )
-            return FetchAndPersistCallResultOutput(success=True)
+            return FetchAndPersistCallResultOutput(success=True, result_id_checked=True)
 
     from tfc.temporal.common.heartbeat import Heartbeater
 
@@ -1193,42 +1197,65 @@ async def fetch_and_persist_call_result(
             else:
                 recording_urls = RecordingUrls()
 
-            if recording_urls.recording_url:
-                call.recording_url = recording_urls.recording_url
-                update_fields.append("recording_url")
-            if recording_urls.stereo_recording_url:
-                call.stereo_recording_url = recording_urls.stereo_recording_url
-                update_fields.append("stereo_recording_url")
-            if recording_urls.recording_url or recording_urls.stereo_recording_url:
-                call.recording_available = True
-                update_fields.append("recording_available")
-
-            # Store provider payload updates with the other CallExecution fields.
-            rec = {}
-            if recording_urls.customer_recording_url:
-                rec["customer"] = recording_urls.customer_recording_url
-            if recording_urls.assistant_recording_url:
-                rec["assistant"] = recording_urls.assistant_recording_url
-            if recording_urls.stereo_recording_url:
-                rec["stereo"] = recording_urls.stereo_recording_url
-            if recording_urls.recording_url:
-                rec["combined"] = recording_urls.recording_url
-            pending_provider_merges: list[tuple[str, dict[str, object]]] = []
-            if recording_urls.provider_call_data is not None:
-                for pkey, pval in recording_urls.provider_call_data.items():
-                    if isinstance(pval, dict):
-                        pending_provider_merges.append((pkey, dict(pval)))
-            elif rec:
-                # Store under the account that actually holds the call data. For
-                # SIP outbound that is the customer's provider key (already
-                # written by fetch_and_store — "bland" for Bland); using the
-                # system provider here would create a stray "vapi" key that flips
-                # the drawer's provider chip depending on whether the rehost
-                # succeeded.
-                recording_provider = (
-                    input.client_provider if use_customer_account else input.provider
+            recording_error = getattr(recording_urls, "error", None)
+            if not isinstance(recording_error, dict):
+                recording_error = None
+            if recording_error:
+                # Not raised: the transcript, costs and status below still
+                # persist, and a retry cannot install a missing ffmpeg.
+                activity.logger.warning(
+                    f"Recordings incomplete for call_id={input.call_id}: "
+                    f"code={recording_error.get('code')}, "
+                    f"tracks={recording_error.get('tracks')}: "
+                    f"{recording_error.get('message')}"
                 )
-                pending_provider_merges.append((recording_provider, {"recording": rec}))
+
+            pending_provider_merges: list[tuple[str, dict[str, object]]] = []
+            if getattr(recording_urls, "recording_fields_persisted", False) is True:
+                # Use the engine's fresh snapshot for costs, not for a second
+                # recording write after another egress may have arrived.
+                if recording_urls.provider_call_data is not None:
+                    call.provider_call_data = recording_urls.provider_call_data
+            else:
+                if recording_urls.recording_url:
+                    call.recording_url = recording_urls.recording_url
+                    update_fields.append("recording_url")
+                if recording_urls.stereo_recording_url:
+                    call.stereo_recording_url = recording_urls.stereo_recording_url
+                    update_fields.append("stereo_recording_url")
+                if recording_urls.recording_url or recording_urls.stereo_recording_url:
+                    call.recording_available = True
+                    update_fields.append("recording_available")
+
+                # Store provider payload updates with the other CallExecution fields.
+                rec = {}
+                if recording_urls.customer_recording_url:
+                    rec["customer"] = recording_urls.customer_recording_url
+                if recording_urls.assistant_recording_url:
+                    rec["assistant"] = recording_urls.assistant_recording_url
+                if recording_urls.stereo_recording_url:
+                    rec["stereo"] = recording_urls.stereo_recording_url
+                if recording_urls.recording_url:
+                    rec["combined"] = recording_urls.recording_url
+                if recording_urls.provider_call_data is not None:
+                    for pkey, pval in recording_urls.provider_call_data.items():
+                        if isinstance(pval, dict):
+                            pending_provider_merges.append((pkey, dict(pval)))
+                elif rec:
+                    # Store under the account that actually holds the call data. For
+                    # SIP outbound that is the customer's provider key (already
+                    # written by fetch_and_store — "bland" for Bland); using the
+                    # system provider here would create a stray "vapi" key that flips
+                    # the drawer's provider chip depending on whether the rehost
+                    # succeeded.
+                    recording_provider = (
+                        input.client_provider
+                        if use_customer_account
+                        else input.provider
+                    )
+                    pending_provider_merges.append(
+                        (recording_provider, {"recording": rec})
+                    )
 
             activity.heartbeat(f"recordings persisted for {input.call_id}")
 
@@ -1333,27 +1360,27 @@ async def fetch_and_persist_call_result(
 
             from simulate.services.scoring_status import locked_call_metadata_update
             from simulate.services.voice_billing import (
-                SYSTEM_ENGINE_COSTS_METADATA_KEY,
+                clear_system_engine_costs,
+                mark_system_engine_costs,
             )
 
-            if wrote_cost_columns and not use_customer_account:
+            if costs is not None and wrote_cost_columns and not use_customer_account:
 
                 def _mark_system_engine_costs(meta: dict[str, Any]) -> None:
-                    meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+                    mark_system_engine_costs(
+                        meta,
+                        stt=costs.stt,
+                        llm=costs.llm,
+                        tts=costs.tts,
+                        total=costs.total,
+                    )
 
                 await sync_to_async(locked_call_metadata_update)(
                     input.call_id, _mark_system_engine_costs
                 )
             else:
-
-                def _clear_system_engine_costs(meta: dict[str, Any]) -> bool:
-                    if SYSTEM_ENGINE_COSTS_METADATA_KEY not in meta:
-                        return False
-                    meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
-                    return True
-
                 await sync_to_async(locked_call_metadata_update)(
-                    input.call_id, _clear_system_engine_costs
+                    input.call_id, clear_system_engine_costs
                 )
 
             heartbeater.details = (
@@ -1441,6 +1468,8 @@ async def fetch_and_persist_call_result(
             has_agent_message=has_agent_message,
             has_customer_message=has_customer_message,
             verified_provider_call_id=verified_provider_call_id,
+            result_id_checked=True,
+            recording_error=recording_error,
         )
 
     except CallExecution.DoesNotExist:
@@ -1536,6 +1565,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         )
 
         org_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
@@ -1577,6 +1607,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
+                        "workspace_id": str(workspace_id or ""),
                         "duration_seconds": call.duration_seconds,
                         "billable_seconds": float(billable_secs),
                     },

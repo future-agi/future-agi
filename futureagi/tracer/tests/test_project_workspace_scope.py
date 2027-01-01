@@ -4,11 +4,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from django.urls import resolve
 from rest_framework import status
+from rest_framework.test import APIRequestFactory, force_authenticate
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
-from tfc.middleware.workspace_context import workspace_context
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context, workspace_context
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -176,6 +182,70 @@ class TestProjectWorkspaceScope:
         assert settings["max_result_rows"] == 10_000
         assert settings["max_result_bytes"] == 32 * 1024 * 1024
         assert settings["max_threads"] == 1
+
+    @patch("tracer.views.project.UserListQueryBuilderV2")
+    @patch("tracer.views.project.V2AnalyticsQueryService")
+    def test_org_admin_without_workspace_reads_user_metrics(
+        self,
+        analytics_service,
+        builder_cls,
+        organization,
+        observe_project,
+    ):
+        admin = User.objects.create_user(
+            email=f"org-admin-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Organization Admin",
+            organization=organization,
+            organization_role=OrganizationRoles.ADMIN,
+        )
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=admin,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+        analytics = Mock()
+        analytics.supports_per_query_read_settings = True
+        analytics.execute_ch_query.return_value = SimpleNamespace(data=[], columns=[])
+        analytics_service.return_value = analytics
+
+        builder = Mock()
+        builder.build.return_value = ("SELECT 1", {"project_id": observe_project.id})
+        builder.format_rows.return_value = {"table": []}
+        builder_cls.return_value = builder
+
+        end_user_id = str(uuid.uuid4())
+        request = APIRequestFactory().post(
+            "/tracer/project/get_user_metrics/",
+            {
+                "project_id": str(observe_project.id),
+                "end_user_id": end_user_id,
+                "filters": [],
+            },
+            format="json",
+        )
+        request.organization = organization
+        request.workspace = None
+        force_authenticate(request, user=admin)
+        route = resolve(request.path)
+        clear_workspace_context()
+        response = route.func(request, **route.kwargs)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"] == []
+        builder_cls.assert_called_once_with(
+            organization_id=str(organization.id),
+            workspace_id=None,
+            project_id=str(observe_project.id),
+            filters=[],
+            end_user_id=end_user_id,
+            include_null_workspace=False,
+        )
+        analytics.execute_ch_query.assert_called_once()
 
     @pytest.mark.parametrize(
         ("path", "payload"),

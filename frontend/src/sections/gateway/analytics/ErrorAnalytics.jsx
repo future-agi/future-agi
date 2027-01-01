@@ -13,9 +13,12 @@ import useCardLayout from "../components/useCardLayout";
 import EventTime from "../components/EventTime";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import GroupByToggle from "./GroupByToggle";
-import { EMPTY } from "../utils/formatters";
+import { EMPTY, formatPercent } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
+import { countAxisLabel } from "./axisLabels";
 import {
   UTC_DAYS_NOTE,
   bucketTime,
@@ -26,6 +29,7 @@ import { monoSeriesColors } from "src/theme/data-colors";
 import { TOP_SERIES, colorsForNames } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
 import { categoryLabel } from "../logs/enforcement";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -60,8 +64,7 @@ function groupLabel(groupBy, name) {
 
 const TOP_N = TOP_SERIES;
 
-const formatRate = (value) =>
-  value == null ? "0%" : `${Number(value).toFixed(1)}%`;
+const formatRate = (value) => (value == null ? "0%" : formatPercent(value));
 
 function Clipped({ value }) {
   return (
@@ -153,7 +156,8 @@ const TOP_ERROR_COLUMNS = [
 // Chart option builders
 // ---------------------------------------------------------------------------
 
-function buildErrorTrendOptions(theme, time) {
+function buildErrorTrendOptions(theme, time, series) {
+  const colors = [theme.palette.error.main];
   return {
     chart: {
       type: "area",
@@ -161,7 +165,12 @@ function buildErrorTrendOptions(theme, time) {
       zoom: { enabled: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: [theme.palette.error.main],
+    colors,
+    markers: isolatedPointMarkers(
+      series,
+      colors,
+      theme.palette.background.paper,
+    ),
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
     fill: { type: "solid", opacity: 0.15 },
@@ -171,9 +180,10 @@ function buildErrorTrendOptions(theme, time) {
       utc: time.utc,
     }),
     yaxis: {
+      min: 0,
       labels: {
         style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        formatter: (val) => `${Number(val)?.toFixed(1) ?? 0}%`,
+        formatter: (val) => formatPercent(val),
       },
       title: {
         text: "Error Rate (%)",
@@ -187,7 +197,7 @@ function buildErrorTrendOptions(theme, time) {
     tooltip: {
       theme: theme.palette.mode,
       x: localTimeTooltip(time),
-      y: { formatter: (val) => `${Number(val)?.toFixed(2) ?? 0}%` },
+      y: { formatter: (val) => formatPercent(val, 2) },
     },
     grid: {
       borderColor: theme.palette.divider,
@@ -232,10 +242,7 @@ function buildBreakdownBarOptions(theme, categories) {
       categories,
       labels: {
         style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        formatter: (val) => {
-          if (val >= 1000) return `${(val / 1000).toFixed(1)}K`;
-          return val?.toString() ?? "0";
-        },
+        formatter: (val) => countAxisLabel(val),
       },
     },
     yaxis: {
@@ -248,6 +255,7 @@ function buildBreakdownBarOptions(theme, categories) {
     },
     tooltip: {
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: { formatter: (val) => (val != null ? val.toLocaleString() : "0") },
     },
     grid: {
@@ -318,6 +326,12 @@ const ErrorAnalytics = ({
     [data?.error_timeseries],
   );
 
+  // The API fills a range without errors with zero buckets. A few errors in
+  // many requests can round to a rate of 0, so the counts decide.
+  const hasErrors = errorTimeseries.some(
+    (point) => Number(point.error_count) > 0 || Number(point.error_rate) > 0,
+  );
+
   // Error trend series
   const trendSeries = useMemo(
     () => buildErrorTrendSeries(errorTimeseries),
@@ -326,8 +340,8 @@ const ErrorAnalytics = ({
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, data);
   const trendOptions = useMemo(
-    () => buildErrorTrendOptions(theme, { day, utc }),
-    [theme, day, utc],
+    () => buildErrorTrendOptions(theme, { day, utc }, trendSeries),
+    [theme, day, utc, trendSeries],
   );
 
   // Breakdown bar series
@@ -401,6 +415,18 @@ const ErrorAnalytics = ({
       setGroupBy(newValue);
     }
   };
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_errors,
+          noun: "error",
+          groupBy,
+          // Only the groups with the most errors are listed.
+          groupName: breakdown.some((item) => item.name === API_UNKNOWN_GROUP)
+            ? groupLabel(groupBy, API_UNKNOWN_GROUP)
+            : null,
+        });
 
   return (
     <AnalyticsQueryState
@@ -444,6 +470,12 @@ const ErrorAnalytics = ({
         </Box>
       </Box>
 
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
+
       <Box
         sx={{
           display: "grid",
@@ -455,7 +487,7 @@ const ErrorAnalytics = ({
           title="Error rate over time"
           caption={utc ? UTC_DAYS_NOTE : undefined}
           loading={isLoading || isPlaceholderData}
-          empty={!(trendSeries.length > 0 && trendSeries[0].data.length > 0)}
+          empty={!hasErrors}
           emptyText="No errors in this range."
         >
           <Chart

@@ -8,12 +8,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.test import APIRequestFactory
+from rest_framework.test import APIClient, APIRequestFactory
 
+from accounts.authentication import generate_encrypted_message
+from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
+from accounts.services.sos_service import start_sos_session
 from omega_hub.api.base import check_hub_request
 from omega_hub.api.me_views import TokensView
 from omega_hub.api.public_views import VersionCastView, VersionFileView
 from omega_hub.errors import HubError
+from omega_hub.models import HubToken
 from omega_hub.permissions import can_act_for_publisher, is_maintainer, org_level
 from omega_hub.services import demo_excerpt, erasure, notify, publishers
 
@@ -83,6 +87,9 @@ def test_ome1871_update_profile_locks_row_and_saves_only_profile_update_fields()
         ) as mock_sfu,
         patch("omega_hub.services.publishers.can_act_for_publisher", return_value=True),
         patch("omega_hub.services.publishers.audit.record"),
+        patch(
+            "omega_hub.services.publishers.cache_keys.invalidate_listing"
+        ) as mock_renew,
     ):
         mock_sfu.return_value.get.return_value = locked_pub
         result = publishers.update_profile.__wrapped__(
@@ -92,6 +99,7 @@ def test_ome1871_update_profile_locks_row_and_saves_only_profile_update_fields()
         )
 
     assert result is locked_pub
+    mock_renew.assert_called_once_with()
     locked_pub.save.assert_called_once_with(update_fields=["bio", "updated_at"])
     assert locked_pub.suspended_at is not None
     assert locked_pub.verified is True
@@ -240,6 +248,72 @@ def test_ome1878_check_error_sends_separate_submitter_and_maintainer_emails():
     assert sent[0] == ("check_error", ["submitter@example.com"])
     assert set(sent[1][1]) == {"maint1@example.com", "maint2@example.com"}
     assert "maint1@example.com" not in sent[0][1]
+
+
+@pytest.mark.django_db
+def test_hub_tokens_refuse_a_real_support_session_and_leave_no_row(world):
+    support = APIClient()
+    access = start_sos_session(world.carol.user, source="test")["access"]
+    support.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {access}",
+        HTTP_X_ORGANIZATION_ID=str(world.carol.organization.id),
+        HTTP_X_WORKSPACE_ID=str(world.carol.workspace.id),
+    )
+    initial_count = HubToken.objects.filter(user=world.carol.user).count()
+
+    refused = support.post(
+        "/omega-hub/v1/me/tokens",
+        {"publisher": world.c_pub.handle, "name": "support", "days": 365},
+        format="json",
+    )
+
+    assert refused.status_code == 403, refused.content
+    assert refused.data["error"]["code"] == "support_session"
+    assert HubToken.objects.filter(user=world.carol.user).count() == initial_count
+
+    allowed = world.c.post(
+        "/omega-hub/v1/me/tokens",
+        {"publisher": world.c_pub.handle, "name": "publisher", "days": 1},
+        format="json",
+    )
+    assert allowed.status_code == 201, allowed.content
+
+
+@pytest.mark.django_db
+def test_hub_maintainer_write_refuses_a_real_support_session(world):
+    from omega_hub.models import BlockedDigest
+
+    support = APIClient()
+    sos_row = AuthToken.no_workspace_objects.create(
+        user=world.maint_a.user,
+        auth_type=AuthTokenType.ACCESS.value,
+        auth_origin=SOS_ORIGIN,
+        last_used_at=timezone.now(),
+        is_active=True,
+    )
+    support_access = generate_encrypted_message(
+        {"user_id": str(world.maint_a.user.pk), "id": str(sos_row.pk)}
+    )
+    support.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {support_access}",
+        HTTP_X_ORGANIZATION_ID=str(world.maint_a.organization.id),
+        HTTP_X_WORKSPACE_ID=str(world.maint_a.workspace.id),
+    )
+    payload = {
+        "digest": "sha256:" + "a" * 64,
+        "category": "security issue",
+        "note": "support-session guard",
+    }
+    initial_count = BlockedDigest.objects.count()
+
+    refused = support.post("/omega-hub/v1/review/blocklist", payload, format="json")
+
+    assert refused.status_code == 403, refused.content
+    assert refused.data["error"]["code"] == "support_session"
+    assert BlockedDigest.objects.count() == initial_count
+
+    allowed = world.a.post("/omega-hub/v1/review/blocklist", payload, format="json")
+    assert allowed.status_code == 201, allowed.content
 
 
 @pytest.mark.django_db

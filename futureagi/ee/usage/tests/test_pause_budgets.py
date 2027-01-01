@@ -68,8 +68,80 @@ def _check(organization, amount, result=ALLOWED):
     return with_pause_budgets(str(organization.id), result, amount)
 
 
+def _ai_feature_budget(monkeypatch, organization, threshold, used):
+    """Install an ai_feature_usd counter and a legacy ai_credits config."""
+    from ee.usage.models.usage import UsageBudget
+    from ee.usage.services.metering import _get_current_period
+
+    ai_credits = SimpleNamespace(native_to_display_divisor=1, display_name="AI Credits")
+    monkeypatch.setattr(
+        "ee.usage.services.budgets.BillingConfig",
+        SimpleNamespace(
+            get=lambda: SimpleNamespace(get_dimension=lambda _name: ai_credits)
+        ),
+    )
+    key = f"usage:{organization.id}:ai_feature_usd:{_get_current_period()}"
+    monkeypatch.setattr(
+        "ee.usage.services.budgets.get_redis",
+        lambda: SimpleNamespace(get={key: str(used)}.get),
+    )
+    return UsageBudget.objects.create(
+        organization=organization,
+        name="AI feature USD hard cap",
+        scope="ai_feature_usd",
+        threshold_value=Decimal(str(threshold)),
+        action="pause",
+    )
+
+
 @pytest.mark.django_db
 class TestWithPauseBudgets:
+    def test_v2_ai_feature_budget_uses_usd_counter_and_credit_display_units(
+        self, monkeypatch, organization
+    ):
+        _ai_feature_budget(monkeypatch, organization, threshold=1, used=0.95)
+        refused = _check(organization, 10)
+        assert refused.allowed is False
+        assert refused.error_code == "BUDGET_LIMIT"
+        # Ten credits are $0.10, so the USD counter crosses $1.00.  The
+        # response remains in the ai_credits display units used by callers.
+        assert refused.current_usage == pytest.approx(95)
+        assert refused.limit == pytest.approx(100)
+        assert refused.dimension == "ai_credits"
+
+    def test_v2_ai_feature_budget_never_blocks_jev_evaluator(
+        self, monkeypatch, organization
+    ):
+        _ai_feature_budget(monkeypatch, organization, threshold=1, used=0.99)
+        from ee.usage.services.budgets import with_pause_budgets
+
+        result = with_pause_budgets(
+            str(organization.id), ALLOWED, 10, event_type="jev_evaluator"
+        )
+        assert result is ALLOWED
+
+        # A mixed catalog can give the event the AI feature dimension itself.
+        mixed = CheckResult(allowed=True, dimension="ai_feature_usd")
+        result = with_pause_budgets(
+            str(organization.id), mixed, 10, event_type="jev_evaluator"
+        )
+        assert result is mixed
+
+    def test_the_ai_feature_dimension_takes_its_amount_in_credits(
+        self, monkeypatch, organization
+    ):
+        _ai_feature_budget(monkeypatch, organization, threshold=1, used=0.5)
+        feature = CheckResult(allowed=True, dimension="ai_feature_usd")
+        # Ten credits are $0.10, not $10: $0.60 of the $1.00 budget.
+        assert _check(organization, 10, feature) is feature
+        # Sixty credits are $0.60, which would take it to $1.10.
+        refused = _check(organization, 60, feature)
+        assert refused.allowed is False
+        assert refused.error_code == "BUDGET_LIMIT"
+        assert refused.current_usage == pytest.approx(50)
+        assert refused.limit == pytest.approx(100)
+        assert refused.dimension == "ai_credits"
+
     def test_a_step_that_would_cross_a_pause_budget_is_refused(
         self, monkeypatch, organization
     ):
@@ -93,6 +165,21 @@ class TestWithPauseBudgets:
         # Counted, but the consumer hasn't paused it yet.
         pause_budget(monkeypatch, organization, 2, 2.4)
         assert _check(organization, 0.06).error_code == "BUDGET_LIMIT"
+
+    def test_usage_kept_for_budgets_alone_counts_too(self, monkeypatch, organization):
+        # A Startup organization: 0.5 credits before the update, 0.7 since.
+        from ee.usage.services.metering import _get_current_period
+
+        pause_budget(monkeypatch, organization, 2, 0.5)
+        usage_key = f"usage:{organization.id}:ai_credits:{_get_current_period()}"
+        counters = {usage_key: "0.5", f"budget_{usage_key}": "0.7"}
+        monkeypatch.setattr(
+            "ee.usage.services.budgets.get_redis",
+            lambda: SimpleNamespace(get=counters.get),
+        )
+        assert _check(organization, 0.8) is ALLOWED
+        refused = _check(organization, 0.9)
+        assert (refused.error_code, refused.current_usage) == ("BUDGET_LIMIT", 1.2)
 
     @pytest.mark.parametrize("action", ["notify", "warn"])
     def test_budgets_that_only_notify_or_warn_dont_refuse(

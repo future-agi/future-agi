@@ -5,9 +5,11 @@ yank (SPEC §9.1)."""
 from __future__ import annotations
 
 from django.db.models import Q
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
 from accounts.authentication import workspace_read_only
+from accounts.permissions import RefusesSupportSession
 from omega_hub.api.base import HubView, body, bytes_response
 from omega_hub.api.lookups import any_entry, live_entry
 from omega_hub.api.lookups import submission as find_submission
@@ -46,8 +48,18 @@ def visible_submission(request, submission_id) -> Submission:
     return found
 
 
+class PublisherWriteView(HubView):
+    """A session started by support may read here, but never publish or take down."""
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+
 @workspace_read_only
-class SubmissionsView(HubView):
+class SubmissionsView(PublisherWriteView):
     token_allowed = True
     # The body cap (body_limit.py) runs first; this bounds how often one account may upload at all.
     throttle_classes = [HubUserReadThrottle, HubSubmitThrottle]
@@ -69,7 +81,8 @@ class SubmissionsView(HubView):
         status = request.query_params.get("status")
         if status:
             rows = rows.filter(status=status)
-        rows = rows.select_related("publisher").order_by("-created_at")[:200]
+        rows = rows.select_related("publisher", "published_version__entry")
+        rows = rows.order_by("-created_at")[:200]
         # Asks whether a checker is alive once for the whole list, not once per row.
         return Response(for_submitter_list(rows))
 
@@ -138,16 +151,17 @@ class SubmissionBundleView(HubView):
 
 
 @workspace_read_only
-class SubmissionWithdrawView(HubView):
+class SubmissionWithdrawView(PublisherWriteView):
     token_allowed = True
 
     def post(self, request, submission_id):
         found = visible_submission(request, submission_id)
-        return Response(for_submitter(intake.withdraw(request.user, found)))
+        seen = body(request).get("seenStatus")
+        return Response(for_submitter(intake.withdraw(request.user, found, seen)))
 
 
 @workspace_read_only
-class YankView(HubView):
+class YankView(PublisherWriteView):
     token_allowed = True
 
     def post(self, request, publisher, name, version):
@@ -169,7 +183,7 @@ class YankView(HubView):
 
 
 @workspace_read_only
-class UnlistView(HubView):
+class UnlistView(PublisherWriteView):
     def post(self, request, publisher, name):
         entry = any_entry(publisher, name)
         require_publisher(request, entry.publisher)

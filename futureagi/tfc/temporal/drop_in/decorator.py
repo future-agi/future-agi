@@ -261,8 +261,10 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
     from temporalio import activity
 
     from tfc.telemetry import otel_sync_to_async
+    from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
     from tfc.temporal.common.heartbeat import Heartbeater
     from tfc.utils.email import sanitize_smtp_exception
+    from tfc.utils.evaluation_denials import is_final_usage_refusal
 
     @activity.defn(name=activity_name)
     async def activity_wrapper(input_data: dict) -> Any:
@@ -316,9 +318,13 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
                 error_type=sanitized_smtp_error.smtp_error_type,
             )
         except Exception as e:
+            refused = is_final_usage_refusal(e)
+            # A refusal is an answer the user has seen, not a fault. Logged as an
+            # error, every paused organization would open an incident.
+            log = activity.logger.warning if refused else activity.logger.error
             # Preserve the local error reason. The Sentry projection reads only
             # the code-owned fields, not the message or adapter-supplied context.
-            activity.logger.error(
+            log(
                 f"Activity '{activity_name}' FAILED: {str(e)}",
                 extra={
                     "tfc_failed_activity": activity_name,
@@ -329,8 +335,13 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
                 activity,
                 activity_name,
                 "temporal_activity_failed",
+                final=refused,
                 error_type=type(e).__name__,
             )
+            if refused:
+                # A retry after the limit is lifted would run and bill work the
+                # user saw refused.
+                raise terminal_evaluation_denial(e) from e
             raise
 
         raise sanitized_smtp_error
@@ -368,7 +379,12 @@ def _cancel_reason(activity_module) -> str:
 
 
 def _log_activity_event(
-    activity_module, activity_name: str, event: str, **fields: Any
+    activity_module,
+    activity_name: str,
+    event: str,
+    *,
+    final: bool = False,
+    **fields: Any,
 ) -> None:
     """One stable event per cancelled or failed pass.
 
@@ -383,7 +399,7 @@ def _log_activity_event(
         timeout = info.start_to_close_timeout
         extra = {
             "attempt": attempt,
-            "final": attempt >= _max_attempts(activity_name),
+            "final": final or attempt >= _max_attempts(activity_name),
             "start_to_close_seconds": (
                 timeout.total_seconds() if timeout is not None else None
             ),

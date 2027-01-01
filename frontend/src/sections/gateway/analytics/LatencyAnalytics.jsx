@@ -1,14 +1,16 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import MetricStrip from "src/components/metric-strip";
-import { Box, Skeleton } from "@mui/material";
+import { Box, Skeleton, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 import { useAnalyticsLatency } from "./hooks/useAnalyticsLatency";
 import { formatMs } from "../logs/logStatus";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
+import { unstoredLatencyNote } from "./unstoredNote";
 import { isWholeTick } from "./axisLabels";
 import { EMPTY } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
 import {
   UTC_DAYS_NOTE,
   bucketTime,
@@ -23,7 +25,7 @@ import {
 function formatLatency(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1000) return `${(num / 1000).toFixed(2)}s`;
   return `${Math.round(num)}ms`;
 }
@@ -43,7 +45,12 @@ const SUMMARY_STATS = [
 // Chart builder
 // ---------------------------------------------------------------------------
 
-function buildLatencyChartOptions(theme, time) {
+function buildLatencyChartOptions(theme, time, series) {
+  const colors = [
+    theme.palette.success.main, // P50
+    theme.palette.warning.main, // P95
+    theme.palette.error.main, // P99
+  ];
   return {
     chart: {
       type: "line",
@@ -51,11 +58,12 @@ function buildLatencyChartOptions(theme, time) {
       zoom: { enabled: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: [
-      theme.palette.success.main, // P50
-      theme.palette.warning.main, // P95
-      theme.palette.error.main, // P99
-    ],
+    colors,
+    markers: isolatedPointMarkers(
+      series,
+      colors,
+      theme.palette.background.paper,
+    ),
     dataLabels: { enabled: false },
     stroke: {
       curve: "smooth",
@@ -156,11 +164,19 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
   const timeseries = data?.timeseries;
 
   const chartSeries = useMemo(() => buildSeries(timeseries), [timeseries]);
+  const hasRequests = timeseries?.some(
+    (point) => Number(point.request_count) > 0,
+  );
+  const hasPercentiles = chartSeries.some(({ data: points }) =>
+    points.some(({ y }) => y != null),
+  );
+  const note =
+    isLoading || isPlaceholderData ? null : unstoredLatencyNote(summary);
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, data);
   const chartOptions = useMemo(
-    () => buildLatencyChartOptions(theme, { day, utc }),
-    [theme, day, utc],
+    () => buildLatencyChartOptions(theme, { day, utc }, chartSeries),
+    [theme, day, utc, chartSeries],
   );
 
   return (
@@ -191,12 +207,22 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
           }))}
         />
       </Box>
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
       <ChartPanel
         title="Latency percentiles over time"
         caption={utc ? UTC_DAYS_NOTE : undefined}
         loading={isLoading || isPlaceholderData}
         height={320}
-        empty={!timeseries?.some((point) => Number(point.request_count) > 0)}
+        empty={!hasPercentiles}
+        emptyText={
+          hasRequests
+            ? "No log is stored for the requests in this range."
+            : undefined
+        }
       >
         <Chart
           type="line"

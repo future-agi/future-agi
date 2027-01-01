@@ -65,6 +65,9 @@ func (db *ModelDB) PricesAt(providerID, model string, at time.Time) (Prices, boo
 	if db == nil {
 		return Prices{}, false
 	}
+	if row, ok := db.connectionRow(model, providerID, ""); ok {
+		return pricesOf(db.datedInfo(db.models[row], at), providerID)
+	}
 	if providerID != "" {
 		if info, ok := db.models[providerID+"/"+model]; ok {
 			if p, ok := pricesOf(db.datedInfo(info, at), providerID); ok {
@@ -222,12 +225,14 @@ func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
 }
 
 // isSourcedEntry reports whether info's prices belong to provider (or its price
-// table) rather than borrowing another vendor's fallback entry.
+// table) rather than borrowing another vendor's fallback entry. A database that
+// lends list prices (WithListPrices), or prices prepaid keys (ForPrepaidKeys),
+// says yes to each entry.
 func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table string) bool {
 	if info == nil || provider == "" {
 		return true
 	}
-	if db != nil && (db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
+	if db != nil && (db.listPrices || db.prepaid || db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
 		return true
 	}
 	// Preserve exact non-catalog-vendor prefixed models declared explicitly with
@@ -246,6 +251,31 @@ func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table s
 		return false
 	}
 	return true
+}
+
+// PricedByFetchedList reports whether the price list that the gateway fetched prices
+// model, under a name by which provider's models are looked up. It is false for a price
+// that only the bundled list states.
+func (db *ModelDB) PricedByFetchedList(provider, model string) bool {
+	if db == nil {
+		return false
+	}
+	names := []string{provider + "/" + model, DBPrefix(provider) + "/" + model, model}
+	if i := strings.IndexByte(model, '/'); i >= 0 {
+		names = append(names, model[i+1:], model[strings.LastIndexByte(model, '/')+1:])
+	}
+	for _, name := range names {
+		if db.fetched[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// PriceSetInConfig reports whether the operator's config sets a price for model, bare
+// or under the provider's name or its prefix in the price list.
+func (db *ModelDB) PriceSetInConfig(provider, model string) bool {
+	return db != nil && (db.priceOverridden[model] || db.priceOverridden[provider+"/"+model] || db.priceOverridden[DBPrefix(provider)+"/"+model])
 }
 
 // WithSourcedPricing returns info with Pricing cleared when info comes from an
@@ -294,6 +324,7 @@ func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
 		Qualified:    providerID != "" && strings.HasPrefix(info.ID, providerID+"/"),
 	}
 	p.Card.InputImage = p.Card.Image > 0 && !info.Pricing.outputPerImageSet && info.Pricing.OutputPerImage == 0
+	p.Card.AlsoInputImage = p.Card.Image > 0 && !p.Card.InputImage && firstPositive(info.Pricing.InputPerImage, ext.PerImage) > 0
 	c := p.Card
 	priced := c.Prompt > 0 || c.Completion > 0 || c.Request > 0 || c.Image > 0 ||
 		p.PerCharacter > 0 || p.PerSecond > 0 || p.PerQuery > 0

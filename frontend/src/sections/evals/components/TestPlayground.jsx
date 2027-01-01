@@ -62,6 +62,7 @@ import {
   reconcileMappingToVariables,
 } from "../utils/evalTestMapping";
 import { parseParamOptions } from "../utils/parseParamOptions";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -76,6 +77,18 @@ const NO_REQUIRED_KEYS = [];
 
 const camelizeKey = (key = "") =>
   key.replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+
+// A composite answers with success also when every child was refused or failed.
+const compositeWithoutResult = (result) => {
+  const composite = result?.compositeResult;
+  if (!composite?.total_children || composite.completed_children !== 0) {
+    return null;
+  }
+  return (
+    composite.children?.find((child) => child.reason)?.reason ||
+    "No evaluation of this composite completed."
+  );
+};
 
 const formatParamLabel = (key) => camelCaseToTitleCase(camelizeKey(key));
 
@@ -687,7 +700,7 @@ const TestPlayground = React.forwardRef(
       model = "turing_large",
       requiredKeys = NO_REQUIRED_KEYS,
       showVersions,
-      onTestResult,
+      onTestResult: reportTestResult,
       onColumnsLoaded,
       onVersionSelect,
       onSourceTabChange,
@@ -709,6 +722,7 @@ const TestPlayground = React.forwardRef(
       // The page's form has changes not saved yet: setting a version as
       // default would load it over them.
       unsavedChanges = false,
+      unsavedDefinition = null,
       // Saved test inputs of the viewed version ({ key, tracing, dataset }
       // from resolveTestMappingSeed). A new key re-seeds the Tracing and
       // Dataset tabs; the page bumps it only when the user loads a version.
@@ -716,6 +730,13 @@ const TestPlayground = React.forwardRef(
     },
     ref,
   ) => {
+    const onTestResult = useCallback(
+      (success, testResult) => {
+        const refusal = success ? compositeWithoutResult(testResult) : null;
+        reportTestResult?.(success && !refusal, refusal || testResult);
+      },
+      [reportTestResult],
+    );
     const [searchParams, setSearchParams] = useSearchParams();
     const initialDatasetPreview = readDatasetPreviewParams(searchParams);
     const [activeMainTab, setActiveMainTab] = useState("test"); // "test" or "versions"
@@ -859,7 +880,7 @@ const TestPlayground = React.forwardRef(
             urlDatasetId || datasetTestRef.current?.selectedDatasetId || "";
           const activeDatasetName =
             urlDatasetName || datasetTestRef.current?.selectedDatasetName || "";
-          if (activeDatasetId) {
+          if (activeDatasetId && !compositeWithoutResult(nextResult)) {
             saveDatasetPreviewSnapshot(templateId, activeDatasetId, {
               datasetName: activeDatasetName,
               result: nextResult,
@@ -1281,6 +1302,7 @@ const TestPlayground = React.forwardRef(
               ...(runConfig ? { run_config: runConfig } : {}),
               mapping,
               ...(evalType === "code" ? { params } : {}),
+              ...unsavedDefinitionConfig(unsavedDefinition),
             },
           },
         );
@@ -1337,6 +1359,7 @@ const TestPlayground = React.forwardRef(
       executeCompositeAdhoc,
       handleCreditError,
       useWorkingCopy,
+      unsavedDefinition,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1736,6 +1759,7 @@ const TestPlayground = React.forwardRef(
                     key={`${urlDatasetId || "picker"}:${testSeedKey}`}
                     ref={datasetTestRef}
                     templateId={templateId}
+                    evalType={evalType}
                     initialDatasetId={urlDatasetId || undefined}
                     onDatasetSelect={handleDatasetSelect}
                     model={evalType === "code" ? "" : model}
@@ -1748,8 +1772,10 @@ const TestPlayground = React.forwardRef(
                     errorLocalizerEnabled={errorLocalizerEnabled}
                     onReadyChange={handleDatasetReady}
                     isComposite={isComposite}
+                    isSystemEval={isSystemEval}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
+                    unsavedDefinition={unsavedDefinition}
                     preferredMapping={seededDatasetMapping}
                     onTestMappingChange={handleDatasetMappingChange}
                   />
@@ -1794,6 +1820,7 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  unsavedDefinition={unsavedDefinition}
                   evalType={evalType}
                   evalTypeId={evalTypeId}
                   hostsFilter
@@ -1820,6 +1847,7 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  unsavedDefinition={unsavedDefinition}
                 />
               )}
 
@@ -2338,6 +2366,7 @@ TestPlayground.propTypes = {
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
   unsavedChanges: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,

@@ -347,7 +347,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
         const next = { ...prev };
         let changed = false;
         variables.forEach((v) => {
-          if (next[v]) return;
+          if (next[v] != null) return;
           const exact = fieldNames.find((f) => f === v);
           const ci =
             !exact &&
@@ -403,13 +403,13 @@ const CreateSimulationPreviewMode = React.forwardRef(
 
     const scenarioSummaries = previewData?.scenario_summaries || [];
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         <Alert

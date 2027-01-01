@@ -40,6 +40,7 @@ import { format } from "date-fns";
 import { StatusTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { enqueueSnackbar } from "notistack";
 import { cellIndex, useChangeSetStore } from "./Versions/changeSetStore";
+import { refusalSentence, replacesPendingCell } from "./Versions/classicWrites";
 import {
   MEDIA_TYPES,
   numberCellEdit,
@@ -56,6 +57,18 @@ import { saveColumnRole } from "./DataGrid/columnRole";
 import { datatypeColumnMenuItems } from "src/sections/common/Values/columnMenuItems";
 import EmptyColumnHeader from "./DataGrid/EmptyColumnHeader";
 import { cellWriteDisplay } from "./cellWriteDisplay";
+import { enqueueCellWrite } from "./cellWriteQueue";
+import {
+  extractChoiceArray,
+  extractChoiceLabel,
+  parsePythonReprIfNeeded,
+} from "src/utils/evalResult";
+
+export {
+  extractChoiceLabel,
+  normalizeEvalResult,
+  parsePythonReprIfNeeded,
+} from "src/utils/evalResult";
 
 const STATUS = {
   PASSED: "Passed",
@@ -285,6 +298,18 @@ export const parseDate = (value) => {
   // Last resort: new Date() constructor
   const date = new Date(str);
   return isNaN(date.getTime()) ? null : date;
+};
+
+// The one text form the cell API stores for a datetime (naive wall time).
+const DATETIME_CELL_FORMAT = "yyyy-MM-dd HH:mm:ss";
+
+/** Whether two cell values are the same date and time, to the second. */
+export const sameDatetimeCell = (a, b) => {
+  const text = (value) => {
+    const date = parseDate(value);
+    return date ? format(date, DATETIME_CELL_FORMAT) : "";
+  };
+  return text(a) === text(b);
 };
 
 const onConfigureDynamicColumn = (column) => {
@@ -540,6 +565,8 @@ export const getColumnConfig = ({
     cellEditorParams: {
       maxLength: 100000,
       values: colDataType === "boolean" ? ["true", "false"] : undefined,
+      // Edit the time with the date: a date-only input reads back midnight.
+      ...(colDataType === "datetime" ? { includeTime: true } : {}),
       onCellValueChanged,
     },
     cellEditorPopup: true,
@@ -584,6 +611,12 @@ export const getColumnConfig = ({
         }
 
         const cell = params.data[eachCol.id];
+        // The editor always hands back a new Date, so AG Grid takes a cell that
+        // was only opened for an edit. `false` says nothing changed: no
+        // cellValueChanged, no write, and the stored text stays as it is.
+        if (sameDatetimeCell(cell?.cell_value ?? cell?.cellValue, date)) {
+          return false;
+        }
         if (cell && "cell_value" in cell) {
           cell.cell_value = date;
         } else if (cell) {
@@ -738,8 +771,8 @@ export const columnActionMenuItems = (
         icon: menuIcons["Edit Column Type"],
       });
     }
-    // L4: a data column's role is stored by edit_dataset_behavior (and read
-    // back from get-dataset-table) on every dataset grid, not only versioned.
+    // A data column's role is stored by edit_dataset_behavior and read back
+    // from get-dataset-table; the server refuses one on a generated column.
     if (roleContext.datasetId && column?.originType === "OTHERS") {
       const current = column?.role ?? null;
       const choose = (role) => () =>
@@ -822,58 +855,108 @@ export const cellWriter = ({ versioned, queryClient, dataset }) => {
     : onCellValueChangedWrapper(queryClient, dataset);
 };
 
-// Display ordering alone cannot stop an older request persisting last. Share
-// the queue across writer instances and row refreshes, keyed by server cell
-// identity rather than the grid's cell object. Unrelated cells stay parallel.
-const cellWriteQueues = new Map();
+const lastRetryNoticeEpisode = new Map();
+const lastExhaustedNoticeEpisode = new Map();
 
-const queueCellWrite = (dataset, rowId, columnId, write) => {
-  const key = JSON.stringify([
-    String(dataset),
-    String(rowId),
-    String(columnId),
-  ]);
-  const previous = cellWriteQueues.get(key);
-  // A rejected request must release the next edit too. Start an idle cell's
-  // request immediately, preserving the existing inline/dialog writer path.
-  const pending = previous ? previous.then(write, write) : write();
-  cellWriteQueues.set(key, pending);
-  const release = () => {
-    // An older completion must not remove a newer queued write.
-    if (cellWriteQueues.get(key) === pending) cellWriteQueues.delete(key);
-  };
-  pending.then(release, release);
-  return pending;
+const notifyCellWriteRetrying = (dataset, rateLimited, episode) => {
+  const ds = String(dataset);
+  if (lastRetryNoticeEpisode.get(ds) === episode) return;
+  lastRetryNoticeEpisode.set(ds, episode);
+  enqueueSnackbar(
+    rateLimited
+      ? "Rate limit reached. Your edits are kept and will save automatically."
+      : "Temporary save error. Your edits are kept and will retry automatically.",
+    {
+      variant: "warning",
+      preventDuplicate: true,
+    },
+  );
+};
+
+const notifyCellWriteExhausted = (dataset, rateLimited, episode) => {
+  const ds = String(dataset);
+  if (lastExhaustedNoticeEpisode.get(ds) === episode) return;
+  lastExhaustedNoticeEpisode.set(ds, episode);
+  enqueueSnackbar(
+    rateLimited
+      ? "Couldn't save edits after retrying (rate limited). Your typed values were kept — click Retry in the status bar."
+      : "Couldn't save edits after retrying. Your typed values were kept — click Retry in the status bar.",
+    {
+      variant: "error",
+      preventDuplicate: true,
+    },
+  );
+};
+
+const clearCellWriteNotices = (dataset) => {
+  const ds = String(dataset);
+  lastRetryNoticeEpisode.delete(ds);
+  lastExhaustedNoticeEpisode.delete(ds);
 };
 
 export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const handlerOnSuccess = params?.onSuccess;
 
-  const updateCellValue = async (payload, onSuccess, onError) => {
-    try {
-      await queueCellWrite(dataset, rowId, columnId, () =>
+  const updateCellValue = (payload, onSuccess, display, displayValue) => {
+    const stored = replacesPendingCell(dataset, rowId, columnId);
+    enqueueCellWrite({
+      datasetId: dataset,
+      rowId,
+      columnId,
+      displayValue,
+      write: () =>
         axios.post(endpoints.develop.updateCellValue(dataset), payload),
-      );
-      onSuccess?.();
-      if (typeof handlerOnSuccess === "function") {
-        handlerOnSuccess();
-      }
-      // Invalidate JSON schema query when images are updated (to refresh maxImagesCount)
-      if (dataType === "images") {
-        queryClient.invalidateQueries({
-          queryKey: ["json-column-schema", dataset],
+      onSaved: () => {
+        stored();
+        // Mark cached dataset pages stale before callbacks so any refresh or
+        // subsequent search/filter reads the saved value without eager GETs.
+        queryClient?.invalidateQueries?.({
+          queryKey: ["dataset-detail", dataset],
+          refetchType: "none",
         });
-      }
-    } catch (e) {
-      logger.error("Failed to update cell:", e);
-      onError?.();
-      enqueueSnackbar(
-        "Failed to update cell value. Reverting to previous value.",
-        {
-          variant: "error",
-        },
-      );
-    }
+        onSuccess?.();
+        if (typeof handlerOnSuccess === "function") {
+          handlerOnSuccess();
+        }
+        // Invalidate JSON schema query when images are updated (to refresh maxImagesCount)
+        if (dataType === "images") {
+          queryClient?.invalidateQueries?.({
+            queryKey: ["json-column-schema", dataset],
+          });
+        }
+      },
+      onSuperseded: () => {
+        display.superseded();
+      },
+      onRetryScheduled: ({ rateLimited, episode }) => {
+        notifyCellWriteRetrying(dataset, rateLimited, episode);
+      },
+      onExhausted: (e, { rateLimited, episode }) => {
+        logger.error("Failed to update cell after retries:", e);
+        display.preserved(displayValue);
+        notifyCellWriteExhausted(dataset, rateLimited, episode);
+      },
+      onPermanentError: (e) => {
+        logger.error("Failed to update cell:", e);
+        display.failed();
+        // A dataset set to reject answers which row and column broke its schema.
+        const reason =
+          e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
+        enqueueSnackbar(
+          `${reason || "Failed to update cell value."} Reverting to previous value.`,
+          {
+            variant: "error",
+          },
+        );
+      },
+      onDatasetRecovered: () => {
+        clearCellWriteNotices(dataset);
+        enqueueSnackbar("All pending cell edits saved.", {
+          variant: "success",
+          preventDuplicate: true,
+        });
+      },
+    }).catch(() => {});
   };
 
   if (params?.type === "cellValueChanged" && params?.source === undefined) {
@@ -906,7 +989,7 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
             const tempUrl = URL.createObjectURL(newValue);
             display.saved(tempUrl);
           },
-          display.failed,
+          display,
         );
       } else if (
         typeof newValue === "string" &&
@@ -915,7 +998,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: newValue },
           () => display.saved(newValue),
-          display.failed,
+          display,
+          newValue,
         );
       } else if (dataType === "datetime") {
         const isClear =
@@ -924,14 +1008,13 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         const date = isClear ? null : new Date(newValue);
         // format rejects invalid dates before the request; null is a clear,
         // not new Date(null), which would silently persist the Unix epoch.
-        const formattedDate = isClear
-          ? ""
-          : format(date, "yyyy-MM-dd HH:mm:ss");
+        const formattedDate = isClear ? "" : format(date, DATETIME_CELL_FORMAT);
 
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: formattedDate },
           () => display.saved(date),
-          display.failed,
+          display,
+          date,
         );
       } else if (dataType === "document") {
         updateCellValue(
@@ -940,7 +1023,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
             display.saved(newValue);
             gridApi?.refreshServerSide({});
           },
-          display.failed,
+          display,
+          newValue,
         );
       } else if (dataType === "integer") {
         const checked =
@@ -963,7 +1047,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: exactText },
           () => display.saved(exactText),
-          display.failed,
+          display,
+          exactText,
         );
       } else {
         const formattedValue =
@@ -974,7 +1059,8 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: formattedValue },
           () => display.saved(formattedValue),
-          display.failed,
+          display,
+          formattedValue,
         );
       }
     } catch (e) {
@@ -1016,36 +1102,6 @@ export const getStatusColor = (value, theme) => {
   };
 };
 
-export const parsePythonReprIfNeeded = (value) => {
-  if (typeof value !== "string") return value;
-  const isDict = value.startsWith("{") && value.endsWith("}");
-  const isList = value.startsWith("[") && value.endsWith("]");
-  if (!isDict && !isList) return value;
-  try {
-    return JSON.parse(value.replace(/'/g, '"'));
-  } catch {
-    return value;
-  }
-};
-
-const extractChoiceArray = (obj) => {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-  if (Array.isArray(obj.choices)) return obj.choices;
-  if (Array.isArray(obj.choice)) return obj.choice;
-  return null;
-};
-
-// Display label for a choice-shaped value ({ choice } / { choices });
-// joins arrays, returns null when the value isn't choice-shaped.
-export const extractChoiceLabel = (/** @type {any} */ obj) => {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-  if (Array.isArray(obj.choices)) return obj.choices.join(", ");
-  if (Array.isArray(obj.choice)) return obj.choice.join(", ");
-  if (typeof obj.choices === "string") return obj.choices;
-  if (typeof obj.choice === "string") return obj.choice;
-  return null;
-};
-
 // Numeric score from an already-normalized eval value.
 export const extractScore = (/** @type {any} */ normalized) => {
   if (typeof normalized === "number") return normalized;
@@ -1077,131 +1133,13 @@ export const cleanChoiceLabel = (value) => {
   return String(parsed ?? value);
 };
 
-// Map an outputType string (with all its casing/spelling variants) to a canonical
-// kind. Returns null when no type was given or it isn't recognized.
-const canonicalKindFromOutputType = (/** @type {any} */ outputType) => {
-  const t = String(outputType || "").toLowerCase();
-  if (!t) return null;
-  if (t === "pass/fail" || t === "pass_fail") return "passfail";
-  if (t === "choices" || t === "choice") return "choices";
-  if (t === "score" || t === "percentage" || t === "numeric") return "score";
-  return null;
-};
-
-// Infer the kind from the value's shape alone, used when no outputType is known.
-const inferKindFromValue = (/** @type {any} */ v) => {
-  if (typeof v === "number") return "score";
-  if (typeof v === "string") {
-    const trimmed = v.trim();
-    const lowered = trimmed.toLowerCase();
-    if (
-      lowered === "passed" ||
-      lowered === "failed" ||
-      lowered === "pass" ||
-      lowered === "fail"
-    ) {
-      return "passfail";
-    }
-    // numeric-looking string → score
-    if (trimmed !== "" && !Number.isNaN(parseFloat(trimmed))) return "score";
-    // any other string is treated as a single choice label
-    return "choices";
-  }
-  if (Array.isArray(v)) return "choices";
-  if (v && typeof v === "object") {
-    if (extractChoiceArray(v) || extractChoiceLabel(v)) return "choices";
-    if (typeof v.score === "number") return "score";
-  }
-  return null;
-};
-
-/**
- * @param {any} value
- * @param {string} [outputType] - optional; when omitted, the kind is inferred from the value shape
- */
-export const normalizeEvalResult = (value, outputType) => {
-  const v = parsePythonReprIfNeeded(value);
-
-  if (
-    v === null ||
-    v === undefined ||
-    v === "" ||
-    (Array.isArray(v) && v.length === 0)
-  ) {
-    return { kind: "empty" };
-  }
-
-  let kind = canonicalKindFromOutputType(outputType) ?? inferKindFromValue(v);
-
-  // If the value clearly carries choice information (e.g. {score, choice: "x"}
-  // or {score, choices: [...]}), prefer rendering as choices even when the
-  // declared output_type was "score". Backend evals with choice_scores
-  // configured produce this hybrid shape while still reporting output: "score".
-  const hasChoiceShape =
-    v &&
-    typeof v === "object" &&
-    !Array.isArray(v) &&
-    (extractChoiceArray(v) || extractChoiceLabel(v));
-  if (hasChoiceShape) kind = "choices";
-
-  if (kind === "passfail") {
-    const items = Array.isArray(v) ? v : [v];
-    const label = items.map((x) => String(x ?? "")).join(", ");
-    const passed = !label.toLowerCase().includes("fail") && !!label;
-    return { kind: "passfail", label, pass: passed };
-  }
-
-  if (kind === "choices") {
-    let items;
-    if (Array.isArray(v)) items = v;
-    else if (v && typeof v === "object") {
-      items = extractChoiceArray(v) ?? [extractChoiceLabel(v) ?? ""];
-    } else {
-      items = [v];
-    }
-    items = items
-      .flatMap((x) => {
-        if (!x || typeof x !== "object") return [x];
-        return (
-          extractChoiceArray(x) ?? [
-            extractChoiceLabel(x) ?? x.label ?? x.value ?? "",
-          ]
-        );
-      })
-      .map((/** @type {any} */ x) => String(x ?? ""))
-      .filter(Boolean);
-    if (items.length === 0) return { kind: "empty" };
-    const score =
-      v &&
-      typeof v === "object" &&
-      !Array.isArray(v) &&
-      typeof v.score === "number"
-        ? v.score
-        : null;
-    return { kind: "choices", items, score };
-  }
-
-  if (kind === "score") {
-    const num =
-      typeof v === "number"
-        ? v
-        : v && typeof v === "object" && typeof v.score === "number"
-          ? v.score
-          : parseFloat(v);
-    if (Number.isNaN(num)) return { kind: "empty" };
-    return { kind: "score", score: num };
-  }
-
-  // Couldn't classify — fall back to a displayable label.
-  if (typeof v === "string" || typeof v === "number") {
-    return { kind: "passfail", label: String(v), pass: null };
-  }
-  return { kind: "empty" };
-};
-
-export const getLabel = (value) => {
+export const getLabel = (value, output) => {
   const v = parsePythonReprIfNeeded(value);
   if (Array.isArray(v) && v[0]) return v[0];
+  // Only a score is a percentage: a choice named "3" stays 3.
+  if (typeof v === "string" && ["choices", "numeric"].includes(output)) {
+    return v;
+  }
 
   if (v && typeof v === "object") {
     const arr = extractChoiceArray(v);

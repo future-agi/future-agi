@@ -20,7 +20,8 @@ def _make_verify_job(state: str):
 
 
 def test_completed_verify_with_zero_conclusive_trials_is_retried_on_same_cases():
-    env = SimpleNamespace(id=uuid.uuid4())
+    env_id = uuid.uuid4()
+    env = SimpleNamespace(id=env_id, pk=env_id, refresh_from_db=MagicMock())
     agent_version_id = uuid.uuid4()
     suite_version_id = uuid.uuid4()
     chosen = SimpleNamespace(
@@ -32,9 +33,17 @@ def test_completed_verify_with_zero_conclusive_trials_is_retried_on_same_cases()
     empty_completed = _make_verify_job(HostedHarnessJob.State.COMPLETED)
     new_run = _make_verify_job(HostedHarnessJob.State.QUEUED)
     create_mock = MagicMock(return_value=(new_run, True))
+    fake_mgr = MagicMock()
+    fake_mgr.select_for_update.return_value.get.return_value = env
 
     with (
         patch.object(harness_verify, "ensure_held_back", return_value=chosen),
+        patch.object(
+            harness_verify,
+            "_unread_selection",
+            return_value=(chosen, ["scn-1", "scn-2"]),
+        ),
+        patch.object(harness_verify.HostedHarnessJob, "no_workspace_objects", fake_mgr),
         patch.object(harness_verify, "version_verify", return_value=empty_completed),
         patch.object(
             harness_verify, "_all_verify_executions_sealed", return_value=True

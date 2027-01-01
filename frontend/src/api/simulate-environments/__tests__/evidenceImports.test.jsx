@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -19,6 +20,7 @@ vi.mock("src/api/harness/harness", async (importOriginal) => ({
 const { default: axios } = await import("src/utils/axios");
 const {
   EVIDENCE_REQUEST_TIMEOUT_MS,
+  REVIEW_POLL_MS,
   evidenceImportKey,
   evidenceImportsKey,
   expectedDraftsOf,
@@ -26,6 +28,7 @@ const {
   useCreateEvidenceImport,
   useDiscardEvidenceImport,
   useDraftAllPending,
+  useEvidenceImports,
 } = await import("../evidenceImports");
 const { evidenceReviewKey, useEvidenceReview, useMergeCases, useRejectCases } =
   await import("../evidenceReview");
@@ -571,5 +574,191 @@ describe("the environment's unfinished imports", () => {
     expect(
       client.getQueryState(evidenceImportKey(ELSEWHERE, OTHER)).isInvalidated,
     ).toBe(false);
+  });
+});
+
+// A background tick writes these results and sends no update, so none arrives
+// in these tests although the live socket is connected.
+describe("evidence still moving while the live socket is connected", () => {
+  const CASE = "77777777-7777-7777-7777-777777777777";
+  const RUN = "88888888-8888-8888-8888-888888888888";
+
+  // One failing case's review as simulate/selectors/evidence_review.py
+  // import_review builds it: its draft is checked by one private run.
+  const review = (reproduction, epoch = null) => ({
+    id: IMPORT,
+    source_kind: "failing_case",
+    source_name: "Failing cases",
+    project_id: null,
+    dataset_id: null,
+    created_at: "2026-12-20T10:00:00Z",
+    production: false,
+    simulated: true,
+    drafting: false,
+    reproducing: reproduction === "running",
+    reproduce_trials: 1,
+    reproduce_progress: {
+      total: 1,
+      done: reproduction === "running" ? 0 : 1,
+      reproduced: reproduction === "reproduced" ? 1 : 0,
+      not_reproduced: 0,
+      inconclusive: 0,
+      failed: 0,
+    },
+    goal: "reproduce",
+    starting_data: "synthetic",
+    suite: "",
+    tags: [],
+    progress: {
+      total: 1,
+      pending: 0,
+      queued: 0,
+      drafting: 0,
+      drafted: 1,
+      blocked: 0,
+      rejected: 0,
+      merged: 0,
+      added: 0,
+      batch_size: 20,
+      batches_done: 1,
+      batches_total: 1,
+      stopped: false,
+      stopped_reason: null,
+      stopped_message: "",
+    },
+    epoch_blocker: null,
+    epoch_defaults: {
+      surfaces: [
+        { id: "prompt", label: "Instructions", allowed: true, reason: null },
+      ],
+      locked_paths: [],
+      budget_credits: 1500,
+      budget_credits_max: 50000,
+      max_minutes_max: 1440,
+      reply_latency_margin_pct: 25,
+      cost_margin_pct: 25,
+      agent_constraints: null,
+    },
+    epoch,
+    cases: [
+      {
+        id: CASE,
+        source_id: "call-1",
+        source_ref: "",
+        source_unit: "",
+        source_issue: null,
+        source_run_id: null,
+        source_scenario_key: "refund",
+        reproduction: {
+          status: reproduction,
+          trials: 1,
+          passed: 0,
+          failed: reproduction === "reproduced" ? 1 : 0,
+          errored: 0,
+          run_id: RUN,
+          completed_at:
+            reproduction === "reproduced" ? "2026-12-20T10:05:00Z" : null,
+        },
+        name: "",
+        status: "drafted",
+        reason_code: "",
+        reason: "",
+        scenario_name: "Refund",
+        shows: "failure",
+        variant: 0,
+        variant_of: null,
+        merged_into: null,
+        sources: [{ case_id: CASE, source_id: "call-1", source_ref: "" }],
+      },
+    ],
+  });
+  const epochOf = (state, fixRunId) => ({
+    state,
+    job_id: "99999999-9999-9999-9999-999999999999",
+    baseline_run_id: RUN,
+    baseline_run_test_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    fix_run_id: fixRunId,
+    ending: null,
+  });
+
+  const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+  let socket;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+  });
+  afterEach(() => socket.mockRestore());
+
+  it("shows a draft's verdict once its check settles, then stops reading", async () => {
+    axios.get
+      .mockResolvedValueOnce({ data: review("running") })
+      .mockResolvedValue({ data: review("reproduced") });
+    const { result, unmount } = renderHook(
+      () => useEvidenceReview(ENV, IMPORT),
+      { wrapper },
+    );
+    await wait(100);
+    expect(result.current.data.reproducing).toBe(true);
+
+    await wait(REVIEW_POLL_MS);
+    expect(result.current.data.reproducing).toBe(false);
+    expect(result.current.data.cases[0].reproduction.status).toBe("reproduced");
+    await wait(REVIEW_POLL_MS * 3);
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it("shows the Epoch once it starts after its baseline run", async () => {
+    const FIX = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    axios.get
+      .mockResolvedValueOnce({
+        data: review("reproduced", epochOf("measuring", null)),
+      })
+      .mockResolvedValue({
+        data: review("reproduced", epochOf("launched", FIX)),
+      });
+    const { result, unmount } = renderHook(
+      () => useEvidenceReview(ENV, IMPORT),
+      { wrapper },
+    );
+    await wait(100);
+    expect(result.current.data.epoch.state).toBe("measuring");
+
+    await wait(REVIEW_POLL_MS);
+    expect(result.current.data.epoch).toEqual(epochOf("launched", FIX));
+    unmount();
+  });
+
+  it("ends the drafting of an import whose last batch had nothing to draft", async () => {
+    // As simulate/selectors/evidence_import.py open_evidence_imports lists it.
+    const listed = (status, queued) => ({
+      id: IMPORT,
+      source_kind: "session",
+      source_name: "Support",
+      source_available: true,
+      case_count: 1,
+      added_count: 0,
+      drafted_count: 0,
+      queued_count: queued,
+      status,
+      created_at: "2026-12-20T10:00:00Z",
+      can_discard: true,
+    });
+    axios.get
+      .mockResolvedValueOnce({ data: [listed("drafting", 1)] })
+      .mockResolvedValue({ data: [listed("blocked", 0)] });
+    const { result, unmount } = renderHook(() => useEvidenceImports(ENV), {
+      wrapper,
+    });
+    await wait(100);
+    expect(result.current.data[0].status).toBe("drafting");
+
+    await wait(REVIEW_POLL_MS);
+    expect(result.current.data[0].status).toBe("blocked");
+    unmount();
   });
 });

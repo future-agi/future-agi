@@ -60,6 +60,7 @@ def _call_agent_graph(
     side_effect=None,
     refresh=False,
     workspace=WORKSPACE,
+    observe_type="trace",
 ):
     from tracer.views import trace as trace_view
 
@@ -83,6 +84,7 @@ def _call_agent_graph(
             "project_id": PROJECT_ID,
             "filters": [FINAL_STATUS_FILTER],
             "refresh": refresh,
+            "observe_type": observe_type,
         },
         workspace=workspace,
     )
@@ -102,6 +104,21 @@ def test_agent_graph_http_path_schedules_exact_snapshot_without_sync_ch(monkeypa
         project_id=PROJECT_ID,
         filters=[FINAL_STATUS_FILTER],
         refresh=True,
+        observe_type="trace",
+        workspace_id=WORKSPACE_ID,
+    )
+
+
+@pytest.mark.unit
+def test_agent_graph_http_path_forwards_the_span_grain(monkeypatch):
+    response, fetch = _call_agent_graph(monkeypatch, observe_type="span")
+
+    assert response.status_code == 200
+    fetch.assert_called_once_with(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+        refresh=False,
+        observe_type="span",
         workspace_id=WORKSPACE_ID,
     )
 
@@ -134,7 +151,38 @@ def test_agent_graph_cache_identity_invalidates_retired_path_payloads(monkeypatc
     assert identity == {
         "project_id": PROJECT_ID,
         "filters": [FINAL_STATUS_FILTER],
-        "payload_version": 8,
+        "payload_version": 9,
+    }
+
+
+@pytest.mark.unit
+def test_agent_graph_cache_identity_keys_only_the_span_grain(monkeypatch):
+    from tracer.services.clickhouse import graph_dispatch
+
+    schedule = MagicMock(return_value=_complete_payload())
+    monkeypatch.setattr(graph_dispatch, "read_or_schedule_exact_snapshot", schedule)
+
+    graph_dispatch.fetch_agent_graph_ch(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+        observe_type="span",
+    )
+    assert schedule.call_args.args[1] == {
+        "project_id": PROJECT_ID,
+        "filters": [FINAL_STATUS_FILTER],
+        "payload_version": 9,
+        "observe_type": "span",
+    }
+
+    graph_dispatch.fetch_agent_graph_ch(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+        observe_type="trace",
+    )
+    assert schedule.call_args.args[1] == {
+        "project_id": PROJECT_ID,
+        "filters": [FINAL_STATUS_FILTER],
+        "payload_version": 9,
     }
 
 
@@ -255,6 +303,201 @@ def test_agent_graph_membership_is_global_but_unfiltered_scan_stays_bounded():
     assert (
         "toStartOfHour(start_time) < toDateTime64(%(end_date)s" in unfiltered_prewhere
     )
+
+
+def _hour_window_filter():
+    start = datetime(2026, 8, 1, tzinfo=UTC)
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start, start + timedelta(hours=1)],
+        },
+    }
+
+
+COST_FILTER = {
+    "column_id": "cost",
+    "filter_config": {
+        "col_type": "SYSTEM_METRIC",
+        "filter_type": "number",
+        "filter_op": "greater_than",
+        "filter_value": 0.01,
+    },
+}
+
+
+def _latest_row_tuple(query):
+    return query.split("argMax(", 1)[1].split("AS graph_latest_row", 1)[0]
+
+
+def _prewhere(query):
+    return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
+
+
+@pytest.mark.unit
+def test_span_grain_agent_graph_admits_a_trace_by_one_matching_span_row():
+    filters = [_hour_window_filter(), COST_FILTER]
+
+    span_query, _ = AgentGraphQueryBuilderV2(
+        project_id=PROJECT_ID, filters=filters, observe_type="span"
+    ).build()
+
+    root_wrap = "(parent_span_id IS NULL OR parent_span_id = '') AND ("
+    assert root_wrap not in _latest_row_tuple(span_query)
+    assert "graph_root_in_output_window" not in span_query
+    assert "graph_match_0" not in span_query
+    assert span_query.count("graph_span_match") == 2
+    assert "HAVING (length(graph_spans) > 0) AND (graph_span_match = 1)\n" in span_query
+    span_match = span_query.split("AS graph_span_match", 1)[0].rsplit(
+        "max(toUInt8(ifNull((", 1
+    )[1]
+    assert "start_time >= %(start_date)s AND start_time < %(end_date)s" in span_match
+    assert "graph_row_match_0 = 1" in span_match
+    assert (
+        "toStartOfHour(start_time) >= toStartOfHour(toDateTime64(%(start_date)s"
+        in _prewhere(span_query)
+    )
+
+    trace_query, _ = AgentGraphQueryBuilderV2(
+        project_id=PROJECT_ID, filters=filters
+    ).build()
+
+    assert root_wrap in _latest_row_tuple(trace_query)
+    assert "graph_root_in_output_window = 1" in trace_query
+    assert "graph_span_match" not in trace_query
+    assert "toStartOfHour(start_time)" not in _prewhere(trace_query)
+
+
+@pytest.mark.unit
+def test_span_grain_absence_leaf_is_a_zero_match_on_the_witness_row():
+    from unittest.mock import patch
+
+    has_eval = {
+        "column_id": "has_eval",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": False,
+        },
+    }
+    configs = MagicMock()
+    configs.filter.return_value.values_list.return_value = [
+        "22222222-2222-4222-8222-222222222222"
+    ]
+    with patch("tracer.models.custom_eval_config.CustomEvalConfig.objects", configs):
+        query, _ = AgentGraphQueryBuilderV2(
+            project_id=PROJECT_ID,
+            filters=[_hour_window_filter(), has_eval],
+            observe_type="span",
+        ).build()
+
+    span_match = query.split("AS graph_span_match", 1)[0].rsplit(
+        "max(toUInt8(ifNull((", 1
+    )[1]
+    assert "graph_row_match_0 = 0" in span_match
+    assert "tuple(trace_id, id) IN (" in _latest_row_tuple(query)
+
+
+@pytest.mark.unit
+def test_agent_graph_refuses_an_unknown_grain():
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    with pytest.raises(UnsupportedFilterShapeError):
+        AgentGraphQueryBuilderV2(
+            project_id=PROJECT_ID, filters=[], observe_type="voice"
+        ).build()
+
+
+@pytest.mark.unit
+def test_trace_grain_or_group_having_text_is_unchanged():
+    has_annotation = {
+        "column_id": "has_annotation",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": False,
+        },
+    }
+    query, _ = AgentGraphQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[_hour_window_filter(), has_annotation],
+        annotation_label_ids=[
+            "33333333-3333-4333-8333-333333333333",
+            "55555555-5555-4555-8555-555555555555",
+        ],
+    ).build()
+
+    indent = " " * 12
+    assert (
+        f"{indent}max(toUInt8(ifNull((graph_row_match_0 = 1), 0))) AS graph_match_0,\n"
+        f"{indent}max(toUInt8(ifNull((graph_row_match_1 = 1), 0))) AS graph_match_1\n"
+    ) in query
+    assert (
+        "HAVING (length(graph_spans) > 0) AND (graph_root_in_output_window = 1) "
+        "AND ((graph_match_0 = 0 OR graph_match_1 = 0))\n"
+    ) in query
+
+
+def _topic_units(column_id):
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": [
+                "44444444-4444-4444-8444-444444444444",
+                "55555555-5555-4555-8555-555555555555",
+            ],
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("column_id", ["trace_id", "session_id"])
+def test_agent_graph_of_a_topic_reads_only_its_period(column_id):
+    """A topic's units are of the traces whose root is in the window, so the
+    read keeps the window. Trace ids narrow it too: every span has its own
+    trace's. A session's may be on the root alone, and stays a match."""
+
+    def prewhere(filters):
+        query, params = AgentGraphQueryBuilderV2(
+            project_id=PROJECT_ID, filters=filters, topic_units=[units]
+        ).build()
+        # The plan names a filter's ids by its place; the topic's is last.
+        ids = f"%(graph_filter_{len(filters)}_col_1)s"
+        assert list(params[ids[2:-2]]) == units["filter_config"]["filter_value"]
+        assert query.count("FROM spans") == 1
+        assert ids in query.split("PREWHERE", 1)[0]
+        return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0], ids
+
+    start = datetime(2026, 8, 1, tzinfo=UTC)
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start, start + timedelta(hours=1)],
+        },
+    }
+    units = _topic_units(column_id)
+    by_trace = column_id == "trace_id"
+
+    read, ids = prewhere([window])
+    assert "toStartOfHour(start_time) >= " in read
+    assert "toStartOfHour(start_time) < " in read
+    assert (f"trace_id IN {ids}" in read) is by_trace
+    assert "trace_session_id" not in read
+
+    # Another filter's match may be a span outside the window.
+    read, ids = prewhere([window, FINAL_STATUS_FILTER])
+    assert "start_time" not in read
+    assert (f"trace_id IN {ids}" in read) is by_trace
 
 
 @pytest.mark.unit
@@ -719,6 +962,36 @@ def test_agent_graph_snapshot_and_contract_accept_moneyless_path_edges():
     assert not serializer.is_valid()
 
 
+def _current_agent_graph_snapshot():
+    """A snapshot as a current worker caches it, before any grain marker."""
+    from tracer.services.clickhouse import graph_dispatch
+
+    builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])
+    return graph_dispatch.stamp_exact_window_bounds(
+        "observe-agent-graph",
+        builder.format_result(
+            [
+                {
+                    "row_kind": "node",
+                    "source_node": "think",
+                    "source_type": "llm",
+                    "target_node": "",
+                    "target_type": "",
+                    "item_count": 2,
+                    "avg_latency_ms": 1,
+                    "total_tokens": 0,
+                    "total_cost": 0,
+                    "error_count": 0,
+                    "trace_count": 1,
+                    "known_cost_fact_count": 0,
+                },
+                _sequence_row("llm:think", "llm:think", 1, 1),
+            ],
+            [],
+        ),
+    )
+
+
 @pytest.mark.unit
 def test_agent_graph_snapshot_without_path_order_marker_is_a_miss(monkeypatch):
     from tracer.services.clickhouse import graph_dispatch
@@ -730,27 +1003,7 @@ def test_agent_graph_snapshot_without_path_order_marker_is_a_miss(monkeypatch):
         filters=[FINAL_STATUS_FILTER],
     )
     accept = schedule.call_args.kwargs["accept_snapshot"]
-    builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])
-    current = builder.format_result(
-        [
-            {
-                "row_kind": "node",
-                "source_node": "think",
-                "source_type": "llm",
-                "target_node": "",
-                "target_type": "",
-                "item_count": 2,
-                "avg_latency_ms": 1,
-                "total_tokens": 0,
-                "total_cost": 0,
-                "error_count": 0,
-                "trace_count": 1,
-                "known_cost_fact_count": 0,
-            },
-            _sequence_row("llm:think", "llm:think", 1, 1),
-        ],
-        [],
-    )
+    current = _current_agent_graph_snapshot()
     # An older worker ignores payload_version and writes the same graph
     # without the marker (its path_edges always empty); with the money
     # companion present, only the missing marker can reject it.
@@ -762,6 +1015,77 @@ def test_agent_graph_snapshot_without_path_order_marker_is_a_miss(monkeypatch):
     assert accept(current)
     assert not accept(stale)
     assert not accept({**stale, "path_ordering_basis": "causal"})
+
+
+@pytest.mark.unit
+def test_span_grain_snapshot_without_grain_marker_is_a_miss(monkeypatch):
+    from tracer.services.clickhouse import graph_dispatch
+
+    schedule = MagicMock(return_value=_complete_payload())
+    monkeypatch.setattr(graph_dispatch, "read_or_schedule_exact_snapshot", schedule)
+
+    def fetch(observe_type):
+        result = graph_dispatch.fetch_agent_graph_ch(
+            project_id=PROJECT_ID,
+            filters=[FINAL_STATUS_FILTER],
+            observe_type=observe_type,
+        )
+        return result, schedule.call_args.kwargs["accept_snapshot"]
+
+    current = _current_agent_graph_snapshot()
+    stamped = graph_dispatch.stamp_graph_observe_type(
+        "observe-agent-graph", "span", current
+    )
+    assert stamped[graph_dispatch.GRAPH_OBSERVE_TYPE_FIELD] == "span"
+
+    # An older worker caches a trace-grain graph under the span key unstamped.
+    _result, accept = fetch("span")
+    assert not accept(current)
+    assert accept(stamped)
+
+    _result, accept = fetch("trace")
+    assert accept(current)
+
+    schedule.return_value = stamped
+    served, _accept = fetch("span")
+    assert graph_dispatch.GRAPH_OBSERVE_TYPE_FIELD not in served
+    assert served["nodes"] == current["nodes"]
+
+
+@pytest.mark.unit
+def test_graph_observe_type_stamp_marks_only_span_agent_graphs():
+    from tracer.services.clickhouse import graph_dispatch
+
+    payload = {"query_status": "complete"}
+    field = graph_dispatch.GRAPH_OBSERVE_TYPE_FIELD
+
+    assert field == "graph_observe_type"
+    for namespace, observe_type in [
+        ("observe-agent-graph", "trace"),
+        ("observe-agent-graph", None),
+        ("observe-system-graph", "span"),
+        ("dashboard-query", "span"),
+    ]:
+        assert (
+            graph_dispatch.stamp_graph_observe_type(namespace, observe_type, payload)
+            is payload
+        )
+        assert graph_dispatch._snapshot_matches_observe_type(
+            namespace, {"observe_type": observe_type}, payload
+        )
+    stamped = graph_dispatch.stamp_graph_observe_type(
+        "observe-agent-graph", "span", payload
+    )
+    assert payload == {"query_status": "complete"}
+    assert stamped == {"query_status": "complete", field: "span"}
+    assert not graph_dispatch._snapshot_matches_observe_type(
+        "observe-agent-graph", {"observe_type": "span"}, payload
+    )
+    assert graph_dispatch._snapshot_matches_observe_type(
+        "observe-agent-graph", {"observe_type": "span"}, stamped
+    )
+    assert graph_dispatch._without_graph_observe_type(stamped) == payload
+    assert graph_dispatch._without_graph_observe_type(payload) is payload
 
 
 @pytest.mark.unit
@@ -788,6 +1112,42 @@ def test_exact_agent_graph_reader_executes_only_one_statement():
     assert result["query_status"] == "complete"
     assert result["query_sampled"] is False
     assert result["path_ordering_basis"] == "observed_start_order"
+
+
+@pytest.mark.unit
+def test_exact_agent_graph_reader_keeps_a_topics_read_to_its_period(monkeypatch):
+    """The reader hands the builder the topic's ids apart from the filters:
+    among them they would open the read to the project's whole history."""
+    from tracer.services.clickhouse import exact_graph_reads
+
+    named = {"column_id": "insights_topic", "filter_config": {}}
+    units = _topic_units("trace_id")
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "_with_topic_units",
+        lambda _project_id, filters, _started: [
+            units if item is named else item for item in filters
+        ],
+    )
+    analytics = MagicMock()
+    analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[], columns=[], row_count=0
+    )
+
+    def prewhere(filters):
+        exact_graph_reads.read_exact_agent_graph(
+            analytics=analytics, project_id=PROJECT_ID, filters=filters
+        )
+        query = analytics.execute_ch_query.call_args.args[0]
+        return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
+
+    read = prewhere([named])
+    assert "toStartOfHour(start_time) >= " in read
+    assert "trace_id IN %(" in read
+
+    read = prewhere([named, FINAL_STATUS_FILTER])
+    assert "start_time" not in read
+    assert "trace_id IN %(" in read
 
 
 @pytest.mark.unit
@@ -819,7 +1179,53 @@ def test_exact_aggregation_worker_routes_agent_graph_without_interval(monkeypatc
         analytics=analytics,
         project_id=PROJECT_ID,
         filters=[FINAL_STATUS_FILTER],
+        observe_type="trace",
     )
+
+
+@pytest.mark.unit
+def test_exact_aggregation_worker_routes_and_stamps_the_span_grain(monkeypatch):
+    from tracer.services.clickhouse import exact_graph_reads, graph_dispatch
+    from tracer.tasks import exact_aggregation
+
+    analytics = object()
+    reader = MagicMock(return_value=_complete_payload())
+    monkeypatch.setattr(
+        exact_aggregation,
+        "_exact_observe_analytics",
+        lambda: nullcontext(analytics),
+    )
+    monkeypatch.setattr(exact_graph_reads, "read_exact_agent_graph", reader)
+    monkeypatch.setattr(
+        exact_aggregation,
+        "_reauthorize_exact_observe_project",
+        lambda _identity: None,
+    )
+
+    payload = exact_aggregation._load_exact_payload(
+        "observe-agent-graph",
+        {
+            "project_id": PROJECT_ID,
+            "filters": [FINAL_STATUS_FILTER],
+            "observe_type": "span",
+        },
+    )
+
+    reader.assert_called_once_with(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+        observe_type="span",
+    )
+    assert payload[graph_dispatch.GRAPH_OBSERVE_TYPE_FIELD] == "span"
+
+    reader.reset_mock()
+    payload = exact_aggregation._load_exact_payload(
+        "observe-agent-graph",
+        {"project_id": PROJECT_ID, "filters": [FINAL_STATUS_FILTER]},
+    )
+    assert reader.call_args.kwargs["observe_type"] == "trace"
+    assert graph_dispatch.GRAPH_OBSERVE_TYPE_FIELD not in payload
 
 
 @pytest.mark.unit
@@ -845,3 +1251,79 @@ def test_agent_graph_error_boundary_is_typed_and_sanitized(
         assert response.data["code"] == "service_unavailable"
     else:
         assert response.data["code"] == "server_error"
+
+
+@pytest.mark.unit
+def test_agent_graph_formatter_labels_blank_span_name():
+    from tracer.serializers.trace import TraceAgentGraphResultSerializer
+
+    builder = AgentGraphQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+    )
+    rows = [
+        {
+            "row_kind": "node",
+            "source_node": "root",
+            "source_type": "agent",
+            "target_node": "",
+            "target_type": "unknown",
+            "item_count": 2,
+            "avg_latency_ms": 12.5,
+            "total_tokens": 100,
+            "total_cost": 0.001,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+        {
+            "row_kind": "node",
+            "source_node": "",
+            "source_type": "llm",
+            "target_node": "",
+            "target_type": "unknown",
+            "item_count": 1,
+            "avg_latency_ms": 5.0,
+            "total_tokens": 25,
+            "total_cost": 0.0002,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+        {
+            "row_kind": "hierarchy",
+            "source_node": "root",
+            "source_type": "agent",
+            "target_node": "",
+            "target_type": "llm",
+            "item_count": 1,
+            "avg_latency_ms": 5.0,
+            "total_tokens": 25,
+            "total_cost": 0.0002,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+    ]
+
+    payload = builder.format_result(rows)
+    unnamed_node = next(node for node in payload["nodes"] if node["id"] == "llm:")
+    assert unnamed_node["name"] == "(unnamed)"
+    assert unnamed_node["type"] == "llm"
+    assert payload["edges"][0]["source"] == "agent:root"
+    assert payload["edges"][0]["target"] == "llm:"
+
+    serializer = TraceAgentGraphResultSerializer(data=payload)
+    assert serializer.is_valid(), serializer.errors

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -72,24 +71,19 @@ func TestOTLPHTTPJSONOpenRouterBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpAddr := testTCPAddr(t)
 	s := New(Config{
-		GRPCAddr:     testTCPAddr(t),
-		HTTPAddr:     httpAddr,
+		GRPCAddr:     "127.0.0.1:0",
+		HTTPAddr:     "127.0.0.1:0",
 		BatchMaxRows: 10,
 		BatchMaxAge:  50 * time.Millisecond,
 	}, writer, nil, nil, nil, WithPricer(pricing.New(priceTable, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = s.Run(ctx) }()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if conn, err := net.DialTimeout("tcp", httpAddr, 50*time.Millisecond); err == nil {
-			conn.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	httpAddr, _, done := runUntilReady(t, ctx, s)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 
 	resp, err := http.Post("http://"+httpAddr+"/v1/traces", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -100,7 +94,7 @@ func TestOTLPHTTPJSONOpenRouterBroadcast(t *testing.T) {
 		t.Fatalf("status %d, want 200", resp.StatusCode)
 	}
 
-	deadline = time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
 		n := len(rows)

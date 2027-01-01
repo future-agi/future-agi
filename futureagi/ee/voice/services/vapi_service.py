@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 import os
 import re
@@ -10,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import requests  # type: ignore[import-not-found]
 import structlog
@@ -26,6 +28,7 @@ except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
 
 from ee.voice.exceptions import (
+    CallNotPlacedError,
     VapiApiError,
     VapiCallDataFetchError,
     VapiPermanentCallDataFetchError,
@@ -63,7 +66,10 @@ from simulate.semantics import (
     CallType,
     ToolCallingSupportedProviders,
 )
+from tfc.utils.media_url_redaction import redact_media_url
 from tfc.utils.slack import send_critical_slack_notification
+from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_httpx import refuse_internal_name
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
 from tracer.utils.attribute_accessor import vapi_customer
@@ -129,9 +135,100 @@ CALL_RESULT_READ_BUDGET_SECONDS = 45.0
 # Fewer seconds than this before the activity deadline: write nothing, retry.
 CALL_RESULT_WRITE_MARGIN_SECONDS = 15.0
 
+# Several calls to one assistant at the same time: comparing transcripts takes
+# quadratic time, so only their beginnings are compared. The minimum similarity
+# was chosen on generated dialogues, not on real calls: with 3 to 10 percent
+# transcription errors most right calls reach it, and most calls of another
+# person with the same script do not. A call that differs only in a name or a
+# day can reach it too, so the next call must be less similar by the margin.
+CALL_MATCH_TRANSCRIPT_CHARS = 2000
+CALL_MATCH_MIN_TRANSCRIPT_SIMILARITY = 0.94
+CALL_MATCH_SIMILARITY_MARGIN = 0.03
+
 
 class VapiCallIdentityError(ValueError):
     """A call read answered with a body that does not identify the requested call."""
+
+
+VAPI_END_CALL_BODY = b'{"type": "end-call"}'
+VAPI_END_CALL_MAX_RESPONSE_BYTES = 64 * 1024
+VAPI_END_CALL_TIMEOUT_SECONDS = 10
+
+
+def _is_vapi_host(hostname: str) -> bool:
+    """True when ``hostname`` is ``vapi.ai`` or a subdomain of it."""
+    host = hostname.rstrip(".").lower()
+    return host == "vapi.ai" or host.endswith(".vapi.ai")
+
+
+def _configured_vapi_host(base_url: str | None) -> str | None:
+    """Return the normalized host of a configured ``VAPI_API_BASE_URL``, if any."""
+    if not base_url or not isinstance(base_url, str):
+        return None
+    try:
+        host = urlparse(base_url).hostname
+    except ValueError:
+        return None
+    return host.rstrip(".").lower() if host else None
+
+
+def _validate_vapi_control_url(control_url: str, *, base_url: str | None = None) -> str:
+    """Validate a VAPI ``controlUrl`` before issuing an end-call POST.
+
+    Requires an ``https://`` URL without credentials, control characters,
+    backslashes, IP literals, or internal/non-VAPI hosts. DNS resolution and
+    IP pinning are still enforced at request time by ``safe_fetch``.
+    """
+    if (
+        not isinstance(control_url, str)
+        or not control_url
+        or control_url != control_url.strip()
+    ):
+        raise SsrfBlocked("VAPI controlUrl must be a non-empty URL.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in control_url) or "\\" in control_url:
+        raise SsrfBlocked("VAPI controlUrl contains invalid characters.")
+    try:
+        parsed = urlparse(control_url)
+        host = parsed.hostname
+        raw_port = parsed.port
+    except ValueError:
+        raise SsrfBlocked("Invalid VAPI controlUrl.") from None
+    if parsed.scheme != "https":
+        raise SsrfBlocked("VAPI controlUrl must use the https scheme.")
+    if parsed.username is not None or parsed.password is not None:
+        raise SsrfBlocked("VAPI controlUrl must not contain credentials.")
+    if not host:
+        raise SsrfBlocked("VAPI controlUrl is missing a host.")
+    if raw_port == 0:
+        raise SsrfBlocked("VAPI controlUrl port is not valid.")
+    normalized_host = host.rstrip(".").lower()
+    try:
+        ipaddress.ip_address(normalized_host.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        raise SsrfBlocked("VAPI controlUrl must use a hostname, not an IP address.")
+    refuse_internal_name(normalized_host)
+    configured_host = _configured_vapi_host(base_url)
+    if not _is_vapi_host(normalized_host) and normalized_host != configured_host:
+        raise SsrfBlocked("VAPI controlUrl host is not allowed.")
+    return control_url
+
+
+def _vapi_path_segment(
+    value: str,
+    name: str,
+    *,
+    error_cls: type[ValueError] = ValueError,
+) -> str:
+    """Validate and percent-encode a single VAPI API URL path segment."""
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise error_cls(f"Invalid VAPI {name}.")
+    if any(
+        ch in "/\\?#%" or ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value
+    ):
+        raise error_cls(f"Invalid VAPI {name}.")
+    return quote(value, safe="")
 
 
 def _is_permanent_status(status: int) -> bool:
@@ -319,7 +416,7 @@ def _extract_vapi_error_code(response_text: Any) -> str | None:
     return None
 
 
-def _response_body_length(response: requests.Response) -> int:
+def _response_body_length(response: Any) -> int:
     """Return the response body size in bytes without logging its contents."""
     content = getattr(response, "content", None)
     if isinstance(content, (bytes, bytearray)):
@@ -876,9 +973,12 @@ class VapiService(VoiceServiceBlueprint):
         a body whose top-level ``id`` is not ``call_id`` is refused.
         """
         try:
+            safe_call_id = _vapi_path_segment(
+                call_id, "call_id", error_cls=VapiCallIdentityError
+            )
             response = self._make_api_request_with_retry(
                 requests.get,
-                f"{self.base_url}/call/{call_id}",
+                f"{self.base_url}/call/{safe_call_id}",
                 headers=self.headers,
                 timeout=30,
                 max_retries=max_attempts,
@@ -1014,12 +1114,14 @@ class VapiService(VoiceServiceBlueprint):
             if status:
                 payload["status"] = status
 
+            safe_call_id = _vapi_path_segment(call_id, "call_id")
             response = self._make_api_request_with_retry(
                 requests.patch,
-                f"{self.base_url}/call/{call_id}",
+                f"{self.base_url}/call/{safe_call_id}",
                 headers=self.headers,
                 json=payload,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1039,18 +1141,29 @@ class VapiService(VoiceServiceBlueprint):
         """
         Cancel/end a call - runs in a separate thread to avoid blocking
         """
+        validated_url = _validate_vapi_control_url(controlUrl, base_url=self.base_url)
+        redacted_url = redact_media_url(validated_url)
 
         def _end_call():
+            from tfc.utils.ssrf_guard import BodyTooLarge, safe_fetch
+            from tfc.utils.storage_client import storage_endpoint_address
+
             try:
                 # Vapi uses POST to websocket control endpoint to end calls
                 # controlUrl already contains the full path with call_id and /control
-                logger.info(f"Attempting to end call via {controlUrl}")
+                logger.info("vapi_end_call_attempt", control_url=redacted_url)
 
-                response = requests.post(
-                    controlUrl,
+                response = safe_fetch(
+                    validated_url,
+                    method="POST",
                     headers={"content-type": "application/json"},
-                    json={"type": "end-call"},
-                    timeout=10,  # Reduced timeout for websocket endpoints
+                    body=VAPI_END_CALL_BODY,
+                    timeout=VAPI_END_CALL_TIMEOUT_SECONDS,
+                    total_timeout=VAPI_END_CALL_TIMEOUT_SECONDS,
+                    max_bytes=VAPI_END_CALL_MAX_RESPONSE_BYTES,
+                    allowed_schemes=("https",),
+                    follow_redirects=False,
+                    refuse_address=storage_endpoint_address,
                 )
 
                 logger.info(
@@ -1068,7 +1181,12 @@ class VapiService(VoiceServiceBlueprint):
                         response_body_length=_response_body_length(response),
                     )
 
-            except requests.exceptions.Timeout:
+            except BodyTooLarge:
+                # BodyTooLarge is raised only after a 2xx response exceeded max_bytes.
+                logger.info("Call ended successfully")
+            except SsrfBlocked:
+                logger.warning("vapi_end_call_blocked", control_url=redacted_url)
+            except (requests.exceptions.Timeout, TimeoutError):
                 logger.warning(
                     "Timeout when ending call - this may be normal for websocket endpoints"
                 )
@@ -1083,7 +1201,7 @@ class VapiService(VoiceServiceBlueprint):
         thread.start()
 
         # Return immediately to avoid blocking the main thread
-        logger.info(f"Call ending initiated in background thread for {controlUrl}")
+        logger.info("vapi_end_call_initiated", control_url=redacted_url)
         return True
 
     def get_call_recording(self, call_id: str) -> dict[str, Any]:
@@ -1194,11 +1312,13 @@ class VapiService(VoiceServiceBlueprint):
         Get details of a specific phone number by ID
         """
         try:
+            safe_phone_id = _vapi_path_segment(phone_number_id, "phone_number_id")
             response = self._make_api_request_with_retry(
                 requests.get,
-                f"{self.base_url}/phone-number/{phone_number_id}",
+                f"{self.base_url}/phone-number/{safe_phone_id}",
                 headers=self.headers,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1275,10 +1395,12 @@ class VapiService(VoiceServiceBlueprint):
         the caller for minutes.
         """
         try:
+            safe_assistant_id = _vapi_path_segment(assistant_id, "assistant_id")
             response = requests.get(
-                f"{self.base_url}/assistant/{assistant_id}",
+                f"{self.base_url}/assistant/{safe_assistant_id}",
                 headers=self.headers,
                 timeout=VAPI_ASSISTANT_FETCH_TIMEOUT,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1297,11 +1419,13 @@ class VapiService(VoiceServiceBlueprint):
         Update assistant configuration
         """
         try:
+            safe_assistant_id = _vapi_path_segment(assistant_id, "assistant_id")
             response = requests.patch(
-                f"{self.base_url}/assistant/{assistant_id}",
+                f"{self.base_url}/assistant/{safe_assistant_id}",
                 headers=self.headers,
                 json=kwargs,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1317,11 +1441,13 @@ class VapiService(VoiceServiceBlueprint):
         """
         Delete an assistant
         """
+        safe_assistant_id = _vapi_path_segment(assistant_id, "assistant_id")
         try:
             response = requests.delete(
-                f"{self.base_url}/assistant/{assistant_id}",
+                f"{self.base_url}/assistant/{safe_assistant_id}",
                 headers=self.headers,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1350,6 +1476,7 @@ class VapiService(VoiceServiceBlueprint):
                 headers=self.headers,
                 params={"limit": 1},
                 timeout=10,
+                allow_redirects=False,
             )
             return response.status_code == 200
         except Exception:
@@ -1455,12 +1582,14 @@ class VapiService(VoiceServiceBlueprint):
             Updated phone number data
         """
         try:
+            safe_phone_id = _vapi_path_segment(phone_number_id, "phone_number_id")
             response = self._make_api_request_with_retry(
                 requests.patch,
-                f"{self.base_url}/phone-number/{phone_number_id}",
+                f"{self.base_url}/phone-number/{safe_phone_id}",
                 headers=self.headers,
                 json={"assistantId": assistant_id},
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1509,7 +1638,8 @@ class VapiService(VoiceServiceBlueprint):
             from_phone_number_id = self.get_phone_number_id_by_number(from_phone_number)
 
             if not from_phone_number_id:
-                raise Exception(
+                # A failed lookup ends here too: it answers None.
+                raise CallNotPlacedError(
                     f"Phone number {from_phone_number} not found in user's VAPI account. "
                     f"Please add this phone number to the user's VAPI account first."
                 )
@@ -1691,11 +1821,13 @@ class VapiService(VoiceServiceBlueprint):
         Get a chat session
         """
         try:
+            safe_session_id = _vapi_path_segment(chat_session_id, "chat_session_id")
             response = self._make_api_request_with_retry(
                 requests.get,
-                f"{self.base_url}/session/{chat_session_id}",
+                f"{self.base_url}/session/{safe_session_id}",
                 headers=self.headers,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1975,9 +2107,7 @@ class VapiService(VoiceServiceBlueprint):
             return audio_url
 
         # Check URL hostname to determine if conversion is needed
-        from urllib.parse import urlparse
-
-        from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+        from tfc.utils.media_url_redaction import redact_media_error
 
         redacted_source = redact_media_url(audio_url)
         try:
@@ -2001,7 +2131,7 @@ class VapiService(VoiceServiceBlueprint):
             return audio_url
 
         # Not a VAPI URL
-        if not hostname.endswith("vapi.ai"):
+        if not _is_vapi_host(hostname):
             logger.info(
                 "vapi_audio_url_not_vapi",
                 url_type=input.url_type,
@@ -2543,17 +2673,32 @@ class VapiService(VoiceServiceBlueprint):
         return [msg for msg in raw_messages if isinstance(msg, dict)]
 
     @classmethod
-    def _build_vapi_transcript(cls, payload: Any) -> str:
-        """Build normalized conversation text for fuzzy transcript scoring."""
+    def _build_vapi_transcript(cls, payload: Any, *, mirrored: bool = False) -> str:
+        """Build normalized conversation text for fuzzy transcript scoring.
+
+        Vapi calls its own assistant "bot" and the other party "user". The two
+        parties of one call therefore carry swapped labels in the two accounts,
+        and one side has to be read ``mirrored``. Punctuation and the split of
+        a turn into messages also differ, so neither is kept.
+        """
         parts: list[str] = []
+        speaker = ""
         for msg in cls._extract_vapi_call_messages(payload):
             role = msg.get("role", "")
             if role not in ("user", "assistant", "bot"):
                 continue
             content = msg.get("message", "")
-            if isinstance(content, str) and content:
-                parts.append(f"{role}: {content}")
-        return "\n".join(parts).lower().strip()
+            if not isinstance(content, str):
+                continue
+            words = re.sub(r"[^\w\s]", "", content.lower()).split()
+            if not words:
+                continue
+            turn = "user:" if (role == "user") != mirrored else "bot:"
+            if turn != speaker:
+                speaker = turn
+                parts.append(turn)
+            parts.extend(words)
+        return " ".join(parts)
 
     def _find_customer_vapi_call_id(
         self,
@@ -2603,12 +2748,14 @@ class VapiService(VoiceServiceBlueprint):
             ) or str(vapi_customer(raw_log).get("number") or "")
             our_phone_norm = self._normalize_phone_number(our_phone_number)
             our_cust_norm = self._normalize_phone_number(our_customer_number)
-            if not our_phone_norm or not our_cust_norm:
-                logger.warning(
-                    "customer_call_match_refused_incomplete_numbers",
-                    has_system_number=bool(our_phone_norm),
-                    has_customer_number=bool(our_cust_norm),
+            if our_cust_norm:
+                # A stored national number is dialled in E.164 form, and that
+                # is the form the customer's account shows.
+                our_cust_norm = self._normalize_phone_number(
+                    self._format_phone_number_e164(our_customer_number)
                 )
+            if not our_cust_norm and not our_phone_norm:
+                logger.warning("customer_call_match_refused_no_numbers")
                 return None
 
             if not our_end_time_str:
@@ -2710,14 +2857,8 @@ class VapiService(VoiceServiceBlueprint):
                 if candidate_ids:
                     excluded_ids.update(claimed_call_ids_lookup(candidate_ids))
 
-            # Validate and score every candidate, including a single candidate.
-            best_match: dict[str, Any] | None = None
-            best_match_id: str | None = None
-            best_match_score = 0.0
-            tied_best = False
-
-            our_transcript = self._build_vapi_transcript(raw_log)
-
+            only_call_in_window = len(matching_calls) == 1
+            unclaimed: list[tuple[dict[str, Any], str, str, bool, bool]] = []
             for call in matching_calls:
                 raw_id = call.get("id")
                 if not isinstance(raw_id, str) or not raw_id.strip():
@@ -2730,18 +2871,74 @@ class VapiService(VoiceServiceBlueprint):
                     )
                     continue
 
-                # 1. Phone number pair validation (mandatory: both sides must match)
+                # 1. Phone numbers. Both sides must match when all four are known.
                 call_phone_norm = self._normalize_phone_number(
                     self._extract_vapi_phone_number(call)
                 )
                 call_cust_norm = self._normalize_phone_number(
                     vapi_customer(call).get("number", "")
                 )
-                if not call_phone_norm or not call_cust_norm:
-                    continue
-                if our_cust_norm != call_phone_norm:
-                    continue
-                if our_phone_norm != call_cust_norm:
+                all_known = bool(
+                    our_phone_norm
+                    and our_cust_norm
+                    and call_phone_norm
+                    and call_cust_norm
+                )
+                pair_matches = (
+                    all_known
+                    and our_cust_norm == call_phone_norm
+                    and our_phone_norm == call_cust_norm
+                )
+                if only_call_in_window:
+                    # The only call to the agent at that time needs no matching
+                    # numbers and no score: a forwarded call shows other numbers,
+                    # and a LiveKit simulator does not know its own number here.
+                    if all_known and not pair_matches:
+                        logger.warning(
+                            "customer_call_match_low_confidence",
+                            customer_call_id=candidate_id,
+                        )
+                    logger.info(
+                        "customer_call_only_match_selected",
+                        customer_call_id=candidate_id,
+                        numbers_known=all_known,
+                        numbers_match=pair_matches,
+                    )
+                    return candidate_id
+                unclaimed.append(
+                    (call, candidate_id, call_cust_norm, all_known, pair_matches)
+                )
+
+            # Among several calls, prefer exact two-number matches over calls
+            # without a caller number so a withheld caller cannot tie or
+            # disqualify an exact number-pair match.
+            has_exact_pair = any(entry[4] for entry in unclaimed)
+
+            best_match_id: str | None = None
+            best_match_score = -1.0  # below every score, a candidate may have 0
+            clear_matches: dict[str, float] = {}
+            similarities: list[float] = []
+
+            our_transcript = self._build_vapi_transcript(raw_log)
+
+            for (
+                call,
+                candidate_id,
+                call_cust_norm,
+                all_known,
+                pair_matches,
+            ) in unclaimed:
+                if has_exact_pair:
+                    if not pair_matches:
+                        continue
+                elif all_known:
+                    if not pair_matches:
+                        continue
+                elif (
+                    our_cust_norm and call_cust_norm and our_cust_norm != call_cust_norm
+                ):
+                    # Without all four numbers, the only caller to accept among
+                    # several is the agent's own number, shown when it forwards.
                     continue
 
                 match_score = 0.0
@@ -2781,11 +2978,17 @@ class VapiService(VoiceServiceBlueprint):
                 match_score += duration_score
 
                 # 4. Transcript fuzzy matching (max 180 pts)
-                call_transcript = self._build_vapi_transcript(call)
+                call_transcript = self._build_vapi_transcript(call, mirrored=True)
+                similarity_ratio = 0.0
                 transcript_score = 0.0
                 if our_transcript and call_transcript:
+                    # autojunk would drop every frequent letter of a text of
+                    # 200 or more characters, and with it most of the match.
                     similarity_ratio = SequenceMatcher(
-                        None, our_transcript, call_transcript
+                        None,
+                        our_transcript[:CALL_MATCH_TRANSCRIPT_CHARS],
+                        call_transcript[:CALL_MATCH_TRANSCRIPT_CHARS],
+                        autojunk=False,
                     ).ratio()
                     transcript_score = similarity_ratio * 180.0
 
@@ -2808,30 +3011,38 @@ class VapiService(VoiceServiceBlueprint):
                     transcript_score=round(transcript_score, 1),
                 )
 
+                similarities.append(similarity_ratio)
+                if (
+                    match_score >= min_match_score_threshold
+                    and similarity_ratio >= CALL_MATCH_MIN_TRANSCRIPT_SIMILARITY
+                ):
+                    clear_matches[candidate_id] = match_score
                 if match_score > best_match_score:
                     best_match_score = match_score
-                    best_match = call
                     best_match_id = candidate_id
-                    tied_best = False
-                elif (
-                    best_match is not None
-                    and match_score == best_match_score
-                    and candidate_id != best_match_id
-                ):
-                    tied_best = True
 
-            if best_match is None or best_match_id is None:
+            if best_match_id is None:
                 logger.warning("No suitable match found among candidates")
                 return None
 
-            if tied_best:
+            # Of several calls exactly one may be a clear match. Two calls that
+            # follow the same words cannot be told apart, and the points for
+            # time and duration would then pick one of them by chance.
+            similarities.sort(reverse=True)
+            contested = (
+                len(similarities) > 1
+                and similarities[0] - similarities[1] < CALL_MATCH_SIMILARITY_MARGIN
+            )
+            if len(clear_matches) > 1 or (clear_matches and contested):
                 logger.warning(
                     "customer_call_match_refused_ambiguous_tie",
                     score=round(best_match_score, 1),
                 )
                 return None
 
-            if best_match_score < min_match_score_threshold:
+            if clear_matches:
+                best_match_id, best_match_score = clear_matches.popitem()
+            else:
                 our_call_id = raw_log.get("id", "unknown")
                 alert_message = (
                     f"*Low Confidence Call Match Alert*\n\n"
@@ -2841,17 +3052,9 @@ class VapiService(VoiceServiceBlueprint):
                     f"(threshold: {min_match_score_threshold})\n"
                     f"*Customer Assistant ID:* "
                     f"{customer_assistant_id}\n\n"
-                    f"_This match was refused because its score was below "
-                    f"the threshold._"
+                    f"_This match may be incorrect. Please verify manually._"
                 )
                 send_critical_slack_notification(alert_message)
-                logger.warning(
-                    "customer_call_match_refused_low_score",
-                    candidate_call_id=best_match_id,
-                    score=round(best_match_score, 1),
-                    threshold=min_match_score_threshold,
-                )
-                return None
 
             logger.info(
                 "customer_call_match_selected",
@@ -2984,6 +3187,7 @@ class VapiService(VoiceServiceBlueprint):
             str(observability_provider.project_id) if observability_provider else None
         )
         organization_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
         # The provider call of this run: constant within the run, so retries and
         # the cleanup path reuse one object and one usage event per artifact.
         run_call_id: str | None = str(vapi_call_id) if vapi_call_id else None
@@ -3009,6 +3213,7 @@ class VapiService(VoiceServiceBlueprint):
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution_id),
+                            "workspace_id": str(workspace_id or ""),
                             "artifact_type": url_type,
                         },
                     )

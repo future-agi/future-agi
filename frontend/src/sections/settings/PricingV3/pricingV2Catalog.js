@@ -7,6 +7,7 @@
 import {
   SECURITY_PACK_FEATURE_KEYS,
   SECURITY_PACK_FEATURE_LABELS,
+  SECURITY_PACK_NOT_BUILT,
 } from "./constants";
 
 // pricing_v2.plans keyed by plan key. ee sends a list; a keyed object is
@@ -62,7 +63,8 @@ export function annualSavingsLabel(savings) {
 // Labels for what the Security Pack turns on, from the add-on's own
 // included_features (plans reply, then the pricing_v2 catalog), falling back
 // to the billing.yaml list. Enterprise-only features are never listed.
-export function securityPackFeatureLabels(addon, pricingV2) {
+// ``only`` picks some of them by their key.
+export function securityPackFeatureLabels(addon, pricingV2, only = () => true) {
   const fromAddon = addon?.features?.included_features;
   const catalogAddon = Array.isArray(pricingV2?.addons)
     ? pricingV2.addons.find((a) => a?.key === "security_pack")
@@ -75,12 +77,37 @@ export function securityPackFeatureLabels(addon, pricingV2) {
         ? fromCatalog
         : SECURITY_PACK_FEATURE_KEYS;
   return keys
-    .filter((key) => typeof key === "string" && key)
+    .filter(
+      (key) =>
+        typeof key === "string" &&
+        key &&
+        !SECURITY_PACK_NOT_BUILT.includes(key) &&
+        only(key),
+    )
     .map((key) => SECURITY_PACK_FEATURE_LABELS[key] || key.replace(/_/g, " "));
+}
+
+export function joinWithAnd(items) {
+  if (items.length <= 1) return items.join("");
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** `staying` is the server's: had before the pack, or from another one. */
+export function securityPackKeeps(addon, pricingV2, staying) {
+  const kept = securityPackFeatureLabels(addon, pricingV2, (key) =>
+    staying.includes(key),
+  );
+  return kept.length ? `Your organization keeps ${joinWithAnd(kept)}.` : "";
 }
 
 const DEFAULT_CREDIT_SCOPE_LABEL =
   "Observe, Evals, Sandboxes, Deployments, Memory, AI Gateway, and RL Environments";
+
+// A month of a yearly price, to the cent as the server sends it
+// (annual_monthly_equivalent_usd). The year is charged at its own price, so
+// it is always named next to this one.
+const monthOfYearUsd = (annualUsd) => Math.round((annualUsd / 12) * 100) / 100;
 
 // Single quote source for a plan on either billing interval so cards, summaries,
 // comparison headers, and spend-cap basis labels always stay in sync.
@@ -107,7 +134,7 @@ export function resolvePlanIntervalQuote(
     Number.isFinite(Number(rawAnnualEquiv)) && Number(rawAnnualEquiv) > 0
       ? Number(rawAnnualEquiv)
       : annualTotalUsd > 0
-        ? annualTotalUsd / 12
+        ? monthOfYearUsd(annualTotalUsd)
         : 0;
   const isAnnual = requestedAnnual && annualTotalUsd > 0;
   const effectiveMonthlyMinUsd = isAnnual

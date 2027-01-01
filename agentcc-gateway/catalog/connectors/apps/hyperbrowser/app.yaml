@@ -1,19 +1,25 @@
-schema: "connector-manifest/v1#app"
+schema: connector-manifest/v1#app
 id: hyperbrowser
-version: 1.0.0
+version: 2.0.0
 name: Hyperbrowser
-description: "Search, fetch and crawl the web, extract data and drive cloud browsers with Hyperbrowser."
+description: Search, fetch and crawl the web, extract data and drive cloud browsers with Hyperbrowser.
 vendor:
   name: Hyperbrowser
-  domains: [hyperbrowser.ai]
+  domains:
+  - hyperbrowser.ai
 eeCategory: research
 group: other
-categories: [web-scraping, browser-automation]
-tags: [cloud-browser, crawling]
+categories:
+- web-scraping
+- browser-automation
+tags:
+- cloud-browser
+- crawling
 docsUrl: https://hyperbrowser.ai/docs/integrations/model-context-protocol
 defaultProvider: api-key
-lifecycle: { status: active }
+lifecycle:
+  status: active
 sources:
-  - fact: vendor.domains
-    url: https://hyperbrowser.ai/docs/integrations/model-context-protocol
-    fetchedAt: 2026-11-20
+- fact: vendor.domains
+  url: https://hyperbrowser.ai/docs/integrations/model-context-protocol
+  fetchedAt: 2026-11-20

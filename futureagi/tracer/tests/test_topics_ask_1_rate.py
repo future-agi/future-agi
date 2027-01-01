@@ -17,6 +17,9 @@ from importlib import import_module
 
 import pytest
 from django.conf import settings as django_settings
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import path
 from django.utils import timezone
 from rest_framework import status
@@ -226,6 +229,37 @@ def test_live_topics_reads_the_sessions_of_the_window(auth_client, observe_proje
     assert result(get(auth_client, observe_project)) == rate
 
 
+def test_asks_resolution_counts_a_handover_the_user_asked_for(
+    auth_client, observe_project
+):
+    """Ask's "did it resolve?" counts a handover the user asked for as Yes;
+    the rate beside it counts it as resolved too, and only that one."""
+    _topics.live(observe_project)
+    now = timezone.now()
+    inside = now - timedelta(days=2)
+    asked = {"signals": {"asked_human": 1}}
+    for index in range(6):
+        fact(observe_project, f"r{index}", "resolved", inside)
+    fact(observe_project, "h1", "escalated", inside, **asked)
+    fact(observe_project, "h2", "escalated", inside, **asked)
+    # Handed over without being asked, and left unresolved: not served.
+    fact(observe_project, "e1", "escalated", inside)
+    fact(observe_project, "u1", "unresolved", inside, **asked)
+    window = {
+        "start": (now - timedelta(days=7)).isoformat(),
+        "end": now.isoformat(),
+    }
+
+    rate = result(get(auth_client, observe_project, measure="ask_resolution", **window))
+    assert rate["n"] == 10
+    assert rate["value"] == pytest.approx(0.8)
+    assert rate["margin95"] == pytest.approx(wilson_half(8, 10), abs=1e-4)
+    assert TopicsRateSerializer(data=rate).is_valid()
+    # The resolution rate itself is unchanged.
+    plain = result(get(auth_client, observe_project, **window))
+    assert plain["value"] == pytest.approx(0.6)
+
+
 def test_a_topic_narrows_to_its_sessions_and_a_merged_topic_reads_its_target(
     auth_client, observe_project
 ):
@@ -366,7 +400,7 @@ def test_without_live_topics_the_newest_report_answers(
 
 
 # ─── The window ──────────────────────────────────────────────────────────────
-def test_a_window_runs_forwards_and_lasts_92_days_or_less(auth_client, observe_project):
+def test_a_window_runs_forwards_and_may_be_any_length(auth_client, observe_project):
     now = timezone.now()
     backwards = get(
         auth_client,
@@ -377,22 +411,97 @@ def test_a_window_runs_forwards_and_lasts_92_days_or_less(auth_client, observe_p
     assert backwards.status_code == status.HTTP_400_BAD_REQUEST
     assert "Start must be before end." in backwards.content.decode()
 
-    too_long = get(
-        auth_client,
-        observe_project,
-        start=(now - timedelta(days=93)).isoformat(),
-        end=now.isoformat(),
-    )
-    assert too_long.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Pick a range of 92 days or less." in too_long.content.decode()
+    for days in (365, 730):
+        long = get(
+            auth_client,
+            observe_project,
+            start=(now - timedelta(days=days)).isoformat(),
+            end=now.isoformat(),
+        )
+        assert long.status_code == status.HTTP_200_OK, long.content
 
-    longest = get(
-        auth_client,
-        observe_project,
-        start=(now - timedelta(days=92)).isoformat(),
-        end=now.isoformat(),
+
+def test_live_topics_reads_a_window_longer_than_a_quarter(auth_client, observe_project):
+    _topics.live(observe_project)
+    now = timezone.now()
+    fact(observe_project, "recent", "resolved", now - timedelta(days=2))
+    fact(observe_project, "old", "unresolved", now - timedelta(days=200))
+
+    year = result(
+        get(
+            auth_client,
+            observe_project,
+            start=(now - timedelta(days=365)).isoformat(),
+            end=now.isoformat(),
+        )
     )
-    assert longest.status_code == status.HTTP_200_OK, longest.content
+    assert year["source"] == "live"
+    assert year["n"] == 2
+    assert year["value"] == pytest.approx(0.5)
+
+    month = result(
+        get(
+            auth_client,
+            observe_project,
+            start=(now - timedelta(days=30)).isoformat(),
+            end=now.isoformat(),
+        )
+    )
+    assert month["n"] == 1
+
+
+def test_the_report_answers_a_long_window(
+    auth_client, observe_project, organization, workspace
+):
+    now = timezone.now()
+    report(
+        observe_project,
+        organization,
+        workspace,
+        {"c1": ["resolved", "unresolved"]},
+        finished_at=now - timedelta(hours=1),
+    )
+    rate = result(
+        get(
+            auth_client,
+            observe_project,
+            start=(now - timedelta(days=180)).isoformat(),
+            end=now.isoformat(),
+        )
+    )
+    assert rate["source"] == "insights_report"
+    assert rate["n"] == 2
+
+
+def test_a_long_window_reads_with_as_many_queries_as_a_week(
+    auth_client, observe_project
+):
+    _topics.live(observe_project)
+    now = timezone.now()
+    topic = _topics.topic(observe_project, "Refunds")
+    for index, days in enumerate((2, 200, 600)):
+        reading = fact(
+            observe_project, f"s{index}", "resolved", now - timedelta(days=days)
+        )
+        assign(observe_project, reading, topic)
+
+    def queries(days: int, **params) -> int:
+        cache.clear()
+        with CaptureQueriesContext(connection) as captured:
+            response = get(
+                auth_client,
+                observe_project,
+                start=(now - timedelta(days=days)).isoformat(),
+                end=now.isoformat(),
+                **params,
+            )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return len(captured)
+
+    # Warm up anything a first request loads once.
+    queries(1)
+    for params in ({}, {"topic_id": str(topic.id)}):
+        assert queries(730, **params) == queries(7, **params)
 
 
 def test_a_lens_id_must_be_an_id(auth_client, observe_project):

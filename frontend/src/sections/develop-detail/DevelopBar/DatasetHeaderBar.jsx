@@ -106,8 +106,6 @@ const headerDeleteProps = (row) => {
     items: [],
     typedConfirm: c.typedConfirm,
     confirmLabel: c.confirmLabel,
-    // Experiments use it: the server refuses (dataset_in_use), so say so
-    // and offer no delete.
     confirmDisabled: c.blocked,
     cancelLabel: c.blocked ? "Close" : undefined,
   };
@@ -200,6 +198,12 @@ export default function DatasetHeaderBar({
     item?.name ??
     names?.find((d) => d.datasetId === dataset)?.name ??
     "";
+  // A copy needs only this page's dataset, which the list read above misses
+  // when the workspace has more datasets than one page.
+  const duplicateSource = useMemo(
+    () => (dataset && name ? { ...item, id: dataset, name } : null),
+    [item, dataset, name],
+  );
   const datasetOptions = useMemo(
     () => (names ?? []).map((d) => ({ label: d.name, value: d.datasetId })),
     [names],
@@ -255,7 +259,7 @@ export default function DatasetHeaderBar({
   // Match the list's real-backend action: copy at once with the classic
   // clone, unless the workspace copy-and-move dialog is available.
   const duplicate = useCallback(async () => {
-    if (!canCreate || !item || duplicateInFlight.current) return;
+    if (!canCreate || !duplicateSource || duplicateInFlight.current) return;
     if (duplicateInDialog) {
       setDialog("duplicate");
       return;
@@ -263,28 +267,31 @@ export default function DatasetHeaderBar({
     duplicateInFlight.current = true;
     setDuplicating(true);
     try {
-      const response = await cloneDatasetClassic(item.id);
+      const response = await cloneDatasetClassic(duplicateSource.id);
       queryClient.invalidateQueries({ queryKey: ["datasets", "list"] });
       queryClient.invalidateQueries({
         queryKey: ["develop", "dataset-name-list"],
       });
       notify(
-        `Duplicated "${item.name}" as "${response?.data?.result?.dataset_name ?? "a copy"}"`,
+        `Duplicated "${duplicateSource.name}" as "${response?.data?.result?.dataset_name ?? "a copy"}"`,
         {
           variant: "success",
           key: "dataset-duplicate",
         },
       );
     } catch (error) {
-      notify(refusalSentence(error, `Couldn't duplicate "${item.name}".`), {
-        variant: "error",
-        key: "dataset-duplicate",
-      });
+      notify(
+        refusalSentence(
+          error,
+          `Couldn't duplicate "${duplicateSource.name}".`,
+        ),
+        { variant: "error", key: "dataset-duplicate" },
+      );
     } finally {
       duplicateInFlight.current = false;
       setDuplicating(false);
     }
-  }, [canCreate, item, duplicateInDialog, queryClient]);
+  }, [canCreate, duplicateSource, duplicateInDialog, queryClient]);
 
   const actions = [
     // L7b absent-sweep: Compare datasets is absent in prototype builds (its
@@ -298,8 +305,10 @@ export default function DatasetHeaderBar({
             icon: "solar:columns-2-linear",
             tooltip:
               "Compare this dataset with up to 2 others, column by column",
-            disabled: blocked,
-            reason: "Add rows first",
+            disabled: blocked || !canEdit,
+            reason: !canEdit
+              ? "Viewers can't compare datasets"
+              : "Add rows first",
             run: () => {
               trackEvent(Events.datasetCompareClicked, {
                 [PropertyName.id]: dataset,
@@ -384,7 +393,7 @@ export default function DatasetHeaderBar({
         label: "Duplicate dataset",
         icon: "solar:documents-linear",
         run: duplicate,
-        when: () => canCreate && Boolean(item) && !duplicating,
+        when: () => canCreate && Boolean(duplicateSource) && !duplicating,
       },
       {
         id: "dataset.delete",
@@ -421,7 +430,7 @@ export default function DatasetHeaderBar({
       canDelete,
       doors.canRun,
       currentTab,
-      item,
+      duplicateSource,
       duplicate,
       duplicating,
     ],
@@ -449,7 +458,6 @@ export default function DatasetHeaderBar({
       })),
     // IT-R5 G2 S3 (S5): production failures in, from any tab — the Data
     // tab opens `From production traces` on `add=production`.
-    // L6: production failures in is absent on dev (the import endpoints).
     ...(isSurfaceShown("dataset.fromProduction")
       ? [
           {
@@ -469,7 +477,7 @@ export default function DatasetHeaderBar({
       id: "duplicate",
       label: "Duplicate",
       icon: "solar:documents-linear",
-      disabled: !canCreate || !item || duplicating,
+      disabled: !canCreate || !duplicateSource || duplicating,
       reason: !canCreate
         ? "Viewers can't create datasets"
         : duplicating
@@ -806,18 +814,17 @@ export default function DatasetHeaderBar({
           title="Dataset settings"
         />
       )}
-      {duplicateInDialog && dialog === "duplicate" && item && (
+      {duplicateInDialog && dialog === "duplicate" && duplicateSource && (
         <DuplicateDataset
           open
           onClose={() => setDialog(null)}
           refreshGrid={() => {}}
-          selected={item}
+          selected={duplicateSource}
         />
       )}
       {dialog === "delete" && (
-        // v2.1 g8 (header:more): the list's one delete: the counted
-        // confirm (refused while experiments use it), then the list
-        // hides it with a 10 s Undo before the delete is sent.
+        // v2.1 g8 (header:more): the confirm names the experiments that
+        // the server deletes with the dataset, then sends the delete.
         <ConfirmDialog
           open
           {...headerDeleteProps(item ?? { id: dataset, name })}

@@ -25,7 +25,13 @@ import (
 
 func newCallerAPITestServer(t *testing.T, upstreamURL string) (*Server, *auth.KeyStore, *tenant.Store) {
 	t.Helper()
-	cfg := config.DefaultConfig()
+	return newCallerAPITestServerWith(t, upstreamURL, config.DefaultConfig())
+}
+
+// newCallerAPITestServerWith is newCallerAPITestServer on settings of the
+// test's own.
+func newCallerAPITestServerWith(t *testing.T, upstreamURL string, cfg *config.Config) (*Server, *auth.KeyStore, *tenant.Store) {
+	t.Helper()
 	cfg.Auth.Enabled = true
 	cfg.Admin.Token = "admin-caller-api-token"
 	cfg.Providers["openai"] = config.ProviderConfig{
@@ -482,5 +488,79 @@ func TestCallerBatchGuardrailBlocksDisallowedText(t *testing.T) {
 	item, _ := results[0].(map[string]any)
 	if item["status"] != "error" {
 		t.Fatalf("blocked batch item status = %v, want error (%+v)", item["status"], item)
+	}
+}
+
+func TestCallerKeyReportsSharedCreditBalance(t *testing.T) {
+	up := startHookUpstream(t, 0)
+	srv, ks, _ := newCallerAPITestServer(t, up.URL)
+	managedKey, rawManaged := ks.Create("shared-balance-key", "alice", nil, nil, nil)
+	managedKey.KeyType = "managed"
+	managedKey.SetBalanceMicros(auth.USDToMicros(1.0))
+
+	store := newFakeSharedKeyCreditStore()
+	store.balances[managedKey.ID] = auth.USDToMicros(0.40)
+	srv.SetKeyCreditStore(store)
+
+	getKey := func() *httptest.ResponseRecorder {
+		return callerAPIReq(t, srv, http.MethodGet, "/v1/key", rawManaged, nil)
+	}
+	localBefore := managedKey.BalanceMicros()
+	sharedBefore := store.balances[managedKey.ID]
+
+	w := getKey()
+	if w.Code != http.StatusOK {
+		t.Fatalf("shared balance status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data callerKeyInfo `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode shared balance response: %v", err)
+	}
+	if resp.Data.Credits == nil || resp.Data.Credits.BalanceUSD != 0.40 || resp.Data.Credits.BalanceMicros != auth.USDToMicros(0.40) {
+		t.Fatalf("unexpected credits: %+v", resp.Data.Credits)
+	}
+	if got := managedKey.BalanceMicros(); got != localBefore {
+		t.Fatalf("local balance changed: got %d, want %d", got, localBefore)
+	}
+	if got := store.balances[managedKey.ID]; got != sharedBefore {
+		t.Fatalf("shared balance changed: got %d, want %d", got, sharedBefore)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		unavailable bool
+		remove      bool
+	}{
+		{name: "store unavailable", unavailable: true},
+		{name: "balance absent", remove: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store.unavailable = tc.unavailable
+			if tc.remove {
+				delete(store.balances, managedKey.ID)
+			}
+			w := getKey()
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+			}
+			var body struct {
+				Data map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if _, ok := body.Data["credits"]; ok {
+				t.Fatalf("response contains credits: %s", w.Body.String())
+			}
+			if got := managedKey.BalanceMicros(); got != localBefore {
+				t.Fatalf("local balance changed: got %d, want %d", got, localBefore)
+			}
+		})
+		store.unavailable = false
+		if tc.remove {
+			store.balances[managedKey.ID] = sharedBefore
+		}
 	}
 }

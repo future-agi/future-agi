@@ -15,6 +15,7 @@ ALLOWED_INGESTION_STATUSES = (
 # The longest call a simulator agent can be set to run: its
 # ``max_call_duration_in_minutes`` allows at most 180 minutes.
 MAX_RESULT_DURATION_SECONDS = 180 * 60
+MAX_TRANSCRIPT_MS = 2**63 - 1
 
 
 class ALKSimulateTranscriptSegmentSerializer(serializers.Serializer):
@@ -23,8 +24,14 @@ class ALKSimulateTranscriptSegmentSerializer(serializers.Serializer):
         required=False, allow_blank=True, max_length=255
     )
     content = serializers.CharField(allow_blank=True)
-    start_time_ms = serializers.IntegerField(required=False, default=0, min_value=0)
-    end_time_ms = serializers.IntegerField(required=False, default=0, min_value=0)
+    # An omitted delivery is unknown; an explicit zero is at call start. The
+    # upper bound is the BigIntegerField limit, so a larger value is a 400.
+    start_time_ms = serializers.IntegerField(
+        required=False, min_value=0, max_value=MAX_TRANSCRIPT_MS
+    )
+    end_time_ms = serializers.IntegerField(
+        required=False, default=0, min_value=0, max_value=MAX_TRANSCRIPT_MS
+    )
     confidence_score = serializers.FloatField(
         required=False, allow_null=True, min_value=0.0, max_value=1.0
     )

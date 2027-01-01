@@ -7,10 +7,18 @@ from agentcc.views.connector_catalog import (
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
     ConnectorConnectionScopeView,
+    ConnectorManagedPageView,
     ConnectorParitySummaryView,
     ConnectorPartValuesView,
+    ConnectorQuickConnectView,
     ConnectorToolRouterView,
     ConnectorVirtualBundleView,
+)
+from agentcc.views.connector_webhooks import (
+    ConnectorWebhookRevealView,
+    ConnectorWebhookRotateView,
+    ConnectorWebhooksView,
+    ConnectorWebhookVendorSecretView,
 )
 
 urlpatterns = [
@@ -45,6 +53,16 @@ urlpatterns = [
         name="agentcc-connector-add",
     ),
     path(
+        "connectors/apps/<str:app_id>/quick-connect/",
+        ConnectorQuickConnectView.as_view(),
+        name="agentcc-connector-quick-connect",
+    ),
+    path(
+        "connectors/apps/<str:app_id>/managed/",
+        ConnectorManagedPageView.as_view(),
+        name="agentcc-connector-managed",
+    ),
+    path(
         "connectors/apps/<str:app_id>/part-values/",
         ConnectorPartValuesView.as_view(),
         name="agentcc-connector-part-values",
@@ -53,5 +71,25 @@ urlpatterns = [
         "connectors/apps/<str:app_id>/connection/",
         ConnectorConnectionScopeView.as_view(),
         name="agentcc-connector-connection-scope",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/",
+        ConnectorWebhooksView.as_view(),
+        name="agentcc-connector-webhooks",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/reveal/",
+        ConnectorWebhookRevealView.as_view(),
+        name="agentcc-connector-webhook-reveal",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/rotate/",
+        ConnectorWebhookRotateView.as_view(),
+        name="agentcc-connector-webhook-rotate",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/vendor-secret/",
+        ConnectorWebhookVendorSecretView.as_view(),
+        name="agentcc-connector-webhook-vendor-secret",
     ),
 ]

@@ -4,10 +4,6 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from accounts.models import workspace
-from accounts.models.workspace import Workspace
-from agentic_eval.core.utils.functions import detect_input_type
-from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from django.db import (
     InterfaceError,
     OperationalError,
@@ -17,7 +13,12 @@ from django.db import (
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models import workspace
+from accounts.models.workspace import Workspace
+from agentic_eval.core.utils.functions import detect_input_type
+from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from model_hub.services.localization_errors import LocalizationFailure
+from tfc.utils.evaluation_denials import UsageRefused, record_usage_limit_denial
 from tfc.utils.media_tools import MediaToolUnavailable
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
@@ -436,6 +437,8 @@ def process_single_evaluation(user_eval_metric):
     # alone must not deny) — deny only on capability denial, or genuinely
     # absent ee code before the service is configured.
     if getattr(user_eval_metric.template, "eval_type", "") == "agent":
+        _agent_denied = False
+        _agent_check_unavailable = False
         try:
             from tfc.capabilities import service as capability_service
 
@@ -444,16 +447,47 @@ def process_single_evaluation(user_eval_metric):
                     "agentic_eval",
                     org_id=str(user_eval_metric.organization.id),
                 )
-                _agent_denied = not _decision.allowed
+                if not _decision.allowed:
+                    if (
+                        getattr(_decision, "reason_code", None)
+                        == "RESOLVER_UNAVAILABLE"
+                    ):
+                        _agent_check_unavailable = True
+                    else:
+                        _agent_denied = True
             else:
                 from tfc.ee_loader import has_ee
 
                 _agent_denied = not has_ee("ee.evals")
         except Exception:
             # Permission checks fail closed. Do not fall back to has_ee()
-            # (True on every build shipping ee/) — deny and log the trace.
+            # (True on every build shipping ee/) — refuse as transient so the
+            # activity can retry instead of permanently marking a plan denial.
             logger.exception("agentic_eval_capability_check_failed")
-            _agent_denied = True
+            _agent_check_unavailable = True
+
+        if _agent_check_unavailable:
+            user_eval_metric.status = StatusType.FAILED.value
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
+            _err_msg = (
+                "Unable to verify plan entitlements for agent evaluations. "
+                "Please try again."
+            )
+
+            # Mark cells as error so the UI doesn't stay stuck on loading if all
+            # retries fail; a passing retry overwrites these cells normally.
+            class _UnavailableErrInfo:
+                error_code = "ENTITLEMENT_CHECK_UNAVAILABLE"
+                reason = _err_msg
+                dimension = ""
+                current_usage = 0
+                limit = 0
+                upgrade_cta = None
+
+            _mark_cells_usage_limit_error(user_eval_metric, _UnavailableErrInfo())
+            raise UsageRefused(_err_msg, code="ENTITLEMENT_CHECK_UNAVAILABLE")
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value
@@ -475,7 +509,7 @@ def process_single_evaluation(user_eval_metric):
                 upgrade_cta = None
 
             _mark_cells_usage_limit_error(user_eval_metric, _ErrInfo())
-            raise ValueError(_err_msg)
+            raise UsageRefused(_err_msg, code="ENTITLEMENT_DENIED")
 
     try:
         from ee.usage.services.metering import check_usage
@@ -499,7 +533,8 @@ def process_single_evaluation(user_eval_metric):
                 status=StatusType.FAILED.value
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
+            raise UsageRefused.from_check(usage_check)
 
     # Stamp which eval version will run — pinned version wins, else the
     # template default (EvalTemplateVersion.objects.resolve_for_metric).
@@ -626,6 +661,21 @@ def process_experiment_evaluation(user_eval_metric):
         instance_id=evaluation_tracker.instance_id,
     )
 
+    from model_hub.services.experiment_submit import (
+        mark_results_in_cells,
+        recorded_run_scores,
+    )
+
+    if recorded_run_scores(experiment_id, user_eval_metric.id):
+        # Picked up between the save of a run and its start: that run scores it,
+        # and scoring it here as well would be paid for twice.
+        logger.info(
+            "process_experiment_evaluation_left_to_recorded_run",
+            experiment_id=str(experiment_id),
+            eval_metric_id=str(user_eval_metric.id),
+        )
+        return
+
     # Check if experiment is already running and request cancellation if needed
     if evaluation_tracker.is_running(tracking_key):
         running_info = evaluation_tracker.get_running_info(tracking_key)
@@ -676,7 +726,8 @@ def process_experiment_evaluation(user_eval_metric):
                 status=StatusType.FAILED.value
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
+            raise UsageRefused.from_check(usage_check)
 
     runner = ExperimentRunner(experiment_id=user_eval_metric.source_id)
     runner.load_experiment()
@@ -698,6 +749,8 @@ def process_experiment_evaluation(user_eval_metric):
                 tracking_key
             )
 
+        # These scores go to the result cells only, never to a recorded run.
+        mark_results_in_cells(experiment_id)
         runner.run_additional_evaluations([user_eval_metric.id])
 
         # Check if all evaluations for this experiment are finished. An eval
@@ -802,6 +855,20 @@ def process_evaluation_single_task(evaluation):
 
         try:
             return process_summary_result(evaluation["result_id"])
+        finally:
+            close_old_connections()
+
+    # External evaluator runs are persisted runs rather than UserEvalMetric
+    # records.  Keep this dispatch ahead of the metric lookup: the publisher
+    # intentionally sends only the run id, so falling through would raise a
+    # misleading KeyError for ``eval_id`` and leave the child queued forever.
+    if evaluation.get("type") == "stored_run":
+        from model_hub.services.external_run_evaluations import (
+            process_stored_run_evaluation,
+        )
+
+        try:
+            return process_stored_run_evaluation(evaluation["run_id"])
         finally:
             close_old_connections()
 
@@ -1692,6 +1759,68 @@ def trigger_error_localization_for_simulate(
         logger.error(f"Error in trigger_error_localization_for_simulate: {str(e)}")
 
 
+def _emit_localization_usage(task: ErrorLocalizerTask, localizer) -> None:
+    """Report a localization whose result the customer has."""
+    # Dual-write: emit usage event for new billing system (cost-based)
+    try:
+        try:
+            from ee.usage.schemas.event_types import BillingEventType
+        except ImportError:
+            BillingEventType = None
+        try:
+            from ee.usage.schemas.events import UsageEvent
+        except ImportError:
+            UsageEvent = None
+        try:
+            from ee.usage.services.config import BillingConfig
+        except ImportError:
+            BillingConfig = None
+        try:
+            from ee.usage.services.emitter import emit
+        except ImportError:
+            emit = None
+        try:
+            from ee.usage.utils.event_properties import llm_usage_properties
+        except ImportError:
+            llm_usage_properties = lambda obj: {}
+
+        # An unknown model price bills a model cost of 0 and flags the event.
+        actual_cost, cost_flag = usage_cost(
+            getattr(localizer, "cost", None), source="error_localizer"
+        )
+        if BillingConfig is not None:
+            credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+
+        if emit is not None and UsageEvent is not None and BillingEventType is not None:
+            from evaluations.usage_step import (
+                activity_event_id,
+                scheduled_activity,
+                usage_event_id_kwargs,
+            )
+
+            _event_id = _stored_usage_event_id(task) or activity_event_id(
+                scheduled_activity(), "error_localizer", task.id
+            )
+            emit(
+                UsageEvent(
+                    **usage_event_id_kwargs(_event_id),
+                    org_id=str(task.organization.id),
+                    event_type=BillingEventType.ERROR_LOCALIZER,
+                    amount=credits,
+                    properties={
+                        "source": "error_localizer",
+                        "source_id": str(task.id),
+                        "workspace_id": str(getattr(task, "workspace_id", None) or ""),
+                        "raw_cost_usd": str(actual_cost),
+                        **cost_flag,
+                        **llm_usage_properties(getattr(localizer, "error_agent", None)),
+                    },
+                )
+            )
+    except Exception:
+        pass  # Metering failure must not break the action
+
+
 # Error localization launches a Claude Agent SDK subprocess and can make several
 # model/tool turns.  Treat it as XL work so a burst of failed evals cannot launch
 # hundreds of SDK sessions on the high-concurrency ``tasks_s`` worker.
@@ -1753,7 +1882,7 @@ def process_single_error_localization(task_id):
             if not usage_check.allowed:
                 if task:
                     task.mark_as_failed(usage_check.reason or "Usage limit exceeded")
-                raise ValueError(usage_check.reason or "Usage limit exceeded")
+                raise UsageRefused.from_check(usage_check)
 
         # Log and deduct cost for error localization
         if log_and_deduct_cost_for_api_request is not None:
@@ -1859,66 +1988,9 @@ def process_single_error_localization(task_id):
         api_call_log_row.status = APICallStatusChoices.SUCCESS.value
         api_call_log_row.save(update_fields=["status", "updated_at"])
 
-        # Dual-write: emit usage event for new billing system (cost-based)
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.config import BillingConfig
-            except ImportError:
-                BillingConfig = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-            try:
-                from ee.usage.utils.event_properties import llm_usage_properties
-            except ImportError:
-                llm_usage_properties = lambda obj: {}
-
-            # An unknown model price bills a model cost of 0 and flags the event.
-            actual_cost, cost_flag = usage_cost(
-                getattr(localizer, "cost", None), source="error_localizer"
-            )
-            if BillingConfig is not None:
-                credits = BillingConfig.get().calculate_ai_credits(actual_cost)
-
-            if (
-                emit is not None
-                and UsageEvent is not None
-                and BillingEventType is not None
-            ):
-                from evaluations.usage_step import usage_event_id_kwargs
-
-                _event_id = _stored_usage_event_id(task)
-                emit(
-                    UsageEvent(
-                        **usage_event_id_kwargs(_event_id),
-                        org_id=str(task.organization.id),
-                        event_type=BillingEventType.ERROR_LOCALIZER,
-                        amount=credits,
-                        properties={
-                            "source": "error_localizer",
-                            "source_id": str(task.id),
-                            "raw_cost_usd": str(actual_cost),
-                            **cost_flag,
-                            **llm_usage_properties(
-                                getattr(localizer, "error_agent", None)
-                            ),
-                        },
-                    )
-                )
-        except Exception:
-            pass  # Metering failure must not break the action
-
         logger.info(f"Error Localization task {task.id} completed")
 
+        saved = True
         if task.source == ErrorLocalizerSource.DATASET:
             try:
                 cell = Cell.objects.get(id=task.source_id)
@@ -1958,6 +2030,7 @@ def process_single_error_localization(task_id):
                         logger.info("Log doesn't exist.")
             except Exception as e:
                 logger.error(f"Error in updating cell metadata: {str(e)}")
+                saved = False
                 if refund_cost_for_api_call is not None:
                     refund_cost_for_api_call(api_call_log_row)
                 task.mark_as_failed(str(e))
@@ -2003,6 +2076,7 @@ def process_single_error_localization(task_id):
 
             except Exception as e:
                 logger.error(f"Error in updating span metadata: {str(e)}")
+                saved = False
                 if refund_cost_for_api_call is not None:
                     refund_cost_for_api_call(api_call_log_row)
                 # Observe shows this reason to users; keep driver/DB text in logs.
@@ -2026,8 +2100,13 @@ def process_single_error_localization(task_id):
                 eval_logger.save(update_fields=["config"])
             except Exception as e:
                 logger.exception(f"Error in updating log config: {str(e)}")
+                saved = False
                 if refund_cost_for_api_call is not None:
                     refund_cost_for_api_call(api_call_log_row)
                 task.mark_as_failed(str(e))
+
+        # A result that could not be saved was refunded.
+        if saved:
+            _emit_localization_usage(task, localizer)
     finally:
         close_old_connections()

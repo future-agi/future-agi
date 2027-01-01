@@ -5,7 +5,7 @@
 schema: "connector-manifest/v1#provider"
 app: whatsapp-business
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -28,6 +28,11 @@ auth:
     clientAuth: body
     registration: [dcr]
     clientGroup: whatsapp-business-mcp
+  clientApproval:
+    required: true
+    program: "Meta WhatsApp Business MCP supported-clients allowlist"
+    url: https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md
+    source: https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md
   help: "Sign in with a Meta account that can manage the WhatsApp business."
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
@@ -58,4 +63,7 @@ sources:
   - fact: auth.oauth2.registration
     url: https://www.facebook.com/.well-known/oauth-authorization-server/whatsapp_business_tools
     fetchedAt: 2026-11-19
+  - fact: auth.clientApproval
+    url: https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md
+    fetchedAt: 2026-12-30
 x-omega: { ee: exclude }

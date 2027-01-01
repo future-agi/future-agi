@@ -1355,6 +1355,61 @@ class TestUserProfileDetails:
         org_name = data.get("org_name")
         assert org_name is not None
 
+    def test_profile_says_how_the_password_can_be_changed(
+        self, auth_client, user, organization
+    ):
+        """The Profile page offers what change-password will accept."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from saml2_auth.models import SAMLMetadataModel
+
+        def password_facts():
+            data = auth_client.get("/accounts/get-user-profile-details/").json()
+            return data["has_password"], data["signs_in_with_sso"]
+
+        assert password_facts() == (True, False)
+
+        # As a Google, GitHub or marketplace sign-up is stored.
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        assert password_facts() == (False, False)
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=user, organization=organization, defaults={"is_active": True}
+        )
+        SAMLMetadataModel.objects.create(
+            organization=organization,
+            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+            relay_state="idp-profile-test",
+            is_enabled=True,
+        )
+        assert password_facts() == (False, True)
+
+    def test_the_mailed_link_sets_the_first_password(
+        self, auth_client, api_client, user, no_outbound_email
+    ):
+        """What the Profile page offers an account without a password works."""
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+
+        response = auth_client.post(
+            "/accounts/password-reset-initiate/", {"email": user.email}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        no_outbound_email.assert_called_once()
+        _subject, template, link, recipients = no_outbound_email.call_args.args
+        assert (template, recipients) == ("reset_password.html", [user.email])
+
+        first_password = "FirstPassword1!"
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{link['uid']}/{link['token']}/",
+            {"new_password": first_password, "repeat_password": first_password},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        user.refresh_from_db()
+        assert user.has_usable_password()
+        assert user.check_password(first_password)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -2036,12 +2091,18 @@ class TestResetRowsNeverSignIn:
     def test_a_cached_reset_row_is_refused_and_keeps_its_expiry(self, api_client, user):
         from django.core.cache import cache
 
+        from accounts.authentication import access_token_cache_digest
+
         reset_row = self._marked_reset_row(user)
         used_before = reset_row.last_used_at
         token: str = self._purpose_less(user, reset_row)
         cache.set(
             f"access_token_{reset_row.id}",
-            {"token": token, "user": user, "non_saml_v1": True},
+            {
+                "token_digest": access_token_cache_digest(token),
+                "user": user,
+                "non_saml_v1": True,
+            },
             timeout=60,
         )
 
@@ -3535,7 +3596,7 @@ class TestOssResetUnavailableMessage:
     @pytest.mark.parametrize(
         "setup, command",
         [
-            ("standalone", "docker compose exec app python manage.py"),
+            ("standalone", "docker compose exec --user 10001 app python manage.py"),
             ("distributed", "docker compose exec backend python manage.py"),
             (
                 "helm",
@@ -3623,7 +3684,7 @@ class TestOssPasswordResetByEmail:
         assert response.status_code == status.HTTP_200_OK
         message = response.json()["result"]["message"]
         assert (
-            "docker compose exec app python manage.py reset_password "
+            "docker compose exec --user 10001 app python manage.py reset_password "
             "--email <address>" in message
         )
         no_outbound_email.assert_not_called()

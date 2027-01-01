@@ -72,6 +72,14 @@ export function keyReferenceName(key) {
     : UNNAMED_KEY_LABEL;
 }
 
+/**
+ * Whose key this is, to read: its Owner label, else the person it belongs to
+ * (`user_name`). Edit and Rotate send the label only, never this name.
+ */
+export function keyOwnerName(key) {
+  return String(key?.owner ?? "").trim() || String(key?.user_name ?? "").trim();
+}
+
 export function accessLabel(list, everything) {
   return list?.length ? list.join(", ") : everything;
 }
@@ -138,7 +146,7 @@ export function keyCountSummary(keys, shown) {
 export function matchesKeySearch(key, query) {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [keyDisplayName(key), key.owner, key.keyPrefix]
+  return [keyDisplayName(key), keyOwnerName(key), key.keyPrefix]
     .filter(Boolean)
     .some((text) => String(text).toLowerCase().includes(q));
 }

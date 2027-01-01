@@ -7,18 +7,15 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Checkbox,
-  FormControl,
-  FormGroup,
-  FormLabel,
+  Paper,
   Alert,
   MenuItem,
   Chip,
   IconButton,
   Button,
+  Divider,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
-import { fieldRowSx } from "../components/frame/fieldRow";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -28,6 +25,7 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const SEVERITIES = [
   { value: "info", label: "Info" },
@@ -103,10 +101,9 @@ const AuditConfigTab = ({ audit, onChange }) => {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-        <Typography variant="m3" component="h3">
-          Audit logging
-        </Typography>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
+        <Icon icon="solar:pen-new-square-linear" width={22} />
+        <Typography variant="h6">Audit Logging</Typography>
         {auditLogsDenied && <EnterpriseMark />}
       </Stack>
 
@@ -129,15 +126,10 @@ const AuditConfigTab = ({ audit, onChange }) => {
           Audit log export sinks require Future AGI Enterprise.
         </Alert>
       ) : (
-        <Typography
-          variant="s1"
-          color="text.secondary"
-          component="p"
-          sx={{ mb: 2 }}
-        >
-          Choose which events are logged, the minimum severity and where audit
-          logs are sent.
-        </Typography>
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Configure per-organization audit logging. Control which events are
+          logged, minimum severity level, and where audit logs are sent.
+        </Alert>
       )}
 
       <FormControlLabel
@@ -158,11 +150,10 @@ const AuditConfigTab = ({ audit, onChange }) => {
           <TextField
             select
             size="small"
-            label="Minimum severity"
+            label="Minimum Severity"
             value={config.min_severity || config.minSeverity || "info"}
             onChange={(e) => update("min_severity", e.target.value)}
-            // Width on the box, so the helper runs its full length.
-            sx={{ "& .MuiInputBase-root": { width: 200 } }}
+            sx={{ width: 200 }}
             helperText="Only log events at or above this severity"
           >
             {SEVERITIES.map((s) => (
@@ -173,42 +164,45 @@ const AuditConfigTab = ({ audit, onChange }) => {
           </TextField>
 
           {/* ===== CATEGORIES ===== */}
-          <FormControl component="fieldset" variant="standard">
-            <FormLabel component="legend">
-              <Typography variant="label_md" color="text.primary">
-                Event categories
-              </Typography>
-            </FormLabel>
-            <Typography variant="s3" color="text.secondary" component="p">
-              Leave all unselected to log every category.
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography variant="subtitle1" fontWeight={400} sx={{ mb: 1 }}>
+              Event Categories
             </Typography>
-            <FormGroup row>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ mb: 1.5, display: "block" }}
+            >
+              Select which event categories to log. Leave all unselected to log
+              all categories.
+            </Typography>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap">
               {CATEGORIES.map((cat) => (
-                <FormControlLabel
+                <Chip
                   key={cat}
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={categories.includes(cat)}
-                      onChange={() => handleToggleCategory(cat)}
-                    />
-                  }
-                  label={<Typography variant="s1">{cat}</Typography>}
+                  label={cat}
+                  size="small"
+                  color={categories.includes(cat) ? "primary" : "default"}
+                  variant={categories.includes(cat) ? "filled" : "outlined"}
+                  onClick={() => handleToggleCategory(cat)}
+                  sx={{ cursor: "pointer" }}
                 />
               ))}
-            </FormGroup>
-          </FormControl>
+            </Stack>
+          </Paper>
+
+          <Divider />
 
           {/* ===== SINKS ===== */}
-          <Box>
+          <Paper variant="outlined" sx={{ p: 2 }}>
             <Stack
               direction="row"
               justifyContent="space-between"
               alignItems="center"
-              sx={{ mb: 1 }}
+              sx={{ mb: 2 }}
             >
-              <Typography variant="m3" component="h4">
-                Audit sinks
+              <Typography variant="subtitle1" fontWeight="600">
+                Audit Sinks
               </Typography>
               <Button
                 size="small"
@@ -216,29 +210,25 @@ const AuditConfigTab = ({ audit, onChange }) => {
                 onClick={handleAddSink}
                 startIcon={<Icon icon="solar:add-linear" width={14} />}
               >
-                Add sink
+                Add Sink
               </Button>
             </Stack>
 
             {sinks.length === 0 && (
-              <Typography variant="s1" color="text.secondary">
+              <Typography variant="body2" color="text.secondary">
                 No sinks configured. Add sinks to define where audit logs are
                 sent.
               </Typography>
             )}
 
             {sinks.map((sink, idx) => (
-              <Box
-                key={idx}
-                sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
-              >
+              <Paper key={idx} variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
                 <Stack spacing={1.5}>
                   <Stack
                     direction="row"
                     spacing={1.5}
                     alignItems="center"
                     flexWrap="wrap"
-                    sx={fieldRowSx}
                   >
                     <TextField
                       select
@@ -260,7 +250,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     {sink.type === "file" && (
                       <TextField
                         size="small"
-                        label="File path"
+                        label="File Path"
                         value={sink.path || ""}
                         onChange={(e) =>
                           handleSinkChange(idx, "path", e.target.value)
@@ -272,6 +262,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
 
                     {sink.type === "webhook" && (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="Webhook URL"
                         value={sink.url || ""}
@@ -284,8 +275,8 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     )}
 
                     <IconButton
+                      sx={{ color: "status.danger.fg" }}
                       size="small"
-                      aria-label={`Remove sink ${idx + 1}`}
                       onClick={() => handleRemoveSink(idx)}
                     >
                       <Icon icon="solar:trash-bin-trash-linear" width={16} />
@@ -296,8 +287,8 @@ const AuditConfigTab = ({ audit, onChange }) => {
                   {sink.type === "webhook" && (
                     <Box sx={{ pl: 2 }}>
                       <Typography
-                        variant="label_md"
-                        color="text.primary"
+                        variant="caption"
+                        color="text.secondary"
                         sx={{ mb: 0.5, display: "block" }}
                       >
                         Headers
@@ -311,6 +302,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           sx={{ mb: 0.5 }}
                         >
                           <Chip
+                            {...replayBlockProps()}
                             label={`${key}: ${val}`}
                             size="small"
                             variant="outlined"
@@ -318,22 +310,18 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           />
                         </Stack>
                       ))}
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        alignItems="center"
-                        sx={{ ...fieldRowSx, mt: 0.5 }}
-                      >
+                      <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
                         <TextField
                           size="small"
-                          label="Header name"
+                          placeholder="Header name"
                           value={newHeaderKey}
                           onChange={(e) => setNewHeaderKey(e.target.value)}
                           sx={{ width: 150 }}
                         />
                         <TextField
+                          {...replayBlockProps()}
                           size="small"
-                          label="Header value"
+                          placeholder="Value"
                           value={newHeaderValue}
                           onChange={(e) => setNewHeaderValue(e.target.value)}
                           onKeyDown={(e) => {
@@ -355,9 +343,9 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     </Box>
                   )}
                 </Stack>
-              </Box>
+              </Paper>
             ))}
-          </Box>
+          </Paper>
         </Stack>
       )}
     </Box>

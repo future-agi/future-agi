@@ -553,13 +553,265 @@ describe("ImagineTab analysis", () => {
         screen.getByText("Most latency is in the retriever."),
       ).toBeInTheDocument();
 
-      // Rerun asks again with the same identity
-      fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+      // Rerun sends rerun: true and replaces the cached text once polled
+      axios.get.mockResolvedValueOnce({
+        data: {
+          result: {
+            analyses: [
+              {
+                widget_id: "summary",
+                status: "completed",
+                content: "Fresh rerun latency breakdown.",
+              },
+            ],
+          },
+        },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+      });
       expect(axios.post).toHaveBeenCalledTimes(2);
       expect(axios.post).toHaveBeenLastCalledWith(
         endpoints.imagineAnalysis.trigger,
-        request,
+        { ...request, rerun: true },
       );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {});
+      expect(
+        screen.getByText("Fresh rerun latency breakdown."),
+      ).toBeInTheDocument();
+    });
+
+    it("waits for a slow rerun POST before polling so stale completed rows are not written back", async () => {
+      const ids = {
+        saved_view_id: VIEW_1,
+        trace_id: TRACE_A,
+        project_id: PROJECT_1,
+      };
+      useImagineStore
+        .getState()
+        .setAnalysis(VIEW_1, TRACE_A, "summary", "Old completed answer.");
+
+      let resolveRerun;
+      axios.post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRerun = resolve;
+          }),
+      );
+      axios.get.mockResolvedValue({
+        data: {
+          result: {
+            analyses: [
+              {
+                widget_id: "summary",
+                status: "completed",
+                content: "New rerun answer.",
+              },
+            ],
+          },
+        },
+      });
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          traceId: ids.trace_id,
+          projectId: ids.project_id,
+          savedViewId: ids.saved_view_id,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      expect(screen.getByText("Old completed answer.")).toBeInTheDocument();
+
+      // Clicking Rerun clears cache and starts a single rerun POST without firing a duplicate trigger or premature poll.
+      fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post).toHaveBeenCalledWith(
+        endpoints.imagineAnalysis.trigger,
+        expect.objectContaining({
+          saved_view_id: VIEW_1,
+          trace_id: TRACE_A,
+          rerun: true,
+        }),
+      );
+      expect(axios.get).not.toHaveBeenCalled();
+
+      // Once the rerun POST finishes, polling starts and loads the new content.
+      await act(async () => {
+        resolveRerun({
+          data: {
+            result: {
+              analyses: [{ widget_id: "summary", status: "running" }],
+            },
+          },
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {});
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("New rerun answer.")).toBeInTheDocument();
+    });
+
+    describe("when the analysis is refused with a 402", () => {
+      const REASON =
+        "Usage is paused, because the monthly spend limit of $300.00 is reached. Raise it on the Billing page.";
+      // As the shared axios client rejects: the body, with its status.
+      const refusal = (body = {}) => ({
+        status: false,
+        code: "BUDGET_PAUSED",
+        error_code: "BUDGET_PAUSED",
+        message: REASON,
+        detail: REASON,
+        error: REASON,
+        statusCode: 402,
+        ...body,
+      });
+      const savedTab = (widgets = [summaryWidget()]) =>
+        tab({ savedViewId: VIEW_1, savedWidgets: widgets, readOnly: true });
+      const wait = (ms) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      beforeEach(() => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        // eslint-disable-next-line no-console
+        console.error.mockRestore();
+      });
+
+      it("shows the server's reason instead of loading forever", async () => {
+        axios.post.mockRejectedValue(refusal());
+        render(savedTab());
+        await wait(0);
+
+        expect(screen.getByText("Analysis not run.")).toBeInTheDocument();
+        expect(screen.getByText(/monthly spend limit/)).toBeInTheDocument();
+        expect(
+          screen.queryByText("Analyzing this trace..."),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText("Running...")).not.toBeInTheDocument();
+
+        // One look for saved answers, then nothing more is asked.
+        await wait(30000);
+        expect(axios.post).toHaveBeenCalledTimes(1);
+        expect(axios.get).toHaveBeenCalledTimes(1);
+        expect(screen.getByText(/monthly spend limit/)).toBeInTheDocument();
+      });
+
+      it("says how to go on when the plan's free usage is used up", async () => {
+        axios.post.mockRejectedValue(
+          refusal({
+            message: "Free tier AI credits limit reached",
+            upgrade_cta: {
+              text: "Upgrade to Team for pay-as-you-go usage",
+              plan: "team",
+            },
+          }),
+        );
+        render(savedTab());
+        await wait(0);
+
+        expect(
+          screen.getByText(
+            /Free tier AI credits limit reached\. Upgrade to Team for pay-as-you-go usage\./,
+          ),
+        ).toBeInTheDocument();
+      });
+
+      it("falls back to its own sentence when the reason cannot be shown", async () => {
+        axios.post.mockRejectedValue(
+          refusal({ message: "Traceback (most recent call last)" }),
+        );
+        render(savedTab());
+        await wait(0);
+
+        expect(screen.getByText(/needs credits or a plan/)).toBeInTheDocument();
+        expect(screen.queryByText(/Traceback/)).not.toBeInTheDocument();
+      });
+
+      it("still shows the analyses that finished before", async () => {
+        axios.post.mockRejectedValue(refusal());
+        axios.get.mockResolvedValue({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Finished before the pause.",
+                },
+              ],
+            },
+          },
+        });
+        render(savedTab([summaryWidget(), { ...summaryWidget(), id: "new" }]));
+        await wait(0);
+
+        expect(
+          screen.getByText("Finished before the pause."),
+        ).toBeInTheDocument();
+        expect(screen.getAllByText("Analysis not run.")).toHaveLength(1);
+        expect(
+          screen.queryByText("Analyzing this trace..."),
+        ).not.toBeInTheDocument();
+      });
+
+      it("keeps the reason on screen after a refused rerun, and Rerun works later", async () => {
+        useImagineStore
+          .getState()
+          .setAnalysis(VIEW_1, TRACE_A, "summary", "Old completed answer.");
+        axios.post.mockRejectedValueOnce(refusal());
+        axios.get.mockResolvedValue({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Old completed answer.",
+                },
+              ],
+            },
+          },
+        });
+        render(savedTab());
+        fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+        await wait(10000);
+
+        expect(screen.getByText(/monthly spend limit/)).toBeInTheDocument();
+        expect(axios.get).not.toHaveBeenCalled();
+
+        axios.post.mockResolvedValueOnce({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Answer after adding credits.",
+                },
+              ],
+            },
+          },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+        await wait(0);
+        expect(
+          screen.getByText("Answer after adding credits."),
+        ).toBeInTheDocument();
+      });
     });
 
     it("keeps each saved view's own answer on the same trace", async () => {
@@ -716,9 +968,7 @@ describe("ImagineTab analysis", () => {
 
       // A late frame from the stopped run ("msg-1") arrives in transit — must be dropped.
       deliver(summaryWidget("Stale Trace A reply"), { messageId: "msg-1" });
-      expect(
-        screen.queryByText("Stale Trace A reply"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Stale Trace A reply")).not.toBeInTheDocument();
 
       // The new run's own reply ("msg-2") renders on Trace B.
       deliver(summaryWidget("Fresh Trace B reply"), { messageId: "msg-2" });

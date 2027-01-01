@@ -563,7 +563,7 @@ class ClaudeAgentLocalizer(ErrorLocalizer):
                 calculate_total_cost,
             )
 
-            priced = calculate_total_cost(MODEL, transport.usage)
+            priced = calculate_total_cost(MODEL, transport.usage, platform=True)
             self.cost = LocalizerCost(
                 total_cost=priced.get("total_cost"),
                 prompt_cost=priced.get("prompt_cost"),

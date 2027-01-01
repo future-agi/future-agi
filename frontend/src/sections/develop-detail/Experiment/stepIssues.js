@@ -3,13 +3,13 @@
 // on the first step with issues. Pure: values in, messages out.
 import {
   CONCURRENCY_RANGE,
-  MAX_RUNS_PER_EXPERIMENT,
   PROMPT_CONFIG_TYPE,
   R2_RUN_TYPES,
   TRIALS_RANGE,
 } from "./constants";
-import { flattenRuns, isExistingCard, runCount, targetTypeOf } from "./runPlan";
+import { flattenRuns, isExistingCard, targetTypeOf } from "./runPlan";
 import { mappingStatus, unmappedMessage } from "./variableMapping";
+import { missingEvalInputs } from "./evalInputs";
 import { toolIssues, toolWarnings } from "./toolSetup";
 import { rowLimitStepIssues } from "src/sections/common/RunSettings/rowLimitsModel";
 import { voiceIssues } from "./voiceSource";
@@ -94,8 +94,6 @@ export function configurationIssues(values, { nameTaken = false } = {}) {
     issues.push("Add at least one run");
     return issues;
   }
-  if (runCount(type, config) > MAX_RUNS_PER_EXPERIMENT)
-    issues.push(`Up to ${MAX_RUNS_PER_EXPERIMENT} runs per experiment`);
   if (type !== "llm") {
     config.forEach((item) => {
       if (!(item?.model ?? []).some((m) => m?.value))
@@ -189,11 +187,17 @@ export function dataIssues(
   return [...versionIssue, ...sampleIssue, ...issues];
 }
 
-/** Step 3 · Evaluations: at least one (C29). */
+/** Step 3 · Evaluations: at least one (C29), each with every input it needs. */
 export function evaluationIssues(values) {
-  return (values?.userEvalMetrics ?? []).length
-    ? []
-    : ["Add at least one evaluation"];
+  const evals = values?.userEvalMetrics ?? [];
+  if (!evals.length) return ["Add at least one evaluation"];
+  return evals.flatMap((item) => {
+    const inputs = missingEvalInputs(item);
+    const name = item?.name ?? item?.evalTemplateName ?? "This evaluation";
+    return inputs.length
+      ? [`${name}: choose a column for ${inputs.join(", ")}`]
+      : [];
+  });
 }
 
 const inRange = (v, { min, max }) =>

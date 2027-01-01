@@ -27,8 +27,11 @@ import VoiceLeftPanel from "./VoiceLeftPanel";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 import VoiceRightPanel from "./VoiceRightPanel";
 import { shareResourceFor } from "./shareResource";
+import { useCallTraceTags } from "./useCallTraceTags";
 import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
 import useVoiceAudioStore from "./voiceAudioStore";
+import { VOICE_WRITE_ACTION_IDS } from "./VoiceActionsDropdown";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
 const VOICE_IMAGINE_PROMPTS = [
   { label: "Summarize this call", icon: "solar:notes-linear" },
@@ -86,6 +89,7 @@ const VoiceDetailDrawerV2 = ({
   // the call body so it fits the host's layout.
   embedded = false,
   hiddenActionIds = [],
+  hideStatusChip = false,
   hidePathTabs = false,
   leftPanelTabs,
   leftPanelTab,
@@ -100,6 +104,7 @@ const VoiceDetailDrawerV2 = ({
   const [evalFocus, , removeEvalFocus] = useUrlState("evalFocus", false);
   const projectId = observeId || data?.project_id;
   const shareResource = shareResourceFor(data);
+  const { tags: callTags, ready: callTagsReady } = useCallTraceTags(data);
 
   // A multi-agent call opens wider, with more room on the left; other calls keep the usual size.
   const sizeOf = (big) => ({ drawer: big ? 82 : 60, left: big ? 62 : 50 });
@@ -267,9 +272,12 @@ const VoiceDetailDrawerV2 = ({
     }
   }, [data]);
 
+  const { canEdit } = useObserveProjectPermissions();
+
   // Unified action handler — routes action dropdown items
   const handleVoiceAction = useCallback(
     (actionId) => {
+      if (!canEdit && VOICE_WRITE_ACTION_IDS.has(actionId)) return;
       switch (actionId) {
         case "annotate":
           onAnnotate?.();
@@ -301,7 +309,7 @@ const VoiceDetailDrawerV2 = ({
           break;
       }
     },
-    [onAnnotate, handleDownload],
+    [canEdit, onAnnotate, handleDownload],
   );
 
   // ── Imagine tab config ────────────────────────────────────────────────────
@@ -312,6 +320,13 @@ const VoiceDetailDrawerV2 = ({
   const imagineReadOnly =
     activeDrawerTab !== "__new_imagine__" &&
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
+
+  // An unsaved view's charts and chat live in its mounted tab: it stays while a
+  // call loads, and behind the error when one fails. A saved view waits, since
+  // its analysis needs the whole call.
+  const keepsImagineTab = activeDrawerTab === "__new_imagine__";
+  const isCallLoading = isLoading || isFetching === "initial";
+  const showsLoadError = loadError && !isCallLoading;
 
   return (
     <Box
@@ -427,9 +442,7 @@ const VoiceDetailDrawerV2 = ({
           minHeight: 0,
         }}
       >
-        {isLoading || isFetching === "initial" ? (
-          <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
-        ) : loadError ? (
+        {showsLoadError && (
           <ErrorState
             data-testid="voice-detail-load-error"
             role="alert"
@@ -437,47 +450,52 @@ const VoiceDetailDrawerV2 = ({
             detail="Something went wrong while loading this call. Please try again."
             onRetry={onRetry}
           />
-        ) : isImagineActive ? (
-          <ImagineTab
-            traceId={data?.trace_id || data?.id}
-            projectId={projectId}
-            entityType="voice"
-            suggestedPrompts={VOICE_IMAGINE_PROMPTS}
-            traceData={{
-              spans: data?.observation_span || data?.observation_spans || [],
-              summary: data?.summary || {},
-              transcript: data?.transcript || [],
-              trace: {
-                id: data?.trace_id || data?.id,
-                transcript: data?.transcript,
-                recordings: data?.recordings,
-                call_summary: data?.call_summary,
-                provider: data?.provider,
-                status: data?.status,
-                module: data?.module,
-                customerLatencyMetrics: data?.customer_latency_metrics,
-                customerCostBreakdown: data?.customer_cost_breakdown,
-                evalOutputs: data?.eval_metrics,
-                endedReason: data?.ended_reason,
-                callType: data?.call_type,
-                phoneNumber: data?.phone_number,
-              },
-            }}
-            readOnly={imagineReadOnly}
-            savedViewId={imagineReadOnly ? activeDrawerTab : null}
-            savedWidgets={activeTabConfig?.widgets}
-            savedConversationId={
-              activeTabConfig?.conversation_id ||
-              activeTabConfig?.conversationId
-            }
-            onSaved={(viewId) => {
-              queryClient.invalidateQueries({
-                queryKey: ["saved-views", projectId],
-              });
-              // Open the view just saved, so its analysis can run
-              if (viewId) setActiveDrawerTab(viewId);
-            }}
-          />
+        )}
+        {isCallLoading && !keepsImagineTab ? (
+          <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
+        ) : showsLoadError && !keepsImagineTab ? null : isImagineActive ? (
+          <Box sx={{ display: showsLoadError ? "none" : "contents" }}>
+            <ImagineTab
+              traceId={data?.trace_id || data?.id}
+              projectId={projectId}
+              entityType="voice"
+              suggestedPrompts={VOICE_IMAGINE_PROMPTS}
+              traceData={{
+                spans: data?.observation_span || data?.observation_spans || [],
+                summary: data?.summary || {},
+                transcript: data?.transcript || [],
+                trace: {
+                  id: data?.trace_id || data?.id,
+                  transcript: data?.transcript,
+                  recordings: data?.recordings,
+                  call_summary: data?.call_summary,
+                  provider: data?.provider,
+                  status: data?.status,
+                  module: data?.module,
+                  customerLatencyMetrics: data?.customer_latency_metrics,
+                  customerCostBreakdown: data?.customer_cost_breakdown,
+                  evalOutputs: data?.eval_metrics,
+                  endedReason: data?.ended_reason,
+                  callType: data?.call_type,
+                  phoneNumber: data?.phone_number,
+                },
+              }}
+              readOnly={imagineReadOnly}
+              savedViewId={imagineReadOnly ? activeDrawerTab : null}
+              savedWidgets={activeTabConfig?.widgets}
+              savedConversationId={
+                activeTabConfig?.conversation_id ||
+                activeTabConfig?.conversationId
+              }
+              onSaved={(viewId) => {
+                queryClient.invalidateQueries({
+                  queryKey: ["saved-views", projectId],
+                });
+                // Open the view just saved, so its analysis can run
+                if (viewId) setActiveDrawerTab(viewId);
+              }}
+            />
+          </Box>
         ) : (
           <>
             {/* Left Panel — no padding or border; VoiceLeftPanel manages
@@ -554,6 +572,7 @@ const VoiceDetailDrawerV2 = ({
                 onCompareBaseline={onCompareBaseline}
                 onAction={handleVoiceAction}
                 hiddenActionIds={hiddenActionIds}
+                hideStatusChip={hideStatusChip}
                 hideAnnotationTab={hideAnnotationTab}
                 showFixWithFalcon={showFixWithFalcon}
                 initialEvalFocus={evalFocus === true}
@@ -571,23 +590,24 @@ const VoiceDetailDrawerV2 = ({
           onClose={() => setShareDialogOpen(false)}
           resourceType={shareResource.resourceType}
           resourceId={shareResource.resourceId}
+          projectId={
+            shareResource.resourceType === "trace" ? projectId : undefined
+          }
         />
       )}
 
       {/* Add tags popover — reuses the exact component the trace drawer
           uses. Voice calls are traces, so traceId here is the call's
-          trace_id. Tags written via this popover are persisted on the
-          trace record and surfaced back in CallDetailsBar on the next
-          fetch. We gate on `trace_id` only (no `data.id` fallback) —
-          simulate-mode call_execution ids aren't traces and the tag
-          PATCH would return "Trace not found" (TH-4288). */}
-      {data?.trace_id && (
+          trace_id. Tags written via this popover replace the full list on
+          the trace record, so we render it only once the call's stored
+          tags have loaded from trace detail (`callTagsReady`). */}
+      {data?.trace_id && callTagsReady && (
         <AddTagsPopover
           anchorEl={tagsAnchorEl}
           open={Boolean(tagsAnchorEl)}
           onClose={() => setTagsAnchorEl(null)}
           traceId={data.trace_id}
-          currentTags={data?.tags || data?.trace?.tags || []}
+          currentTags={callTags}
           onSuccess={() =>
             queryClient.invalidateQueries({ queryKey: ["voiceCallDetail"] })
           }
@@ -678,6 +698,7 @@ VoiceDetailDrawerV2.propTypes = {
   initialFullscreen: PropTypes.bool,
   embedded: PropTypes.bool,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
   hidePathTabs: PropTypes.bool,
   leftPanelTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
   leftPanelTab: PropTypes.string,

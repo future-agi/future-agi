@@ -1,0 +1,72 @@
+eval_id: 369
+name: step_by_step_reasoning
+display_name: "Step By Step Reasoning"
+description: "Evaluates whether the intermediate steps of a response are clear, complete and in a logical order, so a reader can follow them from the question to the final answer."
+criteria: &rubric |-
+  You are evaluating the quality of the intermediate reasoning in a response: whether a reader can follow the steps from the question to the final answer without filling gaps on their own.
+
+  ## Criteria
+  1. Completeness: Every step the answer depends on is shown. A result that appears with no derivation is a gap.
+     - Fail: The response states the inputs, then the final figure, with no step between them.
+  2. Progression: Each step uses the question or an earlier step and moves towards the answer. Steps are not out of order, repeated or unrelated.
+  3. Clarity: Each step says what is being done and why, and names the quantities or facts it uses.
+  4. Arrival: The last step reaches the answer that the response gives, and that answer addresses what was asked.
+
+  ## Anti-bias Rules
+  - Match the detail to the difficulty. A simple question needs one or two steps, and extra ones do not raise the score.
+  - Any clear format is acceptable: numbered steps, prose, equations or a table.
+  - Do not reward length. Padding that restates the question is not reasoning.
+  - Judge how the steps are presented. If a step is also factually wrong, mention it, and lower the score only when the error breaks the path to the answer.
+
+  ## Scoring
+  - Score 1.0 if all needed steps are present, ordered and clear, and they lead to the stated answer.
+  - Score 0.5 if the path can be followed but one needed step is missing, vague or out of order.
+  - Score 0.0 if the response gives only a conclusion to a problem that needs working, or the steps do not lead to the answer.
+  - In the explanation, name the first gap a reader would hit, or say that there is none.
+
+  ## Input
+  <input>{{input}}</input>
+  <output>{{output}}</output>
+eval_tags:
+- Reasoning
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - output
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The question, task or message the assistant was given"
+    output: "The response whose reasoning steps are evaluated"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

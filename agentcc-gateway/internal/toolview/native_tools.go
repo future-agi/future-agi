@@ -7,6 +7,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"io"
+	"strings"
 )
 
 // nativeNode retains private byte spans. It never exposes a payload edit handle.
@@ -98,85 +99,120 @@ func readNative(ctx context.Context, d *json.Decoder, body []byte, depth int) (*
 	return n, nil
 }
 func (r *NativeRequest) describe(s *Snapshot) error {
-	tools := s.root.field("tools")
-	if tools == nil || tools.kind == 'n' {
-		return nil
-	}
-	items, ok := nativeList(tools, r.protocol == models.NativeGenAI)
-	if !ok {
-		return errNative
-	}
 	seen := map[string]bool{}
-	add := func(node *nativeNode, name string, kind Kind) error {
+	add := func(node *nativeNode, name string, kind Kind, group ...string) error {
 		key := string(rune(kind)) + name
 		if name == "" || seen[key] || kind == Unknown {
 			return errNative
 		}
 		seen[key] = true
-		s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: name, kind: kind})
+		s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: name, group: strings.Join(group, ""), kind: kind})
 		s.declarations = append(s.declarations, node)
 		return nil
 	}
-	for _, tool := range items {
-		if tool.kind != '{' {
+	if tools := s.root.field("tools"); tools != nil && tools.kind != 'n' {
+		items, ok := nativeList(tools, r.protocol == models.NativeGenAI)
+		if !ok {
 			return errNative
 		}
-		if r.protocol == models.NativeGenAI {
-			if len(tool.keys) == 0 {
+		for _, tool := range items {
+			if tool.kind != '{' {
 				return errNative
 			}
-			aliases := map[string]bool{}
-			for i, key := range tool.keys {
-				node := tool.children[i]
-				if key == "functionDeclarations" || key == "function_declarations" {
-					functions, ok := nativeList(node, true)
-					if aliases["functions"] || !ok {
-						return errNative
-					}
-					aliases["functions"] = true
-					for _, fn := range functions {
-						if fn.kind != '{' || add(fn, fn.field("name").str(), Function) != nil {
+			if r.protocol == models.NativeGenAI {
+				if len(tool.keys) == 0 {
+					return errNative
+				}
+				aliases := map[string]bool{}
+				for i, key := range tool.keys {
+					node := tool.children[i]
+					if key == "functionDeclarations" || key == "function_declarations" {
+						functions, ok := nativeList(node, true)
+						if aliases["functions"] || !ok {
 							return errNative
 						}
+						aliases["functions"] = true
+						for _, fn := range functions {
+							if fn.kind != '{' || add(fn, fn.field("name").str(), Function) != nil {
+								return errNative
+							}
+						}
+					} else {
+						canonical := models.CanonicalCapability(key)
+						if !models.IsBuiltinCapability(key) || node.kind != '{' || aliases[canonical] {
+							return errNative
+						}
+						aliases[canonical] = true
+						if err := add(node, canonical, Builtin); err != nil {
+							return err
+						}
 					}
-				} else {
-					canonical := models.CanonicalCapability(key)
-					if !models.IsBuiltinCapability(key) || node.kind != '{' || aliases[canonical] {
+				}
+				continue
+			}
+			typ := tool.field("type").str()
+			name := tool.field("name").str()
+			switch r.protocol {
+			case models.NativeMessages:
+				if (typ == "" && tool.field("type") == nil) || typ == "custom" {
+					if schema := tool.field("input_schema"); schema == nil || schema.kind != '{' || add(tool, name, Function) != nil {
 						return errNative
 					}
-					aliases[canonical] = true
-					if err := add(node, canonical, Builtin); err != nil {
-						return err
+					continue
+				}
+			case models.NativeResponses:
+				switch typ {
+				case "function":
+					if tool.field("function") != nil || add(tool, name, Function) != nil {
+						return errNative
 					}
+					continue
+				case "custom": // a tool of the caller's own, with free text for its input
+					if tool.field("custom") != nil || add(tool, name, Function, typ) != nil {
+						return errNative
+					}
+					continue
+				case "mcp": // a server, as in mcp_servers of the Messages API
+					server := tool.field("server_label").str()
+					if server == "" || add(tool, "mcp:"+server, Builtin, typ) != nil {
+						return errNative
+					}
+					continue
 				}
+			default:
+				return errNative
 			}
-			continue
-		}
-		typ := tool.field("type").str()
-		name := tool.field("name").str()
-		switch r.protocol {
-		case models.NativeMessages:
-			if (typ == "" && tool.field("type") == nil) || typ == "custom" {
-				if schema := tool.field("input_schema"); schema == nil || schema.kind != '{' || add(tool, name, Function) != nil {
-					return errNative
-				}
-				continue
+			identity, ok := nativeBuiltinIdentity(r.protocol, tool)
+			if !ok || add(tool, identity, Builtin) != nil {
+				return errNative
 			}
-		case models.NativeResponses:
-			if typ == "function" {
-				if tool.field("function") != nil || add(tool, name, Function) != nil {
-					return errNative
-				}
-				continue
-			}
-		default:
-			return errNative
-		}
-		identity, ok := nativeBuiltinIdentity(r.protocol, tool)
-		if !ok || add(tool, identity, Builtin) != nil {
-			return errNative
 		}
 	}
+	if r.protocol == models.NativeResponses {
+		r.nameChosen(s)
+	}
+	if r.protocol == models.NativeMessages {
+		if mcpServers := s.root.field("mcp_servers"); mcpServers != nil && mcpServers.kind != 'n' {
+			servers, ok := nativeList(mcpServers, false)
+			if !ok {
+				return errNative
+			}
+			seenServers := map[string]bool{}
+			for _, srv := range servers {
+				if srv.kind != '{' {
+					return errNative
+				}
+				name := srv.field("name").str()
+				if name == "" || seenServers[name] {
+					return errNative
+				}
+				seenServers[name] = true
+				s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: "mcp:" + name, group: "mcp", kind: Builtin})
+				s.declarations = append(s.declarations, srv)
+			}
+		}
+	}
+	s.nameOffered()
 	return nil
 }
 
@@ -194,11 +230,16 @@ func nativeList(n *nativeNode, singleton bool) ([]*nativeNode, bool) {
 	return nil, false
 }
 
-func filterNative(body []byte, root *nativeNode, removed map[*nativeNode]bool) ([]byte, bool) {
+// filterNative is body without the nodes in removed, and with the text in replaced for
+// those that have one.
+func filterNative(body []byte, root *nativeNode, removed map[*nativeNode]bool, replaced map[*nativeNode]string) ([]byte, bool) {
 	var render func(*nativeNode, bool) ([]byte, bool, bool)
 	render = func(n *nativeNode, dropEmpty bool) ([]byte, bool, bool) {
 		if removed[n] {
 			return nil, true, true
+		}
+		if text, ok := replaced[n]; ok {
+			return []byte(text), true, false
 		}
 		if len(n.children) == 0 {
 			return body[n.start:n.end], false, false

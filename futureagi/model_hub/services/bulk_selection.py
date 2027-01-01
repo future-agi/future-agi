@@ -49,7 +49,6 @@ import structlog
 from django.conf import settings
 from django.db.models import Q
 
-from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from simulate.models.test_execution import CallExecution
 from simulate.utils.persona_filtering import (
@@ -69,7 +68,10 @@ from tracer.utils.filters import (
     apply_created_at_filters,
     normalize_filter_item,
 )
-from tracer.utils.helper import get_annotation_labels_for_project
+from tracer.utils.helper import (
+    get_annotation_labels_for_project,
+    get_session_annotation_labels_for_project,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -116,8 +118,8 @@ _USER_SCOPED_COLUMN_IDS = {"my_annotations", "annotator"}
 _MAX_BOUNDED_BULK_CAP = settings.BULK_SELECTION_MAX_CAP
 _BULK_BOUNDED_DEADLINE_MS = settings.BULK_SELECTION_DEADLINE_MS
 _BULK_BOUNDED_MAX_SEED_ATTEMPTS = settings.BULK_SELECTION_MAX_SEED_ATTEMPTS
-_BULK_BOUNDED_MAX_QUERY_COUNT = settings.BULK_SELECTION_MAX_QUERY_COUNT
-_BULK_BOUNDED_MAX_CANDIDATES = settings.BULK_SELECTION_MAX_CANDIDATES
+_BULK_BOUNDED_MAX_QUERY_COUNT: int = settings.BULK_SELECTION_MAX_QUERY_COUNT
+_BULK_BOUNDED_MAX_CANDIDATES: int = settings.BULK_SELECTION_MAX_CANDIDATES
 _BULK_BOUNDED_CLASSIFY_BATCH_SIZE = settings.BULK_SELECTION_CLASSIFY_BATCH_SIZE
 # ``read_bounded_filter_page`` proves one row beyond ``page_size``.  A raw page
 # of 12,799 therefore consumes the complete 12,800-row proof budget.  The
@@ -136,6 +138,24 @@ class BulkSelectionAmbiguousIdentity(RuntimeError):
     """A bare queue-item ID maps to multiple matching physical entities."""
 
 
+def read_ran_out_of_budget(exc: BaseException) -> bool:
+    """Whether a selection only needed more time than one read may take."""
+    return isinstance(exc, TimeoutError) or (
+        isinstance(exc, BulkSelectionReadIncomplete)
+        and str(exc)
+        in {
+            "deadline_exceeded",
+            "query_budget_exceeded",
+            "read_budget_exceeded",
+            "scan_budget_exceeded",
+        }
+    )
+
+
+def filters_depend_on_user(filters) -> bool:
+    return any(_filter_column_id(f) in _USER_SCOPED_COLUMN_IDS for f in filters)
+
+
 def _optional_deadline_kwargs(deadline: ReadDeadline | None) -> dict:
     """Preserve legacy internal call shapes when no request wall is supplied."""
 
@@ -149,6 +169,31 @@ def _bounded_bulk_worst_case_query_count(raw_page_size: int) -> int:
         raw_page_size=raw_page_size,
         max_candidates=_BULK_BOUNDED_MAX_CANDIDATES,
         classify_batch_size=_BULK_BOUNDED_CLASSIFY_BATCH_SIZE,
+    )
+
+
+def _bulk_query_budget(builder, raw_page_size: int, classify_batch_size: int) -> int:
+    """The statements one bulk read may spend on acquiring and classifying rows.
+
+    A lane that sizes its slices by rows asks for the density of every wide
+    slice first. Those questions come out of what this budget leaves of the
+    reader's fixed ceiling; with nothing left, no slice grows past four hours
+    and an empty history can never be exhausted.
+    """
+
+    asks_for_density = getattr(builder, "supports_filter_seed_density_probe", None)
+    if not (callable(asks_for_density) and asks_for_density() is True):
+        return _BULK_BOUNDED_MAX_QUERY_COUNT
+    return min(
+        _BULK_BOUNDED_MAX_QUERY_COUNT,
+        max(
+            bounded_bulk_worst_case_query_count(
+                raw_page_size=raw_page_size,
+                max_candidates=_BULK_BOUNDED_MAX_CANDIDATES,
+                classify_batch_size=classify_batch_size,
+            ),
+            _BULK_BOUNDED_MAX_QUERY_COUNT // 2,
+        ),
     )
 
 
@@ -380,8 +425,12 @@ def _read_bounded_bulk_page(
         deadline_ms=selector_deadline_ms,
         max_seed_attempts=_BULK_BOUNDED_MAX_SEED_ATTEMPTS,
         max_candidates=_BULK_BOUNDED_MAX_CANDIDATES,
-        max_query_count=_BULK_BOUNDED_MAX_QUERY_COUNT,
+        max_query_count=_bulk_query_budget(
+            builder, cap + 1 + exclude_count, classify_batch_size
+        ),
         classify_batch_size=classify_batch_size,
+        # Without a time range the window starts in 1971.
+        widen_to_request_window=True,
         cursor_start_time=cursor.order[0] if cursor is not None else None,
         cursor_order_token=_cursor_order_token(cursor),
         continuation_slice_start=(
@@ -400,12 +449,14 @@ def _read_bounded_bulk_page(
         include_incomplete_rows=resumable,
         bounded_continuation=resumable,
     )
-    if deadline is not None:
+    resumes = resumable and (
+        page.has_more or getattr(page, "continuation_slice_end", None) is not None
+    )
+    # A page that ends at the wall still says how far it came: only a page
+    # that cannot be continued is given up for the time it took.
+    if deadline is not None and not resumes:
         deadline.remaining_ms(floor_ms=1)
-    if not page.complete and (
-        not resumable
-        or (not page.has_more and getattr(page, "continuation_slice_end", None) is None)
-    ):
+    if not page.complete and not resumes:
         raise BulkSelectionReadIncomplete(page.error_code or "scan_budget_exceeded")
     return page
 
@@ -515,6 +566,10 @@ def _validate_strict_clickhouse_filters(
         "table": builder.TABLE,
         "annotation_label_ids": getattr(builder, "annotation_label_ids", None),
         "project_id": getattr(builder, "project_id", None),
+        # The bounded read compiles relational filters per candidate batch. A
+        # negative one (``has_eval`` = false) is valid only with that scope, so
+        # validate under it too; this SQL is never sent.
+        "candidate_ids_param": "strict_validation_ids",
     }
     if query_mode is not None:
         fb_kwargs["query_mode"] = query_mode
@@ -1142,10 +1197,7 @@ def _session_score_label_ids(project_id) -> set[str]:
     score-based session filter (``col_id`` is a label id) from a system-metric
     one, matching ``list_sessions``."""
     return {
-        str(lbl.id)
-        for lbl in AnnotationsLabels.objects.filter(
-            project_id=project_id, deleted=False
-        )
+        str(lbl.id) for lbl in get_session_annotation_labels_for_project(project_id)
     }
 
 

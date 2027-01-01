@@ -13,13 +13,14 @@ import {
 } from "@mui/material";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { useRunUnit } from "./insightsApi";
-import { citedLine, parseCitations } from "./insightsCitations";
+import { citedLine, citedNoun, parseCitations } from "./insightsCitations";
 import { highlightTitle } from "./insightsFindings";
 import { useReport } from "./reportContext";
 import { Swatch } from "./parts";
 
 const OPEN_DELAY = 220;
 const CLOSE_DELAY = 160;
+const MONO = "ui-monospace, SFMono-Regular, monospace";
 
 // A fragment of JSON or code (`"status": "failed"`, `{"sent": true}`) is
 // shown as written, in monospace; a quote that carries its own quote marks
@@ -113,14 +114,14 @@ function CitationCard({ n, unitId }) {
           </Stack>
         )}
       </Stack>
+      {/* In the hub the card names the cited unit by its ID, as Sessions
+          and Trace list it. */}
       {inHub && unitId && (
         <Typography
-          variant="caption"
+          variant="s3"
           color="text.secondary"
           data-testid="citation-unit-id"
-          title={unitId}
-          noWrap
-          sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
+          sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
         >
           {unitId}
         </Typography>
@@ -138,7 +139,8 @@ function CitationCard({ n, unitId }) {
               {title}
             </Typography>
           )}
-          {summary && (
+          {/* A highlight whose account is its title says it once. */}
+          {summary && summary !== known.title && (
             <Typography
               variant="body2"
               color="text.secondary"
@@ -162,7 +164,9 @@ function CitationCard({ n, unitId }) {
         </>
       )}
       <Typography variant="caption" color="text.disabled">
-        Click to open the example
+        {inHub
+          ? `Click to open this ${citedNoun(report?.unit).one}`
+          : "Click to open the example"}
       </Typography>
     </Stack>
   );
@@ -182,6 +186,9 @@ export function CitationChip({ n, unitId }) {
   const target = unitId || report?.refIndex?.get(n)?.unitId;
   const [anchor, setAnchor] = useState(null);
   const timers = useRef({});
+  // Whether the example was opened with the focus here: closing it gives the
+  // focus back, which is no request for the card.
+  const returning = useRef(false);
   const cardId = useId();
 
   useEffect(() => {
@@ -212,11 +219,16 @@ export function CitationChip({ n, unitId }) {
         onClick={(event) => {
           event.stopPropagation();
           setAnchor(null);
-          if (target) report?.openExample?.(target);
+          if (!target) return;
+          returning.current = document.activeElement === event.currentTarget;
+          report?.openExample?.(target);
         }}
         onMouseEnter={(event) => target && scheduleOpen(event.currentTarget)}
         onMouseLeave={scheduleClose}
-        onFocus={(event) => target && setAnchor(event.currentTarget)}
+        onFocus={(event) => {
+          if (target && !returning.current) setAnchor(event.currentTarget);
+          returning.current = false;
+        }}
         onBlur={scheduleClose}
         onKeyDown={(event) => {
           if (event.key === "Escape") setAnchor(null);
@@ -289,19 +301,166 @@ CitationChip.propTypes = {
   unitId: PropTypes.string,
 };
 
-// What the "+N" list calls the units it cites; sessions read as conversations.
-const LIST_NOUN = { traces: "traces", spans: "spans", users: "users" };
+const MORE_SX = {
+  display: "inline-flex",
+  alignItems: "center",
+  height: 18,
+  px: 0.5,
+  mx: 0.25,
+  border: "1px dashed",
+  borderColor: "divider",
+  borderRadius: "4px",
+  bgcolor: "transparent",
+  color: "text.secondary",
+  font: "inherit",
+  typography: "s2",
+  fontWeight: 600,
+  fontStyle: "normal",
+  lineHeight: 1,
+  verticalAlign: "1px",
+  cursor: "pointer",
+  "&:hover": { color: "text.primary", borderColor: "border.hover" },
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+    outlineOffset: 1,
+  },
+};
+
+/**
+ * A cited unit as one line of a list. One the report cites with no title,
+ * summary or quote of its own is read, for what its user asked; its id stands
+ * only for one that can't be.
+ */
+export function CitedLine({ unitId }) {
+  const report = useReport();
+  const known = citedLine(report?.previews, unitId);
+  const unit = useRunUnit(report?.runId, unitId, {
+    enabled: known === unitId,
+    unitsUrl: report?.unitsUrl,
+  });
+  if (known !== unitId) return known;
+  if (unit.isLoading) return "Loading…";
+  const data = unit.data?.unit_id === unitId ? unit.data : null;
+  return (
+    data?.label ||
+    (data?.summary && highlightTitle({ summary: data.summary })) ||
+    unitId
+  );
+}
+
+CitedLine.propTypes = { unitId: PropTypes.string.isRequired };
+
+/**
+ * "+N" in the hub: a menu of the folded citations, "More cited
+ * conversations", each "#n" with its quote (or title); picking one opens it.
+ * A ref the report can't name a unit for is left out.
+ */
+function MoreCitedMenu({ refs }) {
+  const report = useReport();
+  const [anchor, setAnchor] = useState(null);
+  const menuId = useId();
+  const open = Boolean(anchor);
+  const noun = citedNoun(report?.unit);
+  const heading = `More cited ${noun.many}`;
+  const items = refs
+    .map((n) => ({ n, unitId: report?.refIndex?.get(n)?.unitId }))
+    .filter((item) => item.unitId)
+    .map(({ n, unitId }) => ({
+      n,
+      unitId,
+      quote: report?.previews?.get(unitId)?.quote,
+    }));
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open ? "true" : undefined}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`${refs.length} more cited ${refs.length === 1 ? noun.one : noun.many}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          setAnchor(event.currentTarget);
+        }}
+        sx={MORE_SX}
+      >
+        +{refs.length}
+      </Box>
+      <Menu
+        id={menuId}
+        anchorEl={anchor}
+        open={open}
+        onClose={() => setAnchor(null)}
+        // The menu renders in a portal, but its clicks still bubble to the
+        // row or card the "+N" sits in.
+        onClick={(event) => event.stopPropagation()}
+        MenuListProps={{ dense: true, "aria-label": heading }}
+        slotProps={{ paper: { sx: { width: 340, maxWidth: "90vw" } } }}
+      >
+        <ListSubheader
+          disableSticky
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.tertiary" }}
+        >
+          {heading}
+        </ListSubheader>
+        {items.map(({ n, unitId, quote }) => (
+          <MenuItem
+            key={n}
+            onClick={() => {
+              setAnchor(null);
+              report?.openExample?.(unitId);
+            }}
+            sx={{ gap: 1, alignItems: "flex-start", whiteSpace: "normal" }}
+          >
+            <Typography
+              variant="s3"
+              component="span"
+              sx={{
+                flexShrink: 0,
+                minWidth: 24,
+                fontWeight: 600,
+                color: "text.secondary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              #{n}
+            </Typography>
+            <Typography
+              variant="s1"
+              component="span"
+              sx={{
+                minWidth: 0,
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
+            >
+              {quote || <CitedLine unitId={unitId} />}
+            </Typography>
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+MoreCitedMenu.propTypes = {
+  refs: PropTypes.arrayOf(PropTypes.number).isRequired,
+};
 
 /**
  * "+N": citations folded away. Clicking it sets them out in its place, in
  * the line, so they wrap with the text instead of floating over it. In the
- * Insights hub it opens a list of them instead, each opening its example.
+ * hub it opens a menu of them instead, each opening its example; when the
+ * report names none of their units, they are set out as elsewhere.
  */
 export function MoreRefs({ refs }) {
   const report = useReport();
   const { inHub } = useInsightsHub();
   const [open, setOpen] = useState(false);
-  const [menuAnchor, setMenuAnchor] = useState(null);
   const shown = useRef(null);
   const byKeyboard = useRef(false);
 
@@ -313,11 +472,8 @@ export function MoreRefs({ refs }) {
   }, [open]);
 
   if (!refs?.length) return null;
-  const listed = inHub
-    ? refs
-        .map((n) => ({ n, unitId: report?.refIndex?.get(n)?.unitId }))
-        .filter((ref) => ref.unitId)
-    : [];
+  if (inHub && refs.some((n) => report?.refIndex?.get(n)?.unitId))
+    return <MoreCitedMenu refs={refs} />;
   if (open)
     return (
       <Box component="span" ref={shown} sx={{ whiteSpace: "normal" }}>
@@ -326,103 +482,20 @@ export function MoreRefs({ refs }) {
         ))}
       </Box>
     );
-  const asMenu = inHub && listed.length > 0;
-  const button = (
+  return (
     <Box
       component="button"
       type="button"
       onClick={(event) => {
         event.stopPropagation();
-        if (asMenu) {
-          setMenuAnchor(event.currentTarget);
-          return;
-        }
         byKeyboard.current = event.detail === 0;
         setOpen(true);
       }}
       aria-label={`Show ${refs.length} more ${refs.length === 1 ? "example" : "examples"}`}
-      aria-haspopup={asMenu ? "menu" : undefined}
-      aria-expanded={asMenu ? Boolean(menuAnchor) : undefined}
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        height: 18,
-        px: 0.5,
-        mx: 0.25,
-        border: "1px dashed",
-        borderColor: "divider",
-        borderRadius: "4px",
-        bgcolor: "transparent",
-        color: "text.secondary",
-        font: "inherit",
-        typography: "s2",
-        fontWeight: 600,
-        fontStyle: "normal",
-        lineHeight: 1,
-        verticalAlign: "1px",
-        cursor: "pointer",
-        "&:hover": { color: "text.primary", borderColor: "border.hover" },
-        "&:focus-visible": {
-          outline: "2px solid",
-          outlineColor: "border.focus",
-          outlineOffset: 1,
-        },
-      }}
+      sx={MORE_SX}
     >
       +{refs.length}
     </Box>
-  );
-  if (!asMenu) return button;
-  const close = () => setMenuAnchor(null);
-  const listTitle = `More cited ${LIST_NOUN[report?.unit] || "conversations"}`;
-  return (
-    <>
-      {button}
-      <Menu
-        anchorEl={menuAnchor}
-        open={Boolean(menuAnchor)}
-        onClose={close}
-        onClick={(event) => event.stopPropagation()}
-        MenuListProps={{
-          "aria-label": listTitle,
-          dense: true,
-          subheader: (
-            <ListSubheader
-              component="li"
-              role="presentation"
-              disableSticky
-              sx={{ typography: "s3", lineHeight: "25px" }}
-            >
-              {listTitle}
-            </ListSubheader>
-          ),
-        }}
-        PaperProps={{ sx: { width: 340 } }}
-      >
-        {listed.map(({ n, unitId }) => (
-          <MenuItem
-            key={n}
-            onClick={() => {
-              close();
-              report?.openExample?.(unitId);
-            }}
-            sx={{ gap: 1 }}
-          >
-            <Typography
-              variant="caption"
-              fontWeight={600}
-              color="text.secondary"
-              sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
-            >
-              #{n}
-            </Typography>
-            <Typography variant="body2" noWrap sx={{ typography: "s1" }}>
-              {citedLine(report?.previews, unitId)}
-            </Typography>
-          </MenuItem>
-        ))}
-      </Menu>
-    </>
   );
 }
 

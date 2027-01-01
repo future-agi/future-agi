@@ -1,0 +1,43 @@
+{{- /*
+Headless Services the post-upgrade Job resolves to see whether a pod of an
+earlier release is left (files/post-upgrade/wait_for_rollout.py): one per
+component with all its pods, and one with every pod that carries this
+release's label. publishNotReadyAddresses keeps starting and terminating pods
+in the answer. Nothing connects to them.
+
+Their own component label is post-upgrade, never the component they select.
+The selected component is hashed into the name: a name cut at 63 characters
+could otherwise lose what tells two worker queues apart.
+*/ -}}
+{{- /* Values saved by an earlier chart do not have the key: that waits. */ -}}
+{{- if ne (toString .Values.bootstrap.waitForRollout) "false" }}
+{{- $root := . -}}
+{{- $ctx := dict "root" . "component" "post-upgrade" -}}
+{{- range $component := prepend (include "futureagi.rollout.components" . | fromJsonArray) "" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "futureagi.rollout.service" (dict "root" $root "component" $component) }}
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- if $component }}
+    {{- include "futureagi.selectorLabels" (dict "root" $root "component" $component) | nindent 4 }}
+    {{- else }}
+    app.kubernetes.io/name: {{ include "futureagi.name" $root }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    {{- include "futureagi.rollout.label" $root | nindent 4 }}
+    {{- end }}
+  ports:
+    # A number: a pod without a port of that name would be left out.
+    - name: pods
+      port: 8000
+      targetPort: 8000
+      protocol: TCP
+{{- end }}
+{{- end }}

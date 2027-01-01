@@ -62,6 +62,7 @@ class _FakePolicyRow:
         custom_enterprise_override: bool = False,
         set_by=None,
         deleted: bool = False,
+        days_saved_at: datetime | None = None,
     ):
         self.organization = organization
         self.organization_id = organization.pk
@@ -73,6 +74,7 @@ class _FakePolicyRow:
         self.custom_enterprise_override = custom_enterprise_override
         self.set_by = set_by
         self.deleted = deleted
+        self.days_saved_at = days_saved_at
 
     def save(self):
         return self
@@ -312,17 +314,19 @@ class TestRetentionPolicyUpgradesAndFloors:
             "simulation_recordings": 30,
         }
 
-        # Independently upgrade traces to 90d, gateway_logs to 90d + raw_050; eval_results stays 30d
-        updated = apply_retention_change(
-            org,
-            {
-                "traces": 90,
-                "gateway_logs": 90,
-                "gateway_log_storage_mode": "raw_050",
-            },
-            actor=admin_user,
-            stored_gb_map={"traces": 60, "gateway_logs": 30, "eval_results": 10},
-        )
+        # Independently upgrade traces to 90d, gateway_logs to 90d + raw_050; eval_results stays 30d.
+        # Logs expire by the plan's 30 days here, so 90 only keeps them longer.
+        with patch.object(svc, "plan_windows_enforced", return_value=True):
+            updated = apply_retention_change(
+                org,
+                {
+                    "traces": 90,
+                    "gateway_logs": 90,
+                    "gateway_log_storage_mode": "raw_050",
+                },
+                actor=admin_user,
+                stored_gb_map={"traces": 60, "gateway_logs": 30, "eval_results": 10},
+            )
         assert updated["retention_days"]["traces"] == 90
         assert updated["retention_days"]["gateway_logs"] == 90
         assert updated["retention_days"]["eval_results"] == 30
@@ -374,10 +378,11 @@ class TestRetentionPolicyUpgradesAndFloors:
             )
         assert exc_biz_floor.value.code == "below_tier_included_floor"
 
-        # Business can extend eval_results to 365d independently
-        res = apply_retention_change(
-            biz_org, {"data_type": "eval_results", "days": 365}, stored_gb_map={}
-        )
+        # Business can extend eval_results to 365d independently (from the plan's 90)
+        with patch.object(svc, "plan_windows_enforced", return_value=True):
+            res = apply_retention_change(
+                biz_org, {"data_type": "eval_results", "days": 365}, stored_gb_map={}
+            )
         assert res["retention_days"]["eval_results"] == 365
         assert res["retention_days"]["traces"] == 90
         assert res["included_days"] == 90
@@ -600,10 +605,10 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         assert resp_on.data["result"]["gateway_log_storage_mode"] == "raw_050"
         assert resp_on.data["result"]["gateway_log_storage"]["usd_per_gb"] == 0.0
 
-        # Step 3: Preview and switch to observe_100 / store alias -> 200 on Standalone
+        # Step 3: Preview off and switch to the store alias -> 200 on Standalone
         req_prev = factory.post(
             "/usage/v2/retention/preview/",
-            {"gateway_log_storage_mode": "observe_100"},
+            {"gateway_log_storage_mode": "off"},
             format="json",
         )
         force_authenticate(req_prev, user=admin)
@@ -611,7 +616,7 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         assert resp_prev.status_code == 200
         assert (
             resp_prev.data["result"]["gateway_log_storage"]["gateway_log_storage_mode"]
-            == "observe_100"
+            == "off"
         )
 
         req_store = factory.post(
@@ -623,6 +628,55 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         resp_store = RetentionPolicyUpdateView.as_view()(req_store)
         assert resp_store.status_code == 200
         assert resp_store.data["result"]["gateway_log_storage_mode"] == "raw_050"
+
+    @pytest.mark.parametrize(
+        ("view", "path"),
+        [
+            (RetentionPolicyPreviewView, "/usage/v2/retention/preview/"),
+            (RetentionPolicyUpdateView, "/usage/v2/retention/update/"),
+        ],
+    )
+    def test_a_mode_that_does_nothing_more_is_kept_but_no_new_choice(
+        self, retention_env, view, path
+    ):
+        org = _make_org("org-mode", "Mode Org", plan_key="team")
+        admin, mem = _make_user("u-mode", "owner@mode.test", org, level=Level.OWNER)
+        retention_env.memberships["u-mode"] = mem
+
+        def send(**payload):
+            request = APIRequestFactory().post(path, payload, format="json")
+            force_authenticate(request, user=admin)
+            return view.as_view()(request)
+
+        applied = "agentcc.services.config_push.resolve_org_log_storage_mode"
+        with patch(applied, return_value="raw_050"):
+            for name in ("observe_100", "indexed"):
+                refused = send(gateway_log_storage_mode=name)
+                assert refused.status_code == 400
+                assert refused.data["code"] == "mode_not_offered"
+                assert "Raw gateway logs" in refused.data["result"]
+                assert "Nothing was changed." in refused.data["result"]
+        assert retention_env.manager.rows == []
+
+        # Nor is it refused where only the gateway runs with it.
+        with patch(applied, return_value="observe_100"):
+            assert send(gateway_log_storage_mode="observe_100").status_code == 200
+        retention_env.manager.rows.clear()
+
+        # Who has it keeps it, also when a form sends it along with other days.
+        row = retention_env.manager.create(
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=30,
+            gateway_log_storage_mode="observe_100",
+        )
+        for payload in ({}, {"data_type": "gateway_logs", "days": 90}):
+            kept = send(gateway_log_storage_mode="observe_100", **payload)
+            assert kept.status_code == 200, kept.data
+            assert row.gateway_log_storage_mode == "observe_100"
+        assert (
+            get_org_retention_summary(org)["gateway_log_storage_mode"] == "observe_100"
+        )
 
     def test_self_hosted_without_deletion_worker_refuses_all_retention_window_mutations(
         self, retention_env

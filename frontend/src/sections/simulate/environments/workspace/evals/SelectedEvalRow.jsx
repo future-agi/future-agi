@@ -1,35 +1,11 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import EvalRequirementBadge from "src/components/traceDetail/EvalRequirementBadge";
 import { EVALS_COPY } from "./evals.constants";
 import { SELECTED_EVAL_SHAPE, inputRowsOf, sourceLabel } from "./evalEntry";
 
 const MONO = "ui-monospace, Menlo, monospace";
-
-function RequiredBadge() {
-  return (
-    <Tooltip arrow title={EVALS_COPY.requiredTip}>
-      <Box
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          flexShrink: 0,
-          height: 18,
-          px: 0.625,
-          borderRadius: "4px",
-          border: "1px solid",
-          borderColor: "text.disabled",
-        }}
-      >
-        <Typography
-          sx={{ typography: "s3", fontWeight: 600, color: "text.primary" }}
-        >
-          {EVALS_COPY.required}
-        </Typography>
-      </Box>
-    </Tooltip>
-  );
-}
 
 function MappingChip({ variable, label }) {
   return (
@@ -134,7 +110,7 @@ export default function SelectedEvalRow({ item, threshold, action }) {
               · {source}
             </Typography>
           )}
-          {item.required && <RequiredBadge />}
+          {item.required && <EvalRequirementBadge required />}
         </Stack>
         {item.description && (
           <Tooltip arrow title={item.description} enterDelay={400}>

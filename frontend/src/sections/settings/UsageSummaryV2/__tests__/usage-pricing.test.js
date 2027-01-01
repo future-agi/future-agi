@@ -26,80 +26,63 @@ describe("usage-pricing helpers", () => {
     );
   });
 
-  it("maps every metered dimension to one product group, unknown keys to Other", () => {
+  it("puts a meter in its statement family, and an unknown one apart", () => {
     const expected = {
-      ai_credits: "models",
-      gateway_requests: "models",
-      gateway_cache_hits: "models",
-      mcp_tool_calls: "models",
-      mcp_byo_calls: "models",
-      mcp_managed_calls: "models",
-      model_passthrough_usd: "models",
-      sandbox_compute: "sandboxes",
-      sandbox_minutes: "sandboxes",
-      sandbox_vcpu_hours: "sandboxes",
-      sandbox_ram_gib_hours: "sandboxes",
-      sandbox_gpu_h100_hours: "sandboxes",
-      deployment_vcpu_hours: "sandboxes",
-      tracing_events: "observe",
-      observe_ingestion: "observe",
-      observe_ingest_gb: "observe",
-      eval_runs: "observe",
-      eval_judge_runs: "observe",
-      text_sim_tokens: "observe",
-      voice_sim_minutes: "observe",
-      storage: "storage",
-      living_memory: "storage",
-      memory_extraction_tokens: "storage",
-      something_new: "other",
+      ai_credits: "ai_memory",
+      gateway_requests: "network_operations",
+      model_passthrough_usd: "vendor_passthrough",
+      sandbox_vcpu_hours: "compute",
+      sandbox_gpu_h100_hours: "gpu_compute",
+      sandbox_egress_gb: "network_operations",
+      tracing_events: "observability",
+      eval_judge_runs: "evaluation_protection",
+      text_sim_tokens: "simulation_training",
+      storage: "storage_retention",
+      memory_extraction_tokens: "ai_memory",
+      something_new: "unrecognized",
     };
     Object.entries(expected).forEach(([key, group]) => {
       expect(groupKeyForDimension(key)).toBe(group);
     });
   });
 
-  it("builds product groups with shares, hiding idle Storage & Memory", () => {
-    const dims = [
-      { key: "ai_credits", estimated_cost: 6 },
-      { key: "gateway_requests", estimated_cost: 2 },
-      { key: "sandbox_compute", estimated_cost: 2 },
+  it("builds groups with shares, without idle meters and prepaid usage", () => {
+    const groups = buildProductGroups([
+      { key: "sandbox_vcpu_hours", estimated_cost: 6 },
+      { key: "deployment_vcpu_hours", estimated_cost: 2 },
+      { key: "observe_ingest_gb", estimated_cost: 2 },
       { key: "storage", estimated_cost: 0, current_usage: 0 },
-    ];
-    const groups = buildProductGroups(dims);
-    expect(groups.map((g) => g.key)).toEqual(["models", "sandboxes"]);
+      { key: "managed_spend", estimated_cost: 90, current_usage: 90 },
+      { key: "something_new", estimated_cost: 10 },
+    ]);
+    expect(groups.map((g) => g.key)).toEqual([
+      "compute",
+      "observability",
+      "unrecognized",
+    ]);
     expect(groups[0].cost).toBe(8);
-    expect(groups[0].share).toBeCloseTo(80, 4);
+    expect(groups[0].share).toBeCloseTo(40, 4);
     expect(groups[0].dimensions).toHaveLength(2);
-
-    const withStorage = buildProductGroups([
-      ...dims.slice(0, 3),
-      { key: "storage", estimated_cost: 0, current_usage: 0.4 },
-      { key: "something_new", estimated_cost: 1 },
-    ]);
-    expect(withStorage.map((g) => g.key)).toEqual([
-      "models",
-      "sandboxes",
-      "storage",
-      "other",
-    ]);
   });
 
-  it("stacks daily spend by product group on shared dates", () => {
+  it("stacks daily spend by family on shared dates, without prepaid usage", () => {
     const dims = [
-      { key: "ai_credits", estimated_cost: 4 },
-      { key: "gateway_requests", estimated_cost: 2 },
-      { key: "sandbox_compute", estimated_cost: 6 },
+      { key: "sandbox_vcpu_hours", estimated_cost: 4 },
+      { key: "deployment_vcpu_hours", estimated_cost: 2 },
+      { key: "observe_ingest_gb", estimated_cost: 6 },
+      { key: "managed_spend", estimated_cost: 50 },
     ];
     const { dates, series } = buildGroupSpendSeries(dims, {
-      ai_credits: [
+      sandbox_vcpu_hours: [
         { date: "2026-12-01", usage: 1 },
         { date: "2026-12-02", usage: 3 },
       ],
-      gateway_requests: [{ date: "2026-12-02", usage: 10 }],
-      sandbox_compute: [{ date: "2026-12-03", usage: 2 }],
+      deployment_vcpu_hours: [{ date: "2026-12-02", usage: 10 }],
+      observe_ingest_gb: [{ date: "2026-12-03", usage: 2 }],
+      managed_spend: [{ date: "2026-12-04", usage: 50 }],
     });
     expect(dates).toEqual(["2026-12-01", "2026-12-02", "2026-12-03"]);
-    expect(series.map((s) => s.key)).toEqual(["models", "sandboxes"]);
+    expect(series.map((s) => s.key)).toEqual(["compute", "observability"]);
     expect(series[0].data).toEqual([1, 5, 0]);
     expect(series[1].data).toEqual([0, 0, 6]);
   });
@@ -144,5 +127,55 @@ describe("usage-pricing helpers", () => {
     });
     expect(rows.map((r) => Math.round(r.share))).toEqual([58, 27, 15]);
     expect(rows[0].spend).toBeCloseTo(58, 2);
+  });
+
+  it("keeps a cost that no workspace explains as the last row", () => {
+    const rows = buildWorkspaceAttribution(
+      [
+        { key: "observe_ingest_gb", estimated_cost: 10 },
+        { key: "memory_storage_gb_month", estimated_cost: 25 },
+        { key: "eval_judge_runs", estimated_cost: 5 },
+      ],
+      {
+        observe_ingest_gb: [
+          { workspace_id: "w1", workspace_name: "Production", usage: 4 },
+        ],
+        eval_judge_runs: [
+          { workspace_id: "w1", workspace_name: "Production", usage: 0 },
+        ],
+      },
+    );
+    expect(rows.map((r) => [r.name, r.spend, r.share])).toEqual([
+      ["Production", 10, 25],
+      ["Not linked to a workspace", 30, 75],
+    ]);
+  });
+
+  it.each([
+    ["null", null],
+    ["missing", undefined],
+    ["empty", ""],
+  ])("does not name a workspace when its id is %s", (_label, workspaceId) => {
+    const rows = buildWorkspaceAttribution(
+      [
+        { key: "observe_ingest_gb", estimated_cost: 40 },
+        { key: "memory_storage_gb_month", estimated_cost: 80 },
+      ],
+      {
+        observe_ingest_gb: [
+          { workspace_id: "w1", workspace_name: "Default", usage: 3 },
+          { workspace_id: workspaceId, workspace_name: "Default", usage: 1 },
+        ],
+      },
+    );
+    expect(rows).toEqual([
+      { id: "w1", name: "Default", spend: 30, share: 25 },
+      {
+        id: "unattributed",
+        name: "Not linked to a workspace",
+        spend: 90,
+        share: 75,
+      },
+    ]);
   });
 });

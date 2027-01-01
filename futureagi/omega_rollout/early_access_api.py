@@ -10,11 +10,12 @@ first user (omega_rollout/authority.py).
 from __future__ import annotations
 
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.permissions import RefusesSupportSession
 from omega_rollout import ops, service
 from omega_rollout import products as p
 from omega_rollout import serializers as s
@@ -64,6 +65,12 @@ def _listing(request) -> dict:
 
 class EarlyAccessView(APIView):
     permission_classes = [SessionOnly, IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.insert(0, RefusesSupportSession())
+        return permissions
 
     def _org_required(self, request):
         if getattr(request, "organization", None) is None:

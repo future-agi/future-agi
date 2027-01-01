@@ -67,6 +67,58 @@ describe("ConfigHistoryDrawer", () => {
     };
   });
 
+  it("names who saved a version, and who put an older one back into use", () => {
+    const at = "2026-12-20T15:05:58Z";
+    mockHistoryReturn = {
+      data: [
+        {
+          id: "c3",
+          version: 3,
+          created_at: "2026-12-20T15:01:00Z",
+          created_by_name: "Ana",
+          last_activation: null,
+          last_guardrail_change: { at, by: "Cleo" },
+        },
+        {
+          id: "c2",
+          version: 2,
+          is_active: true,
+          created_at: "2026-12-20T14:53:00Z",
+          created_by: null,
+          created_by_name: null,
+          last_activation: { at, by: "Ben", from_version: 3 },
+        },
+        {
+          id: "c1",
+          version: 1,
+          created_at: "2026-12-20T14:50:00Z",
+          created_by: "u1",
+          created_by_name: null,
+          last_activation: { at, by: null, from_version: null },
+        },
+      ],
+      isLoading: false,
+    };
+    renderDrawer();
+    const [third, second, first] = screen.getAllByRole("listitem");
+    expect(third).toHaveTextContent("Saved by Ana");
+    expect(third).not.toHaveTextContent("Put back into use");
+    // A guardrail policy changed the version, which saves no new one.
+    expect(third).toHaveTextContent(
+      `Guardrails changed ${formatEventTime(at)} by Cleo`,
+    );
+    expect(second).not.toHaveTextContent("Guardrails changed");
+    expect(second).not.toHaveTextContent("Saved by");
+    expect(second).toHaveTextContent(
+      `Put back into use ${formatEventTime(at)} by Ben, after v3`,
+    );
+    // The reader may not see the names, and nothing was in use before.
+    expect(first).toHaveTextContent("Saved by a colleague");
+    expect(first.textContent).toContain(
+      `Put back into use ${formatEventTime(at)} by a colleagueView`,
+    );
+  });
+
   it("retries a first-read failure without showing empty history or activating a version", async () => {
     const refetch = vi.fn();
     const onClose = vi.fn();

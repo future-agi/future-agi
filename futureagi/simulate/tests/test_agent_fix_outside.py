@@ -37,6 +37,7 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from model_hub.models.ai_model import AIModel
 from simulate.authentication import CODING_AGENT_ROUTES
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     AgentDefinition,
     AgentFixCandidate,
@@ -97,7 +98,6 @@ from simulate.selectors.agent_fix_outside import (
 from simulate.selectors.agent_fix_wording import FixNames
 from simulate.selectors.held_back import (
     CODING_AGENT_TOOL_GROUPS,
-    HELD_BACK_METADATA_KEY,
     held_back,
     verify_result,
 )
@@ -181,7 +181,7 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 EPOCHS = "/simulate/api/agent-fix-runs"
 BASE = {"agent.py": b"PROMPT = ''\n", "prompts/system.md": b"be kind\n"}
@@ -450,8 +450,7 @@ class TestSubmit:
         # The submit route's docs state the same default.
         budget = AgentFixCodingAgentAttemptSerializer().fields["budget_credits"]
         assert (
-            "Left out, the attempt's hold × 1.25, capped at 500 credits."
-            in budget.help_text
+            "Left out, the attempt's hold × 1.25, capped at $500." in budget.help_text
         )
 
     def test_an_attempt_too_large_for_an_epoch_is_refused_not_cut_short(
@@ -4239,7 +4238,7 @@ class TestAnEpochOnlySignIn:
         _key_holds_back(environment, [HELD])
 
     def test_its_brief_holds_back_the_environment_s_set_and_a_full_sign_in_none(
-        self, user, workspace, both_failing
+        self, user, workspace, environment, both_failing
     ):
         source = str(both_failing.test_execution_id)
 
@@ -4250,9 +4249,21 @@ class TestAnEpochOnlySignIn:
             EPOCH_ONLY,
             source_run_id=source,
         )
+        environment.refresh_from_db()
+        stored = environment.payload["metadata"][HELD_BACK_METADATA_KEY]
+        assert FULL_SCOPE_READ_AT not in environment.payload["metadata"]
+        assert stored["read_keys"] == [SEEN]
         full = _tool(
-            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            frozenset({"epoch", "context", "simulation"}),
+            source_run_id=source,
         )
+        environment.refresh_from_db()
+        assert environment.payload["metadata"][FULL_SCOPE_READ_AT]
+        stored = environment.payload["metadata"][HELD_BACK_METADATA_KEY]
+        assert stored["read_keys"] == [SEEN]
 
         assert [one["key"] for one in epoch_only["targets"]] == [SEEN]
         assert HELD not in json.dumps(epoch_only, default=str)

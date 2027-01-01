@@ -75,7 +75,7 @@ describe("IDE & coding agents", () => {
     expect(section).toHaveTextContent("submit_epoch_attempt");
     expect(section).toHaveTextContent("up to 4");
     expect(section).toHaveTextContent("npm install -g @future-agi/cli");
-    expect(section).toHaveTextContent("npx @future-agi/cli");
+    expect(section).toHaveTextContent("npx -p @future-agi/cli fagi");
     expect(section).toHaveTextContent("fagi auth login");
     // A run with too few failing cases holds none back.
     expect(section).toHaveTextContent(

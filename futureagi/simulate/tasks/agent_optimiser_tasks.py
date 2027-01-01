@@ -3,6 +3,7 @@ import time
 import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from temporalio.exceptions import ApplicationError
 
 from simulate.models import AgentOptimiserRun, TestExecution
 from simulate.models.test_execution import EvalExplanationSummaryStatus
@@ -17,6 +18,8 @@ from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser
 from tfc.temporal.drop_in import temporal_activity
 from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.optimiser_errors import is_missing_prompt_opt
+from tfc.utils.optimiser_limits import OptimiserSettingsError
 
 logger = structlog.get_logger(__name__)
 
@@ -299,6 +302,26 @@ def run_agent_prompt_optimiser_task(prompt_optimiser_run_id: str):
 
     try:
         run_agent_prompt_optimiser(prompt_optimiser_run_id)
+    except OptimiserSettingsError as e:
+        # Another attempt would read the same stored settings, so fail once.
+        prompt_optimiser_run.mark_as_failed(error_message=str(e))
+        raise ApplicationError(
+            str(e), type="InvalidOptimiserSettings", non_retryable=True
+        ) from e
+    except ImportError as e:
+        # Another attempt would not find the package either, so fail once.
+        logger.exception(
+            "agent_prompt_optimiser_import_failed", run_id=str(prompt_optimiser_run_id)
+        )
+        message = (
+            str(e)
+            if is_missing_prompt_opt(e)
+            else get_error_message("FAILED_TO_OPTIMISE_PROMPT")
+        )
+        prompt_optimiser_run.mark_as_failed(error_message=message)
+        raise ApplicationError(
+            message, type="FeatureUnavailable", non_retryable=True
+        ) from e
     except ValueError as e:
         prompt_optimiser_run.mark_as_failed(error_message=str(e))
     except Exception as e:

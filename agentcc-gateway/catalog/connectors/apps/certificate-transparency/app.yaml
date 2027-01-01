@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: certificate-transparency
+version: 1.0.0
+name: ctlogs.dev — Certificate Transparency search
+description: 'Search Certificate Transparency logs: subdomains, TLS certificates, organizations, CAs.'
+vendor:
+  name: ctlogs.dev — Certificate Transparency search
+  domains:
+  - ctlogs.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://ctlogs.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ctlogs.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

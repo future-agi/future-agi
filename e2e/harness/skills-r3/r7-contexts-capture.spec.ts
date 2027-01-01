@@ -5,13 +5,19 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { test, expect } from '../../lib/scope-actors';
+import { test, expect as baseExpect } from '../../lib/scope-actors';
 import { E2E } from '../../lib/env';
 import { authInitScript } from '../../lib/auth';
 
+// One navigation's first paint on the CI stack (e2e/README.md "UI_READY"). page.setDefaultTimeout
+// covers actions and navigations only; an assertion after a page load needs the same budget.
+const UI_READY = 60_000;
+const expect = baseExpect.configure({ timeout: UI_READY });
+
 // Cloud-only screenshot fixture, not a catalogued flow or measured driver.
 test('R7 context surface states', async ({ browser, request, scopeActors }) => {
-  test.setTimeout(300_000);
+  // About 39 page loads, one after the other, at 4 to 7 seconds each on the CI stack.
+  test.setTimeout(600_000);
   // The copied commands invoke `python`; use the same verified plain SDK venv as CI.
   const sdkPython = process.env.SKILL_TRACES_NO_OTEL_PYTHON;
   if (!sdkPython || !isAbsolute(sdkPython)) throw new Error('Set SKILL_TRACES_NO_OTEL_PYTHON to the paired SDK venv interpreter');
@@ -29,7 +35,7 @@ test('R7 context surface states', async ({ browser, request, scopeActors }) => {
   await context.addInitScript(id => sessionStorage.setItem('workspaceOrgId', id), actor.organizationId);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const page = await context.newPage();
-  page.setDefaultTimeout(60_000);
+  page.setDefaultTimeout(UI_READY);
   const output = `${process.cwd()}/r7-context-shots-critic-fix`;
   await mkdir(output, { recursive: true });
   const shot = async (name: string) => {
@@ -42,7 +48,7 @@ test('R7 context surface states', async ({ browser, request, scopeActors }) => {
   const overflows = [];
   const labels: Record<string, string> = { context: 'Instructions', links: 'Linked skills', use: 'Install', versions: 'Versions', tests: 'Tests', consumers: 'Connected apps', recovery: 'Rollback' };
   await page.goto('/dashboard/skills/contexts');
-  await expect(page.getByRole('button', { name: 'Create agent context', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create agent context', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('textbox', { name: /Search agent contexts/ })).toHaveCount(0);
   await shot('contexts-first-run');
   const leaves = [];

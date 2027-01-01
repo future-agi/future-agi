@@ -24,7 +24,10 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import (
+    access_token_cache_digest,
+    generate_encrypted_message,
+)
 from accounts.gcp_marketplace_utils import (
     onboarding_open as marketplace_onboarding_open,
 )
@@ -69,6 +72,7 @@ from analytics.utils import (
 )
 from saml2_auth.forms import IDPUploadForm
 from saml2_auth.models import (
+    GitHubIdentityLink,
     MicrosoftIdentityLink,
     SamlLoginAttempt,
     SAMLMetadataModel,
@@ -80,6 +84,7 @@ from saml2_auth.oauth_state import (
     consume_oauth_login,
     cookie_path,
     cookie_secure,
+    page_redeems_code,
     saml_binder_cookie_name,
     saml_binder_cookie_prefix,
 )
@@ -99,6 +104,7 @@ from saml2_auth.serializers import (
 from saml2_auth.services import (
     SamlDenied,
     admit_attempt,
+    attempt_redeems_code,
     build_sp_client,
     claim_attempt,
     issue_token,
@@ -295,8 +301,25 @@ def _issue_sso_handoff_redirect(
     access_token: str,
     params: dict[str, str],
     new_org: str | None = None,
+    redeems_code: bool = True,
 ) -> HttpResponseRedirect:
-    """Issue a one-time browser-bound handoff code instead of a query token."""
+    """Issue a one-time browser-bound handoff code instead of a query token.
+
+    ``redeems_code`` is what the page said when it started this sign-in. A page
+    loaded before one-time codes said nothing and reads only ``sso_token`` in
+    the query, so while SSO_LEGACY_TOKEN_REDIRECT_ENABLED is on it still gets
+    that. Either way the redirect goes to this app, in the browser that started
+    the sign-in: the caller has already checked that browser's cookie.
+    """
+    if not redeems_code and settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED:
+        # A sign-in lands on the web app now deployed, not on the page that
+        # started it: once that app redeems codes, switch the setting off.
+        logger.info("sso_legacy_token_redirect", kind=kind)
+        query = urlencode({"sso_token": str(access_token), **params})
+        response = HttpResponseRedirect(f"{target_url}?{query}")
+        if new_org is not None:
+            response["new_org"] = new_org
+        return response
     binder = new_binder()
     code = issue_handoff(
         kind,
@@ -313,7 +336,7 @@ def _issue_sso_handoff_redirect(
 
 
 def _oauth_handoff_redirect(
-    request, *, next_url: str, access_token: str, new_org: str
+    request, *, next_url: str, access_token: str, new_org: str, redeems_code: bool
 ) -> HttpResponseRedirect:
     params = {"is_new_user": new_org}
     login_next_url = request.session.pop("login_next_url", None)
@@ -325,6 +348,7 @@ def _oauth_handoff_redirect(
         access_token=access_token,
         params=params,
         new_org=new_org,
+        redeems_code=redeems_code,
     )
 
 
@@ -345,7 +369,10 @@ def _issue_oauth_access_token(user_model, *, auth_origin: str):
         )
         cache.set(
             f"access_token_{str(access_token.id)}",
-            {"token": access_token_encrypted, "user": user_model},
+            {
+                "token_digest": access_token_cache_digest(access_token_encrypted),
+                "user": user_model,
+            },
             timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
         )
     return access_token_encrypted
@@ -867,6 +894,7 @@ class CompleteView(APIView):
                     target_url=default_next_url,
                     access_token=token,
                     params={"next": attempt.next_path, "auth": "saml"},
+                    redeems_code=attempt_redeems_code(attempt),
                 )
         except SamlDenied as exc:
             if claimed_attempt_id:
@@ -930,6 +958,7 @@ class IDPLoginView(APIView):
                 idp=idp,
                 binder=binder,
                 next_path=validate_next_path(request.validated_query_data.get("next")),
+                redeems_code=page_redeems_code(request),
             )
             request_id, info = build_sp_client(idp).prepare_for_authenticate(
                 relay_state=attempt.relay_key
@@ -1057,7 +1086,10 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
         data = form.cleaned_data.copy()
         # ChoiceField returns strings, while the persisted field is an integer.
         if data.get("identity_type"):
-            data["identity_type"] = int(data["identity_type"])
+            try:
+                data["identity_type"] = int(data["identity_type"])
+            except (TypeError, ValueError):
+                return None, "Invalid identity type."
         else:
             data.pop("identity_type", None)
         metadata_file = data.pop("file", None)
@@ -1173,6 +1205,8 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
         data, error = self._request_data(request)
         if data is None or organization is None:
             return self._gm.bad_request(error or "Please select a XML file.")
+        if "identity_type" not in data:
+            return self._gm.bad_request("Please select a valid identity type.")
         if SAMLMetadataModel.objects.filter(
             deleted=False, organization=organization
         ).exists():
@@ -1221,7 +1255,9 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
-        _require_saml_sso_entitlement(obj.organization_id)
+        # Allow deleting an existing SAML IdP even after Security Pack is
+        # detached so organizations can clean up and revoke IdP tokens;
+        # create, update, and SAML login remain gated on Security Pack.
         with transaction.atomic():
             obj = self.get_queryset().select_for_update().get(id=obj.id)
             obj.deleted = True
@@ -1422,6 +1458,16 @@ def resolve_sso_user(
         return user_model, get_started_url, "true"
 
 
+def _github_user_id(github_user: object) -> str | None:
+    """Extract the stable numeric GitHub user id from /user, or None if invalid."""
+    if not isinstance(github_user, dict):
+        return None
+    raw_id = github_user.get("id")
+    if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+        return None
+    return str(raw_id)
+
+
 def _github_email_verified(user_email: str, headers: dict[str, str]) -> bool:
     """True only if GitHub's /user/emails lists this address as verified; fails closed."""
     try:
@@ -1595,6 +1641,7 @@ class Auth0CallbackView(APIView):
                     next_url=next_url,
                     access_token=str(access_token_encrypted),
                     new_org=new_org,
+                    redeems_code=login.redeems_code,
                 )
 
             # A 200 from the token endpoint without an ID token used to end
@@ -1704,55 +1751,101 @@ class GithubCallbackView(APIView):
             # logger.info(f"")
 
             github_user = user_response.json()
+            github_user_id = _github_user_id(github_user)
+            if github_user_id is None:
+                logger.error("GitHub did not provide a valid numeric user id.")
+                raise Exception("GitHub user id not available.")
 
-            # Always read the verified primary email from /user/emails rather
-            # than trusting the profile email field on /user.
-            emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
-            emails_response = requests.get(
-                emails_api_url, headers=user_headers, timeout=10
+            link = (
+                GitHubIdentityLink.objects.select_related("user")
+                .filter(github_user_id=github_user_id)
+                .first()
             )
-            user_email = None
-            email_verified = False
-            if emails_response.status_code == 200:
-                emails = emails_response.json()
-                if isinstance(emails, list):
-                    primary_emails = [
-                        e["email"].strip()
-                        for e in emails
-                        if isinstance(e, dict)
-                        and e.get("primary") is True
-                        and e.get("verified") is True
-                        and isinstance(e.get("email"), str)
-                        and e["email"].strip()
-                    ]
-                    if primary_emails:
-                        user_email = primary_emails[0]
-                        email_verified = True
+            if link is not None:
+                # A linked GitHub user id always signs in as its user,
+                # regardless of later email changes on GitHub.
+                user_model = link.user
+                if not user_model.is_active:
+                    raise OAuthDenied(
+                        "account_inactive", OAUTH_ACCOUNT_INACTIVE_MESSAGE
+                    )
+                if login.onboarding_token:
+                    raise OAuthDenied("account_exists", OAUTH_ACCOUNT_EXISTS_MESSAGE)
+                next_url = default_next_url
+                properties = get_mixpanel_properties(
+                    user=user_model, mode=MixpanelModes.GITHUB.value
+                )
+                track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
+            else:
+                # Always read the verified primary email from /user/emails rather
+                # than trusting the profile email field on /user.
+                emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
+                emails_response = requests.get(
+                    emails_api_url, headers=user_headers, timeout=10
+                )
+                user_email = None
+                email_verified = False
+                if emails_response.status_code == 200:
+                    emails = emails_response.json()
+                    if isinstance(emails, list):
+                        primary_emails = [
+                            e["email"].strip()
+                            for e in emails
+                            if isinstance(e, dict)
+                            and e.get("primary") is True
+                            and e.get("verified") is True
+                            and isinstance(e.get("email"), str)
+                            and e["email"].strip()
+                        ]
+                        if primary_emails:
+                            user_email = primary_emails[0]
+                            email_verified = True
 
-            # Process the user data: create or update a local user
-            if not user_email:
-                logger.error("GitHub did not provide a verified primary email address.")
-                raise Exception("Verified primary email address not available.")
+                # Process the user data: create or update a local user
+                if not user_email:
+                    logger.error(
+                        "GitHub did not provide a verified primary email address."
+                    )
+                    raise Exception("Verified primary email address not available.")
 
-            name = github_user.get("name")
-            if not name:
-                name = github_user.get("login")
+                name = github_user.get("name")
+                if not name:
+                    name = github_user.get("login")
 
-            # if not is_work_email(user_email):
-            #     # return self._gm.bad_request("Email must be a work email")
-            #     raise Exception("Email must be a work email")
+                # A public profile email is unproven; only the waitlist needs the check.
+                if not email_verified and waitlist_active():
+                    email_verified = _github_email_verified(user_email, user_headers)
 
-            # A public profile email is unproven; only the waitlist needs the check.
-            if not email_verified and waitlist_active():
-                email_verified = _github_email_verified(user_email, user_headers)
-
-            user_model, next_url, new_org = resolve_sso_user(
-                user_email,
-                name,
-                login.onboarding_token,
-                MixpanelModes.GITHUB.value,
-                email_verified=email_verified,
-            )
+                with transaction.atomic():
+                    user_model, next_url, new_org = resolve_sso_user(
+                        user_email,
+                        name,
+                        login.onboarding_token,
+                        MixpanelModes.GITHUB.value,
+                        email_verified=email_verified,
+                    )
+                    existing_for_user = GitHubIdentityLink.objects.filter(
+                        user=user_model
+                    ).first()
+                    if (
+                        existing_for_user is not None
+                        and existing_for_user.github_user_id != github_user_id
+                    ):
+                        raise Exception(
+                            "Account is already linked to another GitHub user."
+                        )
+                    link, created = GitHubIdentityLink.objects.get_or_create(
+                        github_user_id=github_user_id,
+                        defaults={"user": user_model},
+                    )
+                    if link.user_id != user_model.id:
+                        raise Exception("GitHub account is linked to another user.")
+                if created:
+                    logger.info(
+                        "oauth_identity_linked",
+                        provider="github",
+                        reason="signup" if new_org == "true" else "verified_email",
+                    )
 
             if user_model.has_2fa_enabled:
                 login_next_url = request.session.pop("login_next_url", None)
@@ -1771,6 +1864,7 @@ class GithubCallbackView(APIView):
                 next_url=next_url,
                 access_token=str(access_token_encrypted),
                 new_org=new_org,
+                redeems_code=login.redeems_code,
             )
 
         except WorkEmailRequired:
@@ -2164,6 +2258,7 @@ class MicrosoftCallbackView(APIView):
                 next_url=next_url,
                 access_token=str(access_token_encrypted),
                 new_org=new_org,
+                redeems_code=login.redeems_code,
             )
 
         except WorkEmailRequired:

@@ -249,6 +249,7 @@ class TestTheBuilderMessage:
     ):
         command = _command(fix_run)
 
+        assert command.payload["command_kind"] == "fix_variations"
         assert command.payload["from_platform"] is True
         assert command.payload["land_on_turn_complete"] is True
         assert command.payload["_origin"] == "fix"
@@ -320,6 +321,83 @@ class TestTheBuilderMessage:
             ).count()
             == 1
         )
+
+    def test_serialized_conversation_hides_fix_variations_and_preserves_sandbox_poll(
+        self, fix_run, builder
+    ):
+        from simulate.services.hosted_harness_conversation import (
+            pending_commands,
+            serialize_conversation,
+        )
+
+        command = _command(fix_run)
+        assert command.payload["command_kind"] == variations.FIX_VARIATIONS_COMMAND_KIND
+
+        snapshot = serialize_conversation(command.conversation)
+        snap_msg = next(
+            m for m in snapshot["messages"] if m["message_id"] == str(command.id)
+        )
+        assert snap_msg["content"] == ""
+        assert (
+            snap_msg["payload"]["command_kind"]
+            == variations.FIX_VARIATIONS_COMMAND_KIND
+        )
+
+        polled = pending_commands(command.conversation, after=0)
+        polled_fix = next(
+            c for c in polled["commands"] if c["message_id"] == str(command.id)
+        )
+        assert polled_fix["kind"] == variations.FIX_VARIATIONS_COMMAND_KIND
+        assert polled_fix["payload"]["content"] == command.content
+
+    def test_serialize_message_normalizes_legacy_fix_origin_and_keeps_other_origins(
+        self, fix_run, builder
+    ):
+        from simulate.services.hosted_harness_conversation import (
+            _serialize_message,
+            enqueue_message,
+        )
+
+        _command(fix_run)
+
+        _conv, legacy_cmd, _ = enqueue_message(
+            fix_run.environment,
+            content="internal-legacy-briefing",
+            client_request_id="legacy-fix-variations",
+            kind="user_message",
+            payload={"from_platform": True},
+            server_payload={
+                "_origin": variations.FIX_ORIGIN,
+                "_fix_run_id": str(fix_run.id),
+            },
+        )
+        legacy_serialized = _serialize_message(legacy_cmd)
+        assert legacy_serialized["content"] == ""
+        assert (
+            legacy_serialized["payload"]["command_kind"]
+            == variations.FIX_VARIATIONS_COMMAND_KIND
+        )
+
+        _conv, evidence_cmd, _ = enqueue_message(
+            fix_run.environment,
+            content="evidence-briefing",
+            client_request_id="evidence-origin-msg",
+            kind="user_message",
+            payload={"from_platform": True},
+            server_payload={"_origin": "evidence"},
+        )
+        evidence_serialized = _serialize_message(evidence_cmd)
+        assert evidence_serialized["content"] == "evidence-briefing"
+        assert evidence_serialized["payload"]["command_kind"] == "user_message"
+
+        _conv, user_msg, _ = enqueue_message(
+            fix_run.environment,
+            content="plain-user-message",
+            client_request_id="normal-user-msg",
+        )
+        user_serialized = _serialize_message(user_msg)
+        assert user_serialized["content"] == "plain-user-message"
+        assert user_serialized["payload"]["command_kind"] == "user_message"
 
     def test_inlines_compact_parent_authoring_fields_without_reading_storage(
         self, source_run, user
@@ -686,6 +764,13 @@ class TestThePrivateSuite:
             source_run.environment_version_id,
         )
         assert version.documents["variations"] == dict.fromkeys(names, PARENT)
+        # The private suite copies member snapshots, not the identities of existing cases.
+        inherited = HarnessSuiteMember.no_workspace_objects.filter(
+            scenario_key__in=KEYS
+        ).values_list("scenario_key", "scenario_id")
+        assert set(inherited.filter(suite_version=version)) == set(
+            inherited.filter(suite_version_id=source_run.suite_version_id)
+        )
         members = dict(
             HarnessSuiteMember.no_workspace_objects.filter(
                 suite_version=version

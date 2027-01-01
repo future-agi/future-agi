@@ -8,10 +8,11 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from accounts.utils import get_request_organization
 from common.utils.page_limits import clamp_page_size
 from simulate.models import AgentDefinition
@@ -33,6 +34,7 @@ from tracer.models.observability_provider import (
 )
 from tracer.models.project import ProjectSourceChoices
 from tracer.serializers.observability_provider import (
+    ObservabilityProviderListResponseSerializer,
     ObservabilityProviderSerializer,
     VerifyApiKeyRequestSerializer,
     VerifyAssistantIdRequestSerializer,
@@ -123,6 +125,13 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     def get_queryset(self):
         queryset = super().get_queryset()
         project_id = self.request.query_params.get("project_id")
@@ -130,6 +139,7 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             queryset = queryset.filter(project_id=project_id)
         return queryset
 
+    @validated_request(responses={200: ObservabilityProviderListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()

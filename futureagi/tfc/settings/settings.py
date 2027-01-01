@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
 from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.settings.retention_deletes import read_retention_deletes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -35,6 +36,7 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.skill_load_via import (
     parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
 )
+from tfc.utils.compose_secrets import load_secret_key as _load_secret_key
 
 configure_structlog()
 
@@ -82,6 +84,11 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
 # supports the ordered, source-scoped and grouped-filter dashboard namespaces.
 DASHBOARD_V1_REFRESH_WORKERS_READY = (
     os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
+)
+# Enable on producers only after every worker polling the configured exact queue
+# accepts ``time_range.timezone`` on dashboard query identities.
+DASHBOARD_ZONED_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_ZONED_REFRESH_WORKERS_READY", "").strip().lower() == "true"
 )
 
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
@@ -182,6 +189,13 @@ TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
 )
 # Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
 TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
+
+# Let the daily jobs org-data-retention-enforcement and agentcc-log-retention
+# apply windows that come from the billing plan, not only the ones an
+# organization chose. Has no effect outside Future AGI Cloud.
+RETENTION_ENFORCE_PLAN_WINDOWS = (
+    os.getenv("RETENTION_ENFORCE_PLAN_WINDOWS", "false").strip().lower() in _TRUTHY_ENV
+)
 
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
@@ -293,6 +307,8 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
+        # The unit a page counts simulation credits in (simulate/services/run_limit_unit.py).
+        "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -356,6 +372,7 @@ INSTALLED_APPS = [
 from tfc.ee_loader import (  # noqa: E402
     api_schema_public,
     ee_feature_enabled,
+    feature_flag_setting,
     has_ee,
     is_cloud_env,
     topics_explore_setting,
@@ -453,6 +470,12 @@ def _env_switch(name: str, default: bool) -> bool:
     if value in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Whether the nightly retention jobs delete expired data for good. None, not set: they
+# count and log it, and delete only by days that the people of a self-hosted server
+# entered themselves (tfc/retention_switch.py).
+RETENTION_DELETES_DATA = read_retention_deletes(os.getenv("RETENTION_DELETES_DATA"))
 
 
 # The Django admin at admin/. Off: its URLs are not registered, so every admin
@@ -692,10 +715,11 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "accounts.authentication.custom_exception_handler",
 }
 
-# SECRET_KEY — sentinel default so the app starts for first-run self-host;
-# non-local environments using the default bail out loudly.
+# SECRET_KEY — explicit env var wins; otherwise read SECRET_KEY_FILE (used by
+# Distributed compose's shared secrets volume); finally fall back to the
+# sentinel default so non-local environments bail out loudly.
 _DEFAULT_SECRET_KEY = "django-insecure-<default-SECRET_KEY-replace-in-production>"
-SECRET_KEY = os.getenv("SECRET_KEY") or _DEFAULT_SECRET_KEY
+SECRET_KEY = _load_secret_key(default=_DEFAULT_SECRET_KEY)
 
 if not _IS_LOCAL and SECRET_KEY == _DEFAULT_SECRET_KEY:
     import sys as _sys
@@ -920,16 +944,14 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
-# The Topics explore reads on a self-hosted install: their APIs answer 404
-# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
-# ignores this and reads the topicsExplore PostHog flag for the organization
-# instead.
+# The Topics explore reads: on by default everywhere (Cloud and self-hosted),
+# independent of PostHog. Set TOPICS_EXPLORE=off to answer 404.
 TOPICS_EXPLORE = topics_explore_setting()
 
 
-# API and workers must agree on the live-processing kill switch.
+# API and workers must agree on the live-processing kill switch (on by default).
 def _topics_tab(environ):
-    return environ.get("TOPICS_LIVE", "off").strip().lower() in ("on", "true", "1")
+    return feature_flag_setting("TOPICS_LIVE", environ, default=True)
 
 
 TOPICS_LIVE = _topics_tab(os.environ)
@@ -948,43 +970,79 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
 # read from the environment: only the E2E settings module can turn it on.
 TOPICS_FAULT_SWITCH = False
 
-# The Insights hub on a self-hosted install: the reads only the hub makes
-# (recent Instant eval questions across projects) answer 404 unless this is
-# on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
-# hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
-# the insightsHub PostHog flag for the organization instead.
-INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
-    "on",
-    "true",
-    "1",
-)
 
-# Ask's split by prompt version on a self-hosted install: when on, a run
-# stores the prompt version of each row it reads, and a run's answers can be
-# split by it. A hosted deployment (CLOUD_DEPLOYMENT names a region) ignores
-# this and reads the askVersionSplit PostHog flag for the organization.
-ASK_VERSION_SPLIT = os.environ.get("ASK_VERSION_SPLIT", "off").strip().lower() in (
-    "on",
-    "true",
-    "1",
-)
+# Topics' reader connections (_topics_reader_connections): what one web process
+# has when it is alone, the least one of several keeps, and the most they hold
+# together. Sized for PgBouncer-backed Cloud pods (4 web replicas + 1 Temporal
+# worker × 8 = 40 of a 200-connection pool) as well as multi-worker containers.
+_TOPICS_READERS_ALONE = 8
+_TOPICS_READERS_EACH = 4
+_TOPICS_READERS_TOGETHER = 32
 
-# The change explainer on a self-hosted install: its write APIs (release
-# markers, saved explanations) answer 404 unless this is on. The web app has
-# its own switch, VITE_WHY_EXPLAINER; set both. A hosted deployment
-# (CLOUD_DEPLOYMENT names a region) ignores this and reads the whyExplainer
-# PostHog flag for the organization instead.
-WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
-    "on",
-    "true",
-    "1",
-)
+
+def _topics_reader_connections(environ) -> int:
+    """How many extra database connections one process's Topics reads may
+    hold together to read their parts at once
+    (tracer.services.topics.analytics.prefetch); past it a read reads its
+    parts one after another, and 0 always does.
+
+    Unset, it follows the web processes of this container (GRANIAN_WORKERS,
+    one by default): 8 for one, 4 each for two to eight, then their share
+    of 32, never under 2. Every replica holds as many again: see
+    deploy/env-reference.toml."""
+    try:
+        workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
+    except ValueError:
+        workers = 1
+    from tfc.utils.env import env_int
+
+    each = max(_TOPICS_READERS_EACH, _TOPICS_READERS_ALONE // workers)
+    return env_int(
+        "TOPICS_READER_CONNECTIONS",
+        max(2, min(each, _TOPICS_READERS_TOGETHER // workers)),
+        env=environ,
+        minimum=0,
+        maximum=256,
+    )
+
+
+TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
+
+# The memory a Topics grouped read (a window's units by topic, their
+# distinct users) may use for its hashes and sorts, set for that read's
+# transaction only (tracer.services.topics.pg_memory.roomy), e.g. "64MB";
+# "0" (the default) leaves Postgres's own (4MB by default, where these
+# reads spill to disk). A parallel hash join takes it from the database's
+# shared memory (/dev/shm): raise it only where Postgres has room there
+# (Docker's default 64 MB is too little; a read that finds too little is
+# read again without parallel workers, pg_memory.parallel_fallback).
+TOPICS_READ_WORK_MEM = os.environ.get("TOPICS_READ_WORK_MEM", "0").strip()
+
+# The Insights hub reads (recent Instant eval questions across projects): on
+# by default everywhere (Cloud and self-hosted), independent of PostHog. Set
+# INSIGHTS_HUB=off to answer 404.
+INSIGHTS_HUB = feature_flag_setting("INSIGHTS_HUB", default=True)
+
+# Ask's split by prompt version: on by default everywhere (Cloud and
+# self-hosted), independent of PostHog. When on, a run stores the prompt
+# version of each row it reads, and a run's answers can be split by it. Set
+# ASK_VERSION_SPLIT=off to disable.
+ASK_VERSION_SPLIT = feature_flag_setting("ASK_VERSION_SPLIT", default=True)
+
+# The change explainer write APIs (release markers, saved explanations): on by
+# default everywhere (Cloud and self-hosted), independent of PostHog. Set
+# WHY_EXPLAINER=off to answer 404.
+WHY_EXPLAINER = feature_flag_setting("WHY_EXPLAINER", default=True)
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
 # connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
+
+# Bearer token GET /metrics (tfc.views.metrics) requires. Empty: every scrape
+# answers 401.
+METRICS_AUTH_TOKEN = os.getenv("METRICS_AUTH_TOKEN", "").strip()
 
 # Celery Configuration Options
 
@@ -1098,6 +1156,14 @@ CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
 CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
     1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
 )
+# "Check connection" on a chat endpoint (Agents > Connect): request budgets
+# (DRF-style rates). Each check holds a web worker for up to two turns.
+CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE = os.getenv(
+    "CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE", "30/min"
+)
+CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE = os.getenv(
+    "CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE", "10/min"
+)
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
@@ -1197,6 +1263,19 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+PRODUCTION_CERTIFICATION_SLACK_WEBHOOK = os.getenv(
+    "PRODUCTION_CERTIFICATION_SLACK_WEBHOOK", ""
+).strip()
+# Comma-separated organization UUIDs allowed to create certification
+# campaigns. Empty = feature denied for everyone (safe until approved).
+PRODUCTION_CERTIFICATION_ORG_ALLOWLIST = os.getenv(
+    "PRODUCTION_CERTIFICATION_ORG_ALLOWLIST", ""
+).strip()
+# Base https:// URL of the standalone cert-echo target (e.g. Cloud Run) used by
+# remote chat/CUA certification cases; never hardcoded in the public repository.
+PRODUCTION_CERTIFICATION_ECHO_BASE_URL = (
+    os.getenv("PRODUCTION_CERTIFICATION_ECHO_BASE_URL", "").strip().rstrip("/")
+)
 
 
 def _launch_waitlist_enabled() -> bool:
@@ -1426,6 +1505,7 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
 OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
 OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
 OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
+OMEGA_TRIGGER_ASSERTION_SECRET = os.getenv("OMEGA_TRIGGER_ASSERTION_SECRET", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -1648,6 +1728,12 @@ ALK_HOSTED_BUILDER_SESSION = os.getenv(
 ALK_HOSTED_SOURCE_OVERLAY = os.getenv("ALK_HOSTED_SOURCE_OVERLAY", "")
 ALK_RUNNER_PYTHON = os.getenv("ALK_RUNNER_PYTHON", "")
 AGENTCC_BASE_URL = os.getenv("AGENTCC_BASE_URL", "")
+ALK_HOSTED_AGENTCC_BASE_URL = os.getenv("ALK_HOSTED_AGENTCC_BASE_URL", "")
+AGENTCC_GATEWAY_PUBLIC_URL = os.getenv("AGENTCC_GATEWAY_PUBLIC_URL") or None
+AGENTCC_DEFAULT_BASE_URL = os.getenv("AGENTCC_DEFAULT_BASE_URL", "")
+AGENTCC_DEFAULT_BASE_URL_US = os.getenv("AGENTCC_DEFAULT_BASE_URL_US", "")
+AGENTCC_DEFAULT_BASE_URL_EU = os.getenv("AGENTCC_DEFAULT_BASE_URL_EU", "")
+AGENTCC_DEFAULT_BASE_URL_DEV = os.getenv("AGENTCC_DEFAULT_BASE_URL_DEV", "")
 AGENTCC_API_KEY = os.getenv("AGENTCC_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
@@ -2035,6 +2121,8 @@ RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
 # in the platform's organization and are charged what the gateway logged. The organization is
 # this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
 # charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+# On Future AGI Cloud, setting it also turns on per-run sandbox gateway keys: a launch
+# that cannot get one is then refused (simulate.services.sandbox_ephemeral_key).
 RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
 RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
     "RL_METERING_SETTLE_DELAY_SECONDS", 120
@@ -2046,6 +2134,14 @@ RL_READY_WITHHELD = [
 RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
 # BYO customer-bucket corpus registration (requires legal sign-off before enabling).
 RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
+# A build naming an agent version that has no version record yet (one made by the older
+# create or new-version forms) checks the version then and records it, so it builds.
+# Takes effect only while HARNESS_VERSIONING_ENABLED is on. Set to false to refuse those
+# builds as before; versions recorded meanwhile are refused again, and their keys are
+# read by no job, until it is back on.
+HARNESS_RECORD_VERSION_AT_BUILD = os.getenv(
+    "HARNESS_RECORD_VERSION_AT_BUILD", "true"
+).lower() in ("1", "true", "yes")
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2352,12 +2448,23 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
+from .stripe_billing import (  # noqa: E402 - Stripe settings live with the billing configuration block
+    refuse_api_base_with_live,
+    reject_stripe_on_self_hosted,
+    resolve_accept_live,
+    resolve_stripe_api_base,
+)
+
+reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
+
 STRIPE_REDIRECT_DOMAIN = os.getenv("STRIPE_REDIRECT_DOMAIN")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
 BUSINESS_YEARLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_YEARLY_STRIPE_PRICE_ID")
 
 STRIPE_LIVE = bool(STRIPE_SECRET_KEY and STRIPE_SECRET_KEY.startswith("sk_live"))
+STRIPE_API_BASE = resolve_stripe_api_base(os.environ.get("STRIPE_API_BASE", ""))
+refuse_api_base_with_live(STRIPE_API_BASE, STRIPE_LIVE)
 
 # Signing secret for the billing webhook endpoint. Keyed off the same
 # live/test signal StripeService._is_live() uses, so the secret can never
@@ -2369,8 +2476,6 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
-
-from .stripe_billing import resolve_accept_live  # noqa: E402
 
 BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
     os.environ
@@ -2482,8 +2587,9 @@ PRIVATE_STORAGE_BUCKET = os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
 PRIVATE_STORAGE_LEGACY_FALLBACK = os.getenv(
     "PRIVATE_STORAGE_LEGACY_FALLBACK", "true"
 ).strip().lower() in ("1", "true", "yes", "on")
-# Temporary break-glass opt-in to bypass fail-closed GCS enforcement when
-# PRIVATE_STORAGE_BUCKET is unset.
+# The operator accepts one GCS bucket for now, with PRIVATE_STORAGE_BUCKET unset.
+# The app runs either way and reports this in its error log; the Helm chart
+# needs it for a first install without a private bucket.
 ALLOW_INSECURE_GCS_SINGLE_BUCKET = os.getenv(
     "ALLOW_INSECURE_GCS_SINGLE_BUCKET", "false"
 ).strip().lower() in ("1", "true", "yes", "on")
@@ -2570,13 +2676,63 @@ def _app_base_url(host, scheme, default_scheme):
 
 # Each region is its own deployment with its own APP_URL.
 APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
+
+
+def _mcp_oauth_refresh_token_ttl(raw: str | None) -> int:
+    """MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS as a positive int of at most ten
+    years. Unset or blank means the default; a malformed, non-positive or
+    larger value logs a warning and falls back to the default instead of
+    crashing settings import (or, for huge values, every token request when
+    the expiry date overflows)."""
+    default = 30 * 24 * 3600
+    maximum = 10 * 365 * 24 * 3600
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if not 1 <= value <= maximum:
+        import logging
+
+        logging.getLogger("tfc.settings").warning(
+            "MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS=%r is not a whole number of "
+            "seconds between 1 and %d; using the default of %d",
+            raw,
+            maximum,
+            default,
+        )
+        return default
+    return value
+
+
+# MCP OAuth refresh-token lifetime in seconds (default 30 days). Refresh tokens
+# rotate on every use; an unused token stops working after this long.
+MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS = _mcp_oauth_refresh_token_ttl(
+    os.getenv("MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS")
+)
+
+
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
 
-# CORS: explicit origins, else the UI's own origins once it has a public URL,
-# else any origin (see tfc.utils.cors_defaults for why).
-from tfc.utils.cors_defaults import resolve_cors_policy  # noqa: E402
+# CORS: explicit origins, else with CORS_RESTRICT_TO_UI the UI's own origins once
+# it has a public URL, else any origin (see tfc.utils.cors_defaults for why).
+from tfc.utils.cors_defaults import (  # noqa: E402
+    resolve_cors_policy,
+    wildcard_origin_regexes,
+)
+
+# The UI's origins the sign-in check trusts. The scheme of a bare APP_URL is a
+# guess: with ENV_TYPE=local behind a TLS proxy it is http, the browser's https.
+# A written http:// allows https too, as sign-in did up to v1.68; a written
+# https:// never adds http.
+_cors_trusted_origins = _split_env("EXTRA_CSRF_ORIGINS")
+if APP_URL:
+    _cors_trusted_origins.append(f"https://{APP_URL}")
+    if not _APP_URL_SCHEME:
+        _cors_trusted_origins.append(f"http://{APP_URL}")
 
 CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),
@@ -2585,8 +2741,14 @@ CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     frontend_base_url=FRONTEND_BASE_URL,
     base_url=BASE_URL,
     is_local=_is_local or DEBUG,
+    restrict_to_ui=_env_switch("CORS_RESTRICT_TO_UI", False),
+    extra_origins=_cors_trusted_origins,
 )
 CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
+# Only for the derived list: explicit origins and regexes stay exactly as set.
+if not (CORS_ALLOW_ALL_ORIGINS or _cors_origins or CORS_ALLOWED_ORIGIN_REGEXES):
+    # In place: CORS_ORIGIN_REGEX_WHITELIST is the same list.
+    CORS_ALLOWED_ORIGIN_REGEXES.extend(wildcard_origin_regexes(_cors_trusted_origins))
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
@@ -2640,6 +2802,14 @@ def _saml_login_enabled() -> bool:
 
 
 SAML_LOGIN_ENABLED = _saml_login_enabled()
+# Temporary: on for the release that brings one-time sign-in codes, then to be
+# removed. A sign-in started by a page loaded before that release (it sends no
+# code marker, see saml2_auth/oauth_state.py) ends with the ?sso_token redirect
+# that page reads. A page that sends the marker never gets it. Off: every
+# sign-in ends with a one-time code.
+SSO_LEGACY_TOKEN_REDIRECT_ENABLED = _env_switch(
+    "SSO_LEGACY_TOKEN_REDIRECT_ENABLED", True
+)
 SAML_ATTEMPT_TTL_SECONDS = _saml_setting("SAML_ATTEMPT_TTL_SECONDS", 600, maximum=600)
 SAML_CANDIDATE_TTL_SECONDS = _saml_setting(
     "SAML_CANDIDATE_TTL_SECONDS", 60, maximum=120
@@ -2789,6 +2959,11 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
+# Emails to organization owners and workspace admins when a plan limit or used-up
+# credits block their continuous evals. Each blocked eval records why either way.
+EVAL_BLOCK_EMAILS_ENABLED = (
+    os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
@@ -2818,6 +2993,19 @@ USAGE_EVENTS_ENABLED = (
 )
 USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 
+# Outbound gateway webhook event housekeeping limits (0 disables a limit).
+AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
+    "AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS", 24, minimum=0
+)
+AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
+    "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
+)
+# The longest that one database query of the gateway's analytics and log pages
+# may run (0 disables the limit).
+AGENTCC_READ_QUERY_TIMEOUT_SECONDS = env_int(
+    "AGENTCC_READ_QUERY_TIMEOUT_SECONDS", 60, minimum=0
+)
+
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
 # value in every region. Unset means 2026-10-28T00:00:00Z, the day v1.56.0 (the
@@ -2827,12 +3015,36 @@ RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
 
+
+def _platform_ai_prices_at(env, *, cloud):
+    """The last instant whose model prices the platform's own AI features
+    charge; None follows the price schedule. Unset or blank, Cloud keeps the
+    prices of 31 December 2026, a self-hosted install the current ones."""
+    name = "PLATFORM_AI_PRICES_AT"
+    value = env.get(name, "").strip()
+    if value.lower() == "current" or not (value or cloud):
+        return None
+    return env_datetime(name, env={name: value or "2026-12-31T23:59:59+00:00"})
+
+
+# The API and the workers must agree. The gateway and trace costs don't read it.
+PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
+    os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
+)
+
 # While this is false, a call site of the shared usage-check helper
 # (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
 # `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
 SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
     "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
 ).strip().lower() in ("true", "1", "yes", "on")
+
+# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
+# TODO: Before enabling, on the non-production prompt-delivery staging
+# stack, verify the chosen deadline leaves headroom for Generate and Improve
+# queue-to-outcome p99 and longest successes, including retries and fallback.
+# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
+PROMPT_JOB_DELIVERY_V1 = False
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -3003,6 +3215,25 @@ def _clickhouse_v2_connection(env, legacy):
     }
 
 
+# Every query type with a v2 builder (``_REGISTRY`` in
+# tracer/services/clickhouse/v2/dispatch.py), as compose and Helm list them.
+_CH25_QUERY_TYPES = (
+    "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,"
+    "eval_metrics,filter_builder,trace_detail,annotation_labels"
+)
+
+
+def _ch25_query_types_v2_only(env):
+    """``CH25_QUERY_TYPES_V2_ONLY`` as set. Unset, it is every query type when
+    the legacy CDC chain is dropped: the v1 builders read the tables that drop
+    removes, so a process started without the variable would find none."""
+    value = env.get("CH25_QUERY_TYPES_V2_ONLY")
+    if value:
+        return value
+    dropped = (env.get("CH25_DROP_LEGACY_CDC_CHAIN") or "").strip().lower()
+    return _CH25_QUERY_TYPES if dropped in ("1", "true", "yes", "on") else ""
+
+
 # ─── ClickHouse 25.3 (v2) span store ────────────────────────────────────────
 # The new spans cluster (typed Maps + typed JSON; PLAN_V2_NO_CDC). Falls back
 # to the legacy CLICKHOUSE dict above for connection details if not set
@@ -3024,7 +3255,7 @@ CLICKHOUSE_V2 = {
     # Comma-separated query type names. See tracer/services/clickhouse/v2/shadow.py
     # for RoutingMode definitions. Anything not listed defaults to V1_ONLY.
     "QUERY_TYPES_V2_PRIMARY": os.getenv("CH25_QUERY_TYPES_V2_PRIMARY", ""),
-    "QUERY_TYPES_V2_ONLY": os.getenv("CH25_QUERY_TYPES_V2_ONLY", ""),
+    "QUERY_TYPES_V2_ONLY": _ch25_query_types_v2_only(os.environ),
     "QUERY_TYPES_SHADOW": os.getenv("CH25_QUERY_TYPES_SHADOW", ""),
     "QUERY_TYPES_DISABLED": os.getenv("CH25_QUERY_TYPES_DISABLED", ""),
 }
@@ -3054,104 +3285,13 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
-# Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
-# probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
-# applied no pointer column or trajectory_items reference is emitted.
-#   unset / "" / unrecognised  false (readers off, as before the store existed);
-#   auto        READY once all six 040 spans columns and the table exist;
-#   true        same probe; refused (logged, NOT_READY) while columns are absent;
-#               READY (uncached) when no probe can run at all;
-#   false       NOT_READY unless trajectory_items is known to hold rows
-#               (re-probed every second; a count that cannot be read, or no
-#               probe at all, reads as empty: no collector release can write
-#               items while the store ships dormant); once items exist it is
-#               ignored (logged). It is not a rollback switch: it never turns
-#               a store with items back into flag-off reads.
-# Whatever the flag, pointer columns that are not exactly 040 (missing,
-# declared otherwise, or lagging on a replica) while trajectory_items holds
-# rows (or may hold them: a count that cannot be read, unless the flag is
-# false) make reads answer 503
-# (trajectory_schema_partial_with_items, answered again for 1 s with no new
-# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
-# lift that 503; fix the schema. On a complete schema, the kill switch stops
-# reading items. When system.columns/system.tables cannot be read, a
-# second-chance probe (hasColumnInTable on spans) decides without latching;
-# there any pointer column means trajectory_items exists, so a partial set
-# answers the same 503 (with a false flag: NOT_READY).
-FI_TRAJECTORY_STORE_READ_ENABLED = {
-    "1": True,
-    "true": True,
-    "yes": True,
-    "on": True,
-    "0": False,
-    "false": False,
-    "no": False,
-    "off": False,
-}.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
-# This release ships the store dormant: unset (or any unknown value) reads
-# as false, as before the store existed, and only an explicit "auto" opts in
-# to the probe described above for unset.
-if FI_TRAJECTORY_STORE_READ_ENABLED is None:
-    FI_TRAJECTORY_STORE_READ_ENABLED = (
-        None
-        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
-        else False
-    )
-# Kill switch: pointers are still projected, nothing is fetched from
-# trajectory_items, and every extracted side is reported content-unavailable.
-FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
-    "FI_TRAJECTORY_HYDRATION_KILL", ""
-).strip().lower() in ("1", "true", "yes", "on")
-# Optional: the cluster whose every replica must have the 040 columns before
-# the read state latches READY (probed with clusterAllReplicas). The collector
-# gate key is set by manage.py trajectory_store_gate --open, which refuses
-# unless the 040 schema is complete (on every replica of --cluster, default
-# this setting, when one is set), the read flag is not false, the kill switch is off, enough
-# collectors wrote the reuse contract key recently and no legacy seen-store
-# key exists.
-FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
-    "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
-).strip()
-
-# Hourly trajectory store canary report (trajectory_canary_report; schedule
-# trajectory-canary-report). Empty (the default) turns the scheduled report
-# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
-#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
-#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
-#       collectors' admin listener; each host resolves to every pod (a
-#       headless Service), whose /healthz trajectory section is read.
-#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
-#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
-#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
-#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
-#       fewer alerts. Empty or 0: not checked.
-FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
-FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
-    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
-).strip()
-FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
-    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
-).strip()
-_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
-FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
-    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
-)
-# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
-# every replica through. Empty means discover it from system.clusters (the
-# single-shard cluster whose replica count matches system.replicas); the audit
-# refuses if that fails. The audit issues SELECT statements only.
-FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
-# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
-# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
-# names.
-FI_TRAJECTORY_SEEN_REDIS_DB = 0
-
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_AUDIT_RETENTION_DAYS,
     SQL_WORKBENCH_ESTIMATES_PER_MINUTE,
     SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H,
     SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H,
+    SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES,
     SQL_WORKBENCH_MAX_ORG_QUERIES_24H,
     SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
     SQL_WORKBENCH_RESULT_CACHE_SECONDS,
@@ -3418,11 +3558,25 @@ from . import refresh_cookie as _refresh_cookie  # noqa: E402
 MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+# X-Request-ID: the web app shows it on an error, for support to look up.
 CORS_EXPOSE_HEADERS = list(
-    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+    dict.fromkeys(
+        [
+            *globals().get("CORS_EXPOSE_HEADERS", []),
+            "X-Request-ID",
+            "X-FI-WS-Auth-Uid",
+            # How long a page on another origin waits after a 429.
+            "Retry-After",
+        ]
+    )
 )
 (
     FI_REFRESH_COOKIE_SAMESITE,
     FI_REFRESH_COOKIE_DOMAIN,
     FI_REFRESH_COOKIE_PATH,
 ) = _refresh_cookie.refresh_cookie_options()
+
+
+AGENTCC_MCP_DJANGO_SECRET = os.getenv("AGENTCC_MCP_DJANGO_SECRET", "")
+AGENTCC_MCP_CONNECT_CALLBACK_URL = os.getenv("AGENTCC_MCP_CONNECT_CALLBACK_URL", "")
+AGENTCC_MCP_OAUTH_CALLBACK_URL = os.getenv("AGENTCC_MCP_OAUTH_CALLBACK_URL", "")

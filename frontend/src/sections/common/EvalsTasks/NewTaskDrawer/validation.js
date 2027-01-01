@@ -11,6 +11,8 @@ import {
   samplingPolicyErrors,
   samplingPolicyForApi,
 } from "src/sections/tasks/components/samplingPolicyForm";
+import { executionErrors, executionPayload } from "../task_execution";
+import { webhookErrors, webhookPayload } from "../task_webhook";
 
 const TASK_FILTER_PROPERTY_TO_API = {
   span_kind: "observation_type",
@@ -280,6 +282,16 @@ export const NewTaskValidationSchema = () =>
       // Spans/Traces/Sessions tabs in TaskConfigPanel) is silently
       // dropped — every payload then defaults to "spans".
       rowType: z.enum(["spans", "traces", "sessions", "voiceCalls"]).optional(),
+      // The weekly spend limit, run condition and result webhook, checked
+      // together below. Listed because zod strips unlisted keys.
+      weekly_spend_limit_usd: z.any().optional(),
+      run_condition: z.any().optional(),
+      run_condition_saved: z.any().optional(),
+      webhook_url: z.any().optional(),
+      webhook_condition: z.any().optional(),
+      webhook_saved: z.any().optional(),
+      webhook_replace: z.any().optional(),
+      webhook_clear: z.any().optional(),
       storedFilterEnvelope: z.record(z.any()).optional(),
       filters: z
         .array(
@@ -323,6 +335,18 @@ export const NewTaskValidationSchema = () =>
         path: ["spansLimit"],
       },
     )
+    .superRefine((data, ctx) => {
+      Object.entries({
+        ...executionErrors(data),
+        ...webhookErrors(data),
+      }).forEach(([path, message]) =>
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: path.split("."),
+          message,
+        }),
+      );
+    })
     .transform((data) => {
       const { filters, attributeFilters } =
         getNewTaskFilters(data, data?.project) ?? {};
@@ -350,6 +374,8 @@ export const NewTaskValidationSchema = () =>
             ? { filters: attributeFilters }
             : {}),
         },
+        ...executionPayload(data),
+        ...webhookPayload(data),
       };
 
       return finalData;

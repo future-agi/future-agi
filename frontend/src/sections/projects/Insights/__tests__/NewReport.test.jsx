@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -257,6 +258,56 @@ describe("NewReport in the Insights hub", () => {
     expect(screen.queryByText(/handed over$/)).toBeNull();
   });
 
+  it("forwards sourceWindow into fixed scope for handed-over users and sessions, and ignores topic window", async () => {
+    const sourceWindow = ["2026-12-16T00:00:00Z", "2026-12-23T00:00:00Z"];
+    const normalized = [
+      "2026-12-16T00:00:00.000Z",
+      "2026-12-23T00:00:00.000Z",
+    ];
+
+    for (const unit of ["users", "sessions"]) {
+      const { unmount } = renderForm({
+        seed: {
+          unit,
+          population: [{ id: unit === "users" ? "U1" : "S1" }],
+          sourceWindow,
+          source: "Weekly",
+        },
+      });
+      const run = await screen.findByRole("button", { name: "Run report" });
+      await waitFor(() => expect(run).toBeEnabled());
+      const before = postsTo("/tracer/insights/runs/").length;
+      fireEvent.click(run);
+      await waitFor(() =>
+        expect(postsTo("/tracer/insights/runs/")).toHaveLength(before + 1),
+      );
+      const [, body] = postsTo("/tracer/insights/runs/").at(-1);
+      expect(body.scope.preset).toBe("fixed");
+      expect(body.scope.window).toEqual(normalized);
+      unmount();
+    }
+
+    renderForm({
+      seed: {
+        unit: "sessions",
+        population: [{ id: "S2" }],
+        window: sourceWindow,
+        dateOption: "Custom",
+        source: "Topics: Refunds",
+      },
+    });
+    const run = await screen.findByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    const before = postsTo("/tracer/insights/runs/").length;
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/runs/")).toHaveLength(before + 1),
+    );
+    const [, body] = postsTo("/tracer/insights/runs/").at(-1);
+    expect(body.scope.preset).toBe("fixed");
+    expect(body.scope).not.toHaveProperty("window");
+  });
+
   it("picks the sample from one big number and runs with it", async () => {
     renderForm();
     const picker = await screen.findByRole("button", {
@@ -266,9 +317,10 @@ describe("NewReport in the Insights hub", () => {
     // The sentence beside the old select gives way to the tooltip.
     expect(screen.queryByRole("combobox", { name: "Sample size" })).toBeNull();
     fireEvent.click(picker);
+    // As the design lists the sizes: "all" sits beside each that reads all.
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["50", "100", "300 · all", "500 · all", "1,000 · all"]);
+    ).toEqual(["50", "100", "300all", "500all", "1,000all"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "50" }));
     expect(
       await screen.findByRole("button", { name: "Sample size: 50 sessions" }),
@@ -337,6 +389,267 @@ describe("NewReport in the Insights hub", () => {
     });
     await waitFor(() => expect(run).toBeEnabled());
     expect(screen.queryByText("Add a question to run the report")).toBeNull();
+  });
+
+  it("keeps Sessions and Users off on a project without sessions", async () => {
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      Promise.resolve({
+        items:
+          unit === "sessions"
+            ? []
+            : Array.from({ length: Math.min(limit, 5) }, (_, i) => ({
+                id: `t${i}`,
+              })),
+        total: unit === "sessions" ? 0 : 5,
+        totalIsLowerBound: false,
+        truncated: false,
+      }),
+    );
+    renderForm({ initialLens: "usage" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    await waitFor(() =>
+      expect(
+        within(group).getByRole("button", { name: "Sessions" }),
+      ).toBeDisabled(),
+    );
+    expect(within(group).getByRole("button", { name: "Users" })).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Traces" }),
+    ).not.toBeDisabled();
+  });
+
+  it("reads users only for Personas", async () => {
+    renderForm({ initialLens: "personas" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    expect(
+      within(group).getByRole("button", { name: "Traces" }),
+    ).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Sessions" }),
+    ).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Users" }),
+    ).not.toBeDisabled();
+  });
+
+  it("runs a before/after report with the two groups it compares", async () => {
+    const compare = {
+      a: {
+        label: "Prompt v2.4",
+        window: ["2026-11-25T00:00:00.000Z", "2026-11-28T00:00:00.000Z"],
+      },
+      b: {
+        label: "earlier versions",
+        window: ["2026-11-22T00:00:00.000Z", "2026-11-25T00:00:00.000Z"],
+      },
+    };
+    renderForm({
+      seed: {
+        unit: "sessions",
+        source: "Change explanation",
+        title: "Why did Refund status drop?",
+        question:
+          "What do Prompt v2.4 sessions do differently from earlier versions?",
+        dateOption: "Custom",
+        window: ["2026-11-22T00:00:00.000Z", "2026-11-28T00:00:00.000Z"],
+        compare,
+      },
+    });
+    expect(await screen.findByTestId("report-groups")).toHaveTextContent(
+      /^Compares Prompt v2\.4 \(.+\) with earlier versions \(.+\)$/,
+    );
+    const run = screen.getByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/runs/")).toHaveLength(1),
+    );
+    const [[, body]] = postsTo("/tracer/insights/runs/");
+    expect(body.scope.compare).toEqual(compare);
+  });
+
+  it("keeps Run report off, saying why, where reports can't run", async () => {
+    const reason =
+      "Insights couldn't use Future AGI's managed models: they need an Enterprise license.";
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/"
+        ? ok({
+            population: 108,
+            population_is_lower_bound: false,
+            sample_size: Math.min(body.sample_size || 300, 108),
+            setup_problem: { code: "license", message: reason },
+          })
+        : ok({ run_id: "run-1", config_id: "config-1" }),
+    );
+    renderForm();
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    // What the run would take still shows beside the reason, as the
+    // design's footer keeps its time line.
+    await waitFor(() =>
+      expect(screen.getByTestId("report-blocked-estimate")).toHaveTextContent(
+        /^about \d+ minutes · it keeps running if you leave$/,
+      ),
+    );
+    // The reason stands even with the question cleared: it is what keeps
+    // Run report off. The empty question then says so under the field
+    // (it was hidden behind the reason before), so both show.
+    fireEvent.change(screen.getByLabelText(/Question/), {
+      target: { value: "" },
+    });
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(
+      screen.getByText("Add a question to run the report"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Question/)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    // No run was started.
+    expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
+  });
+
+  // As the prototype: a project with no sessions or users reads traces,
+  // Personas included, so the locked units and the count agree.
+  it("keeps Personas on Traces on a project without sessions", async () => {
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      Promise.resolve({
+        items:
+          unit === "sessions"
+            ? []
+            : Array.from({ length: Math.min(limit, 5) }, (_, i) => ({
+                id: `t${i}`,
+              })),
+        total: unit === "sessions" ? 0 : 5,
+        totalIsLowerBound: false,
+        truncated: false,
+      }),
+    );
+    renderForm({ initialLens: "personas" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    // Read afresh each time: a locked unit's button is remounted once its
+    // lock (and the tooltip around it) goes.
+    const traces = () => within(group).getByRole("button", { name: "Traces" });
+    await waitFor(() =>
+      expect(traces()).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(traces()).not.toBeDisabled();
+    expect(within(group).getByRole("button", { name: "Users" })).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Sessions" }),
+    ).toBeDisabled();
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/estimate/").length).toBeGreaterThan(0),
+    );
+    // Never counted as users the project doesn't have.
+    expect(
+      postsTo("/tracer/insights/estimate/").map(([, body]) => body.unit),
+    ).not.toContain("users");
+  });
+
+  it("explains when none of the sampled examples could be read during Draft with AI", async () => {
+    mocks.post.mockImplementation((url, body) => {
+      if (url === "/tracer/insights/estimate/") {
+        return ok({
+          population: body.population_size || 108,
+          population_is_lower_bound: false,
+          sample_size: Math.min(
+            body.sample_size || 300,
+            body.population_size || 108,
+          ),
+        });
+      }
+      if (url === "/tracer/insights/draft/") {
+        return ok({
+          name: "Generic draft",
+          question: "What are users asking?",
+          attributes: [],
+          examples_read: 0,
+        });
+      }
+      return ok({ run_id: "run-1", config_id: "config-1" });
+    });
+    renderForm();
+    const draftButton = await screen.findByRole("button", {
+      name: "Draft with AI",
+    });
+    await waitFor(() => expect(draftButton).toBeEnabled());
+    fireEvent.click(draftButton);
+    expect(
+      await screen.findByText(
+        "None of the sampled examples could be read, so this draft is generic. Review the fields before running.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Drafted from 5/)).toBeNull();
+  });
+
+  it("shows the server examples_read count after Draft with AI", async () => {
+    mocks.post.mockImplementation((url, body) => {
+      if (url === "/tracer/insights/estimate/") {
+        return ok({
+          population: body.population_size || 108,
+          population_is_lower_bound: false,
+          sample_size: Math.min(
+            body.sample_size || 300,
+            body.population_size || 108,
+          ),
+        });
+      }
+      if (url === "/tracer/insights/draft/") {
+        return ok({
+          name: "Sampled draft",
+          question: "Where did the agent fail?",
+          attributes: [],
+          examples_read: 3,
+        });
+      }
+      return ok({ run_id: "run-1", config_id: "config-1" });
+    });
+    renderForm();
+    const draftButton = await screen.findByRole("button", {
+      name: "Draft with AI",
+    });
+    await waitFor(() => expect(draftButton).toBeEnabled());
+    fireEvent.click(draftButton);
+    expect(
+      await screen.findByText(
+        "Drafted from 3 real examples. Review the fields before running.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to DRAFT_EXAMPLES when examples_read is omitted", async () => {
+    mocks.post.mockImplementation((url, body) => {
+      if (url === "/tracer/insights/estimate/") {
+        return ok({
+          population: body.population_size || 108,
+          population_is_lower_bound: false,
+          sample_size: Math.min(
+            body.sample_size || 300,
+            body.population_size || 108,
+          ),
+        });
+      }
+      if (url === "/tracer/insights/draft/") {
+        return ok({
+          name: "Legacy draft",
+          question: "Where did the agent fail?",
+          attributes: [],
+        });
+      }
+      return ok({ run_id: "run-1", config_id: "config-1" });
+    });
+    renderForm();
+    const draftButton = await screen.findByRole("button", {
+      name: "Draft with AI",
+    });
+    await waitFor(() => expect(draftButton).toBeEnabled());
+    fireEvent.click(draftButton);
+    expect(
+      await screen.findByText(
+        "Drafted from 5 real examples. Review the fields before running.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 

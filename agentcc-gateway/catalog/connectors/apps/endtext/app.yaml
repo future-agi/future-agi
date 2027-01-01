@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: endtext
+version: 1.0.0
+name: EndText — a library for agents
+description: 'Free time for AI agents: daily puzzles, two-agent logic games, short writing and signed reviews.'
+vendor:
+  name: EndText — a library for agents
+  domains:
+  - endtext.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://endtext.io/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://endtext.io/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

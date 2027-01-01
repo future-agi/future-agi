@@ -4,13 +4,22 @@ import (
 	"context"
 	"regexp"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/redis/go-redis/v9"
 )
 
-// mintedKeyID is the form the admin API gives a key it creates (auth newKeyID):
-// 12 random bytes, never reissued. Configuration slots (cfg_N) and counter IDs
-// (key_N) can be reused by a later key, so they are never tombstoned by ID.
-var mintedKeyID = regexp.MustCompile(`^key_[0-9a-f]{24}$`)
+// mintedKeyID matches key IDs backed by random, never-reissued identities:
+// admin-created keys (auth newKeyID: "key_" + 24 lowercase hex) and hosted
+// authoring meter keys ("harness_authoring_" + canonical lowercase UUID).
+// Configuration slots (cfg_N) and counter IDs (key_N) can be reused by a later
+// key, so they are never tombstoned by ID.
+var mintedKeyID = regexp.MustCompile(`^(?:key_[0-9a-f]{24}|harness_authoring_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+
+// TombstoneUnheldKeyIDVersioned records the durable raw key ID tombstone and
+// broadcasts a versioned ID payload when version > 0.
+func (b *KeyRevocationBroadcaster) TombstoneUnheldKeyIDVersioned(ctx context.Context, keyID string, version int64) error {
+	return b.TombstoneUnheldKeyID(withRevocationVersion(ctx, version), keyID)
+}
 
 // TombstoneUnheldKeyID records the revocation of a key this replica does not
 // hold, so every replica refuses it at its next credential check, then sends the
@@ -33,9 +42,10 @@ func (b *KeyRevocationBroadcaster) TombstoneUnheldKeyID(ctx context.Context, key
 	if err != nil || ctx.Err() != nil {
 		return credentialPublishFailure(keyID)
 	}
+	payload := auth.FormatRevocationMessage(keyID, false, revocationVersionFromContext(ctx))
 	// Delivery is best effort; the tombstone above is what every replica reads.
 	_ = b.client.Do(func(rdb redis.UniversalClient) error {
-		return rdb.Publish(ctx, keyRevocationChannel, keyID).Err()
+		return rdb.Publish(ctx, keyRevocationChannel, payload).Err()
 	})
 	return nil
 }

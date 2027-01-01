@@ -1,10 +1,9 @@
 import { Box } from "@mui/material";
+import PropTypes from "prop-types";
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
 import { useParams } from "react-router";
+import { useAgentTestAnalytics } from "src/api/agent-definition/agentDefinitions";
 import EvalsCardGraphs from "src/sections/develop-detail/DatasetSummaryTab/EvalsCard/EvalsCardGraphs";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import CustomAgentTabs from "../CustomAgentTabs";
 
 const ANALYTICS_MODES = [
@@ -19,28 +18,18 @@ const ANALYTICS_MODES = [
   },
 ];
 
-const PerformanceAnalyticsView = () => {
+const PerformanceAnalyticsView = ({ versionId }) => {
   const [analyticsMode, setAnalyticsMode] = useState("Test");
   const handleAnalyticsModeChange = (_event, newAnalyticsMode) => {
     if (newAnalyticsMode !== null && newAnalyticsMode !== undefined) {
       setAnalyticsMode(newAnalyticsMode);
     }
   };
-  const { selectedVersion } = useAgentDetailsStore();
   const { agentDefinitionId } = useParams();
-
-  const { data, isPending, isLoading } = useQuery({
-    queryKey: ["test-analytics", selectedVersion],
-    queryFn: () =>
-      axios.get(
-        endpoints.agentDefinitions.getTestAnalytics(
-          agentDefinitionId,
-          selectedVersion,
-        ),
-      ),
-    enabled: !!agentDefinitionId && !!selectedVersion,
-    select: (e) => e?.data?.result || [],
-  });
+  const { data, isPending, isLoading } = useAgentTestAnalytics(
+    agentDefinitionId,
+    versionId,
+  );
 
   return (
     <Box display="flex" flexDirection="column" gap={2} px={2} py={1}>
@@ -60,6 +49,10 @@ const PerformanceAnalyticsView = () => {
       />
     </Box>
   );
+};
+
+PerformanceAnalyticsView.propTypes = {
+  versionId: PropTypes.string,
 };
 
 export default PerformanceAnalyticsView;

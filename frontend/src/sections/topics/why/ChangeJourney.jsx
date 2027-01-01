@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Chip,
   Collapse,
   IconButton,
   Link,
@@ -14,7 +13,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import TopicExamples from "./TopicExamples";
-import { formatValue, unitOf } from "./whyApi";
+import {
+  changeDayWindows,
+  comparesStretches,
+  dailyOnset,
+  formatPair,
+  formatValue,
+  unitOf,
+} from "./whyApi";
+import { rescoredResult } from "./whyRescore";
 
 const dimensions = {
   code_sha: "Code revision",
@@ -43,8 +50,10 @@ const symptomNames = {
   partially_resolved: "Partly resolved",
 };
 const missing = {
-  too_large:
-    "Too many records for a full version comparison. Choose a narrower time window.",
+  // The server compares the records nearest the change when there are more
+  // than it reads: this is one hour or day with more on its own, or a
+  // snapshot from before it did. Nothing on the page can narrow the window.
+  too_large: "Too many records to compare versions around this change.",
   population_changed:
     "The source records changed or are incomplete. Version comparisons are unavailable.",
   no_versions: "No version identifiers were recorded in this selection.",
@@ -102,110 +111,46 @@ function safeURL(raw) {
     return null;
   }
 }
-// A deployment recorded in the report can differ even when the project has
-// no event integration for its lane. Keep the two kinds of evidence separate.
-export function observedHeadline(steps) {
-  const changes = steps[0]?.changes || [];
-  const row =
-    ["tool_name", "prompt_version", "model", "code_sha"]
-      .map((key) => changes.find((r) => r.key === key))
-      .find(Boolean) || changes[0];
-  if (!row) return "Version changes observed";
-  const name = dimensions[row.key] || row.key;
-  const next = label(row.after.label, row.key);
-  if (row.before.n !== row.before.total || row.after.n !== row.after.total) {
-    return (
-      name +
-      " · " +
-      next +
-      " rose from " +
-      pct(100 * row.from_share) +
-      " to " +
-      pct(100 * row.to_share) +
-      " of known values"
-    );
+const bucketMs = (hour) => (hour ? 3600000 : 86400000);
+
+/**
+ * The level before the change (`side` 0) or the one it moved to (1), as the
+ * title gives it: the change's own two stretches. A stretch that counts its
+ * sessions (`n`) was read over all of them at once, from its first minute to
+ * its last. A snapshot saved before the server kept to these averages every
+ * level before the change, or since it, the ones it came back to included.
+ */
+function titled(result, period, side, hour) {
+  const level = result?.change?.segments?.[side];
+  if (!Number.isFinite(level?.mean)) return period;
+  if (Number.isFinite(level.n)) {
+    const { mean: value, n, start, end } = level;
+    return { ...period, value, n, start, last: Date.parse(end) + 1000 };
   }
-  const returning = steps[1]?.changes?.find(
-    (r) =>
-      r.key === row.key &&
-      r.before.label === row.after.label &&
-      r.before.n === r.before.total &&
-      r.after.n === r.after.total,
-  );
-  const sequence =
-    name + " · " + label(row.before.label, row.key) + " → " + next;
-  if (!returning) return sequence;
-  return (
-    sequence +
-    " → " +
-    label(returning.after.label, row.key) +
-    (steps[1].kind === "recovery" ? " at recovery" : " on return")
-  );
+  const start = Date.parse(level.start);
+  const end = Date.parse(level.end) + bucketMs(hour);
+  const from = Date.parse(period.start);
+  if (!(start > from) && !(end < Date.parse(period.end))) return period;
+  const first = start > from ? start : from;
+  const points = result.series?.points ?? [];
+  const n = points
+    .filter((p) => Date.parse(p?.t) >= first)
+    .filter((p) => Date.parse(p.t) < end)
+    .reduce((sum, p) => sum + (Number(p.n) || 0), 0);
+  return {
+    ...period,
+    value: level.mean,
+    start: new Date(first).toISOString(),
+    end: new Date(end).toISOString(),
+    n,
+  };
 }
 
-export function ChangeSignals({ step, children }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Stack gap={1}>
-      <Stack {...inline}>
-        {[
-          ["Changed", step.changes || []],
-          ["Unchanged", step.stable || []],
-        ].map(
-          ([group, fields]) =>
-            fields.length > 0 && (
-              <Stack {...inline} key={group} sx={{ gap: 0.5 }}>
-                <Box sx={{ ...small, mr: 0.25 }}>{group}</Box>
-                {fields.map((r) => (
-                  <Tooltip
-                    key={r.key}
-                    title={r.label || r.before.label + " → " + r.after.label}
-                    describeChild
-                  >
-                    <Chip
-                      size="medium"
-                      tabIndex={0}
-                      label={dimensions[r.key] || r.key}
-                      sx={{
-                        bgcolor: "background.muted",
-                        color: r.label ? "text.secondary" : "text.primary",
-                      }}
-                    />
-                  </Tooltip>
-                ))}
-              </Stack>
-            ),
-        )}
-        <Button
-          size="small"
-          color="inherit"
-          aria-expanded={open}
-          endIcon={
-            <Iconify
-              icon={
-                open
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={13}
-            />
-          }
-          onClick={() => setOpen(!open)}
-        >
-          Attribution checks
-        </Button>
-      </Stack>
-      {open && children}
-    </Stack>
-  );
-}
-ChangeSignals.propTypes = {
-  step: PropTypes.object.isRequired,
-  children: PropTypes.node,
-};
-
-function Phase({ name, period, unit, tone, hour }) {
-  const last = Date.parse(period.end) - (hour ? 3600000 : 86400000);
+// `days` are the period's days as the rest of the page names them; by the
+// hour, or without them, its own first and last time. `text` is its level as
+// the title writes it.
+function Phase({ name, period, unit, tone, hour, days = "", text = null }) {
+  const last = period.last ?? Date.parse(period.end) - bucketMs(hour);
   const showRange = Number.isFinite(last) && last > Date.parse(period.start);
   const count = period.n;
 
@@ -224,12 +169,16 @@ function Phase({ name, period, unit, tone, hour }) {
           overflowWrap: "anywhere",
         }}
       >
-        {formatValue(period.value, unit, unit === "%" ? 1 : null)}
+        {text ?? formatValue(period.value, unit, unit === "%" ? 1 : null)}
       </Typography>
       <Box sx={fine}>
-        {date(period.start, hour)}
-        {showRange && " – " + date(new Date(last).toISOString(), hour)} · n=
-        {num(count)}
+        {(!hour && days) || (
+          <>
+            {date(period.start, hour)}
+            {showRange && " – " + date(new Date(last).toISOString(), hour)}
+          </>
+        )}{" "}
+        · n={num(count)}
       </Box>
     </Box>
   );
@@ -240,6 +189,8 @@ Phase.propTypes = {
   unit: PropTypes.string,
   tone: PropTypes.string,
   hour: PropTypes.bool,
+  days: PropTypes.string,
+  text: PropTypes.string,
 };
 function Revision({ value, field }) {
   return (
@@ -360,7 +311,55 @@ const columns = {
   typography: "s1",
   py: 1,
 };
-function Changes({ items, quality }) {
+// How the verdict was checked beyond timing, when its second check passed:
+// "same_days" for a cause compared with the sessions on the same days
+// without it, "rescore" for an eval change the same sessions re-scored by
+// both versions back, "mix" for a new kind of request split from the same
+// requests by topic. The journey's own record counts then add nothing to
+// the cause, and its caveats about timing would contradict the verdict.
+// Null for anything else.
+function provedBy(result) {
+  const checks = Array.isArray(result?.checks) ? result.checks : [];
+  const passed = checks.some(
+    (check) => check?.id === "same_days" && check?.state === "pass",
+  );
+  if (!passed) return null;
+  return PROOF_OF[result?.verdict?.kind] ?? null;
+}
+
+const PROOF_OF = { cause: "same_days", eval_changed: "rescore", mix: "mix" };
+const PROOF = {
+  same_days: {
+    title: "Compared on the same days",
+    note: "The cause above was compared with the sessions on the same days that did not have it.",
+  },
+  rescore: {
+    title: "Re-scored on the same sessions",
+    note: "The cause above was checked by scoring the same sessions with both versions of the eval.",
+  },
+  mix: {
+    title: "Split by kind of request",
+    note: "The cause above is a new kind of request, split from the same requests by topic.",
+  },
+};
+
+// The proof's title and note; a re-score's name what it scored by its own
+// word ("traces" for the project's number, "sessions" for a topic's).
+function proofText(proof, rescore) {
+  const words = PROOF[proof];
+  const unit = rescore?.unit;
+  if (proof !== "rescore" || typeof unit !== "string" || !unit.trim()) {
+    return words;
+  }
+  const noun = unit.trim();
+  return {
+    title: `Re-scored on the same ${noun}`,
+    note: `The cause above was checked by scoring the same ${noun} with both versions of the eval.`,
+  };
+}
+
+function Changes({ items, quality, compared = false }) {
+  if (!items.length && compared) return null;
   if (!items.length)
     return (
       <Typography variant="s1" color="text.secondary">
@@ -411,6 +410,7 @@ function Changes({ items, quality }) {
 Changes.propTypes = {
   items: PropTypes.array.isRequired,
   quality: PropTypes.string,
+  compared: PropTypes.bool,
 };
 
 export default function ChangeJourney({
@@ -427,12 +427,20 @@ export default function ChangeJourney({
   const first = saved?.transitions?.[0];
   const updated = explanation.recovery_evidence?.transitions?.[0];
   const second = updated || saved?.transitions?.[1];
-  const steps = [first, second].filter((s) => s?.before && s?.after);
+  // A return read from buckets that held no rows (n 0) is no evidence the
+  // number came back: an older snapshot read hours past its latest data as
+  // zero. Only the change itself is kept then.
+  const steps = [first, second].filter(
+    (s, i) => s?.before && s?.after && (i === 0 || s.after.n !== 0),
+  );
   if (!steps.length) return null;
   const selected = steps[choice] ? choice : 0;
   const step = steps[selected];
   const changes = Array.isArray(step.changes) ? step.changes : [];
   const stable = Array.isArray(step.stable) ? step.stable : [];
+  // The records the versions were read from: every one of both periods, or
+  // those nearest the change when there were more than one read takes.
+  const read = step.read ?? { before: step.before.n, after: step.after.n };
   const notes = (
     Array.isArray(explanation.change_context) ? explanation.change_context : []
   )
@@ -447,6 +455,31 @@ export default function ChangeJourney({
   const last = steps.length > 1 ? steps[1] : null;
   const unit = unitOf(explanation.result),
     hour = explanation.request?.window?.bucket === "hour";
+  // The days either side of the change, as the levels under the chart name
+  // them, and whether the levels were read over all of them at once.
+  const days = changeDayWindows(explanation);
+  const whole = comparesStretches(explanation.result);
+  // Two stretches that meet inside a day: the later one is drawn, and its
+  // level named, from the first whole day in it, so its start is that day too.
+  const firstDay =
+    whole && !hour && selected === 0 ? dailyOnset(explanation.result) : null;
+  const startsAt =
+    firstDay === null ? step.at : new Date(firstDay).toISOString();
+  const was = titled(explanation.result, steps[0].before, 0, hour);
+  const movedTo = titled(explanation.result, steps[0].after, 1, hour);
+  // Any unit but a rate keeps the digits that tell the two apart, as the
+  // title does: a cost of $0.0002, not "$0". Two rates have the same decimals:
+  // "75.2%" beside "70.0%", not "70%".
+  const rates = [was.value, movedTo.value].map((value) =>
+    Number(value).toFixed(1),
+  );
+  const tenths = rates.some((text) => !text.endsWith(".0"));
+  const [wasText, movedToText] =
+    unit !== "%"
+      ? formatPair(was.value, movedTo.value, unit)
+      : tenths
+        ? rates.map((text) => `${text}%`)
+        : [];
   const titles = [
     bad ? "What failed" : improved ? "What improved" : "What changed",
     bad ? "What changed at recovery" : "What changed on return",
@@ -455,6 +488,22 @@ export default function ChangeJourney({
     last && !updated && explanation.truth_status === "still_true";
   const tool = changes.find((c) => c.key === "tool_name");
   const concurrent = changes.find((c) => c.overlap);
+  // The cause was compared on the same days: the journey says that rather
+  // than doubt the verdict, and with no version shift of its own to show it
+  // is titled for that comparison.
+  // Only the failing step: at recovery the caveat is about which edit fixed
+  // it, which the comparison does not say.
+  // An eval change's re-score is read beside the snapshot, as the page's
+  // checks read it.
+  const proof =
+    selected === 0
+      ? provedBy(rescoredResult(explanation) ?? explanation.result)
+      : null;
+  const sameDays = Boolean(proof);
+  const compared = !changes.length && sameDays;
+  // A re-score says what it scored in its own word ("traces"), as its
+  // grid, flip bar and sign test do.
+  const proofWords = proof ? proofText(proof, explanation?.rescore) : null;
   const title =
     tool &&
     tool.after.n === tool.after.total &&
@@ -468,15 +517,19 @@ export default function ChangeJourney({
         ? changes.length === 1
           ? dimensions[changes[0].key] + " changed"
           : changes.length + " changes observed together"
-        : notes.length
-          ? "Recorded near the change"
-          : "No verified version difference";
+        : compared
+          ? proofWords.title
+          : notes.length
+            ? "Recorded near the change"
+            : "No verified version difference";
   const note =
     changes.length > 1 && !concurrent
       ? "These changes coincided. Their individual effects are unresolved."
       : concurrent
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
-        : "Timing and release notes alone cannot establish cause.";
+        : sameDays
+          ? proofWords.note
+          : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad
     ? "status.danger.fg"
     : improved
@@ -504,7 +557,13 @@ export default function ChangeJourney({
               : "Observed window"}{" "}
           · UTC
         </Box>
-        <Tooltip title="Averages of closed time buckets; n counts readings. Recovered: three readings back past the change's midpoint.">
+        <Tooltip
+          title={`${
+            whole
+              ? "Each level counts every reading of its days alike"
+              : "Averages of closed time buckets"
+          }; n counts readings. Recovered: the level is back past the change's midpoint, from the first bucket shown.`}
+        >
           <IconButton
             size="small"
             aria-label="How recovery is measured"
@@ -522,17 +581,21 @@ export default function ChangeJourney({
         }}
       >
         <Phase
-          period={steps[0].before}
+          period={was}
           unit={unit}
           name="Baseline"
           hour={hour}
+          days={days?.before}
+          text={wasText}
         />
         <Phase
-          period={steps[0].after}
+          period={movedTo}
           unit={unit}
           name={bad ? "Regression" : improved ? "Improved" : "After"}
           tone={firstTone}
           hour={hour}
+          days={days?.after}
+          text={movedToText}
         />
         {last && (
           <Phase
@@ -584,8 +647,12 @@ export default function ChangeJourney({
           </ButtonBase>
         ))}
         <Box sx={{ ...small, ml: "auto" }}>
-          {date(step.at, hour)} ·{" "}
-          {selected ? "Return detected" : "Change detected"}
+          {date(startsAt, hour)} ·{" "}
+          {selected
+            ? "Return detected"
+            : whole
+              ? "Later period starts"
+              : "Change detected"}
         </Box>
       </Stack>
       <Box
@@ -620,8 +687,8 @@ export default function ChangeJourney({
                     component="span"
                     sx={{ color: "text.primary", fontWeight: 500 }}
                   >
-                    {num(r.before)} / {num(step.before.n)} → {num(r.after)} /{" "}
-                    {num(step.after.n)}
+                    {num(r.before)} / {num(read.before)} → {num(r.after)} /{" "}
+                    {num(read.after)}
                   </Box>
                 </Stack>
               ))}
@@ -639,7 +706,19 @@ export default function ChangeJourney({
           )}
           <Box sx={small}>{note}</Box>
         </Stack>
-        <Changes items={changes} quality={step.quality} />
+        <Stack gap={0.5} sx={{ minWidth: 0 }}>
+          <Changes items={changes} quality={step.quality} compared={compared} />
+          {/* The symptoms beside it are counted in those records too. */}
+          {step.read && (!compared || step.symptoms?.length > 0) && (
+            <Box sx={fine} data-testid="why-journey-nearest">
+              {`${compared ? "Counted in" : "Versions read from"} the ${num(
+                read.before + read.after,
+              )} records ${
+                whole ? "of the whole days " : ""
+              }nearest the change.`}
+            </Box>
+          )}
+        </Stack>
       </Box>
       <Stack {...inline}>
         <Box

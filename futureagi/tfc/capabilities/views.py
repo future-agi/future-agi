@@ -30,10 +30,29 @@ from tfc.licensing.types import (
     derive_display_mode,
 )
 from tfc.utils.base_viewset import has_no_workspace_access
+from tfc.utils.default_on import on_unless_turned_off
 from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
+from tracer.services.export_storage import private_export_storage_refusal
 
 logger = structlog.get_logger(__name__)
+
+
+def apply_grants(features: dict) -> dict:
+    """Reports a feature another entitlement grants as the server enforces
+    it (``tfc.ee_gating.check_ee_feature``): allowed whenever the granting
+    entitlement is (Topics with Insights). A feature its own entitlement
+    allows, or whose granter is denied, keeps its own answer."""
+    from tfc.ee_gating import granted_features
+
+    for feature_id, granter_id in granted_features():
+        entry = features.get(feature_id)
+        granter = features.get(granter_id)
+        if not entry or not granter or entry["allowed"] or not granter["allowed"]:
+            continue
+        entry["allowed"] = True
+        entry["reason_code"] = None
+    return features
 
 
 class CapabilitiesView(APIView):
@@ -79,6 +98,7 @@ class CapabilitiesView(APIView):
                 "requires_network": decision.requires_network,
                 "oss_baseline": feature_def.oss_baseline,
             }
+        apply_grants(features)
 
         # Custom code evaluations follow the deployment's switch, the same one
         # the evaluator reads; when off, the entry carries its sentence. It is a
@@ -114,6 +134,42 @@ class CapabilitiesView(APIView):
                 else {"reason": HUGGINGFACE_IMPORT_UNAVAILABLE}
             ),
         }
+
+        # Observe exports need file storage that keeps them private; this is the
+        # check that refuses the export request, so the app never offers one.
+        export_refusal = private_export_storage_refusal()
+        features["observe_exports"] = {
+            "kind": FEATURE_KIND_SERVICE,
+            "display_name": "Observe exports",
+            "allowed": export_refusal is None,
+            "reason_code": None
+            if export_refusal is None
+            else DenialReason.SERVICE_UNAVAILABLE.value,
+            "requires_network": False,
+            "oss_baseline": True,
+            **({} if export_refusal is None else {"reason": export_refusal}),
+        }
+
+        # Stars follow the switch their own route reads. Metadata saves with the
+        # dataset's settings on every install.
+        for feature_id, display_name, available in (
+            (
+                "dataset_stars",
+                "Star datasets",
+                on_unless_turned_off("DSX_DATASET_STARS_ENABLED"),
+            ),
+            ("dataset_metadata", "Dataset metadata", True),
+        ):
+            features[feature_id] = {
+                "kind": FEATURE_KIND_SERVICE,
+                "display_name": display_name,
+                "allowed": available,
+                "reason_code": None
+                if available
+                else DenialReason.SERVICE_UNAVAILABLE.value,
+                "requires_network": False,
+                "oss_baseline": True,
+            }
 
         response_data: dict[str, object] = {
             "deployment_flavor": flavor.value,
@@ -176,7 +232,7 @@ class CapabilitiesView(APIView):
             if service.get_deployment_flavor() == DeploymentFlavor.CLOUD:
                 return LicenseState.NOT_APPLICABLE
             return LicenseState.MISSING
-        return snapshot.state
+        return snapshot.live_state()
 
     def _get_license_details(self) -> dict | None:
         snapshot = service.get_license_snapshot()
@@ -197,7 +253,7 @@ class CapabilitiesView(APIView):
             if snapshot.grace_ends_at
             else None,
             "features_count": len(snapshot.features),
-            "state": snapshot.state.value,
+            "state": snapshot.live_state().value,
         }
 
     def _get_instance_id(self) -> str | None:

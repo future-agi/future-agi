@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cigro-mcp
+version: 1.0.0
+name: Cigro — Korean E-commerce Analytics & Contribution Margin.
+description: Analyze Korean e-commerce sales, ad spend, ROAS, COGS and contribution margin across 40+ channels.
+vendor:
+  name: Cigro — Korean E-commerce Analytics & Contribution Margin.
+  domains:
+  - cigro.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.cigro.io/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.cigro.io/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

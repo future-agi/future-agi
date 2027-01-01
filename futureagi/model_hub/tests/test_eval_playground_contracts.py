@@ -1,4 +1,6 @@
 import json
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from rest_framework import status
@@ -14,6 +16,7 @@ from model_hub.models.error_localizer_model import (
 from model_hub.models.evals_metric import EvalSettings, EvalTemplate, Feedback
 from model_hub.serializers.contracts import EvalApiLogTableQuerySerializer
 from model_hub.views.separate_evals import create_column_config_playground
+from tfc.middleware.workspace_context import restored_workspace_context
 
 usage_models = pytest.importorskip("ee.usage.models.usage", reason="requires ee/")
 APICallLog = usage_models.APICallLog
@@ -194,6 +197,109 @@ def test_eval_playground_feedback_recalculate_updates_feedback_and_schedules_rer
     assert scheduled["kwargs"] == {
         "input_data_types": {"output": "text", "expected": "text"}
     }
+
+
+@pytest.fixture
+def private_run(auth_client, monkeypatch, user):
+    """A playground run in a private workspace; yields its feedback poster."""
+    private = Workspace.objects.create(
+        name="Private feedback workspace",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    template = _create_code_eval_template(
+        user.organization, private, name="private-workspace-feedback"
+    )
+    log = APICallLog.objects.create(
+        organization=user.organization,
+        workspace=private,
+        status=APICallStatusChoices.SUCCESS.value,
+        cost=0,
+        source=SourceChoices.EVAL_PLAYGROUND.value,
+        source_id=str(template.id),
+        config=json.dumps(
+            {
+                "required_keys": ["output"],
+                "mappings": {"output": "wrong"},
+                "input_data_types": {"output": "text"},
+            }
+        ),
+    )
+    embedder = Mock()
+    monkeypatch.setattr(
+        "model_hub.views.separate_evals.EmbeddingManager", lambda: embedder
+    )
+    auth_client.set_workspace(private)
+
+    def post(value):
+        response = auth_client.post(
+            "/model-hub/eval-playground/feedback/",
+            {
+                "log_id": str(log.log_id),
+                "action_type": "retune",
+                "value": value,
+                "explanation": f"should be {value}",
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return response.data["result"]["feedback_id"]
+
+    return SimpleNamespace(
+        workspace=private, template=template, log=log, embedder=embedder, post=post
+    )
+
+
+@pytest.mark.django_db
+def test_playground_feedback_belongs_to_the_workspace_of_its_run(
+    auth_client, private_run
+):
+    feedback_id = private_run.post("failed")
+    # Feedback on the same run again edits it instead of adding a second one.
+    assert private_run.post("passed") == feedback_id
+
+    feedback = Feedback.no_workspace_objects.get(source_id=str(private_run.log.log_id))
+    assert (str(feedback.id), feedback.value) == (feedback_id, "passed")
+    assert feedback.workspace_id == private_run.workspace.id
+    # The stored example carries the same workspace, so later runs find it.
+    stored = private_run.embedder.data_formatter.call_args_list
+    assert [call.kwargs["workspace_id"] for call in stored] == [
+        private_run.workspace.id,
+        private_run.workspace.id,
+    ]
+
+    listed = auth_client.get(
+        f"/model-hub/eval-templates/{private_run.template.id}/feedback-list/"
+    )
+    assert listed.status_code == status.HTTP_200_OK
+    assert [item["id"] for item in listed.data["result"]["items"]] == [feedback_id]
+
+
+@pytest.mark.django_db
+def test_playground_feedback_saved_without_a_workspace_takes_its_runs_workspace(
+    private_run, user
+):
+    # A new row takes the bound workspace. It stays without one only when none is
+    # bound, as for an organization Admin with no default workspace.
+    with restored_workspace_context(workspace=None):
+        saved = Feedback.objects.create(
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(private_run.log.log_id),
+            eval_template=private_run.template,
+            user=user,
+            value="failed",
+            organization=user.organization,
+            workspace=None,
+        )
+    assert Feedback.no_workspace_objects.get(id=saved.id).workspace_id is None
+
+    assert private_run.post("passed") == str(saved.id)
+
+    feedback = Feedback.no_workspace_objects.get(source_id=saved.source_id)
+    assert feedback.workspace_id == private_run.workspace.id
+    assert feedback.value == "passed"
 
 
 @pytest.mark.django_db

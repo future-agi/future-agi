@@ -32,9 +32,14 @@ import {
   useIssueEpochs,
 } from "src/api/errorFeed/epochFromIssue";
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
+import { errorTypeLabel } from "../errorTypeLabel";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
-import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
+import {
+  DEFAULT_TIME_RANGE,
+  selectHasAttributeFilters,
+  useErrorFeedStore,
+} from "../store";
 import {
   ERROR_FEED_DETAIL_TIMER,
   ERROR_FEED_TAB_TIMER,
@@ -60,15 +65,7 @@ const humanizeTime = (iso) => {
 };
 
 function ErrorTypeTag({ type }) {
-  const shortType = type
-    .replace(/Error$/, "")
-    // Only split camelCase boundaries (lowercase→uppercase). The old
-    // `/([A-Z])/g` inserted a space before every capital, which is a no-op
-    // on already-spaced strings like "Tool Selection Errors" (HTML collapses
-    // the doubled space) but visibly breaks acronyms with no existing space,
-    // e.g. "KB Groundedness" -> "K B Groundedness".
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .trim();
+  const shortType = errorTypeLabel(type);
   return (
     <Tooltip arrow title={`Error type: ${shortType}`}>
       <Typography
@@ -143,7 +140,7 @@ const COLUMNS = [
   { id: "status", label: "Status", sortable: false, width: 120 },
   {
     id: "traceCount",
-    label: "Events",
+    label: "Traces",
     sortable: true,
     width: 76,
     align: "right",
@@ -488,7 +485,7 @@ EmptyState.propTypes = {
   colSpan: PropTypes.number,
 };
 
-// ── no Observe projects (TH-8209) ──────────────────────────────────────────
+// ── no Observe projects (error-feed-read) ──────────────────────────────────────────
 // Shown only when the Observe catalog is empty AND the feed itself returned
 // nothing for the current scope. Reuses the table's in-table block treatment
 // and the existing Observe route; it is not an error.
@@ -556,7 +553,7 @@ function NoProjectsState({ colSpan = COLUMN_COUNT }) {
 }
 NoProjectsState.propTypes = { colSpan: PropTypes.number };
 
-// ── failed read (TH-8209) ──────────────────────────────────────────────────
+// ── failed read (error-feed-read) ──────────────────────────────────────────────────
 // A failed list or catalog read must never render success copy. Same Alert +
 // Retry pattern as the Observe page's tab error state.
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
@@ -613,12 +610,23 @@ export default function ErrorFeedTable({
   } = useErrorFeedStore();
 
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
+  // Keep the scan-off explanation for every window, but active scanning status
+  // describes the broader project catalog rather than a narrowed time window.
+  const displayScanEmptyState =
+    timeRange === DEFAULT_TIME_RANGE ||
+    scanEmptyState?.kind !== SCAN_EMPTY_KIND.SCANNING
+      ? scanEmptyState
+      : null;
   const isFiltered =
     hasAttributeFilters ||
     (Boolean(selectedProject) &&
-      (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
+      (!displayScanEmptyState ||
+        displayScanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  const selectedOnPage = rows.filter((r) =>
+    selected?.includes(r.cluster_id),
+  ).length;
   const allVoiceRows = useMemo(
     () => rows.length > 0 && rows.every((r) => r.modality === "voice"),
     [rows],
@@ -684,9 +692,9 @@ export default function ErrorFeedTable({
                   <Checkbox
                     size="small"
                     indeterminate={
-                      selected.length > 0 && selected.length < rows.length
+                      selectedOnPage > 0 && selectedOnPage < rows.length
                     }
-                    checked={rows.length > 0 && selected.length === rows.length}
+                    checked={rows.length > 0 && selectedOnPage === rows.length}
                     onChange={(e) =>
                       onSelectAll(
                         e.target.checked,
@@ -758,7 +766,7 @@ export default function ErrorFeedTable({
               <EmptyState
                 filtered={isFiltered}
                 timeRange={timeRange}
-                scanEmptyState={scanEmptyState}
+                scanEmptyState={displayScanEmptyState}
                 onConfigureProject={onConfigureProject}
                 onRetry={onRetry}
                 colSpan={columnCount}
@@ -915,7 +923,7 @@ export default function ErrorFeedTable({
                       </Tooltip>
                     </TableCell>
 
-                    {/* Events */}
+                    {/* Traces (an issue's events can be more: see its page) */}
                     <TableCell align="right">
                       <Typography
                         typography="s2_1"
@@ -956,7 +964,7 @@ export default function ErrorFeedTable({
                       <ErrorTrendSparkline
                         data={row.trends}
                         days={7}
-                        totalEvents={row.trace_count}
+                        total={row.events_7d}
                       />
                     </TableCell>
 

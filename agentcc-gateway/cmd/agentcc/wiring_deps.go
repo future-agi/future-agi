@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -16,11 +17,13 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
+	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolcatalog"
 )
@@ -35,11 +38,13 @@ type wiringDeps struct {
 	registry       *providers.Registry
 	redis          *redisstate.Client // nil without Redis
 	stateRedis     *redisstate.Client // redis's pool with the state stores' own breaker; nil without Redis
+	stateRoot      *statedir.Root     // nil when Redis keeps state or state_dir is unset/unusable
 	keyStore       *auth.KeyStore
 	tenantStore    *tenant.Store
 	catalogStore   *catalog.Store
 	catalogSources []catalog.Source
 	creditStore    *redisstate.CreditStore // nil without Redis
+	quota          *quotaplugin.Plugin     // nil without Redis
 
 	// plugins is the pipeline being assembled; inits append to it.
 	plugins []pipeline.Plugin
@@ -50,6 +55,8 @@ type wiringDeps struct {
 	creditsPlugin *creditsplugin.Plugin
 	// mcpCreditsDrain flushes pending MCP settlements before Redis closes on shutdown.
 	mcpCreditsDrain func(context.Context) (before, remaining int)
+	// capabilitySettlementsDrain flushes pending capability settlements before Redis closes on shutdown.
+	capabilitySettlementsDrain func(context.Context) (before, remaining int)
 	// spendGuard is the managed spend velocity/anomaly guard (spendguard).
 	spendGuard *spendguard.Guard
 	// keyScopeSpend tracks scoped-key spend budgets (keyscope).
@@ -78,12 +85,13 @@ type wiringDeps struct {
 	events      models.EventSink                  // the log flusher
 
 	// Set before the afterServer callbacks run. main remains the OTel shutdown owner.
-	otelPlugin *otelplugin.Plugin
-	metrics    *metrics.Registry
-	engine     *pipeline.Engine
-	server     *server.Server
-	handlers   *server.Handlers
-	ctx        context.Context // cancelled when shutdown begins
+	alertSender *alertpkg.Sender
+	otelPlugin  *otelplugin.Plugin
+	metrics     *metrics.Registry
+	engine      *pipeline.Engine
+	server      *server.Server
+	handlers    *server.Handlers
+	ctx         context.Context // cancelled when shutdown begins
 
 	step    string // the init running now, for error messages
 	pending []pendingWiring
@@ -98,7 +106,12 @@ type pendingWiring struct {
 // from the model database, no model health, and events dropped until the log
 // flusher takes them.
 func (d *wiringDeps) seedInjected(modelDB func() *modeldb.ModelDB) {
-	d.prices = server.ModelDBPriceLookup(modelDB)
+	d.prices = server.ModelDBPriceLookup(modelDB, func(providerID string) string {
+		if d.handlers == nil {
+			return ""
+		}
+		return d.handlers.ConfigPriceTable(providerID)
+	})
 	d.priced = server.ModelDBPriced(modelDB)
 	d.modelHealth = routing.NoModelHealth
 	d.events = models.DiscardEvents

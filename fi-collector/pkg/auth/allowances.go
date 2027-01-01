@@ -48,6 +48,13 @@ var dimensionEntitlements = map[string]dimensionEntitlementSpec{
 	},
 }
 
+// newOrgFeature is the usage_planentitlement feature that says whether an
+// organization existed before Pricing V2 (written by the usage migration 0049 and by
+// ee.cloud.billing.existing_companies). Only value_bool = false makes it a new one. Any
+// other organization keeps the monthly allowances of the free plan it joined, which
+// are freeTierAllowances, where the plan default is lower now.
+const newOrgFeature = "existed_before_pricing_v2"
+
 // parseQuotaAllowance parses a numeric quota limit from Redis (matching
 // publish_quotas_for_org float strings like "50000.0", "-1.0", "1e+09", "0").
 // Rejects empty strings, non-numbers, NaN, and Inf.
@@ -116,7 +123,8 @@ func allowanceCacheKey(orgID, plan, dimension string) string {
 //     honoring explicit 0 as strict zero cap and <0 as unlimited).
 //  2. Process-level static overrides (FI_FREE_TIER_ALLOWANCES_JSON / SetAllowanceOverrides).
 //  3. Canonical PostgreSQL usage_planentitlement (per-org override -> plan default),
-//     cached in Redis under allowance:{org}:{plan}:{dimension} for 5 minutes.
+//     cached in Redis under allowance:{org}:{plan}:{dimension} for 5 minutes. A
+//     lower plan default does not apply to an org from before Pricing V2.
 //  4. Static freeTierAllowances fallback when no external source defines a cap.
 func (m *Metering) resolveHardCapAllowance(
 	ctx context.Context,
@@ -172,7 +180,14 @@ func (m *Metering) lookupEntitlementAllowance(
 		}
 	}
 
-	const q = `SELECT value_int FROM usage_planentitlement
+	const q = `SELECT value_int,
+			organization_id IS NULL AND NOT EXISTS (
+				SELECT 1 FROM usage_planentitlement mark
+				WHERE mark.organization_id = $3
+				  AND mark.feature = $5
+				  AND mark.value_bool = false
+			)
+		FROM usage_planentitlement
 		WHERE deleted = false
 		  AND value_int IS NOT NULL
 		  AND feature = ANY($1)
@@ -181,9 +196,12 @@ func (m *Metering) lookupEntitlementAllowance(
 		ORDER BY (organization_id IS NOT NULL) DESC, (plan = $4) DESC, updated_at DESC
 		LIMIT 1`
 
-	var valueInt int64
+	var (
+		valueInt     int64
+		keepsOldPlan bool
+	)
 	pgCtx, pgCancel := context.WithTimeout(ctx, planLookupTimeout)
-	err = m.pg.QueryRow(pgCtx, q, spec.features, entitlementPlanCandidates(plan), orgID, plan).Scan(&valueInt)
+	err = m.pg.QueryRow(pgCtx, q, spec.features, entitlementPlanCandidates(plan), orgID, plan, newOrgFeature).Scan(&valueInt, &keepsOldPlan)
 	pgCancel()
 	if err != nil {
 		if isUndefinedTableError(err) {
@@ -201,8 +219,63 @@ func (m *Metering) lookupEntitlementAllowance(
 	}
 
 	allowance := scaleEntitlementValue(valueInt, spec.multiplier)
+	if kept := freeTierAllowances[dimension]; keepsOldPlan && allowance >= 0 && allowance < kept {
+		allowance = kept
+	}
 	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
 	_ = m.rdb.SetEx(setCtx, cacheKey, strconv.FormatInt(allowance, 10), allowanceCacheTTL).Err()
 	setCancel()
 	return allowance, true, nil
+}
+
+// isFromBeforePricingV2 reports whether the organization existed before Pricing
+// V2 according to newOrgFeature ("existed_before_pricing_v2"). Only a row with
+// value_bool = false marks a newer organization (including deleted rows, matching
+// lookupEntitlementAllowance); absent or true counts as pre-Pricing-V2 and keeps
+// monthly allowances. The answer is cached in Redis under existing_org:{org} for
+// 5 minutes. When PostgreSQL is not configured (m.pg == nil) or the entitlement
+// table is absent, it defaults to true without caching.
+func (m *Metering) isFromBeforePricingV2(ctx context.Context, orgID string) (bool, error) {
+	cacheKey := fmt.Sprintf("existing_org:%s", orgID)
+
+	getCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	cached, err := m.rdb.Get(getCtx, cacheKey).Result()
+	cancel()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return false, counterStoreErr("existing organization cache read", err)
+	}
+	if cached != "" {
+		return cached == "1", nil
+	}
+
+	if m.pg == nil {
+		return true, nil
+	}
+
+	const q = `SELECT NOT EXISTS (
+		SELECT 1 FROM usage_planentitlement
+		WHERE organization_id = $1
+		  AND feature = $2
+		  AND value_bool = false
+	)`
+
+	var existing bool
+	pgCtx, pgCancel := context.WithTimeout(ctx, planLookupTimeout)
+	err = m.pg.QueryRow(pgCtx, q, orgID, newOrgFeature).Scan(&existing)
+	pgCancel()
+	if err != nil {
+		if isUndefinedTableError(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("existing organization lookup: %w", err)
+	}
+
+	value := "0"
+	if existing {
+		value = "1"
+	}
+	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
+	_ = m.rdb.SetEx(setCtx, cacheKey, value, allowanceCacheTTL).Err()
+	setCancel()
+	return existing, nil
 }

@@ -3,7 +3,7 @@
 schema: "connector-manifest/v1#provider"
 app: medusa
 id: api-key
-version: 1.1.0
+version: 1.2.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -44,3 +44,77 @@ sources:
   - fact: auth.credentialParts
     url: https://docs.medusajs.com/learn/introduction/build-with-llms-ai/docs-mcp-server
     fetchedAt: 2026-11-09
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Medusa-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "deployment.succeeded"
+      description: "A deployment completed successfully."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Medusa-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+    - event: "deployment.failed"
+      description: "A deployment failed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Medusa-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+    - event: "build.failed"
+      description: "A build failed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Medusa-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.medusajs.com/cloud/webhooks/reference", fetchedAt: 2026-12-31 }

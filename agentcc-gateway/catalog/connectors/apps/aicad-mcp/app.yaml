@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aicad-mcp
+version: 1.0.0
+name: AI CAD Hub MCP
+description: 'Parametric CAD MCP server & CLI: export watertight STL, exact B-rep STEP & DXF for 3D printing.'
+vendor:
+  name: AI CAD Hub MCP
+  domains:
+  - aicadhub.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://github.com/ACs-del/aicad-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/ACs-del/aicad-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

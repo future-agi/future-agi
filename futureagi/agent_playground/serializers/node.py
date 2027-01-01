@@ -301,6 +301,10 @@ class MessageSerializer(serializers.Serializer):
     )
 
 
+def _is_schema(value: Any) -> bool:
+    return isinstance(value, dict) and bool(value)
+
+
 class PromptTemplateDataSerializer(serializers.Serializer):
     """Nested object inside Create/Update node for LLM prompt data.
 
@@ -319,6 +323,7 @@ class PromptTemplateDataSerializer(serializers.Serializer):
 
     3. "json_schema" - Structured JSON with custom schema
        - Requires `response_schema` field with JSON Schema (Draft 7)
+       - Saved as {"name": ..., "schema": <response_schema>}, the form that runs
        - Example response_schema: {
            "type": "object",
            "properties": {"name": {"type": "string"}},
@@ -409,8 +414,10 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         """Validate response_format and normalize to execution format.
 
         Accepts:
-        - "text", "json", "json_schema" (predefined formats)
+        - "text", "json", "json_object" (predefined formats)
+        - "json_schema", when response_schema holds the schema (see validate)
         - {"type": "text"} or {"type": "json_object"} (LiteLLM format)
+        - {"type": "json_schema", "json_schema": {"schema": {...}}} (LiteLLM format)
         - Object with 'schema' field (prompt playground format) - preserves 'id', 'name', and 'schema'
 
         Returns:
@@ -424,6 +431,10 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         # Output format: {"id": "uuid", "name": "A1", "schema": {...}}
         # The payload_builder will convert this to LiteLLM format during execution
         if isinstance(value, dict) and "schema" in value:
+            if not _is_schema(value["schema"]):
+                raise serializers.ValidationError(
+                    "response_format 'schema' must be a JSON Schema object."
+                )
             # Preserve id, name, and schema fields
             result = {
                 "name": value.get("name", "response_schema"),
@@ -437,8 +448,16 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         # Handle LiteLLM dict format (already correct)
         if isinstance(value, dict) and "type" in value:
             format_type = value.get("type")
-            if format_type in ["text", "json_object", "json_schema"]:
+            if format_type in ["text", "json_object"]:
                 return value
+            if format_type == "json_schema":
+                spec = value.get("json_schema")
+                if isinstance(spec, dict) and _is_schema(spec.get("schema")):
+                    return value
+                raise serializers.ValidationError(
+                    "response_format of type 'json_schema' needs the schema in "
+                    "'json_schema.schema'."
+                )
             raise serializers.ValidationError(
                 f"response_format type must be 'text', 'json_object', or 'json_schema', got '{format_type}'"
             )
@@ -446,16 +465,43 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         # Handle string format
         if isinstance(value, str):
             # Validate string value
-            if value in ["text", "json", "json_schema", "string", "json_object"]:
+            if value in ["text", "json", "json_schema", "json_object"]:
                 return value
             # Reject UUID strings - not supported for execution
             raise serializers.ValidationError(
-                f"response_format string must be 'text', 'json', 'json_schema', 'string', or 'json_object'. Got: {value}"
+                f"response_format string must be 'text', 'json', 'json_schema', or 'json_object'. Got: {value}"
             )
 
         raise serializers.ValidationError(
             f"response_format must be a string or dict, got {type(value).__name__}"
         )
+
+    def validate(self, attrs):
+        """Turn "json_schema" plus response_schema into the form that runs.
+
+        The model call reads response_format alone: the bare string would be sent
+        as free-form JSON and the schema would be lost.
+        """
+        if attrs.get("response_format") != "json_schema":
+            return attrs
+        schema = attrs.get("response_schema")
+        saved: dict[str, Any] = {}
+        if isinstance(schema, dict) and _is_schema(schema.get("schema")):
+            # A saved response schema: {"id": ..., "name": ..., "schema": {...}}
+            saved, schema = schema, schema["schema"]
+        if not _is_schema(schema):
+            raise serializers.ValidationError(
+                {
+                    "response_format": "response_format 'json_schema' needs a JSON "
+                    "Schema object in response_schema. Use 'json' for free-form JSON."
+                }
+            )
+        response_format = {"name": saved.get("name") or "response_schema"}
+        response_format["schema"] = schema
+        if saved.get("id"):
+            response_format["id"] = saved["id"]
+        attrs["response_format"] = response_format
+        return attrs
 
 
 class TestNodeRequestSerializer(serializers.Serializer):

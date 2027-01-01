@@ -60,9 +60,10 @@ export function compareRunsParams(runIds, opts) {
   };
 }
 
-export const getRunComparison = async (envId, runIds, opts) =>
+export const getRunComparison = async (envId, runIds, opts, { signal } = {}) =>
   (
     await axios.get(comparePath(envId), {
+      signal,
       params: compareRunsParams(runIds, opts),
     })
   ).data;
@@ -102,6 +103,9 @@ export function mapCompareRun(raw) {
     agentType: ex.agent_type ?? null,
     agentLabel: ex.pinned_agent_version?.label ?? ex.agent_version ?? null,
     environmentLabel: ex.environment_version?.label ?? null,
+    // The versions the run was pinned to ({id, label}), null before versioning.
+    environmentVersion: ex.environment_version ?? null,
+    suiteVersion: ex.suite_version ?? null,
     // The split the run took and the lock it ran under; null for neither.
     split: ex.split ?? null,
     lockedVersion: ex.locked_version ?? null,
@@ -254,6 +258,21 @@ const retryServerFailures = (failureCount, error) => {
 };
 
 /**
+ * The one refusal that passes by itself: a run is still going, or its finished
+ * calls are being graded again. Every other refusal answers the same way.
+ */
+export const isWaitingForRun = (error) =>
+  error?.error === "comparison_run_unfinished";
+
+// Whether asking again will bring something new. A completed run can still
+// have calls scoring (an eval added later, a re-grade). Any other failure ends
+// it: the last data would keep it pending.
+const isMoving = ({ status, error, data }) =>
+  status === "error"
+    ? isWaitingForRun(error)
+    : (data?.runs ?? []).some((run) => run?.summary?.scoring?.pending > 0);
+
+/**
  * @param {string} envId
  * @param {string[]} runIds  First = baseline.
  * @param {{ page?: number, pageSize?: number, search?: string, filters?: Object, groupBy?: string, ordering?: string }} [opts]
@@ -262,7 +281,8 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
   const { liveViewEnabled = false, ...queryOpts } = opts ?? {};
   return {
     queryKey: compareRunsKey(envId, runIds, queryOpts),
-    queryFn: () => getRunComparison(envId, runIds, queryOpts),
+    queryFn: ({ signal }) =>
+      getRunComparison(envId, runIds, queryOpts, { signal }),
     select: (data) => mapCompareResponse(data, { liveViewEnabled }),
     enabled: Boolean(envId) && runIds.length >= 2,
     placeholderData: keepPreviousData,
@@ -270,16 +290,8 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
     staleTime: 1000 * 60 * 5,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    // A completed run can still have calls scoring (an eval added later, a
-    // re-grade), so poll until none has any pending. A failed refetch stops
-    // it: the last data would keep it pending.
     refetchInterval: (query) =>
-      query.state.status !== "error" &&
-      (query.state.data?.runs ?? []).some(
-        (run) => run?.summary?.scoring?.pending > 0,
-      )
-        ? MIN_FALLBACK_POLL_MS
-        : false,
+      isMoving(query.state) ? MIN_FALLBACK_POLL_MS : false,
     meta: { errorHandled: true },
   };
 }
@@ -288,7 +300,7 @@ export function useCompareRuns(envId, runIds, opts) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && runIds.length >= 2;
   const runIdSet = new Set(runIds.map(String));
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -303,14 +315,15 @@ export function useCompareRuns(envId, runIds, opts) {
 
   return useQuery({
     ...compareRunsQueryOptions(envId, runIds, opts),
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active:
-          queryState.state.status !== "error" &&
-          (queryState.state.data?.runs ?? []).some(
-            (run) => run?.summary?.scoring?.pending > 0,
-          ),
+    refetchInterval: (queryState) => {
+      const active = isMoving(queryState.state);
+      // With the socket up too: scoring that the server's sweep closes on a
+      // finished run sends no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
-      }),
+      });
+    },
   });
 }

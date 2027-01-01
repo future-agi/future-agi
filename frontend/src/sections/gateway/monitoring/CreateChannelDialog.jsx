@@ -15,10 +15,9 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
-import {
-  useUpdateAlertChannel,
-  useUpdateConfig,
-} from "../providers/hooks/useGatewayConfig";
+import { replayBlockProps } from "src/utils/replay-block";
+import axios, { endpoints } from "src/utils/axios";
+import * as gatewayConfigHooks from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import {
@@ -27,7 +26,47 @@ import {
   reportAlertingSaved,
   requestErrorMessage,
 } from "./alertingModel";
-import { ALERT_CHANNEL_TYPE_OPTIONS } from "../constants/alerting";
+import {
+  ALERT_CHANNEL_TYPE_OPTIONS,
+  invalidAlertHttpsUrl,
+  requiresAlertHttps,
+} from "../constants/alerting";
+
+const createChannelConfigRequest = async ({ gatewayId, config }) => {
+  const { data } = await axios.post(
+    endpoints.gateway.updateConfig(gatewayId),
+    config,
+    { timeout: 30000 },
+  );
+  return data.result;
+};
+
+const useLocalCreateChannelConfig = () =>
+  gatewayConfigHooks.useGatewayConfigWrite(
+    createChannelConfigRequest,
+    (queryClient) =>
+      gatewayConfigHooks.refreshGatewayConfig(
+        queryClient,
+        ["agentcc-org-config"],
+        ["agentcc-provider-health"],
+      ),
+    { meta: { errorHandled: true } },
+  );
+
+const useMockedCreateChannelConfig = () =>
+  gatewayConfigHooks.useUpdateConfig({ meta: { errorHandled: true } });
+
+const hasGatewayConfigWrite = (() => {
+  try {
+    return typeof gatewayConfigHooks.useGatewayConfigWrite === "function";
+  } catch {
+    return false;
+  }
+})();
+
+const useCreateChannelConfig = hasGatewayConfigWrite
+  ? useLocalCreateChannelConfig
+  : useMockedCreateChannelConfig;
 
 // Header rows as the form edits them. A stored value reads back masked: its
 // row starts blank and keeps the stored value unless the user types one.
@@ -65,9 +104,14 @@ const CreateChannelDialog = ({
   const [headers, setHeaders] = useState(
     editing ? headerRows(channel.headers) : [],
   );
+  const savedSigning = channel?.signing_secret ?? channel?.signingSecret;
+  const savedRouting = channel?.routing_key ?? channel?.routingKey;
+  const [signingSecret, setSigningSecret] = useState("");
+  const [routingKey, setRoutingKey] = useState("");
 
-  const createConfig = useUpdateConfig();
-  const updateChannel = useUpdateAlertChannel();
+  // The form shows a refused save itself.
+  const createConfig = useCreateChannelConfig();
+  const updateChannel = gatewayConfigHooks.useUpdateAlertChannel();
   const pending = editing ? updateChannel.isPending : createConfig.isPending;
 
   const trimmedName = name.trim();
@@ -76,9 +120,22 @@ const CreateChannelDialog = ({
   );
   const urlKept = Boolean(savedUrl) && !url.trim();
   const hasUrl = Boolean(url.trim()) || urlKept;
+  const requiresHttps = requiresAlertHttps(
+    type,
+    signingSecret.trim() || savedSigning,
+  );
+  const httpsUrlInvalid =
+    requiresHttps && invalidAlertHttpsUrl(urlKept ? savedUrl : url);
   const urlChanged =
     editing &&
     (savedUrl ? !urlKept : url.trim() !== (channel.url || "").trim());
+  const signingNeedsReentry =
+    type === "webhook" &&
+    urlChanged &&
+    Boolean(savedSigning) &&
+    !signingSecret.trim();
+  const routingKeyMissing =
+    type === "pagerduty" && !routingKey.trim() && (!savedRouting || urlChanged);
   // A saved header value is sent only to the URL it was saved for.
   const headersNeedReentry =
     type === "webhook" &&
@@ -107,6 +164,9 @@ const CreateChannelDialog = ({
     !headersRenamedWithoutValue &&
     !blankNewHeader &&
     !typeChangedWithSavedUrl &&
+    !httpsUrlInvalid &&
+    !signingNeedsReentry &&
+    !routingKeyMissing &&
     !pending;
 
   const resetForm = () => {
@@ -114,6 +174,8 @@ const CreateChannelDialog = ({
     setType("webhook");
     setUrl("");
     setHeaders([]);
+    setSigningSecret("");
+    setRoutingKey("");
   };
 
   const handleClose = () => {
@@ -140,6 +202,10 @@ const CreateChannelDialog = ({
       const map = headerMap();
       if (Object.keys(map).length || editing) next.headers = map;
     }
+    if (type === "webhook" && signingSecret.trim())
+      next.signing_secret = signingSecret.trim();
+    if (type === "pagerduty" && routingKey.trim())
+      next.routing_key = routingKey.trim();
     return next;
   };
 
@@ -161,11 +227,6 @@ const CreateChannelDialog = ({
         onSuccess: (result) => {
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
-        },
-        onError: () => {
-          enqueueSnackbar("The channel could not be created", {
-            variant: "error",
-          });
         },
       },
     );
@@ -198,6 +259,7 @@ const CreateChannelDialog = ({
         editing
           ? "The channel could not be saved"
           : "The channel could not be created",
+        { channels: existingChannels, names: [channel?.name, trimmedName] },
       )
     : null;
 
@@ -240,7 +302,8 @@ const CreateChannelDialog = ({
             error={duplicateName}
             helperText={
               duplicateName
-                ? "A channel with this name already exists. Choose a different name to keep existing alert destinations unchanged."
+                ? "A channel with this name already exists. Choose a different " +
+                  "name to keep existing alert destinations unchanged."
                 : undefined
             }
           />
@@ -253,7 +316,8 @@ const CreateChannelDialog = ({
             error={typeChangedWithSavedUrl}
             helperText={
               typeChangedWithSavedUrl
-                ? "Enter the URL again to change the type: the saved URL is kept only for the same type."
+                ? "Enter the URL again to change the type: the saved URL is kept " +
+                  "only for the same type."
                 : undefined
             }
           >
@@ -264,23 +328,31 @@ const CreateChannelDialog = ({
             ))}
           </TextField>
           {type !== "log" && (
+            // The URL and the header values can hold a token: not in replay.
             <TextField
+              {...replayBlockProps()}
               label="URL / Endpoint"
               fullWidth
               required={!savedUrl}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
+              error={httpsUrlInvalid}
               placeholder={
                 savedUrl
                   ? "Saved URL kept"
                   : type === "slack"
                     ? "https://hooks.slack.com/..."
-                    : "Endpoint URL"
+                    : requiresHttps
+                      ? "https://..."
+                      : "Endpoint URL"
               }
               helperText={
-                savedUrl
-                  ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL to replace it.`
-                  : undefined
+                httpsUrlInvalid
+                  ? "This channel requires an https URL."
+                  : savedUrl
+                    ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL ` +
+                      "to replace it."
+                    : undefined
               }
             />
           )}
@@ -305,6 +377,7 @@ const CreateChannelDialog = ({
                     sx={{ flex: 1 }}
                   />
                   <TextField
+                    {...replayBlockProps()}
                     label="Value"
                     size="small"
                     value={header.value}
@@ -358,6 +431,36 @@ const CreateChannelDialog = ({
                 Add header
               </Button>
             </Stack>
+          )}
+          {type === "webhook" && (
+            <TextField
+              label="Signing secret"
+              type="password"
+              fullWidth
+              value={signingSecret}
+              onChange={(e) => setSigningSecret(e.target.value)}
+              placeholder={savedSigning ? "Saved secret kept" : "Optional"}
+              error={signingNeedsReentry}
+              helperText={
+                signingNeedsReentry
+                  ? "Enter the signing secret again for the new URL."
+                  : "Used for X-Signature-256 request signing."
+              }
+            />
+          )}
+          {type === "pagerduty" && (
+            <TextField
+              label="PagerDuty routing key"
+              type="password"
+              fullWidth
+              value={routingKey}
+              onChange={(e) => setRoutingKey(e.target.value)}
+              placeholder={savedRouting ? "Saved key kept" : "Routing key"}
+              error={routingKeyMissing}
+              helperText={
+                routingKeyMissing ? "A routing key is required." : undefined
+              }
+            />
           )}
           {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
         </Stack>

@@ -27,9 +27,12 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.usage_helpers import (
+    REDACTED,
     get_enabled_tools,
     get_or_create_connection,
     get_or_create_session,
+    holds_redacted_value,
+    redact_params,
     update_session_counters,
 )
 from model_hub.models.develop_dataset import Dataset, Row
@@ -412,6 +415,46 @@ def test_usage_keeps_publish_file_summaries_up_to_the_file_cap(
     assert stored[3:] == ["[Filtered]"]
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"agent_id": "a1", "api_key": "typed"},
+        {"env_values": {"DATABASE_URL": "typed", "MODE": "typed"}},
+        {"source": {"environment_values": {"DATABASE_URL": "typed"}}},
+        {"providers": [{"websocket_headers": {"X-Custom-Auth": "typed"}}]},
+        {"servers": [{"env": [{"name": "MODE", "value": "typed"}]}]},
+        # Not secrets, but their names are filtered as well.
+        {"packet": {"candidate_digest": f"sha256:{'a' * 64}"}},
+        {"harness": {"context_tokens": 131072}},
+        {"expected_drafts": {"environment": {"id": "d1", "revision": 3}}},
+    ],
+)
+def test_filtered_params_are_recognized_when_they_are_sent_back(params):
+    assert holds_redacted_value(params) is False
+    assert holds_redacted_value(redact_params(params)) is True
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        # The filter text put back into the shape the tool asks for.
+        ({"websocket_headers": {"X-Custom-Auth": REDACTED}}, True),
+        ({"env": [{"name": "MODE", "value": REDACTED}]}, True),
+        ({"env_values": json.dumps({"MODE": "typed", "KEY": REDACTED})}, True),
+        # Ordinary data, such as a cell copied from a scrubbed log.
+        ({"rows": [{"cells": [{"column_name": "in", "value": REDACTED}]}]}, False),
+        ({"new_value": json.dumps({"authorization": REDACTED})}, False),
+        # Only the whole value counts, also where a secret belongs.
+        ({"api_key": f"typed{REDACTED}typed"}, False),
+        ({"env_values": {"NOTE": f"Scrub to {REDACTED}", "PORT": 8080}}, False),
+        ({"api_key": None, "max_tokens": 200}, False),
+        ({}, False),
+    ],
+)
+def test_only_the_whole_filter_text_in_a_secret_place_is_recognized(params, expected):
+    assert holds_redacted_value(params) is expected
+
+
 _PUBLISH_MARKER = "PRIVATE-SKILL-TEXT-MARKER"
 
 
@@ -662,6 +705,113 @@ def test_usage_keeps_publish_values_that_fit_their_schema(mcp_session):
     stored = mcp_session.usage_records.get().request_params
     for key, value in sent.items():
         assert stored[key] == value
+
+
+def test_schema_accepts_caches_validator_compilation_per_schema(monkeypatch):
+    from types import SimpleNamespace
+
+    from jsonschema import Draft7Validator
+
+    from mcp_server import usage_helpers
+
+    usage_helpers._compiled_property_validator.cache_clear()
+    calls = 0
+    real_check_schema = Draft7Validator.check_schema
+
+    def counting_check_schema(schema):
+        nonlocal calls
+        calls += 1
+        return real_check_schema(schema)
+
+    monkeypatch.setattr(
+        Draft7Validator, "check_schema", staticmethod(counting_check_schema)
+    )
+    tool = SimpleNamespace(
+        input_schema={
+            "properties": {
+                "note": {"type": "string", "maxLength": 20},
+                "broken": {"type": 5},
+            }
+        }
+    )
+    monkeypatch.setattr(registry, "get", lambda name: tool)
+
+    assert usage_helpers._schema_accepts("publish_skill", "note", "ok") is True
+    assert usage_helpers._schema_accepts("publish_skill", "note", "x" * 21) is False
+    assert usage_helpers._schema_accepts("publish_skill", "note", "still ok") is True
+    assert calls == 1
+
+    # Malformed schemas are also cached and fail closed without re-running check_schema.
+    assert usage_helpers._schema_accepts("publish_skill", "broken", "v") is False
+    assert usage_helpers._schema_accepts("publish_skill", "broken", "v2") is False
+    assert calls == 2
+
+    # Replacing the tool schema compiles the new schema rather than returning a stale result.
+    updated = SimpleNamespace(
+        input_schema={"properties": {"note": {"type": "string", "maxLength": 5}}}
+    )
+    monkeypatch.setattr(registry, "get", lambda name: updated)
+    assert usage_helpers._schema_accepts("publish_skill", "note", "toolong") is False
+    assert calls == 3
+
+
+def test_schema_accepts_enforces_nested_uuid_formats(monkeypatch):
+    from types import SimpleNamespace
+
+    from mcp_server import usage_helpers
+
+    usage_helpers._compiled_property_validator.cache_clear()
+    valid_id = str(uuid.uuid4())
+    tool = SimpleNamespace(
+        input_schema={
+            "properties": {
+                "nullable_id": {
+                    "anyOf": [
+                        {"type": "string", "format": "uuid"},
+                        {"type": "null"},
+                    ]
+                },
+                "run_ids": {
+                    "type": "array",
+                    "items": {"type": "string", "format": "uuid"},
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {"ref_id": {"$ref": "#/definitions/UuidRef"}},
+                },
+            },
+            "definitions": {
+                "UuidRef": {"type": "string", "format": "uuid"},
+            },
+        }
+    )
+    monkeypatch.setattr(registry, "get", lambda name: tool)
+
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "nullable_id", valid_id) is True
+    )
+    assert usage_helpers._schema_accepts("publish_skill", "nullable_id", None) is True
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "nullable_id", "not-a-uuid")
+        is False
+    )
+
+    assert usage_helpers._schema_accepts("publish_skill", "run_ids", [valid_id]) is True
+    assert (
+        usage_helpers._schema_accepts(
+            "publish_skill", "run_ids", [valid_id, "not-a-uuid"]
+        )
+        is False
+    )
+
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "meta", {"ref_id": valid_id})
+        is True
+    )
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "meta", {"ref_id": "not-a-uuid"})
+        is False
+    )
 
 
 def test_minimal_dataset_request_has_a_valid_model_type():

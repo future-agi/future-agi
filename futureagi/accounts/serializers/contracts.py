@@ -6,6 +6,7 @@ from accounts.models.waitlist import (
     WaitlistStage,
     WaitlistStatus,
 )
+from accounts.webauthn_input import WebAuthnCredentialField
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.email_fields import IDNAEmailField
 
@@ -101,7 +102,6 @@ class TokenRefreshRequestSerializer(serializers.Serializer):
     # (accounts/middleware/refresh_cookie.py).
     refresh = serializers.CharField(required=False, allow_blank=True)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
-    localhost_bypass = serializers.BooleanField(required=False, default=False)
 
 
 class TimezoneRequestSerializer(serializers.Serializer):
@@ -191,6 +191,8 @@ class AccountsUserProfileResponseSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True, allow_null=True)
     email = IDNAEmailField()
     org_name = serializers.CharField(allow_blank=True, allow_null=True)
+    has_password = serializers.BooleanField()
+    signs_in_with_sso = serializers.BooleanField()
 
 
 class CreatedGatewayKeyRefSerializer(serializers.Serializer):
@@ -605,14 +607,14 @@ class PasskeyOptionsResponseSerializer(serializers.Serializer):
 
 
 class PasskeyCredentialRequestSerializer(serializers.Serializer):
-    credential = serializers.JSONField()
+    credential = WebAuthnCredentialField()
     session_id = serializers.CharField(required=False, allow_blank=True)
     name = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
 
 class TwoFactorPasskeyVerifyRequestSerializer(serializers.Serializer):
     challenge_token = serializers.UUIDField()
-    credential = serializers.JSONField()
+    credential = WebAuthnCredentialField()
     session_id = serializers.CharField(required=False, allow_blank=True)
 
 

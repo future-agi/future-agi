@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dikshantraj-portfolio
+version: 1.0.0
+name: Dikshant Rajput's portfolio agent
+description: Ask Dikshant Rajput's AI agent about his work, projects and availability, or read them as data.
+vendor:
+  name: Dikshant Rajput's portfolio agent
+  domains:
+  - dikshantraj.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://dikshantraj.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dikshantraj.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

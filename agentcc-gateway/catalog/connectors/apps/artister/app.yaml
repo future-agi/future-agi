@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: artister
+version: 1.0.0
+name: Artister
+description: Write your blog with AI. Keep your direction, thoughts and drafts in one private workspace.
+vendor:
+  name: Artister
+  domains:
+  - artister.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://artister.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://artister.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

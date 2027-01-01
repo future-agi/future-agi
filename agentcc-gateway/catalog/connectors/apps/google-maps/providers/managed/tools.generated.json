@@ -1,0 +1,160 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://places.googleapis.com/$discovery/rest?version=v1",
+    "sha256": "69ef4244eaa7dc7279afa5aaa92831005bacbd0535f646538335a9a17b758680"
+  },
+  "tools": [
+    {
+      "name": "autocomplete_places",
+      "title": "Autocomplete Google Maps places",
+      "description": "Suggest places and addresses matching partial text input via Google Places API v1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/places:autocomplete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://places.googleapis.com",
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "object",
+            "description": "Autocomplete request payload with input query string.",
+            "additionalProperties": false,
+            "required": [
+              "input"
+            ],
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "Text string on which to search."
+              },
+              "languageCode": {
+                "type": "string",
+                "description": "Preferred BCP-47 language code such as en."
+              },
+              "regionCode": {
+                "type": "string",
+                "description": "CLDR region code such as US."
+              }
+            }
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_places",
+      "title": "Search Google Maps places",
+      "description": "Search places by natural-language text query via Google Places API v1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/places:searchText"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://places.googleapis.com",
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "string",
+            "x-wireName": "$fields",
+            "const": "places.id,places.displayName,places.formattedAddress,places.rating,places.types,places.googleMapsUri",
+            "description": "Fixed Google Places field mask."
+          },
+          "body": {
+            "type": "object",
+            "description": "Text search payload with textQuery and optional maxResultCount.",
+            "additionalProperties": false,
+            "required": [
+              "textQuery"
+            ],
+            "properties": {
+              "textQuery": {
+                "type": "string",
+                "description": "Natural-language place query such as coffee in San Francisco."
+              },
+              "maxResultCount": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20,
+                "description": "Maximum number of places to return."
+              },
+              "languageCode": {
+                "type": "string",
+                "description": "Preferred BCP-47 language code."
+              }
+            }
+          }
+        },
+        "required": [
+          "fields",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_place",
+      "title": "Get Google Maps place details",
+      "description": "Fetch full place metadata by Google Place ID via Google Places API v1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/places/{placeId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://places.googleapis.com",
+        "additionalProperties": false,
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "description": "Google Place ID."
+          },
+          "fields": {
+            "type": "string",
+            "x-wireName": "$fields",
+            "const": "id,displayName,formattedAddress,rating,websiteUri,googleMapsUri,nationalPhoneNumber,types",
+            "description": "Fixed Google Places field mask."
+          }
+        },
+        "required": [
+          "placeId",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -74,9 +75,11 @@ import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { saveCsv } from "../topicsCsv";
+import { setTopicsExploreOverride } from "../../topicsExploreFlag";
+import { setTopicsLiveOverride } from "../../topicsLiveFlag";
 import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
-import { trendValues } from "../TopicTrend";
+import { trendValues } from "../topicTrendModel";
 
 const run = runFixture.result;
 const config = configsFixture.result.configs.find(
@@ -157,6 +160,8 @@ const withRun = (latest) =>
   });
 
 beforeEach(() => {
+  setTopicsExploreOverride(false);
+  setTopicsLiveOverride(false);
   state.byLens = {};
   state.lenses = [];
   state.sources = {};
@@ -177,6 +182,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  setTopicsExploreOverride(null);
+  setTopicsLiveOverride(null);
   window.sessionStorage.clear();
 });
 
@@ -194,7 +202,7 @@ describe("TopicsOverview", () => {
     renderAt("?lens=short");
     expect(state.lenses).toContain("short");
     expect(
-      screen.getByText("Where it falls short · 3 topics"),
+      screen.getByText("Where AI falls short · 3 topics"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Unverified Claims and Fabricated Facts"),
@@ -602,7 +610,7 @@ describe("TopicsOverview", () => {
     state.sources = { want: null, short: { config, run }, feel: null };
     renderAt();
     expect(state.lenses.at(-1)).toBe("short");
-    fireEvent.click(screen.getByRole("button", { name: "How it feels" }));
+    fireEvent.click(screen.getByRole("button", { name: "How users feel" }));
     expect(state.lenses.at(-1)).toBe("feel");
   });
 
@@ -668,6 +676,21 @@ describe("TopicsOverview", () => {
       () => {
         screen.getByText("No report yet");
         screen.getByText("From report · no sample yet");
+      },
+    ],
+    [
+      "running",
+      () => {
+        screen.getByText("Report running");
+        screen.getByText("From report · sample of 1,000 · running");
+        expect(screen.queryByRole("link", { name: "Run report" })).toBeNull();
+      },
+    ],
+    [
+      "failed",
+      () => {
+        screen.getByText("Last report failed");
+        screen.getByRole("link", { name: "Run report" });
       },
     ],
   ])("previews the %s state", (preview, check) => {
@@ -904,7 +927,7 @@ describe("TopicsOverview toolbar", () => {
   it("keeps a linked search on the page when changing lens or sort", () => {
     renderWithUrl("?lens=want&sort=name&q=bill");
     expect(rowIds()).toEqual(["b"]);
-    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^How users feel/ }));
     expect(screen.getByTestId("url").textContent).toBe("?lens=feel&sort=name");
     expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bill");
     fireEvent.click(screen.getByRole("button", { name: "Sort: Name A–Z" }));
@@ -996,7 +1019,7 @@ describe("TopicsOverview toolbar", () => {
       screen.getByRole("button", { name: "Sort: Name A–Z" }),
     ).toBeInTheDocument();
     expect(rowIds()).toEqual(["a", "b", "r"]);
-    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^How users feel/ }));
     expect(urlParams().get("lens")).toBe("feel");
     expect(urlParams().get("sort")).toBe("name");
     expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("n");
@@ -1042,8 +1065,8 @@ describe("TopicsOverview toolbar", () => {
       }),
     };
     renderWithUrl("?lens=want");
-    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
-    expect(screen.getByText("How it feels · 1 topic")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^How users feel/ }));
+    expect(screen.getByText("How users feel · 1 topic")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Export CSV" }));
     const [csv, fileName] = vi.mocked(saveCsv).mock.calls[0];
@@ -1078,19 +1101,19 @@ describe("TopicsOverview toolbar", () => {
       screen.getByRole("button", { name: /^What users want\s*3$/ }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /^Where it falls short\s*2$/ }),
+      screen.getByRole("button", { name: /^Where AI falls short\s*2$/ }),
     ).toBeInTheDocument();
     // No finished report, no count.
     expect(
-      screen.getByRole("button", { name: "How it feels" }),
+      screen.getByRole("button", { name: "How users feel" }),
     ).toBeInTheDocument();
-    fireEvent.mouseOver(screen.getByText("Where it falls short"));
+    fireEvent.mouseOver(screen.getByText("Where AI falls short"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Groups sessions by the way the AI fell short",
     );
     // The tooltip is on the button itself, so focus reaches it too.
     expect(
-      screen.getByRole("button", { name: /^Where it falls short/ }),
+      screen.getByRole("button", { name: /^Where AI falls short/ }),
     ).toHaveAccessibleDescription(
       "Groups sessions by the way the AI fell short",
     );
@@ -1353,7 +1376,9 @@ describe("TopicsOverview Back from a topic", () => {
     [
       "lens",
       async () => {
-        fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+        fireEvent.click(
+          screen.getByRole("button", { name: /^How users feel/ }),
+        );
         expect(screen.getByTestId("url").textContent).toBe(
           "?lens=feel&sort=name",
         );
@@ -1524,7 +1549,7 @@ describe("TopicsOverview row menu", () => {
     expect(screen.queryByText(/^Topic short/)).toBeNull();
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Open topic", "Explain in Reports", "Check every session"]);
+    ).toEqual(["Open topic", "Explain in Insights", "Check every session"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open topic" }));
     expect(screen.getByText(`Topic short/${TOPIC_ID}`)).toBeInTheDocument();
   });
@@ -1533,7 +1558,7 @@ describe("TopicsOverview row menu", () => {
     renderWithMenu();
     openMenu();
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+      screen.getByRole("menuitem", { name: "Explain in Insights" }),
     );
     await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/reports`));
     expect(collectRunUnits).toHaveBeenCalledWith(
@@ -1608,11 +1633,11 @@ describe("TopicsOverview row menu", () => {
     renderWithMenu();
     openMenu();
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+      screen.getByRole("menuitem", { name: "Explain in Insights" }),
     );
     const alert = await screen.findByRole("alert");
     expect(screen.queryByTestId("landed")).toBeNull();
-    expect(screen.getByText("Where it falls short · 3 topics")).toBeVisible();
+    expect(screen.getByText("Where AI falls short · 3 topics")).toBeVisible();
     fireEvent.click(within(alert).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });

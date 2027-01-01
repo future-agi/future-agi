@@ -8,11 +8,12 @@ from rest_framework import serializers
 
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
-    bounded_go_pattern_error,
     builtin_config_error,
     can_redact,
     colliding_check_names,
     duplicate_check_identity,
+    go_pattern_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     is_pairs_list_config,
     mask_policy_check_secrets,
@@ -29,6 +30,8 @@ from agentcc.guardrail_settings import (
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
+from agentcc.services.keyword_blocklist_rules import first_unknown_key_error
 from agentcc.services.org_config_secrets import (
     OrgConfigTextRefused,
     refuse_control_characters,
@@ -73,10 +76,35 @@ def _blocklist_terms_error(config):
     if not _nonblank_strings(patterns):
         return "patterns must be an array of non-blank regex strings"
     for index, pattern in enumerate(patterns):
-        if reason := bounded_go_pattern_error(pattern):
+        if reason := go_pattern_error(pattern):
             return f"patterns[{index}]: {reason}"
     if not patterns and not words:
         return "words or patterns must hold at least one entry"
+    return None
+
+
+def _keyword_blocklist_error(config):
+    """Why an active keyword-blocklist check's config cannot run, or None."""
+    if not isinstance(config, dict):
+        return "config must be a JSON object with words or patterns"
+    if reason := first_unknown_key_error(config, path="config"):
+        return reason
+    if reason := _blocklist_terms_error(config):
+        return reason
+    if "whole_word" in config and not isinstance(config["whole_word"], bool):
+        return "whole_word must be a boolean"
+    if "max_matches" in config:
+        maximum = config["max_matches"]
+        # Gateway JSON numbers become float64 before conversion to
+        # a 64-bit int. Reject values that round beyond that range.
+        if (
+            isinstance(maximum, bool)
+            or not isinstance(maximum, (int, float))
+            or not 0 < maximum < 2**63
+            or maximum != int(maximum)
+            or float(maximum) >= 2**63
+        ):
+            return "max_matches must be a positive integer below 2^63"
     return None
 
 
@@ -221,6 +249,11 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             {"checks": data.get("checks")}, path="checks"
         )
+        # Read-only too: the rules and patterns with a mistake, and what comes of it.
+        data["guardrail_notes"] = guardrail_notes(
+            {"checks": data.get("checks")},
+            on_a_key=data.get("scope") == AgentccGuardrailPolicy.SCOPE_KEY,
+        )
         if "checks" in data:
             data["checks"] = mask_policy_check_secrets(data["checks"])
         return data
@@ -321,6 +354,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         self._validate_stored_checks_before_running(attrs)
         self._validate_one_entry_per_global_check(attrs)
         if "checks" in attrs:
+            self._validate_submitted_patterns(attrs)
             self._validate_builtin_checks_before_running(attrs, attrs["checks"])
         if self.instance is not None and not ({"scope", "applied_keys"} & attrs.keys()):
             # A change that leaves scope and keys alone (Active, mode, checks)
@@ -340,6 +374,36 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             )
         # Project policies are persisted but not evaluated by the gateway yet.
         return attrs
+
+    def _organization(self):
+        """Whose policy this is: the stored one's, else the one of the request."""
+        if self.instance is not None and self.instance.organization_id:
+            return self.instance.organization
+        return self.context.get("organization")
+
+    def _validate_submitted_patterns(self, attrs):
+        # Only checks this save sends: a stored empty pattern does not stop a
+        # rename or another change.
+        active = attrs.get(
+            "is_active", self.instance.is_active if self.instance else True
+        )
+        if not active or self._is_org_config_row():
+            return
+        section = {"checks": attrs["checks"]}
+        scope = attrs.get("scope", self.instance.scope if self.instance else None)
+        reason = guardrails_empty_pattern_error(section, "checks")
+        # A policy that the settings hold was judged with them, where it is known
+        # whether a push takes it along.
+        if not reason and not self.context.get("policy_in_settings"):
+            reason = new_check_error(
+                section,
+                self._organization(),
+                "checks",
+                on_a_key=scope == AgentccGuardrailPolicy.SCOPE_KEY,
+                was=self.instance.checks if self.instance else None,
+            )
+        if reason:
+            raise serializers.ValidationError({"checks": reason})
 
     def _validate_reserved_transition(self, attrs):
         instance = self.instance
@@ -389,10 +453,11 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         if self._is_org_config_row():
             return
         if scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
-            # The global sync pushes these checks as stored, and the checks
-            # below run for key policies only.
+            # The global sync pushes these checks as stored, and the remaining
+            # non-blocklist builtin checks below run for key policies only.
             self._validate_stored_remediation(instance.checks)
         if scope != AgentccGuardrailPolicy.SCOPE_KEY:
+            self._validate_stored_keyword_blocklists(instance.checks)
             return
         try:
             self.validate_checks(instance.checks, stored=True)
@@ -425,6 +490,31 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             name = check.get("name")
             if isinstance(name, str) and (reason := remediation_error(name, config)):
                 message = self._stored_checks_message(f"Check at index {i}: {reason}")
+                raise serializers.ValidationError({"checks": message})
+
+    def _validate_stored_keyword_blocklists(self, checks):
+        # Active global and project policies must not activate or keep running
+        # an unusable keyword-blocklist check (for example blocklist_id or
+        # empty words/patterns) when saved without resubmitting checks.
+        if not isinstance(checks, list):
+            return
+        for i, check in enumerate(checks):
+            if (
+                not isinstance(check, dict)
+                or not check.get("enabled", True)
+                or check.get("name") != "keyword-blocklist"
+            ):
+                continue
+            config = check.get("config")
+            if isinstance(config, list):
+                try:
+                    config = dict(config)
+                except (TypeError, ValueError):
+                    pass
+            if reason := _keyword_blocklist_error(config):
+                message = self._stored_checks_message(
+                    f"Check at index {i} (keyword-blocklist): {reason}"
+                )
                 raise serializers.ValidationError({"checks": message})
 
     def _validate_one_entry_per_global_check(self, attrs):
@@ -479,13 +569,10 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         instance = self.instance
         scope = attrs.get("scope", instance.scope if instance else "global")
         active = attrs.get("is_active", instance.is_active if instance else True)
-        if (
-            self._is_org_config_row()
-            or scope != AgentccGuardrailPolicy.SCOPE_KEY
-            or not active
-        ):
+        if self._is_org_config_row() or not active:
             return
-        if duplicate_check_identity(checks):
+        is_key_scope = scope == AgentccGuardrailPolicy.SCOPE_KEY
+        if is_key_scope and duplicate_check_identity(checks):
             raise serializers.ValidationError(
                 {
                     "checks": (
@@ -499,6 +586,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 continue
             name = check["name"]
             if name != "keyword-blocklist":
+                if not is_key_scope:
+                    continue
                 reason = builtin_config_error(
                     name,
                     check.get("config", {}),
@@ -509,30 +598,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                         {"checks": f"Check at index {i} ({name}): {reason}"}
                     )
                 continue
-            config = check.get("config")
-            reason = None
-            if not isinstance(config, dict):
-                reason = "config must be a JSON object with words or patterns"
-            else:
-                reason = _blocklist_terms_error(config)
-                if reason is None and (
-                    "whole_word" in config
-                    and not isinstance(config["whole_word"], bool)
-                ):
-                    reason = "whole_word must be a boolean"
-                elif reason is None and "max_matches" in config:
-                    maximum = config["max_matches"]
-                    # Gateway JSON numbers become float64 before conversion to
-                    # a 64-bit int. Reject values that round beyond that range.
-                    if (
-                        isinstance(maximum, bool)
-                        or not isinstance(maximum, (int, float))
-                        or not 0 < maximum < 2**63
-                        or maximum != int(maximum)
-                        or float(maximum) >= 2**63
-                    ):
-                        reason = "max_matches must be a positive integer below 2^63"
-            if reason:
+            if reason := _keyword_blocklist_error(check.get("config")):
                 raise serializers.ValidationError(
                     {"checks": f"Check at index {i} (keyword-blocklist): {reason}"}
                 )

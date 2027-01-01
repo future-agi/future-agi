@@ -1,16 +1,15 @@
 import { Box, Button, IconButton, Typography } from "@mui/material";
+import { letterBadgeSx } from "src/sections/experiment-detail-classic/ExperimentData/letterBadgeSx";
 import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
 import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
-import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
 import { ScoredBeforeEditChip } from "./ScoredBeforeEdit";
 
-const COLUMN_RERUN_SHOWN = false;
 const iconStyle = {
   color: "text.secondary",
 };
@@ -27,26 +26,36 @@ export const CustomExperimentColumnHeader = (props) => {
   const setSelectedSourceId = useRerunColumnInExperimentStoreShallow(
     (state) => state?.setSelectedSourceId,
   );
+  // Offered by the view that mounts the confirm, for its reader.
+  const canRerun = useRerunColumnInExperimentStoreShallow((state) =>
+    Boolean(state?.rerunSourceIds?.includes(col?.source_id)),
+  );
   const renderIcon = () => {
     if (props?.isGrouped) {
-      const color = getUniqueColorPalette(index ? index - 1 : 0);
+      if (!head) return null;
+      // The column's letter: an 18px tinted square with the letter in the
+      // column colour (was a ~28px solid block with white text, louder
+      // than the column name beside it).
       return (
         <Box
+          data-testid="experiment-column-letter"
           sx={{
-            px: head ? "9px" : "0",
-            py: head ? "3px" : "0",
-            borderRadius: "4px",
-            marginRight: head ? "9px" : "0",
-            backgroundColor: color?.tagBackground,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            minWidth: 18,
+            height: 18,
+            px: head.length > 1 ? 0.5 : 0,
+            borderRadius: 0.5,
+            mr: 1,
+            ...letterBadgeSx(index ? index - 1 : 0),
+            typography: "s3",
+            fontWeight: "fontWeightSemiBold",
+            lineHeight: 1,
           }}
         >
-          <Typography
-            variant="s2_1"
-            color={color?.tagForeground}
-            fontWeight={"fontWeightMedium"}
-          >
-            {head}
-          </Typography>
+          {head}
         </Box>
       );
     } else if (originType === "run_prompt") {
@@ -85,9 +94,7 @@ export const CustomExperimentColumnHeader = (props) => {
     } else if (dataType === "float") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "boolean") {
-      return (
-        <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />
-      );
+      return <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />;
     } else if (dataType === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
     } else if (dataType === "json") {
@@ -150,11 +157,7 @@ export const CustomExperimentColumnHeader = (props) => {
           <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
-      {/* L3: dev's column-level Re run dialog (rerun-cells source_ids) is not
-          walked for the launch and stays hidden (post-launch item). */}
-      <ShowComponent
-        condition={COLUMN_RERUN_SHOWN && originType === "experiment"}
-      >
+      <ShowComponent condition={canRerun && originType === "experiment"}>
         <Button
           className="rerun-button"
           startIcon={<SvgColor src="/assets/icons/navbar/ic_evaluate.svg" />}
@@ -171,9 +174,12 @@ export const CustomExperimentColumnHeader = (props) => {
           ].includes(col?.status)}
           sx={{
             display: "none",
+            flexShrink: 0,
             ":hover ": {
               display: "flex",
             },
+            // A touch screen has no hover.
+            "@media (hover: none)": { display: "flex" },
           }}
         >
           Re run

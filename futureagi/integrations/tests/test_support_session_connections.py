@@ -4,12 +4,14 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.permissions import RefusesSupportSession
 from accounts.services.sos_service import start_sos_session
 from integrations.models import (
     ConnectionStatus,
+    GitHubInstallRequest,
     IntegrationConnection,
     IntegrationPlatform,
 )
@@ -268,3 +270,30 @@ class TestGitHubInstallSupportSession:
         )
         assert allowed.status_code == status.HTTP_200_OK, allowed.content
         mock_complete.assert_called_once()
+
+    def test_support_session_cannot_cancel_github_install_request(
+        self, user, workspace
+    ):
+        path = "/integrations/github/install/request/"
+        GitHubInstallRequest.objects.create(
+            github_user_id=2002,
+            organization=workspace.organization,
+            requested_by=user,
+            workspace=workspace,
+            requested_at=timezone.now(),
+        )
+        pending = GitHubInstallRequest.objects.filter(
+            organization=workspace.organization
+        )
+        support = _support_client(user, workspace)
+
+        _assert_support_refused(support.delete(path))
+        assert pending.count() == 1
+
+        read = support.get(path)
+        assert read.status_code == status.HTTP_200_OK, read.content
+        assert read.json()["result"]["requested"] is True
+
+        allowed = sign_in(user, workspace=workspace).delete(path)
+        assert allowed.status_code == status.HTTP_200_OK, allowed.content
+        assert not pending.exists()

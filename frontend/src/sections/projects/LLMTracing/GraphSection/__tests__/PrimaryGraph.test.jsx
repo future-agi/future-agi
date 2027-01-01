@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Route, Routes } from "react-router-dom";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import {
@@ -63,6 +64,11 @@ vi.mock("src/hooks/useDashboards", () => ({
       metrics: [],
     };
   },
+}));
+
+// The button has its own tests; the chart's part is what it hands over.
+vi.mock("src/sections/topics/why/ObserveGraphWhy", () => ({
+  default: ({ topic }) => <i data-testid="explain-change" data-topic={topic} />,
 }));
 
 vi.mock("../../common", () => ({
@@ -335,6 +341,27 @@ describe("PrimaryGraph", () => {
     expect(plottedLatencyPoints()).toHaveLength(2);
   });
 
+  it("leaves a gap where nothing ran and marks a point that stands alone", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 12, 3),
+      latencyBucket("2026-09-02T00:00:00Z", null, 0),
+      latencyBucket("2026-09-03T00:00:00Z", 10, 1),
+      latencyBucket("2026-09-04T00:00:00Z", 11, 1),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints().map(({ y }) => y)).toEqual([
+      12,
+      null,
+      10,
+      11,
+    ]);
+    const { discrete } = apexChart.props.options.markers;
+    expect(discrete.map((one) => one.dataPointIndex)).toEqual([0]);
+  });
+
   it("still plots a zero reading from buckets that report no traffic", async () => {
     serveLatencyBuckets([{ timestamp: "2026-09-01T00:00:00Z", value: 0 }]);
 
@@ -514,6 +541,90 @@ describe("PrimaryGraph", () => {
     );
   });
 
+  it("asks for the topic its list is narrowed to, and again without it", async () => {
+    const chart = (topic) => (
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        graphEndpoint="/tracer/trace-session/get_session_graph_data/"
+        trafficLabel="sessions"
+        topic={topic}
+      />
+    );
+    const { unmount } = renderWithQueryClient(
+      chart("want:t1;outcome=unresolved"),
+    );
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1].topic).toBe(
+      "want:t1;outcome=unresolved",
+    );
+    unmount();
+    axios.post.mockClear();
+    renderWithQueryClient(chart());
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("topic");
+  });
+
+  it("says why a topic too large for a chart has none, and asks once", async () => {
+    const message = "This topic has more than 200,000 sessions.";
+    axios.post.mockRejectedValue({
+      statusCode: 400,
+      code: "topic_too_large",
+      message,
+    });
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" topic="want:t1" />,
+    );
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(
+      screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the topic an eval's chart is of to Explain change", async () => {
+    window.history.pushState({}, "", "/observe/p1");
+    const point = { timestamp: "2026-08-03T01:00:00Z", value: 0.8 };
+    axios.post.mockResolvedValue({
+      data: {
+        result: {
+          metric_name: "eval-1",
+          data: [{ ...point, primary_traffic: 4 }],
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          query_completed_at: "2026-08-03T02:00:00Z",
+        },
+      },
+    });
+    const metric = { id: "eval-1", label: "Tests pass", apiType: "EVAL" };
+    const chart = (topic) => (
+      <Routes>
+        <Route
+          path="/observe/:observeId"
+          element={
+            <PrimaryGraph
+              defaultMetric="eval-1"
+              staticMetrics={{ evals: [{ ...metric, outputType: "SCORE" }] }}
+              topic={topic}
+            />
+          }
+        />
+      </Routes>
+    );
+    const { unmount } = renderWithQueryClient(chart("want:t1"));
+    expect(await screen.findByTestId("explain-change")).toHaveAttribute(
+      "data-topic",
+      "want:t1",
+    );
+    unmount();
+    renderWithQueryClient(chart());
+    expect(await screen.findByTestId("explain-change")).not.toHaveAttribute(
+      "data-topic",
+    );
+    window.history.pushState({}, "", "/");
+  });
+
   it("preserves the users namespace while using the session transport", async () => {
     renderWithQueryClient(
       <PrimaryGraph
@@ -660,6 +771,78 @@ describe("PrimaryGraph", () => {
         }),
       ),
     );
+  });
+
+  it("formats tooltip series titles as plain text while keeping the colon suffix", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 12, 3),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    const titleFormatter =
+      apexChart.props?.options?.tooltip?.y?.title?.formatter;
+    expect(typeof titleFormatter).toBe("function");
+    expect(titleFormatter(`<tag attr="v" data='1 & 2'>label</tag>`)).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
+    );
+    expect(titleFormatter("Latency (ms)")).toBe("Latency (ms): ");
+    expect(titleFormatter(0)).toBe("0: ");
+    expect(titleFormatter("")).toBe("");
+    expect(titleFormatter(null)).toBe("");
+  });
+
+  it("keeps raw annotation display names for axis binding while formatting tooltip titles as plain text", async () => {
+    const rawLabel = `<tag attr="v" data='1 & 2'>label</tag>`;
+    axios.get.mockResolvedValue({
+      data: {
+        result: {
+          metrics: [
+            {
+              category: "system_metric",
+              name: "latency",
+              display_name: "Latency",
+              source: "traces",
+              property_id: "system_attribute:traces:latency",
+              type: "number",
+            },
+            {
+              category: "annotation_metric",
+              name: "annotation-1",
+              display_name: rawLabel,
+              source: "traces",
+              property_id: "annotation:annotation-1",
+              output_type: "numeric",
+            },
+          ],
+        },
+      },
+    });
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 4, 2),
+      latencyBucket("2026-09-02T00:00:00Z", 5, 3),
+    ]);
+
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" />,
+    );
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText("Latency"));
+    fireEvent.click(await screen.findByText(rawLabel));
+
+    await waitFor(() =>
+      expect(apexChart.props?.series?.[0]?.name).toBe(rawLabel),
+    );
+    expect(apexChart.props?.options?.yaxis?.[0]?.seriesName).toBe(rawLabel);
+    const formattedTitle =
+      apexChart.props?.options?.tooltip?.y?.title?.formatter(rawLabel);
+    expect(formattedTitle).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
+    );
+    expect(formattedTitle).not.toContain("<");
   });
 
   it("loads legacy metric pages after bounded scroll gestures when responses omit page", async () => {
@@ -2069,6 +2252,43 @@ describe("PrimaryGraph", () => {
           ),
         );
         expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+      },
+    );
+
+    it.each([
+      ["duration", "Duration", "s", "mean", "Duration (avg, s)", true],
+      ["total_traces_count", "Total Traces", "", "sum", "Total Traces", false],
+    ])(
+      "names the sessions %s series from the server's statistic",
+      async (metricId, label, unit, statistic, seriesName, captioned) => {
+        axios.post.mockResolvedValue(
+          graphResponse({ metric_name: metricId, metric_statistic: statistic }),
+        );
+        renderWithQueryClient(
+          <PrimaryGraph
+            observeIdOverride="project-override"
+            graphEndpoint="/tracer/trace-session/get_session_graph_data/"
+            trafficLabel="sessions"
+            defaultMetric={metricId}
+            staticMetrics={{
+              system: [{ id: metricId, label, unit, apiType: "SYSTEM_METRIC" }],
+            }}
+          />,
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+            "data-primary-series-name",
+            seriesName,
+          ),
+        );
+        if (captioned) {
+          expect(
+            screen.getByTestId("graph-metric-statistic"),
+          ).toHaveTextContent("(avg)");
+        } else {
+          expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+        }
       },
     );
   });

@@ -3,12 +3,39 @@ import {
   bySeverity,
   checksText,
   citationBudget,
+  distinctHighlights,
   highlightTitle,
   normalizeFindings,
   refsInText,
+  shortTitle,
   splitFirstSentence,
   verificationNote,
 } from "../insightsFindings";
+
+// The hub's highlight cards: six-word titles, each quote once.
+describe("hub highlights", () => {
+  it("cuts a title to six words, marking the cut", () => {
+    expect(shortTitle("Asked for a refund, got none")).toBe(
+      "Asked for a refund, got none",
+    );
+    expect(
+      shortTitle("The agent said the refund was done while the tool said no"),
+    ).toBe("The agent said the refund was…");
+    expect(shortTitle("One, two, three, four, five, six, seven")).toBe(
+      "One, two, three, four, five, six…",
+    );
+  });
+
+  it("shows a quote repeated word for word once", () => {
+    const same = { title: "Late parcel", quote: "Where is my order?" };
+    const again = { title: "Still late", quote: " where is  my order? " };
+    const other = { title: "Refund", quote: "I want my money back" };
+    const untitled = { summary: "No quote here." };
+    expect(
+      distinctHighlights([same, again, other, untitled], (h) => h.quote),
+    ).toEqual([same, other, untitled]);
+  });
+});
 import runFixture from "./fixtures/run_sessions_failures.json";
 import enrichedFixture from "./fixtures/run_sessions_failures_enriched.json";
 import omegaFixture from "./fixtures/run_sessions_failures_omega.json";
@@ -356,6 +383,27 @@ describe("checksText", () => {
         verification: { investigations_failed: 2 },
       }),
     ).toBe("0 findings retained · 0 dropped · 2 could not be investigated");
+  });
+
+  it("tells what could not be checked apart from what was dropped", () => {
+    const left = (findings, highlights) => ({
+      ...legacy,
+      checks: { status: "incomplete", unchecked: { findings, highlights } },
+    });
+    expect(checksText(left(4, 2))).toBe(
+      "5 findings checked · 0 dropped · 4 findings and 2 highlights could not be checked in full",
+    );
+    expect(checksText(left(1, 0))).toMatch(
+      /· 0 dropped · 1 finding could not be checked in full$/,
+    );
+    expect(checksText(left(0, 1))).toMatch(
+      /· 1 highlight could not be checked in full$/,
+    );
+    expect(checksText(left(0, 0))).toBe("5 findings checked · 0 dropped");
+    expect(verificationNote(left(4, 2), 5)).toMatchObject({
+      checked: true,
+      text: "5 findings checked against the report's statistics · 4 findings and 2 highlights could not be checked in full",
+    });
   });
 
   it("is empty when there are no findings and nothing was dropped", () => {

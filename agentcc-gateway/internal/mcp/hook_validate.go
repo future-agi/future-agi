@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // hookValidateArgs is step 8 of the tools/call chain (chain.go).
@@ -23,54 +24,188 @@ func validateArgs(s *Server, cc *CallContext) *Denial {
 }
 
 // basicValidator is today's check: required arguments and top-level types
-// (validateArgsAgainstSchema, hook_validate.go).
+// (ValidateArgsAgainstSchema, hook_validate.go).
 type basicValidator struct{}
 
 func (basicValidator) Validate(cc *CallContext, schema json.RawMessage) *Denial {
 	if len(schema) == 0 {
 		return nil
 	}
-	if errMsg := validateArgsAgainstSchema(schema, cc.legacy.arguments); errMsg != "" {
+	if errMsg := ValidateArgsAgainstSchema(schema, cc.legacy.arguments); errMsg != "" {
 		return rpcDenial(ErrCodeInvalidParams, "invalid_arguments", errMsg)
 	}
 	return nil
 }
 
-// validateArgsAgainstSchema validates tool call arguments against a JSON Schema.
+// ValidateArgsAgainstSchema validates tool call arguments against a JSON Schema.
 // Checks required fields and basic type validation.
-func validateArgsAgainstSchema(schemaRaw json.RawMessage, args map[string]interface{}) string {
-	var schema struct {
-		Type       string                            `json:"type"`
-		Required   []string                          `json:"required"`
-		Properties map[string]map[string]interface{} `json:"properties"`
-	}
+func ValidateArgsAgainstSchema(schemaRaw json.RawMessage, args map[string]interface{}) string {
+	var schema map[string]interface{}
 	if err := json.Unmarshal(schemaRaw, &schema); err != nil {
-		return "" // Can't parse schema, skip validation
+		return ""
 	}
+	return validateSchemaValue(schema, args, "argument", 0)
+}
 
-	// Check required fields.
-	for _, req := range schema.Required {
-		if _, ok := args[req]; !ok {
-			return fmt.Sprintf("missing required argument: %q", req)
+const maxSchemaDepth = 16
+
+func validateSchemaValue(schema map[string]interface{}, value interface{}, path string, depth int) string {
+	if depth > maxSchemaDepth {
+		return "schema validation depth exceeded"
+	}
+	if enum, ok := schema["enum"].([]interface{}); ok {
+		matched := false
+		for _, candidate := range enum {
+			if equalJSONValue(candidate, value) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Sprintf("%s: value is not in enum", path)
 		}
 	}
 
-	// Check types of provided arguments.
-	for name, val := range args {
-		prop, ok := schema.Properties[name]
+	if types, ok := schema["type"].([]interface{}); ok {
+		matched := false
+		for _, typ := range types {
+			if t, ok := typ.(string); ok && matchesJSONType(value, t) {
+				matched = true
+				break
+			}
+		}
+		if !matched && len(types) > 0 {
+			return fmt.Sprintf("%s: expected type %s", path, formatJSONTypes(types))
+		}
+	} else if typ, ok := schema["type"].(string); ok && typ != "" && !matchesJSONType(value, typ) {
+		return fmt.Sprintf("%s: expected type %q", path, typ)
+	}
+
+	// Required fields are independent of properties. A schema is allowed to
+	// describe required keys without listing their property schemas, and those
+	// keys still must be present.
+	if req, ok := schema["required"].([]interface{}); ok {
+		if obj, isObject := value.(map[string]interface{}); isObject {
+			for _, item := range req {
+				name, _ := item.(string)
+				if name != "" {
+					if _, exists := obj[name]; !exists {
+						return fmt.Sprintf("missing required argument: %q", name)
+					}
+				}
+			}
+		}
+	}
+
+	if props, ok := schema["properties"].(map[string]interface{}); ok {
+		obj, ok := value.(map[string]interface{})
 		if !ok {
-			continue // Extra args are allowed
+			return ""
 		}
-		expectedType, _ := prop["type"].(string)
-		if expectedType == "" {
-			continue
-		}
-		if !matchesJSONType(val, expectedType) {
-			return fmt.Sprintf("argument %q: expected type %q", name, expectedType)
+		for name, raw := range obj {
+			child, ok := props[name].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			childPath := path
+			if path == "argument" {
+				childPath = fmt.Sprintf("argument %q", name)
+			} else {
+				childPath = fmt.Sprintf("%s.%s", path, name)
+			}
+			if err := validateSchemaValue(child, raw, childPath, depth+1); err != "" {
+				return err
+			}
 		}
 	}
-
+	if items, ok := schema["items"].(map[string]interface{}); ok {
+		arr, ok := value.([]interface{})
+		if !ok {
+			return ""
+		}
+		for i, item := range arr {
+			if err := validateSchemaValue(items, item, fmt.Sprintf("%s[%d]", path, i), depth+1); err != "" {
+				return err
+			}
+		}
+	}
 	return ""
+}
+
+func formatJSONTypes(types []interface{}) string {
+	encoded, err := json.Marshal(types)
+	if err == nil {
+		return string(encoded)
+	}
+	return fmt.Sprint(types)
+}
+
+// equalJSONValue compares decoded JSON values while treating all JSON number
+// representations as the same numeric value (for example int(1) and 1.0).
+func equalJSONValue(a, b interface{}) bool {
+	if an, ok := jsonNumber(a); ok {
+		bn, bok := jsonNumber(b)
+		return bok && an == bn
+	}
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	switch av := a.(type) {
+	case []interface{}:
+		bv, ok := b.([]interface{})
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !equalJSONValue(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]interface{}:
+		bv, ok := b.(map[string]interface{})
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for k, v := range av {
+			if !equalJSONValue(v, bv[k]) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func jsonNumber(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int8:
+		return float64(n), true
+	case int16:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case uint8:
+		return float64(n), true
+	case uint16:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
 }
 
 // matchesJSONType checks if a Go value matches a JSON Schema type.
@@ -80,19 +215,11 @@ func matchesJSONType(val interface{}, jsonType string) bool {
 		_, ok := val.(string)
 		return ok
 	case "number":
-		switch val.(type) {
-		case float64, int, int64, float32:
-			return true
-		}
-		return false
+		_, ok := jsonNumber(val)
+		return ok
 	case "integer":
-		switch v := val.(type) {
-		case float64:
-			return v == float64(int64(v))
-		case int, int64:
-			return true
-		}
-		return false
+		n, ok := jsonNumber(val)
+		return ok && n == float64(int64(n))
 	case "boolean":
 		_, ok := val.(bool)
 		return ok

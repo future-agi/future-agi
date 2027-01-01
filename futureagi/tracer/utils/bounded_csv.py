@@ -1,6 +1,8 @@
 import csv
 import io
 import json
+import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from typing import Any
@@ -8,6 +10,7 @@ from typing import Any
 from django.http import HttpResponse
 
 _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+_DISALLOWED_FILENAME_CHARS = re.compile(r'[\x00-\x1f\x7f"\\/;]+')
 # Keep synchronous trace CSV work to one already-qualified list hydration
 # chunk. Span and session exports have smaller cursor-bounded caps because
 # their filtered selectors may need several classify reads before hydration.
@@ -16,6 +19,12 @@ _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
 BOUNDED_EXPORT_PAGE_SIZE = 100
 BOUNDED_SPAN_EXPORT_PAGE_SIZE = 20
 BOUNDED_SESSION_EXPORT_PAGE_SIZE = 20
+
+
+def sanitize_csv_filename(filename: str) -> str:
+    """Return a header-safe attachment filename for Content-Disposition."""
+    cleaned = _DISALLOWED_FILENAME_CHARS.sub("_", str(filename or "")).strip()
+    return cleaned or "export.csv"
 
 
 def escape_csv_formula(value: Any) -> Any:
@@ -61,21 +70,50 @@ def _legacy_total_exceeds_rows(metadata: Mapping[str, Any], row_count: int) -> b
     )
 
 
+def id_column_names(config: Iterable[Mapping[str, Any]] | None) -> dict[str, str]:
+    """The shown names, by id, of the eval and annotation columns of a list's
+    ``config``. The rows hold their cells under that id."""
+
+    return {
+        str(column["id"]): str(column["name"])
+        for column in config or ()
+        if column.get("group_by") in ("Evaluation Metrics", "Annotation Metrics")
+        and column.get("id")
+        and column.get("name")
+    }
+
+
 def bounded_page_csv_response(
     *,
     rows: Iterable[Mapping[str, Any]] | None,
     filename: str,
     metadata: Mapping[str, Any] | None = None,
     fieldnames: Iterable[str] | None = None,
+    column_names: Mapping[str, str] | None = None,
 ) -> HttpResponse:
-    """Serialize one finite list page and disclose any incomplete export."""
+    """Serialize one finite list page and disclose any incomplete export.
+
+    ``column_names`` heads a column with its name instead of its key; a name
+    that another column has too keeps the key beside it.
+    """
 
     page_rows = list(rows or ())
     derived_fieldnames = (key for row in page_rows for key in row)
     fieldnames = list(dict.fromkeys([*(fieldnames or ()), *derived_fieldnames]))
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow([_format_csv_cell(field) for field in fieldnames])
+    names = column_names or {}
+    uses = Counter(names.get(field, field) for field in fieldnames)
+    writer.writerow(
+        [
+            _format_csv_cell(
+                f"{names[field]} ({field})"
+                if field in names and uses[names[field]] > 1
+                else names.get(field, field)
+            )
+            for field in fieldnames
+        ]
+    )
     for row in page_rows:
         writer.writerow([_format_csv_cell(row.get(field)) for field in fieldnames])
 
@@ -107,5 +145,6 @@ def bounded_page_csv_response(
         )
 
     response = HttpResponse(buffer.getvalue(), content_type="text/csv")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    safe_filename = sanitize_csv_filename(filename)
+    response["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
     return response

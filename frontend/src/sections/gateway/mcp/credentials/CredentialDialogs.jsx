@@ -43,6 +43,7 @@ function SecretField({ label, value, onChange, disabled = false }) {
   return (
     <TextField
       label={label}
+      required
       type="password"
       disabled={disabled}
       autoComplete="new-password"
@@ -120,6 +121,7 @@ export function AddCredentialDialog({
           <TextField
             select
             label="Server"
+            required
             disabled={!canEdit}
             size="small"
             value={form.serverId}

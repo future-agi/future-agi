@@ -70,11 +70,11 @@ func (unreachableProvider) Close() error                                        
 // anthropicfmt writer instead of the translator.
 type unreachableAnthropicProvider struct{ unreachableProvider }
 
-func (p unreachableAnthropicProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, 0, p.err
+func (p unreachableAnthropicProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, 0, nil, p.err
 }
-func (p unreachableAnthropicProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, 0, p.err
+func (p unreachableAnthropicProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, 0, nil, p.err
 }
 func (p unreachableAnthropicProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return nil, 0, p.err

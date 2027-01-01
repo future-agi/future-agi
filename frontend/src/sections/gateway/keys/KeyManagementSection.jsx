@@ -5,6 +5,7 @@ import {
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import React, {
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -52,6 +54,7 @@ import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import { useKeyCreateAccess } from "../hooks/useKeyCreateAccess";
 import EventTime from "../components/EventTime";
 import SegmentedFilter from "../components/SegmentedFilter";
 import CreditBalanceChip from "../providers/ui/CreditBalanceChip";
@@ -62,14 +65,13 @@ import EditKeyDialog from "./EditKeyDialog";
 import KeyDetailDrawer from "./KeyDetailDrawer";
 import OneTimeKeyReveal from "./OneTimeKeyReveal";
 import RotateSecretDialog from "./RotateSecretDialog";
-import {
-  CONFIG_KEY_ROTATE_REASON,
-  canRotateSecret,
-  isConfigKey,
-} from "./secretRotation";
+import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
+  KEY_BUDGET_NOT_MOVED,
+  KEY_CANNOT_BE_REPLACED,
+  KEY_CHANGED_MEANWHILE,
   ROTATE_DIALOG_MESSAGE,
   ROTATE_REVOCATION_COPY,
 } from "./rotate";
@@ -89,6 +91,7 @@ import {
   effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   keyReferenceName,
   liveKeysFirst,
@@ -209,7 +212,7 @@ function accessCell(field, noun, everything) {
 // The owner's name whole: a usual name fits the column on one line, and a
 // longer one wraps onto a second line (TWO_LINE_SX), whole on hover.
 function OwnerCell({ data }) {
-  const owner = String(data?.owner ?? "").trim();
+  const owner = keyOwnerName(data);
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Box component="span" title={owner || undefined} sx={TWO_LINE_SX}>
@@ -323,12 +326,15 @@ DetailsOnlyActions.propTypes = {
 // Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
+  const rotateReasonId = useId();
   const effectiveStatus = effectiveKeyStatus(data);
   if (!["active", "pending", "failed"].includes(effectiveStatus)) {
     return <DetailsOnlyActions data={data} context={context} />;
   }
   const canRevoke = context.canRevoke(data);
   const canAct = context.canWrite || canRevoke;
+  const rotatable = canRotateSecret(data, context.canRevoke, context.userId);
+  const rotateRefusal = rotateSecretRefusal(data, context.userId);
   const run = (allowed, fn) => (event) => {
     event.stopPropagation();
     setAnchor(null);
@@ -384,15 +390,25 @@ function ActionsCell({ data, context }) {
         )}
         {effectiveStatus === "active" && canRevoke && (
           <MenuItem
-            disabled={!canRotateSecret(data, context.canRevoke)}
-            title={isConfigKey(data) ? CONFIG_KEY_ROTATE_REASON : undefined}
-            onClick={run(
-              canRotateSecret(data, context.canRevoke),
-              context.onRotateSecret,
-            )}
+            disabled={!rotatable}
+            aria-describedby={rotateRefusal ? rotateReasonId : undefined}
+            onClick={run(rotatable, context.onRotateSecret)}
           >
             Rotate secret
           </MenuItem>
+        )}
+        {/* A disabled item shows no tooltip, so its reason is a line below. */}
+        {effectiveStatus === "active" && canRevoke && rotateRefusal && (
+          <Typography
+            id={rotateReasonId}
+            component="li"
+            role="none"
+            typography="s3"
+            color="text.secondary"
+            sx={{ px: 2, py: 0.75, maxWidth: 260 }}
+          >
+            {rotateRefusal}
+          </Typography>
         )}
         <MenuItem
           disabled={!canRevoke}
@@ -469,26 +485,18 @@ function rotationFeedback(result) {
   return { rotationStatus, notes };
 }
 
-// The server refuses a gateway key write below the organization Member level
-// (CanManageGatewayAPIKeys, agentcc/permissions.py), so a Viewer's Create key
-// is disabled and the page says why, with a key list or without one.
-const KEY_CREATE_LEVEL = 3;
-
 // Providers & keys > Gateway keys: the keys apps use to call the gateway, on the
 // gateway page frame. Personal creation belongs to every active org Member or
-// above; Viewers are read-only. Configuration controls retain their admin
-// gate; the server checks live membership and authenticated session provenance.
+// above who can write to the current workspace. For a read-only role, Create
+// key is disabled and the page says why, with a key list or without one.
+// Configuration controls retain their admin gate; the server checks live
+// membership and authenticated session provenance.
 export default function KeyManagementSection() {
   const { canEdit: canWrite } = useGatewayAdmin();
   const { canRevoke, userId, organizationId } = useKeyRevocation();
-  const { orgLevel, currentOrganizationId, isReady } = useOrganization();
-  const parsedOrgLevel =
-    orgLevel != null && orgLevel !== "" ? Number(orgLevel) : NaN;
-  const membershipLoaded = Boolean(
-    isReady && currentOrganizationId && Number.isFinite(parsedOrgLevel),
-  );
-  const canCreate = membershipLoaded && parsedOrgLevel >= KEY_CREATE_LEVEL;
-  const viewerOnly = membershipLoaded && parsedOrgLevel < KEY_CREATE_LEVEL;
+  const { currentOrganizationId } = useOrganization();
+  const createAccess = useKeyCreateAccess();
+  const { canCreate } = createAccess;
   const {
     gatewayId,
     gateway,
@@ -533,7 +541,11 @@ export default function KeyManagementSection() {
   // /dashboard/gateway/keys?create=1 opens Create key (the public model
   // pages link here); the parameter is dropped once the dialog closes.
   const createRequested = searchParams.get("create") === "1";
-  const createShown = canCreate && (createOpen || createRequested);
+  // While the roles load, the link opens nothing. A form that is already open
+  // stays open, so a new check of the roles does not clear it.
+  const createShown = canCreate
+    ? createOpen || createRequested
+    : createAccess.isLoading && createOpen;
   const closeCreate = useCallback(() => {
     setCreateOpen(false);
     if (createRequested) {
@@ -545,11 +557,17 @@ export default function KeyManagementSection() {
     }
   }, [createRequested, navigate, searchParams]);
 
-  // Preserve the link while membership loads; unavailable membership never
-  // opens a dialog. A later org switch/deactivation also closes a local open.
+  // A form the link opened counts as open too.
   useEffect(() => {
-    if (isReady && !canCreate) closeCreate();
-  }, [canCreate, closeCreate, isReady]);
+    if (canCreate && createRequested) setCreateOpen(true);
+  }, [canCreate, createRequested]);
+
+  // Preserve the link while the organization level and the workspace role load;
+  // unavailable membership never opens a dialog. A later org
+  // switch/deactivation also closes a local open.
+  useEffect(() => {
+    if (!createAccess.isLoading && !canCreate) closeCreate();
+  }, [canCreate, closeCreate, createAccess.isLoading]);
   const prevScopeRef = useRef({
     gatewayId,
     organizationId: currentOrganizationId,
@@ -565,6 +583,7 @@ export default function KeyManagementSection() {
     prevScopeRef.current = { gatewayId, organizationId: currentOrganizationId };
     setCreateOpen(false);
     setReveal(null);
+    setRotateSecretTarget(null);
     rotateMutation.reset?.();
     // rotateMutation.reset is stable; only clear when scope actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -577,6 +596,7 @@ export default function KeyManagementSection() {
       if (event.key !== null && event.key !== "accessToken") return;
       setReveal(null);
       setCreateOpen(false);
+      setRotateSecretTarget(null);
       rotateMutation.reset?.();
     };
     window.addEventListener("storage", handleStorage);
@@ -736,6 +756,15 @@ export default function KeyManagementSection() {
         });
       },
       onError: (err) => {
+        if (
+          err?.code === KEY_CANNOT_BE_REPLACED ||
+          err?.code === KEY_CHANGED_MEANWHILE ||
+          err?.code === KEY_BUDGET_NOT_MOVED
+        ) {
+          // Nothing changed. The dialog is still open: it says why, and stays.
+          setRotateTarget((open) => open && { ...open, refused: err });
+          return;
+        }
         enqueueSnackbar(
           getGatewayAuthenticationErrorMessage(err) ||
             `Rotation could not be confirmed: ${err?.message || "the new key could not be retrieved"}. Check the key list before you try again.`,
@@ -772,13 +801,19 @@ export default function KeyManagementSection() {
     });
   };
 
-  // Rotate secret takes the same permission as Revoke (TH-14033).
+  // Rotate secret takes the permission of Revoke, but not on another person's
+  // key (TH-14033).
   const requestRotateSecret = useCallback(
     (key) => {
-      if (canRotateSecret(key, canRevoke)) setRotateSecretTarget(key);
+      if (canRotateSecret(key, canRevoke, userId)) setRotateSecretTarget(key);
     },
-    [canRevoke],
+    [canRevoke, userId],
   );
+
+  // The server refused a new key for this one: a new secret is what is left.
+  const onlySecret =
+    rotateTarget?.refused?.code === KEY_CANNOT_BE_REPLACED &&
+    canRotateSecret(rotateTarget, canRevoke, userId);
 
   const gridContext = useMemo(
     () => ({
@@ -837,7 +872,7 @@ export default function KeyManagementSection() {
       {
         colId: "owner",
         headerName: "Owner",
-        field: "owner",
+        valueGetter: ({ data }) => keyOwnerName(data),
         valueFormatter: ({ value }) => value || "—",
         cellRenderer: OwnerCell,
         // "Alex Rivera" (65 px in the cell font) and the cell padding; a
@@ -1007,7 +1042,7 @@ export default function KeyManagementSection() {
               >
                 {keyPrefixLabel(key.keyPrefix)}
               </Box>,
-              `Owner: ${key.owner || "—"}`,
+              `Owner: ${keyOwnerName(key) || "—"}`,
               <span key="last-used">
                 Last used{" "}
                 <EventTime value={key.last_used_at} fallback="never" />
@@ -1085,7 +1120,7 @@ export default function KeyManagementSection() {
         </>
       }
     >
-      {viewerOnly && (
+      {createAccess.denied && (
         <Typography
           component="p"
           typography="s2"
@@ -1107,6 +1142,7 @@ export default function KeyManagementSection() {
           setRevokeWarning(null);
         }}
         gatewayId={gatewayId}
+        requestBaseUrl={requestEndpoint.url}
         revokeWarning={
           revokeWarning?.keyId === openId ? revokeWarning.message : null
         }
@@ -1158,12 +1194,23 @@ export default function KeyManagementSection() {
             ? `Rotate ${keyReferenceName(rotateTarget)}?`
             : "Rotate key"
         }
-        message={ROTATE_DIALOG_MESSAGE}
-        confirmLabel="Rotate key"
+        message={rotateTarget?.refused ? undefined : ROTATE_DIALOG_MESSAGE}
+        confirmLabel={onlySecret ? "Rotate secret" : "Rotate key"}
         isLoading={rotateMutation.isPending}
-        onConfirm={confirmRotate}
+        onConfirm={
+          onlySecret
+            ? () => {
+                setRotateTarget(null);
+                requestRotateSecret(rotateTarget);
+              }
+            : confirmRotate
+        }
         showClose
-      />
+      >
+        {rotateTarget?.refused && (
+          <Alert severity="warning">{rotateTarget.refused.message}</Alert>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}

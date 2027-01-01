@@ -12,8 +12,10 @@ let sequence = 0;
 
 const emit = () => listeners.forEach((listener) => listener());
 
-export const createGuardKey = (resourceType, resourceId) =>
-  `${resourceType}|${resourceId}`;
+export const createGuardKey = (resourceType, resourceId, projectId) =>
+  projectId
+    ? `${resourceType}|${resourceId}|${projectId}`
+    : `${resourceType}|${resourceId}`;
 
 // Orders reads against settled writes.
 export const nextSequence = () => {

@@ -9,6 +9,8 @@ export const EVALS_COPY = {
   required: "Required",
   requiredTip:
     "A failing score fails the conversation, even when its sub-goals pass.",
+  optional: "Optional",
+  optionalTip: "The score is shown but never fails the conversation.",
   requiredHint:
     "Required. A failing score fails the conversation, even when its sub-goals pass. Without it, the score is shown but never fails it.",
   passAtLeast: "pass ≥",

@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import PropTypes from "prop-types";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
@@ -17,11 +23,8 @@ import {
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
 import { RUN_COST_STATE } from "src/api/simulate-environments/runCost";
-import {
-  RUN_STOP_CONFIRMED_BY,
-  RUN_STOP_KIND,
-  RUN_STOP_STATUS,
-} from "../liveStop.constants";
+import { RUN_STOP_CONFIRMED_BY, RUN_STOP_KIND } from "../liveStop.constants";
+import { RUN_STOP_STATUS } from "src/api/simulate-environments/runLifecycle";
 import RunResultsHeader from "../RunResultsHeader";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -461,6 +464,34 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     expect(sublineTrailing).toHaveStyle({ flexShrink: "0" });
   });
 
+  // jsdom has no layout, so this pins the rules that keep the buttons off the
+  // run's details.
+  it("moves the buttons to a row of their own when they don't fit beside the run's details", () => {
+    renderHeader(
+      {
+        run: buildRun(),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        onBack: vi.fn(),
+        actions: createElement("button", { type: "button" }, "Run evals"),
+      },
+      queryClient,
+    );
+
+    const header = screen.getByTestId("run-results-header");
+    const identity = screen.getByTestId("run-results-header-identity");
+    const actions = screen.getByTestId("run-results-header-actions");
+    expect(Array.from(header.children)).toEqual([identity, actions]);
+    expect(header).toHaveStyle({ flexWrap: "wrap" });
+    // Sized by its first line; a basis of 0 would let the buttons stay and cover it.
+    expect(identity).toHaveStyle({ flexBasis: "auto", maxWidth: "100%" });
+    // Too narrow even alone, the line wraps instead of cutting the run's name.
+    expect(screen.getByTestId("run-results-primary-line")).toHaveStyle({
+      flexWrap: "wrap",
+    });
+    expect(actions).toHaveStyle({ flexWrap: "wrap" });
+    expect(within(actions).getByText("Run evals")).toBeInTheDocument();
+  });
+
   it("uses reliability.scenario_pass_rate on multi-trial runs when scenario_result_counts is present and falls back to trial pass rate when absent", async () => {
     const user = userEvent.setup();
     const multiTrialRun = buildRun({
@@ -516,7 +547,11 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
       createElement(RunResultsHeader, {
         run: multiTrialRun,
         cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
-        reliability: { k: 3, scenario_pass_rate: null, scenario_result_counts: null },
+        reliability: {
+          k: 3,
+          scenario_pass_rate: null,
+          scenario_result_counts: null,
+        },
       }),
     );
     expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(

@@ -2,6 +2,7 @@ package piiscrub
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strconv"
@@ -173,6 +174,179 @@ func TestScrubValueJSONStrings(t *testing.T) {
 				t.Errorf("scrub(%q)\n got %q\nwant %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// valueTestEncodeJSON writes text as a JSON string the given number of times.
+func valueTestEncodeJSON(t *testing.T, text string, layers int) string {
+	t.Helper()
+	for range layers {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(text); err != nil {
+			t.Fatalf("encode test text: %v", err)
+		}
+		text = strings.TrimSuffix(b.String(), "\n")
+	}
+	return text
+}
+
+// An escaped line break or tab ends in a letter, which would join the word
+// after it. The real recognizers must see the decoded text.
+func TestScrubValueEscapedBreakBeforeSecret(t *testing.T) {
+	scrub := func(in string) string {
+		t.Helper()
+		v := pcommon.NewValueStr(in)
+		if err := ScrubValue(v, NewCache()); err != nil {
+			t.Fatalf("ScrubValue: %v", err)
+		}
+		return v.Str()
+	}
+	for _, tc := range []struct{ label, secret, token string }{
+		{"Card:", "4111111111111111", "<CREDIT_CARD>"},
+		{"Key:", "sk-live-abcdefghij0123456789XY", "<API_KEY>"},
+	} {
+		for _, sep := range []string{"\n", "\t", "\r", "\r\n"} {
+			text, clean := tc.label+sep+tc.secret, tc.label+sep+tc.token
+			for layers := 1; layers <= valueMaxJSONLayers; layers++ {
+				in, want := valueTestEncodeJSON(t, text, layers), valueTestEncodeJSON(t, clean, layers)
+				if got := scrub(in); got != want {
+					t.Errorf("scrub(%q)\n got %q\nwant %q", in, got, want)
+				}
+				// The same string as a member of a JSON document.
+				in = `{"output": ` + valueTestEncodeJSON(t, text, layers+1) + `}`
+				want = `{"output": ` + valueTestEncodeJSON(t, clean, layers+1) + `}`
+				if got := scrub(in); got != want {
+					t.Errorf("scrub(%q)\n got %q\nwant %q", in, got, want)
+				}
+			}
+		}
+	}
+
+	// The span converters trim Unicode white space before they decode.
+	for _, pad := range []string{" ", "\u00a0", "\u0085", "\u2003", "\v", "\f"} {
+		for in, want := range map[string]string{
+			`"Card:\n4111111111111111"`:   `"Card:\n<CREDIT_CARD>"`,
+			`["Card:\n4111111111111111"]`: `["Card:\n<CREDIT_CARD>"]`,
+		} {
+			for _, padded := range []string{pad + in, in + pad, pad + in + pad} {
+				if got := scrub(padded); got != want {
+					t.Errorf("scrub(%q) = %q, want %q", padded, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestScrubValueJSONStringContents(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"escaped address", `"` + valueTestEscapedAddress + `"`, `"<EMAIL_ADDRESS>"`},
+		{"digits", `"4111111111111111"`, `"<CREDIT_CARD>"`},
+		{"object", `"{\"to\":\"jane.doe@example.com\"}"`, `"{\"to\": \"<EMAIL_ADDRESS>\"}"`},
+		{"array of numbers", `"[4111111111111111, 2]"`, `"[\"<CREDIT_CARD>\", 2]"`},
+		{"repeated key", `"{\"b\":1,\"b\":2}"`, `"{\"b\": 2}"`},
+		{"text that only looks like JSON", `"[note] jane.doe@example.com"`, `"[note] <EMAIL_ADDRESS>"`},
+		{"non-ASCII text", `"José: jane.doe@example.com"`, `"José: <EMAIL_ADDRESS>"`},
+		{"lone surrogate", `"\ud800 jane.doe@example.com"`, `"` + UnscannableValue + `"`},
+		{
+			"media header",
+			`"data:image/png;name=jane.doe@example.com;base64,iVBORw0KGgo="`,
+			`"data:image/png;name=<EMAIL_ADDRESS>;base64,iVBORw0KGgo="`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := valueScrubTestString(t, newValueTestScanner(), tc.in); got != tc.want {
+				t.Errorf("scrub(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScrubValueUnchangedJSONStringIsByteIdentical(t *testing.T) {
+	// Each value maps to the one text the scanner must see.
+	for in, scanned := range map[string]string{
+		`"all\nclear"`:                   "all\nclear",
+		`"caf\` + `u00e9 \/ ok"`:         "café / ok",
+		" \t\"all clear\"\r\n":           "all clear",
+		"\u00a0\"all clear\"":            "all clear",
+		`"\"twice\""`:                    "twice",
+		`"{\"a\":1,  \"a b\" : [2.50]}"`: "a b",
+	} {
+		s := newValueTestScanner()
+		if got := valueScrubTestString(t, s, in); got != in {
+			t.Errorf("scrub(%q) = %q, want the text unchanged", in, got)
+		}
+		if s.calls[scanned] != 1 || s.calls[in] != 0 {
+			t.Errorf("scrub(%q) scanned %v, want the decoded text once", in, s.calls)
+		}
+	}
+	if got := valueScrubTestString(t, newValueTestScanner(), `""`); got != `""` {
+		t.Errorf("scrub of an empty JSON string = %q", got)
+	}
+}
+
+func TestScrubValueInvalidJSONStringIsScannedAsText(t *testing.T) {
+	for _, in := range []string{
+		`"mail jane.doe@example.com`,
+		`"mail" jane.doe@example.com`,
+		`"bad \x escape jane.doe@example.com"`,
+		"\"a raw line break\njane.doe@example.com\"",
+	} {
+		s := newValueTestScanner()
+		want := strings.ReplaceAll(in, "jane.doe@example.com", "<EMAIL_ADDRESS>")
+		if got := valueScrubTestString(t, s, in); got != want {
+			t.Errorf("scrub(%q) = %q, want %q", in, got, want)
+		}
+		if s.calls[in] != 1 || len(s.calls) != 1 {
+			t.Errorf("scrub(%q) scanned %v, want the text as sent once", in, s.calls)
+		}
+	}
+}
+
+func TestScrubValueJSONStringLimits(t *testing.T) {
+	const text, object = "mail jane.doe@example.com", `{"to": "jane.doe@example.com"}`
+	const cleanText, cleanObject = "mail <EMAIL_ADDRESS>", `{"to": "<EMAIL_ADDRESS>"}`
+	// The object is an encoding itself, so one string encoding fewer fits.
+	for in, want := range map[string]string{
+		valueTestEncodeJSON(t, text, valueMaxJSONLayers):     valueTestEncodeJSON(t, cleanText, valueMaxJSONLayers),
+		valueTestEncodeJSON(t, object, valueMaxJSONLayers-1): valueTestEncodeJSON(t, cleanObject, valueMaxJSONLayers-1),
+	} {
+		if got := valueScrubTestString(t, newValueTestScanner(), in); got != want {
+			t.Errorf("scrub(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+
+	for name, in := range map[string]string{
+		"text past the limit":    valueTestEncodeJSON(t, text, valueMaxJSONLayers+1),
+		"object past the limit":  valueTestEncodeJSON(t, object, valueMaxJSONLayers),
+		"far past the limit":     valueTestEncodeJSON(t, text, 12),
+		"over-long integer":      valueTestEncodeJSON(t, `{"n": `+strings.Repeat("7", 5000)+`, "to": "jane.doe@example.com"}`, 1),
+		"containers nested deep": valueTestEncodeJSON(t, strings.Repeat("[", 5000)+strings.Repeat("]", 5000), 1),
+	} {
+		s := newValueTestScanner()
+		v := pcommon.NewValueStr(in)
+		if masked := valueScrubOne(v, s); masked != 1 || v.Str() != UnscannableValue || len(s.calls) != 0 {
+			t.Errorf("%s: got %.60q, %d masks and %d scans, want one mask and no scan", name, v.Str(), masked, len(s.calls))
+		}
+	}
+
+	// Only the refused member of a document is masked.
+	in := `["ok", ` + valueTestEncodeJSON(t, text, valueMaxJSONLayers+2) + `]`
+	if got, want := valueScrubTestString(t, newValueTestScanner(), in), `["ok", "`+UnscannableValue+`"]`; got != want {
+		t.Errorf("scrub(%q) = %q, want %q", in, got, want)
+	}
+}
+
+// Escapes can take a JSON string over the scan limit although the decoded
+// text is within it and is scanned, so the estimate counts it.
+func TestProjectDemandCountsOverLongJSONString(t *testing.T) {
+	in := `"` + strings.Repeat(`\n`, ScanTextMaxRunes) + `"`
+	if got := new(ProjectDemand).leaf(in, scanContent); got != len(in) {
+		t.Errorf("demand = %d, want %d", got, len(in))
 	}
 }
 
@@ -1079,6 +1253,7 @@ func TestScrubContentAttributesWholeValueKeys(t *testing.T) {
 	tags := m.PutEmptySlice("tag.tags")
 	tags.AppendEmpty().SetStr("vip")
 	tags.AppendEmpty().SetStr("jane.doe@example.com")
+	m.PutStr("langfuse.trace.tags", `["vip", "jane.doe@example.com"]`)
 	m.PutInt("LLM.Provider", 4111111111111111)
 	m.PutStr("Langfuse.Observation.Model.Name", "jane.doe@example.com")
 	m.PutStr("langfuse.observation.modelx", "jane.doe@example.com")
@@ -1091,6 +1266,7 @@ func TestScrubContentAttributesWholeValueKeys(t *testing.T) {
 		"metadata":                              `{"customer": "<EMAIL_ADDRESS>"}`,
 		"user.metadata":                         map[string]any{"email": "<EMAIL_ADDRESS>"},
 		"tag.tags":                              []any{"vip", "<EMAIL_ADDRESS>"},
+		"langfuse.trace.tags":                   `["vip", "<EMAIL_ADDRESS>"]`,
 		"LLM.Provider":                          "<CREDIT_CARD>",
 		"Langfuse.Observation.Model.Name":       "<EMAIL_ADDRESS>",
 		"langfuse.observation.modelx":           "jane.doe@example.com",

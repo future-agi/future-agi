@@ -201,7 +201,7 @@ export default function BuildEnvironmentDrawer({
     note: availabilityNote,
     operatorHint: availabilityHint,
     pending: availabilityPending,
-  } = useConnectWays();
+  } = useConnectWays({ enabled: Boolean(open) });
   const {
     worlds,
     isLoading: worldsLoading,
@@ -739,6 +739,7 @@ export default function BuildEnvironmentDrawer({
       }}
       width={DRAWER_PAPER_WIDTH}
       maxWidth={DRAWER_PAPER_MAX_WIDTH}
+      label="Build environment"
       hideClose
     >
       <UploadLockContext.Provider value={reportUpload}>

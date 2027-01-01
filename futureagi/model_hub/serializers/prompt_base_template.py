@@ -133,3 +133,19 @@ class PromptBaseTemplateSerializer(serializers.ModelSerializer):
             attrs["prompt_config_snapshot"] = prompt_version.prompt_config_snapshot
 
         return attrs
+
+
+class PromptBaseTemplateListResultSerializer(serializers.Serializer):
+    data = PromptBaseTemplateSerializer(many=True)  # type: ignore[assignment]
+    total_count = serializers.IntegerField()
+    total_pages = serializers.IntegerField()
+
+
+class PromptBaseTemplateListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptBaseTemplateListResultSerializer()
+
+
+class PromptBaseTemplateCategoriesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = serializers.ListField(child=serializers.CharField())

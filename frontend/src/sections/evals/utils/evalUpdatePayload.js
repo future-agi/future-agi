@@ -1,4 +1,5 @@
 import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
+import { serializeFewShotExamples } from "../components/FewShotExamplesEditor";
 import { isDecisionModel } from "./decisionModels";
 import { buildJevMapping, orderChoiceScores } from "./jevMapping";
 
@@ -342,7 +343,9 @@ export const buildEvalUpdatePayload = (
     template_format: formState?.templateFormat,
     messages: evalType === "llm" ? formState?.messages : undefined,
     few_shot_examples:
-      evalType === "llm" ? formState?.fewShotExamples : undefined,
+      (evalType === "llm" || evalType === "agent") && formState?.fewShotExamples
+        ? serializeFewShotExamples(formState.fewShotExamples)
+        : undefined,
   };
 
   if (isJev) {

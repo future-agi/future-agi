@@ -9,9 +9,19 @@ export const InsightsHubContext = createContext({
   projectId: null,
   hasReports: false,
   setProject: () => {},
+  // What one of the project's units is called in the hub: "session", "run"
+  // (an agent) or "call" (voice), and whether that word is settled (false
+  // while the project list that names it is still read).
+  unitWord: "session",
+  unitKnown: true,
 });
 
-/** `{ inHub, projectId, hasReports, setProject }` */
+// The width every hub date pill takes at least, live ("Past 30D") or inert
+// ("Date range", the widest at 116 px), so the project picker beside it
+// keeps one place from page to page.
+export const HUB_DATE_PILL_WIDTH = 116;
+
+/** `{ inHub, projectId, hasReports, setProject, unitWord }` */
 export function useInsightsHub() {
   return useContext(InsightsHubContext);
 }

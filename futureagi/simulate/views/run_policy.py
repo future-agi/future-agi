@@ -9,14 +9,21 @@ from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
 from simulate.models import SimulationRunPolicy
+from simulate.selectors.build_cost import build_estimate_unavailable, estimate_build
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.run_policy import (
     SimulationRunPolicySerializer,
     SimulationRunPolicyWriteSerializer,
 )
+from simulate.services.credit_cap_migration import effective_dollar_cap
 from simulate.services.harness_usage import is_cloud_billing_active
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
+from tfc.settings import settings as app_settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.base_viewset import withholds_workspace_rows
@@ -38,7 +45,19 @@ def _resolve_org_and_workspace(request):
     return organization, workspace
 
 
-class SimulationRunPolicyView(APIView):
+def _limited_runs() -> list[str]:
+    """The kinds of runs that the ceiling holds for, as ``RunTestExecutionView`` starts them.
+
+    A text simulation never takes it. A voice simulation takes it unless the hosted
+    runner makes its calls.
+    """
+    hosted_voice = getattr(app_settings, "HOSTED_RUNNER_ENABLED", False) and getattr(
+        app_settings, "HOSTED_RUNNER_VOICE_ENABLED", False
+    )
+    return ["environment"] if hosted_voice else ["environment", "voice"]
+
+
+class SimulationRunPolicyView(CallersCreditUnitMixin, APIView):
     """Read or update the workspace's per-run simulation credit ceiling.
 
     Any authenticated workspace member may read; only organization or workspace
@@ -77,18 +96,30 @@ class SimulationRunPolicyView(APIView):
                     "updated_at": None,
                     "can_edit": can_edit,
                     "billing_active": False,
+                    "limited_runs": [],
+                    "build_estimate": build_estimate_unavailable("billing_off"),
                 },
                 status=status.HTTP_200_OK,
             )
         policy = SimulationRunPolicy.no_workspace_objects.filter(
             workspace=workspace
         ).first()
+        # The ceiling runs are held to: a row still in $0.01 credits reads converted.
+        max_run_credits = (
+            effective_dollar_cap(
+                policy.max_run_credits, migrated=policy.credit_unit_migrated
+            )
+            if policy
+            else None
+        )
         return Response(
             {
-                "max_run_credits": policy.max_run_credits if policy else None,
+                "max_run_credits": max_run_credits,
                 "updated_at": policy.updated_at if policy else None,
                 "can_edit": can_edit,
                 "billing_active": True,
+                "limited_runs": _limited_runs(),
+                "build_estimate": estimate_build(organization.id, workspace.id),
             },
             status=status.HTTP_200_OK,
         )
@@ -102,6 +133,7 @@ class SimulationRunPolicyView(APIView):
             422: RunLimitRefusalSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     def put(self, request):
         """Set or clear the current workspace's per-run simulation credit ceiling."""
@@ -120,6 +152,9 @@ class SimulationRunPolicyView(APIView):
             defaults={
                 "organization": organization,
                 "max_run_credits": max_run_credits,
+                # The serializer read the request in $1.00 credits, whatever unit the
+                # caller sent it in and the row held before.
+                "credit_unit_migrated": True,
                 "updated_by": request.user,
             },
         )
@@ -129,6 +164,8 @@ class SimulationRunPolicyView(APIView):
                 "updated_at": policy.updated_at,
                 "can_edit": True,
                 "billing_active": True,
+                "limited_runs": _limited_runs(),
+                "build_estimate": estimate_build(organization.id, workspace.id),
             },
             status=status.HTTP_200_OK,
         )

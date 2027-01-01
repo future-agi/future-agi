@@ -1,7 +1,8 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OBSERVE_PAGE_CHANGED_EVENT } from "../../observeEvents";
 import LLMTracingView from "../LLMTracingView";
 
 const harness = vi.hoisted(() => ({
@@ -13,6 +14,10 @@ const harness = vi.hoisted(() => ({
     setHeaderConfig: vi.fn(),
   },
   selectAllBannerProps: [],
+  toolbarProps: null,
+  addTagsProps: null,
+  addDatasetProps: null,
+  deleteDialogProps: null,
   llmTracingState: {},
   params: { observeId: "project-1" },
   projectDetail: { source: "observe" },
@@ -46,6 +51,15 @@ const harness = vi.hoisted(() => ({
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "Admin", user: harness.user }),
+}));
+
+vi.mock("src/auth/hooks/use-auth-context", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSafeAuthContext: () => ({ role: "Admin" }),
+}));
+
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
 }));
 
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
@@ -161,7 +175,12 @@ vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
   return { default: ReactModule.forwardRef((_props, _ref) => null) };
 });
 
-vi.mock("../ObserveToolbar", () => ({ default: () => null }));
+vi.mock("../ObserveToolbar", () => ({
+  default: (props) => {
+    harness.toolbarProps = props;
+    return null;
+  },
+}));
 
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   useAnnotationQueuesList: () => ({ data: { results: [] }, isLoading: false }),
@@ -255,10 +274,22 @@ vi.mock("src/components/tooltip", () => ({
   default: ({ children }) => children,
 }));
 vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.addTagsProps = props;
+    return null;
+  },
+}));
+vi.mock("src/components/traceDetail/DeleteTracesDialog", () => ({
+  default: (props) => {
+    harness.deleteDialogProps = props;
+    return null;
+  },
 }));
 vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.addDatasetProps = props;
+    return null;
+  },
 }));
 vi.mock("src/components/traceDetailDrawer/AnnotateDrawer", () => ({
   default: () => null,
@@ -283,7 +314,21 @@ const createPagedGridApi = (prefix) => ({
   paginationGetCurrentPage: () => 0,
   paginationGetPageSize: () => 25,
   paginationGetTotalPages: () => 2,
-  getDisplayedRowAtIndex: (index) => ({ id: `${prefix}-${index}` }),
+  getDisplayedRowAtIndex: (index) => ({
+    id: `${prefix}-${index}`,
+    data:
+      prefix === "trace"
+        ? { trace_id: `trace-${index}`, tags: [{ name: `tag-${index}` }] }
+        : { span_id: `span-${index}`, tags: [{ name: `tag-${index}` }] },
+  }),
+  getSelectedNodes: () =>
+    Array.from({ length: 26 }, (_, index) => ({
+      id: `${prefix}-${index}`,
+      data:
+        prefix === "trace"
+          ? { trace_id: `trace-${index}`, tags: [{ name: `tag-${index}` }] }
+          : { span_id: `span-${index}`, tags: [{ name: `tag-${index}` }] },
+    })),
 });
 
 const renderView = () => {
@@ -304,6 +349,10 @@ const renderView = () => {
 describe("LLMTracingView SelectAllBanner page-slice props", () => {
   beforeEach(() => {
     harness.selectAllBannerProps = [];
+    harness.toolbarProps = null;
+    harness.addTagsProps = null;
+    harness.addDatasetProps = null;
+    harness.deleteDialogProps = null;
     harness.projectDetail = { source: "observe" };
     harness.selectedTab = "trace";
     harness.traceGridApi = null;
@@ -338,17 +387,19 @@ describe("LLMTracingView SelectAllBanner page-slice props", () => {
     const { rerenderView } = renderView();
     rerenderView();
 
-    await waitFor(() =>
-      expect(
-        harness.selectAllBannerProps.findLast((p) => p.noun === "trace"),
-      ).toMatchObject({
+    await waitFor(() => {
+      const bannerProps = harness.selectAllBannerProps.findLast(
+        (p) => p.noun === "trace",
+      );
+      expect(bannerProps).toMatchObject({
         visible: true,
         visibleCount: 24,
         pageRowCount: 25,
         hasMore: true,
         totalMatching: 26,
-      }),
-    );
+      });
+      expect(bannerProps.everyPageSelected).toBeFalsy();
+    });
   });
 
   it("passes page-sliced visibleCount, pageRowCount, and hasMore to the span SelectAllBanner", async () => {
@@ -365,16 +416,249 @@ describe("LLMTracingView SelectAllBanner page-slice props", () => {
     const { rerenderView } = renderView();
     rerenderView();
 
-    await waitFor(() =>
-      expect(
-        harness.selectAllBannerProps.findLast((p) => p.noun === "span"),
-      ).toMatchObject({
+    await waitFor(() => {
+      const bannerProps = harness.selectAllBannerProps.findLast(
+        (p) => p.noun === "span",
+      );
+      expect(bannerProps).toMatchObject({
         visible: true,
         visibleCount: 24,
         pageRowCount: 25,
         hasMore: true,
         totalMatching: 26,
+      });
+      expect(bannerProps.everyPageSelected).toBeFalsy();
+    });
+  });
+
+  it("scopes header select-all to the current page for count, tags, delete, and dataset until banner opt-in", async () => {
+    harness.selectedTab = "trace";
+    harness.traceGridApi = createPagedGridApi("trace");
+    harness.traceGridState = {
+      toggledNodes: [],
+      selectAll: true,
+      totalRowCount: null,
+      totalRowCountLowerBound: 26,
+      totalRowCountIsLowerBound: true,
+    };
+
+    const { rerenderView } = renderView();
+    rerenderView();
+
+    await waitFor(() =>
+      expect(harness.toolbarProps).toMatchObject({
+        selectedCount: 25,
+        selectedCountIsLowerBound: false,
+        allMatching: false,
       }),
     );
+
+    const pageDeleteAction = harness.toolbarProps.bulkActions.find(
+      (a) => a.id === "delete",
+    );
+    expect(pageDeleteAction).toMatchObject({
+      label: "Delete 25 traces",
+      disabled: false,
+      disabledReason: null,
+    });
+    expect(harness.addDatasetProps).toMatchObject({ selectAll: false });
+    expect(harness.addDatasetProps.selectedTraces).toHaveLength(25);
+    expect(harness.addDatasetProps.selectedTraces).not.toContain("trace-25");
+
+    const anchor = document.createElement("button");
+    act(() =>
+      harness.toolbarProps.onBulkAction("tags", { currentTarget: anchor }),
+    );
+    await waitFor(() => expect(harness.addTagsProps.open).toBe(true));
+    expect(harness.addTagsProps.bulkItems).toHaveLength(25);
+    expect(harness.addTagsProps.bulkItems.map((i) => i.id)).not.toContain(
+      "trace-25",
+    );
+
+    act(() =>
+      harness.toolbarProps.onBulkAction("delete", { currentTarget: anchor }),
+    );
+    await waitFor(() => expect(harness.deleteDialogProps.open).toBe(true));
+    expect(harness.deleteDialogProps.traceIds).toHaveLength(25);
+    expect(harness.deleteDialogProps.traceIds).not.toContain("trace-25");
+
+    const bannerProps = harness.selectAllBannerProps.findLast(
+      (p) => p.noun === "trace",
+    );
+    expect(bannerProps).toMatchObject({
+      visible: true,
+      visibleCount: 25,
+      pageRowCount: 25,
+      hasMore: true,
+      totalMatching: 26,
+      totalMatchingIsLowerBound: true,
+    });
+    expect(bannerProps.everyPageSelected).toBeFalsy();
+
+    // Opting in via the banner switches selection to cross-page filter mode.
+    act(() => bannerProps.onSelectAll());
+
+    await waitFor(() =>
+      expect(harness.toolbarProps).toMatchObject({
+        selectedCount: 26,
+        selectedCountIsLowerBound: true,
+        allMatching: true,
+      }),
+    );
+    const filterDeleteAction = harness.toolbarProps.bulkActions.find(
+      (a) => a.id === "delete",
+    );
+    expect(filterDeleteAction.disabled).toBe(true);
+    expect(filterDeleteAction.disabledReason).toMatch(/Deselect 'all'/);
+    expect(harness.addDatasetProps).toMatchObject({ selectAll: true });
+    expect(
+      harness.selectAllBannerProps.findLast((p) => p.noun === "trace").visible,
+    ).toBe(false);
   });
+
+  it("refuses Add tags and Delete after opting into cross-page select-all", async () => {
+    harness.selectedTab = "trace";
+    harness.traceGridApi = createPagedGridApi("trace");
+    harness.traceGridState = {
+      toggledNodes: [],
+      selectAll: true,
+      totalRowCount: null,
+      totalRowCountLowerBound: 26,
+      totalRowCountIsLowerBound: true,
+    };
+
+    const { rerenderView } = renderView();
+    rerenderView();
+    await waitFor(() => expect(harness.toolbarProps?.selectedCount).toBe(25));
+    await waitFor(() => expect(harness.addTagsProps).not.toBeNull());
+
+    const bannerProps = harness.selectAllBannerProps.findLast(
+      (p) => p.noun === "trace",
+    );
+    act(() => bannerProps.onSelectAll());
+    await waitFor(() => expect(harness.toolbarProps?.allMatching).toBe(true));
+
+    const anchor = document.createElement("button");
+    act(() =>
+      harness.toolbarProps.onBulkAction("tags", { currentTarget: anchor }),
+    );
+    expect(harness.addTagsProps.open).toBe(false);
+
+    act(() =>
+      harness.toolbarProps.onBulkAction("delete", { currentTarget: anchor }),
+    );
+    expect(harness.deleteDialogProps.open).toBe(false);
+  });
+
+  it("clears page-scoped header select-all and resets grid header state on page or page-size change", async () => {
+    harness.selectedTab = "trace";
+    const gridApi = createPagedGridApi("trace");
+    harness.traceGridApi = gridApi;
+    harness.traceGridState = {
+      toggledNodes: [],
+      selectAll: true,
+      totalRowCount: 50,
+      totalRowCountLowerBound: 0,
+      totalRowCountIsLowerBound: false,
+    };
+
+    const resetEvents = vi.fn();
+    window.addEventListener("observe-reset-selection", resetEvents);
+    try {
+      const { rerenderView } = renderView();
+      rerenderView();
+      await waitFor(() => expect(harness.toolbarProps?.selectedCount).toBe(25));
+      await waitFor(() => expect(harness.addTagsProps).not.toBeNull());
+
+      // Same-page refresh notifications keep the current page selection intact.
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page: 1 } }),
+        );
+      });
+      expect(gridApi.deselectAll).not.toHaveBeenCalled();
+      expect(resetEvents).not.toHaveBeenCalled();
+
+      // Navigating to page 2 clears page-scoped selection and header state.
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page: 2 } }),
+        );
+      });
+      expect(gridApi.deselectAll).toHaveBeenCalledTimes(1);
+      expect(resetEvents).toHaveBeenCalledTimes(1);
+
+      // Changing page size also clears page-scoped selection on page 1.
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, {
+            detail: { page: 1, pageSize: 50 },
+          }),
+        );
+      });
+      expect(gridApi.deselectAll).toHaveBeenCalledTimes(2);
+      expect(resetEvents).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("observe-reset-selection", resetEvents);
+    }
+  });
+
+  it("disables Move to dataset when page-scoped header select-all has no loaded page rows", async () => {
+    harness.selectedTab = "trace";
+    harness.traceGridApi = {
+      ...createPagedGridApi("trace"),
+      getDisplayedRowCount: () => 0,
+      getDisplayedRowAtIndex: () => undefined,
+    };
+    harness.traceGridState = {
+      toggledNodes: [],
+      selectAll: true,
+      totalRowCount: 50,
+      totalRowCountLowerBound: 0,
+      totalRowCountIsLowerBound: false,
+    };
+
+    const { rerenderView } = renderView();
+    rerenderView();
+    await waitFor(() => expect(harness.toolbarProps).not.toBeNull());
+
+    const datasetAction = harness.toolbarProps.bulkActions.find(
+      (a) => a.id === "dataset",
+    );
+    expect(datasetAction.disabled).toBe(true);
+    expect(datasetAction.disabledReason).toMatch(/Wait for rows to load/);
+  });
+
+  // Only the page-wide refresh makes the grids forget the pages they have
+  // read; a refresh of the grid alone shows the old tags again.
+  it.each(["trace", "spans"])(
+    "reads the %s list again as soon as the bulk tag dialog is closed",
+    async (selectedTab) => {
+      harness.selectedTab = selectedTab;
+      harness.addTagsProps = null;
+      const gridApi = createPagedGridApi(selectedTab);
+      if (selectedTab === "trace") harness.traceGridApi = gridApi;
+      else harness.spanGridApi = gridApi;
+      const refreshed = vi.fn();
+      window.addEventListener("observe-refresh", refreshed);
+
+      try {
+        renderView();
+        await waitFor(() => expect(harness.addTagsProps).not.toBeNull());
+        act(() => harness.addTagsProps.onClose());
+
+        expect(refreshed).toHaveBeenCalledTimes(1);
+        expect(refreshed.mock.calls[0][0].detail).toEqual({
+          observeId: "project-1",
+        });
+        expect(gridApi.deselectAll).toHaveBeenCalled();
+
+        // A save that ends after the dialog was closed reads it once more.
+        act(() => harness.addTagsProps.onSuccess());
+        expect(refreshed).toHaveBeenCalledTimes(2);
+      } finally {
+        window.removeEventListener("observe-refresh", refreshed);
+      }
+    },
+  );
 });

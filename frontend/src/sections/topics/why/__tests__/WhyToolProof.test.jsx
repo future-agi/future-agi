@@ -48,6 +48,8 @@ import {
 const themeOf = (mode = "light") => createTheme({ palette: palette(mode) });
 const URL = "/dashboard/insights/p1/reports/why/e1";
 const OTHER_URL = "/dashboard/insights/p1/reports/why/e2";
+// The tool speed picture's caption, as the design words it.
+const SPEED_CAPTION = "Tool speed, slowest 1 in 20 replies";
 
 // A button that moves the page to another explanation of the project.
 function GoToOther() {
@@ -163,7 +165,7 @@ afterEach(() => {
 describe("toolProofOf", () => {
   it("reads the hours with enough calls, the step and what held", () => {
     const proof = toolProofOf(toolExplanation().result, TOOL_EVENT);
-    expect(proof.title).toBe("Slowest 1 in 20 calls");
+    expect(proof.title).toBe(SPEED_CAPTION);
     expect(proof.points.map((p) => p.y)).toEqual([
       1180, 1220, 1200, 2980, 3050, 3150,
     ]);
@@ -171,15 +173,32 @@ describe("toolProofOf", () => {
     expect(proof.change).toBe("3.1 s, was 1.2 s");
     // The level the run saved for them after the step (91%), not their
     // average over the whole window (93%), and the hours they were seen in.
+    // A prompt's group without it is named as the design and the run's
+    // own reason name it: "Earlier versions".
     expect(proof.held).toEqual({
-      label: "Other versions",
-      text: "Held at 91% as the tool slowed",
+      label: "Earlier versions",
+      caption: "Earlier versions",
+      reason: null,
+      text: "Held at 91% while the tool was slower",
       points: [
         { x: at("2026-11-24T21:00:00+00:00"), y: 95 },
         { x: at("2026-11-24T23:00:00+00:00"), y: 91 },
       ],
       range: 31,
     });
+  });
+
+  it("names the measure that held and says why the tool is not it, as the design does", () => {
+    const proof = toolProofOf(
+      toolExplanation().result,
+      TOOL_EVENT,
+      "Resolution rate",
+    );
+    expect(proof.held.caption).toBe("Earlier versions, resolution rate");
+    expect(proof.held.reason).toBe(
+      "Earlier versions held at 91% while the tool was slower, so the slower " +
+        "tool is not what dropped resolution rate.",
+    );
   });
 
   it("writes a tool just under a second in seconds once it rounds up", () => {
@@ -225,7 +244,9 @@ describe("toolProofOf", () => {
       },
     };
     expect(toolProofOf(aggregate, TOOL_EVENT).held).toEqual({
-      label: "Other versions",
+      label: "Earlier versions",
+      caption: "Earlier versions",
+      reason: null,
       text: "Earlier versions held at 91 while the tool was slower",
       points: [],
       range: 31,
@@ -251,7 +272,7 @@ describe("toolProofOf", () => {
     expect(proof.title).toBe("Tool calls that failed");
     expect(proof.points.map((p) => p.y)).toEqual([0.02, 0.02, 0.12]);
     expect(proof.change).toBe("12%, was 2%");
-    expect(proof.held.text).toBe("Held at 91% as tool errors rose");
+    expect(proof.held.text).toBe("Held at 91% while tool errors rose");
     // The line is a share of the hour's calls, not a count of failures.
     renderIn(<ToolSpeedProof proof={proof} />);
     expect(
@@ -268,7 +289,7 @@ describe("toolProofOf", () => {
     );
     expect(proof.points).toEqual([]);
     expect(proof.change).toBe("3.1 s, was 1.2 s");
-    expect(proof.held.text).toBe("Held at 91% as the tool slowed");
+    expect(proof.held.text).toBe("Held at 91% while the tool was slower");
   });
 
   it("leaves the before and after line out when a side is missing", () => {
@@ -317,7 +338,7 @@ describe("ToolSpeedProof", () => {
   it("shows the tool's speed beside the sessions that held", () => {
     renderIn(<ToolSpeedProof proof={proof()} />);
     const speed = screen.getByTestId("why-tool-speed");
-    expect(within(speed).getByText("Slowest 1 in 20 calls")).toBeVisible();
+    expect(within(speed).getByText(SPEED_CAPTION)).toBeVisible();
     expect(within(speed).getByText("3.1 s, was 1.2 s")).toBeVisible();
     expect(
       within(speed).getByRole("img", { name: "The tool's speed per hour" }),
@@ -333,20 +354,20 @@ describe("ToolSpeedProof", () => {
     const step = within(speed).getByTestId("why-tool-step");
     expect(Number(step.getAttribute("x1"))).toBeCloseTo(afterStep.x, 0);
     const held = screen.getByTestId("why-tool-held");
-    expect(within(held).getByText("Other versions")).toBeVisible();
-    // Their line is the two hours they were seen in, an hour unseen between,
-    // so two dots and no line across the gap; drawn against the 31-point
-    // change, the 4-point shift stays small.
+    expect(within(held).getByText("Earlier versions")).toBeVisible();
+    // Their line joins the two hours they were seen in, an hour unseen
+    // between, into the one line the design draws (not two lone dots);
+    // drawn against the 31-point change, the 4-point shift stays small.
     const heldLine = within(held).getByRole("img", {
-      name: "Other versions, holding",
+      name: "Earlier versions, holding",
     });
-    expect(corners(heldLine).map((point) => point.op)).toEqual(["M", "M"]);
-    expect(heldLine.querySelectorAll("circle")).toHaveLength(2);
+    expect(corners(heldLine).map((point) => point.op)).toEqual(["M", "L"]);
+    expect(heldLine.querySelectorAll("circle")).toHaveLength(0);
     const [seen, later] = corners(heldLine);
     expect(later.y - seen.y).toBeGreaterThan(0);
     expect(later.y - seen.y).toBeLessThan(36 / 4);
     expect(
-      within(held).getByText("Held at 91% as the tool slowed"),
+      within(held).getByText("Held at 91% while the tool was slower"),
     ).toBeVisible();
   });
 
@@ -375,7 +396,7 @@ describe("ToolSpeedProof", () => {
     expect(within(speed).queryByRole("img")).toBeNull();
     expect(
       within(screen.getByTestId("why-tool-held")).getByText(
-        "Held at 91% as the tool slowed",
+        "Held at 91% while the tool was slower",
       ),
     ).toBeVisible();
   });
@@ -391,24 +412,29 @@ describe("ToolSpeedProof", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("keeps each picture's words within 10, and the title within 6", () => {
+  // The owner chose the design's caption, "Tool speed, slowest 1 in 20
+  // replies" (7 words), over the earlier 6-word title budget: the speed
+  // picture holds it and its values within 12.
+  it("keeps each picture's words within 12, and the title within 7", () => {
     renderIn(<ToolSpeedProof proof={proof()} />);
     expect(wordsIn(screen.getByTestId("why-tool-speed"))).toBeLessThanOrEqual(
-      10,
+      12,
     );
     expect(wordsIn(screen.getByTestId("why-tool-held"))).toBeLessThanOrEqual(
       10,
     );
-    expect(
-      countWords(screen.getByText("Slowest 1 in 20 calls").textContent),
-    ).toBeLessThanOrEqual(6);
+    const title = screen.getByText(SPEED_CAPTION);
+    expect(countWords(title.textContent)).toBeLessThanOrEqual(7);
   });
 
+  // The owner chose the design's words for the held line too, "Held at 91%
+  // while the tool was slower": with an ms number and the group's name the
+  // picture comes to 11 words, as the design's own does.
   it.each([
-    ["latency", "Held at 1,240 ms as the tool slowed"],
-    ["errors", "Held at 1,240 ms as tool errors rose"],
+    ["latency", "Held at 1,240 ms while the tool was slower"],
+    ["errors", "Held at 1,240 ms while tool errors rose"],
   ])(
-    "keeps the held picture within 10 words for an ms number (%s)",
+    "keeps the held picture within 11 words for an ms number (%s)",
     (metric, text) => {
       const base = toolExplanation({
         event: withDiff({ ...TOOL_EVENT_ROW.diff, metric }),
@@ -428,7 +454,7 @@ describe("ToolSpeedProof", () => {
       renderIn(<ToolSpeedProof proof={toolProofOf(result, TOOL_EVENT)} />);
       const held = screen.getByTestId("why-tool-held");
       expect(within(held).getByText(text)).toBeVisible();
-      expect(wordsIn(held)).toBeLessThanOrEqual(10);
+      expect(wordsIn(held)).toBeLessThanOrEqual(11);
     },
   );
 
@@ -466,10 +492,13 @@ describe("A tool change ruled out on the page", () => {
     const proof = within(row).getByTestId("why-tool-proof");
     expect(within(proof).getByText("3.1 s, was 1.2 s")).toBeInTheDocument();
     expect(
-      within(proof).getByText("Held at 91% as the tool slowed"),
+      within(proof).getByText("Held at 91% while the tool was slower"),
     ).toBeInTheDocument();
-    // The proof says what held, so the reason is not said twice.
-    expect(within(row).queryByTestId("why-ruled-out-reason")).toBeNull();
+    // The design's reason above the proof says what it rules out, and the
+    // held caption names the measure.
+    expect(within(row).getByTestId("why-ruled-out-reason")).toHaveTextContent(
+      /^Earlier versions held at 91% while the tool was slower, so the slower tool is not what dropped .+\.$/,
+    );
   });
 
   it("shows the saved reason when the tool change kept nothing to draw", async () => {
@@ -487,7 +516,7 @@ describe("A tool change ruled out on the page", () => {
     const proof = within(row).getByTestId("why-tool-proof");
     expect(within(proof).getByText("3.1 s, was 1.2 s")).toBeVisible();
     expect(
-      within(proof).getByText("Held at 91% as the tool slowed"),
+      within(proof).getByText("Held at 91% while the tool was slower"),
     ).toBeVisible();
     expect(
       within(within(proof).getByTestId("why-tool-speed")).queryByRole("img"),
@@ -517,11 +546,9 @@ describe("The tool chip's popover", () => {
     fireEvent.click(toolChip());
     const popover = screen.getByTestId("why-chip-popover");
     const proof = within(popover).getByTestId("why-tool-proof");
+    expect(within(proof).getByText(SPEED_CAPTION)).toBeInTheDocument();
     expect(
-      within(proof).getByText("Slowest 1 in 20 calls"),
-    ).toBeInTheDocument();
-    expect(
-      within(proof).getByText("Held at 91% as the tool slowed"),
+      within(proof).getByText("Held at 91% while the tool was slower"),
     ).toBeInTheDocument();
     expect(within(popover).queryByTestId("why-mini-timeline")).toBeNull();
     // Each picture is drawn at a width that fits two side by side in the
@@ -601,7 +628,7 @@ describe("The tool chip's popover", () => {
     fireEvent.click(toolChip());
     expect(
       within(screen.getByTestId("why-chip-popover")).getByText(
-        "Held at 91% as the tool slowed",
+        "Held at 91% while the tool was slower",
       ),
     ).toBeInTheDocument();
 
@@ -618,7 +645,9 @@ describe("The tool chip's popover", () => {
     );
     await screen.findByRole("list", { name: "Sources checked" });
     expect(screen.queryByTestId("why-chip-popover")).toBeNull();
-    expect(screen.queryByText("Held at 91% as the tool slowed")).toBeNull();
+    expect(
+      screen.queryByText("Held at 91% while the tool was slower"),
+    ).toBeNull();
 
     // Its own chip opens on its own reason.
     fireEvent.click(toolChip());

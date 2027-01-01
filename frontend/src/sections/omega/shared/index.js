@@ -25,6 +25,17 @@ export { openOmegaStream, createSseParser } from "./omegaStream";
 export { STREAM_MODE, currentStreamMode, resetStreamMode } from "./streamMode";
 export { useOmegaSession, probeOmegaSession } from "./useOmegaSession";
 export {
+  HEALTHZ_PROBE,
+  SIGN_IN_EXPIRED_TITLE,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_ACTION,
+  isSignInProxyResponse,
+  probeSignInHealthz,
+  checkSignInExpired,
+  useSignInExpiredCheck,
+  resetSignInProbe,
+} from "./signInProbe";
+export {
   OBSERVE_LINK_FILTER_PARAM,
   OBSERVE_DATE_FILTER_PARAM,
   OBSERVE_ORIGIN_PARAM,

@@ -31,7 +31,7 @@ describe("ByokOverviewStrip", () => {
     expect(screen.queryByTestId("byok-popular-strip")).not.toBeInTheDocument();
   });
 
-  it("lists all 12 popular providers with an outlined Connect only in the empty state", async () => {
+  it("lists all 13 popular providers with an outlined Connect only in the empty state", async () => {
     const user = userEvent.setup();
     const onQuickConnect = vi.fn();
 
@@ -45,7 +45,7 @@ describe("ByokOverviewStrip", () => {
     );
 
     expect(screen.getByTestId("byok-popular-strip")).toBeInTheDocument();
-    expect(POPULAR_BYOK_PROVIDERS).toHaveLength(12);
+    expect(POPULAR_BYOK_PROVIDERS).toHaveLength(13);
     for (const p of POPULAR_BYOK_PROVIDERS) {
       expect(screen.getByTestId(`quick-connect-${p.id}`)).toBeInTheDocument();
     }

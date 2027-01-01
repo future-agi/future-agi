@@ -7,6 +7,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  MenuItem,
   TextField,
   Typography,
 } from "@mui/material";
@@ -17,7 +18,7 @@ import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/utils";
@@ -28,6 +29,7 @@ import { useNavigate } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { expiresAtFromDate } from "./keyExpiry";
+import { createKeyBody, DEFAULT_KEY_ACCESS, KEY_ACCESS } from "./keyScopes";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
 const isDuplicateName = (error) =>
@@ -46,12 +48,23 @@ const CreateApiKey = ({
   const navigate = useNavigate();
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
+  const [access, setAccess] = useState(DEFAULT_KEY_ACCESS);
   const [showKeys, setShowKeys] = useState(false);
+  const [revealedFields, setRevealedFields] = useState({
+    apiKey: false,
+    secretKey: false,
+  });
+  const [copyFailureMessage, setCopyFailureMessage] = useState("");
+  const apiKeyInputRef = useRef(null);
+  const secretKeyInputRef = useRef(null);
 
   const handleClose = () => {
     setKeyName("");
     setExpiryDate(null);
+    setAccess(DEFAULT_KEY_ACCESS);
     setShowKeys(false);
+    setRevealedFields({ apiKey: false, secretKey: false });
+    setCopyFailureMessage("");
     reset();
     onClose();
   };
@@ -73,7 +86,7 @@ const CreateApiKey = ({
   } = useMutation({
     mutationFn: (name) =>
       axios.post(endpoints.keys.generateSecretKey, {
-        key_name: name,
+        ...createKeyBody(name, access),
         ...(expiresAt && { expires_at: expiresAt }),
       }),
     meta: { errorHandled: true },
@@ -104,7 +117,10 @@ const CreateApiKey = ({
     if (!open) {
       setKeyName("");
       setExpiryDate(null);
+      setAccess(DEFAULT_KEY_ACCESS);
       setShowKeys(false);
+      setRevealedFields({ apiKey: false, secretKey: false });
+      setCopyFailureMessage("");
       reset();
     }
   }, [open, reset]);
@@ -125,6 +141,40 @@ const CreateApiKey = ({
   };
 
   const envSnippet = `FI_API_KEY="${keys.apiKey || ""}"\nFI_SECRET_KEY="${keys.secretKey || ""}"`;
+
+  const selectFieldValue = (inputRef) => {
+    const selectNow = () => {
+      const input = inputRef?.current;
+      if (!input || input.disabled) return;
+      input.focus?.({ preventScroll: true });
+      input.select?.();
+    };
+    if (typeof window !== "undefined" && window.requestAnimationFrame) {
+      window.requestAnimationFrame(selectNow);
+    } else {
+      selectNow();
+    }
+  };
+
+  const handleCopyValue = async (
+    text,
+    { successMessage = "Copied to clipboard", field, inputRef } = {},
+  ) => {
+    const copied = await copyToClipboard(text);
+    if (copied) {
+      setCopyFailureMessage("");
+      enqueueSnackbar(successMessage, { variant: "success" });
+      return;
+    }
+    if (field) {
+      setRevealedFields((prev) => ({ ...prev, [field]: true }));
+      selectFieldValue(inputRef);
+    }
+    const fallbackMessage =
+      "Could not copy automatically. Select the value below and press Ctrl+C (Cmd+C on Mac).";
+    setCopyFailureMessage(fallbackMessage);
+    enqueueSnackbar(fallbackMessage, { variant: "error" });
+  };
 
   return (
     <Dialog
@@ -203,6 +253,29 @@ const CreateApiKey = ({
                 }}
                 sx={{ marginTop: 2 }}
               />
+              {/* A key made for a code snippet sends data, so only the Keys
+                  pages offer a narrower one. */}
+              {showAccess && (
+                <TextField
+                  select
+                  label="Access"
+                  value={access}
+                  onChange={(e) => setAccess(e.target.value)}
+                  helperText={
+                    KEY_ACCESS.find(({ value }) => value === access)?.help ||
+                    "Acts as you, with everything you can do."
+                  }
+                  fullWidth
+                  size="small"
+                  sx={{ marginTop: 2 }}
+                >
+                  {KEY_ACCESS.map(({ value, label }) => (
+                    <MenuItem key={value} value={value}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
             </Box>
           </ShowComponent>
           <ShowComponent condition={isSecretKey}>
@@ -219,23 +292,63 @@ const CreateApiKey = ({
                 Copy the API key and secret key before closing this dialog.
                 Store both securely. You can only copy them here.
               </Typography>
+              {copyFailureMessage && (
+                <Typography role="alert" variant="body2" color="error.main">
+                  {copyFailureMessage}
+                </Typography>
+              )}
               <Box display="flex" gap={1}>
                 <TextField
                   label={"API key"}
-                  value={keys?.maskedApiKey}
+                  value={
+                    revealedFields.apiKey ? keys.apiKey : keys?.maskedApiKey
+                  }
+                  inputRef={apiKeyInputRef}
                   fullWidth
-                  disabled
+                  disabled={!revealedFields.apiKey}
+                  InputProps={
+                    revealedFields.apiKey ? { readOnly: true } : undefined
+                  }
                   variant="outlined"
                   size="small"
                 />
-                <Box
+                <IconButton
+                  aria-label={
+                    revealedFields.apiKey ? "Hide API key" : "Show API key"
+                  }
+                  onClick={() =>
+                    setRevealedFields((prev) => ({
+                      ...prev,
+                      apiKey: !prev.apiKey,
+                    }))
+                  }
                   sx={{
                     border: "1px solid",
                     borderColor: "divider",
-                    borderRadius: 1,
-                    padding: "8px 16px",
-                    display: "flex",
-                    alignItems: "center",
+                    px: 1.5,
+                  }}
+                >
+                  <Iconify
+                    icon={
+                      revealedFields.apiKey
+                        ? "solar:eye-closed-linear"
+                        : "solar:eye-linear"
+                    }
+                    width={18}
+                  />
+                </IconButton>
+                <IconButton
+                  aria-label="Copy API key"
+                  onClick={() =>
+                    handleCopyValue(keys.apiKey, {
+                      field: "apiKey",
+                      inputRef: apiKeyInputRef,
+                    })
+                  }
+                  sx={{
+                    border: "1px solid",
+                    borderColor: "divider",
+                    px: 2,
                   }}
                 >
                   <SvgColor
@@ -244,35 +357,67 @@ const CreateApiKey = ({
                     sx={{
                       width: "18px",
                       height: "18px",
-                      cursor: "pointer",
                       color: "text.disabled",
                     }}
-                    onClick={() => {
-                      copyToClipboard(keys.apiKey);
-                      enqueueSnackbar("Copied to clipboard", {
-                        variant: "success",
-                      });
-                    }}
                   />
-                </Box>
+                </IconButton>
               </Box>
               <Box display="flex" gap={1}>
                 <TextField
                   label={"Secret key"}
-                  value={keys.maskedSecretKey}
+                  value={
+                    revealedFields.secretKey
+                      ? keys.secretKey
+                      : keys.maskedSecretKey
+                  }
+                  inputRef={secretKeyInputRef}
                   fullWidth
-                  disabled
+                  disabled={!revealedFields.secretKey}
+                  InputProps={
+                    revealedFields.secretKey ? { readOnly: true } : undefined
+                  }
                   variant="outlined"
                   size="small"
                 />
-                <Box
+                <IconButton
+                  aria-label={
+                    revealedFields.secretKey
+                      ? "Hide secret key"
+                      : "Show secret key"
+                  }
+                  onClick={() =>
+                    setRevealedFields((prev) => ({
+                      ...prev,
+                      secretKey: !prev.secretKey,
+                    }))
+                  }
                   sx={{
                     border: "1px solid",
                     borderColor: "divider",
-                    borderRadius: 1,
-                    padding: "8px 16px",
-                    display: "flex",
-                    alignItems: "center",
+                    px: 1.5,
+                  }}
+                >
+                  <Iconify
+                    icon={
+                      revealedFields.secretKey
+                        ? "solar:eye-closed-linear"
+                        : "solar:eye-linear"
+                    }
+                    width={18}
+                  />
+                </IconButton>
+                <IconButton
+                  aria-label="Copy secret key"
+                  onClick={() =>
+                    handleCopyValue(keys.secretKey, {
+                      field: "secretKey",
+                      inputRef: secretKeyInputRef,
+                    })
+                  }
+                  sx={{
+                    border: "1px solid",
+                    borderColor: "divider",
+                    px: 2,
                   }}
                 >
                   <SvgColor
@@ -281,17 +426,10 @@ const CreateApiKey = ({
                     sx={{
                       width: "18px",
                       height: "18px",
-                      cursor: "pointer",
                       color: "text.disabled",
                     }}
-                    onClick={() => {
-                      copyToClipboard(keys.secretKey);
-                      enqueueSnackbar("Copied to clipboard", {
-                        variant: "success",
-                      });
-                    }}
                   />
-                </Box>
+                </IconButton>
               </Box>
               {showTracingHandoff && (
                 <>
@@ -341,12 +479,11 @@ const CreateApiKey = ({
                         size="small"
                         variant="outlined"
                         sx={{ flexShrink: 0 }}
-                        onClick={() => {
-                          copyToClipboard(envSnippet);
-                          enqueueSnackbar("Snippet copied to clipboard", {
-                            variant: "success",
-                          });
-                        }}
+                        onClick={() =>
+                          handleCopyValue(envSnippet, {
+                            successMessage: "Snippet copied to clipboard",
+                          })
+                        }
                       >
                         Copy
                       </Button>

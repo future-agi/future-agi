@@ -2,6 +2,7 @@ package accountpool
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -221,6 +222,8 @@ type RedisStore struct {
 	cacheMu  sync.RWMutex
 	wsCache  map[string]wsCacheEntry
 
+	onRestCleared atomic.Pointer[func(accountID string)]
+
 	pubSubEnabled bool
 	closeOnce     sync.Once
 	subMu         sync.Mutex
@@ -310,7 +313,6 @@ func (s *RedisStore) userUnverifiedSetKey(ws, u string) string {
 	return s.prefix + "unverified:user:" + ws + ":" + u
 }
 func (s *RedisStore) invalidationChannel() string         { return s.prefix + "events:ws_changed" }
-func (s *RedisStore) refreshLeaderKey() string            { return s.prefix + "refresh_leader" }
 func (s *RedisStore) indexesBackfillMarkerKey() string    { return s.prefix + "schema:ws_indexes_v1" }
 func (s *RedisStore) policiesHashKey() string             { return s.prefix + "policies" }
 func (s *RedisStore) oauthConfigHashKey(ws string) string { return s.prefix + "oauth_cfg:" + ws }
@@ -350,7 +352,7 @@ func (s *RedisStore) runInvalidationSubscriber(ctx context.Context) {
 					break
 				}
 				if msg != nil {
-					s.invalidateWorkspace(strings.TrimSpace(msg.Payload))
+					s.receiveChange(msg.Payload)
 				}
 			}
 		}
@@ -746,8 +748,8 @@ func (s *RedisStore) ListWorkspaces(ctx context.Context) ([]string, error) {
 	return wss, nil
 }
 
-// TryAcquireRefreshLeader atomically elects a single leader replica for a
-// refresh window using Redis SET NX PX.
+// TryAcquireRefreshLeader atomically elects a single leader replica for ttl. The
+// leader renews its lease by asking again before that.
 func (s *RedisStore) TryAcquireRefreshLeader(ctx context.Context, ownerID string, ttl time.Duration) (bool, error) {
 	if strings.TrimSpace(ownerID) == "" {
 		return false, ErrInvalidInput
@@ -760,7 +762,7 @@ func (s *RedisStore) TryAcquireRefreshLeader(ctx context.Context, ownerID string
 		ctx, cancel = s.ctx()
 		defer cancel()
 	}
-	return s.rdb.SetNX(ctx, s.refreshLeaderKey(), ownerID, ttl).Result()
+	return s.AcquireLock(ctx, "refresh_leader", ownerID, ttl)
 }
 
 // List returns all accounts belonging to workspaceID (or all accounts when workspaceID == "").
@@ -1175,6 +1177,16 @@ func (s *RedisStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthCli
 	return nil
 }
 
+// DeleteOAuthClientConfig removes a persisted workspace OAuth client config from Redis.
+func (s *RedisStore) DeleteOAuthClientConfig(workspaceID, provider string) error {
+	if workspaceID == "" || provider == "" {
+		return ErrInvalidInput
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	return s.rdb.HDel(ctx, s.oauthConfigHashKey(workspaceID), provider).Err()
+}
+
 // ListOAuthClientConfigs returns all persisted workspace OAuth client configs from Redis.
 func (s *RedisStore) ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig {
 	if workspaceID == "" {
@@ -1387,55 +1399,55 @@ func (s *RedisStore) quotaMonthKey(accountID, monthKey string) string {
 	return s.prefix + "quota:month:" + accountID + ":" + monthKey
 }
 
+// addQuotaUsageScript adds the tokens and the dollars of one booking, both or neither, and
+// returns the two totals. The Redis client sends a command again when it had no answer, and
+// Redis can have run it by then: a booking whose marker is there adds nothing.
+// KEYS: day usage, month usage, marker. ARGV: tokens, usd, life of the marker (s).
+var addQuotaUsageScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[3]) == 0 then
+  if ARGV[1] ~= '0' then
+    redis.call('INCRBY', KEYS[1], ARGV[1])
+    redis.call('EXPIRE', KEYS[1], 48 * 3600)
+  end
+  if ARGV[2] ~= '0' then
+    redis.call('INCRBYFLOAT', KEYS[2], ARGV[2])
+    redis.call('EXPIRE', KEYS[2], 35 * 24 * 3600)
+  end
+  redis.call('SET', KEYS[3], '1', 'EX', ARGV[3])
+end
+return {redis.call('GET', KEYS[1]) or '0', redis.call('GET', KEYS[2]) or '0'}
+`)
+
+// quotaBookingLife is how long the marker of a booking stays, in seconds: a minute more than
+// the client can take to send it for the last time (see bookingLife in redisstate).
+func (s *RedisStore) quotaBookingLife() int64 {
+	timeout := 2 * time.Second
+	if rdb, ok := s.rdb.(*redis.Client); ok {
+		timeout = max(timeout, rdb.Options().ReadTimeout)
+	}
+	return int64((time.Minute + 2*redisOpTimeout + 12*timeout).Seconds())
+}
+
 // IncrementQuotaUsage atomically increments daily token and monthly USD usage in Redis
 // so caps are enforced consistently across all gateway replicas and restarts.
 func (s *RedisStore) IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (int64, float64, bool) {
-	if accountID == "" {
+	if accountID == "" || dayKey == "" || monthKey == "" {
 		return 0, 0, false
 	}
 	ctx, cancel := s.ctx()
 	defer cancel()
 
-	var daily int64
-	if dayKey != "" {
-		k := s.quotaDayKey(accountID, dayKey)
-		var err error
-		if tokens > 0 {
-			daily, err = s.rdb.IncrBy(ctx, k, tokens).Result()
-			if err == nil {
-				_ = s.rdb.Expire(ctx, k, 48*time.Hour).Err()
-			}
-		} else {
-			daily, err = s.rdb.Get(ctx, k).Int64()
-			if errors.Is(err, redis.Nil) {
-				err = nil
-			}
-		}
-		if err != nil {
-			return 0, 0, false
-		}
+	day := s.quotaDayKey(accountID, dayKey)
+	totals, err := addQuotaUsageScript.Run(ctx, s.rdb,
+		[]string{day, s.quotaMonthKey(accountID, monthKey), s.prefix + "quota:sent:{" + day + "}:" + rand.Text()},
+		max(tokens, 0), max(usd, 0), s.quotaBookingLife(),
+	).StringSlice()
+	if err != nil || len(totals) != 2 {
+		return 0, 0, false
 	}
-
-	var monthly float64
-	if monthKey != "" {
-		k := s.quotaMonthKey(accountID, monthKey)
-		var err error
-		if usd > 0 {
-			monthly, err = s.rdb.IncrByFloat(ctx, k, usd).Result()
-			if err == nil {
-				_ = s.rdb.Expire(ctx, k, 35*24*time.Hour).Err()
-			}
-		} else {
-			monthly, err = s.rdb.Get(ctx, k).Float64()
-			if errors.Is(err, redis.Nil) {
-				err = nil
-			}
-		}
-		if err != nil {
-			return 0, 0, false
-		}
-	}
-	return daily, monthly, true
+	daily, dayErr := strconv.ParseInt(totals[0], 10, 64)
+	monthly, monthErr := strconv.ParseFloat(totals[1], 64)
+	return daily, monthly, dayErr == nil && monthErr == nil
 }
 
 // GetQuotaUsage reads the shared daily token and monthly USD usage counters from Redis.

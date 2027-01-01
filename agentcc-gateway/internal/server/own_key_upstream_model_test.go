@@ -78,7 +78,7 @@ var okProviders = map[string]struct {
 	"myrouter":  {"anthropic", []string{"anthropic/claude-sonnet-4"}}, // an Anthropic-format host whose id has a slash
 	"bedrock":   {"bedrock", []string{okARN, "us.anthropic.claude-haiku-4-5-20251001-v1:0"}},
 	"cohere":    {"cohere", []string{"rerank-english-v3.0"}},
-	"gemini":    {"gemini", []string{"gemini-2.0-flash"}},
+	"gemini":    {"gemini", []string{"gemini-2.0-flash", "team/gemini-tuned:next"}},
 }
 
 // okHost is one loopback host. It answers each wire format the way its real
@@ -203,6 +203,10 @@ func okAnswer(w http.ResponseWriter, path, model string, stream bool) {
 		body = `{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{"inputTokens":1000,"outputTokens":1000,"totalTokens":2000}}`
 	case "/model/{id}/invoke":
 		body = fmt.Sprintf(`{"id":"msg_1","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1000,"output_tokens":1000}}`, model)
+	case "/v1beta/models/{id}:countTokens":
+		body = `{"totalTokens":5}`
+	case "/v1beta/models/{id}:embedContent":
+		body = `{"embedding":{"values":[0.1,0.2]}}`
 	case "/v1beta/models/{id}:generateContent":
 		body = fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":1000,"totalTokenCount":2000},"modelVersion":%q}`, model)
 	default:
@@ -224,7 +228,8 @@ type okLogProbe struct {
 	mu       sync.Mutex
 	model    string
 	meta     map[string]string
-	attempts []string // "<provider> <model>"
+	attempts []string      // "<provider> <model>"
+	usage    *models.Usage // of the latest attempt
 }
 
 func (p *okLogProbe) Name() string      { return "ownkey-probe" }
@@ -243,7 +248,7 @@ func (p *okLogProbe) ProcessResponse(_ context.Context, rc *models.RequestContex
 	}
 	p.attempts = nil
 	for _, a := range rc.AttemptsSnapshot() {
-		p.attempts = append(p.attempts, a.Provider+" "+a.Model)
+		p.attempts, p.usage = append(p.attempts, a.Provider+" "+a.Model), a.Usage
 	}
 	return pipeline.ResultContinue()
 }
@@ -275,6 +280,12 @@ func okModelDB() *atomic.Pointer[modeldb.ModelDB] {
 // newOKGateway builds the gateway; mutate, when set, may change the config
 // and the org's config before it is built.
 func newOKGateway(t *testing.T, mutate ...func(*config.Config, *tenant.OrgConfig)) *okGateway {
+	t.Helper()
+	return newOKGatewayWith(t, nil, mutate...)
+}
+
+// newOKGatewayWith is newOKGateway with more plugins.
+func newOKGatewayWith(t *testing.T, plugins []pipeline.Plugin, mutate ...func(*config.Config, *tenant.OrgConfig)) *okGateway {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
@@ -309,7 +320,7 @@ func newOKGateway(t *testing.T, mutate ...func(*config.Config, *tenant.OrgConfig
 	g.flusher = loggingplugin.NewLogFlusher(g.logs.URL, "", time.Hour, 100)
 	logPlugin := loggingplugin.New(config.RequestLoggingConfig{Enabled: true}, nil)
 	logPlugin.SetFlusher(g.flusher)
-	engine := pipeline.NewEngine(authplugin.New(keyStore, true), costplugin.New(true, mdb.Load, tenants, nil), g.probe, logPlugin)
+	engine := pipeline.NewEngine(append(plugins, authplugin.New(keyStore, true), costplugin.New(true, mdb.Load, tenants, nil), g.probe, logPlugin)...)
 	g.srv = New(cfg, "", registry, engine, keyStore, nil, nil, nil, mdb, tenants, nil)
 	releaseTestServer(t, g.srv, logPlugin.Close)
 	g.srv.ready.Store(true)
@@ -441,6 +452,25 @@ var okCases = []okCase{
 		host: "cohere", hostPath: "/v2/rerank", want: "rerank-english-v3.0"},
 	{name: "gemini native", route: "/v1beta/models/gemini/gemini-2.0-flash:generateContent", model: "gemini/gemini-2.0-flash", body: okJSON(okGenAI),
 		host: "gemini", hostPath: "/v1beta/models/{id}:generateContent", want: "gemini-2.0-flash"},
+
+	// The GenAI API names the model in the path, slashes and colons of its own
+	// included.
+	{name: "groq via the GenAI API, slash id", route: "/v1beta/models/groq/openai/gpt-oss-120b:generateContent", model: "groq/openai/gpt-oss-120b", body: okJSON(okGenAI),
+		host: "groq", hostPath: "/v1/chat/completions", want: "openai/gpt-oss-120b"},
+	{name: "groq via the GenAI API, slash id, stream", route: "/v1beta/models/groq/openai/gpt-oss-120b:streamGenerateContent?alt=sse", model: "groq/openai/gpt-oss-120b", body: okJSON(okGenAI),
+		host: "groq", hostPath: "/v1/chat/completions", want: "openai/gpt-oss-120b"},
+	{name: "groq via the GenAI API, escaped slashes", route: "/v1beta/models/groq%2Fopenai%2Fgpt-oss-120b:generateContent", model: "groq/openai/gpt-oss-120b", body: okJSON(okGenAI),
+		host: "groq", hostPath: "/v1/chat/completions", want: "openai/gpt-oss-120b"},
+	{name: "fireworks via the GenAI API", route: "/v1beta/models/fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct:generateContent", model: "fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct", body: okJSON(okGenAI),
+		host: "fireworks", hostPath: "/v1/chat/completions", want: "accounts/fireworks/models/llama-v3p1-8b-instruct"},
+	{name: "bedrock ARN via the GenAI API", route: "/v1beta/models/bedrock/" + okARN + ":generateContent", model: "bedrock/" + okARN, body: okJSON(okGenAI),
+		host: "bedrock", hostPath: "/model/{id}/converse", want: okARN},
+	{name: "gemini native, slash id", route: "/v1beta/models/gemini/team/gemini-tuned:next:generateContent", model: "gemini/team/gemini-tuned:next", body: okJSON(okGenAI),
+		host: "gemini", hostPath: "/v1beta/models/{id}:generateContent", want: "team/gemini-tuned:next"},
+	{name: "gemini native, slash id, countTokens", route: "/v1beta/models/gemini/team/gemini-tuned:next:countTokens", model: "gemini/team/gemini-tuned:next", body: okJSON(okGenAI),
+		host: "gemini", hostPath: "/v1beta/models/{id}:countTokens", want: "team/gemini-tuned:next"},
+	{name: "gemini native, slash id, embedContent", route: "/v1beta/models/gemini/team/gemini-tuned:next:embedContent", model: "gemini/team/gemini-tuned:next", body: okJSON(`{"content":{"parts":[{"text":"hi"}]}}`),
+		host: "gemini", hostPath: "/v1beta/models/{id}:embedContent", want: "team/gemini-tuned:next"},
 }
 
 func okCaseNamed(t *testing.T, name string) okCase {
@@ -471,6 +501,9 @@ func TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID(t *testing.T) {
 			}
 			if !strings.Contains(creds[0], "org-"+c.host) && !strings.Contains(creds[0], "AKIAORGOWNKEY") {
 				t.Errorf("%s was called with %q, want the org's own credential", c.host, creds[0])
+			}
+			if got := w.Header().Values("x-agentcc-billing-mode"); len(got) != 1 || got[0] != billingBYOK {
+				t.Errorf("x-agentcc-billing-mode = %q, want %s", got, billingBYOK)
 			}
 			for id, h := range g.hosts {
 				if id == c.host {

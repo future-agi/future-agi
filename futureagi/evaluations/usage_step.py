@@ -6,6 +6,7 @@ step is billed once.
 """
 
 from typing import Any, TypedDict
+from uuid import uuid4
 
 import structlog
 
@@ -95,6 +96,63 @@ def activity_workflow_run() -> str | None:
         return None
 
 
+def scheduled_activity() -> tuple[str, str] | None:
+    """The scheduled Temporal activity running this code: its workflow run and
+    its activity id.
+
+    Both stay the same when Temporal runs the activity again. A workflow that
+    schedules it once more, and a new run, have new ones. None outside an
+    activity, and also in a thread that the activity started: read it before and
+    hand it to the thread. None therefore never means that nothing runs this
+    code again.
+    """
+    run = activity_workflow_run()
+    if run is None:
+        return None
+    from temporalio import activity
+
+    activity_id = activity.info().activity_id
+    return (run, activity_id) if activity_id else None
+
+
+def activity_step(
+    scheduled: tuple[str, str] | None, step: str, *work: object
+) -> UsageStep | None:
+    """One piece of work in a scheduled activity, as the step of usage that others
+    report for it, such as the children of a composite evaluation. ``step`` and
+    ``work`` are those of ``activity_event_id``."""
+    if scheduled is None or any(part is None for part in work):
+        return None
+    return {"evaluated": work, "run": scheduled, "evaluator": step}
+
+
+def activity_event_id(
+    scheduled: tuple[str, str] | None, step: str, *work: object
+) -> str | None:
+    """The usage event id of one piece of work in a scheduled activity.
+
+    ``step`` names the place that reports the usage. ``work`` is what the work
+    was done on, and has to tell apart everything that this place reports in one
+    activity. The same work gets the same id when the activity runs again, so it
+    is billed once. None when the activity or a part of ``work`` is unknown; the
+    event then gets a fresh id, as an event without a known origin always does.
+    """
+    return step_event_id(activity_step(scheduled, step, *work))
+
+
 def usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
     """Return UsageEvent kwargs carrying event_id only when deterministic id is known."""
     return {"event_id": event_id} if event_id else {}
+
+
+def single_run_event_id() -> str:
+    """The usage event id of work that nothing runs a second time, such as a chat
+    turn: a new one.
+
+    ``emit`` keeps an event while Redis is away only when it was given an id,
+    because work that runs again would report the same usage under another one
+    and be billed twice. So never use it for what a task does, nor a thread that
+    a task starts, nor for a call that a client sends again by itself when the
+    answer does not come in time, as the SDK and the gateway do with a check.
+    """
+    return str(uuid4())

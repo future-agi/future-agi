@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ocrmypdf
+version: 1.0.0
+name: Pagespool for OCRmyPDF
+description: 'Hosted OCRmyPDF: add a searchable text layer to scanned PDFs and images, returned as PDF/A.'
+vendor:
+  name: Pagespool for OCRmyPDF
+  domains:
+  - pagespool.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://pagespool.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pagespool.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

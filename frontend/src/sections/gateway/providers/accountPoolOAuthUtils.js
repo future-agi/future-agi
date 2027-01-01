@@ -114,14 +114,6 @@ export function normalizeOAuthProviderId(provider) {
     case "dashscope":
     case "alibaba":
       return "qwen-oauth";
-    case "devin":
-    case "cognition":
-    case "devin-oauth":
-      return "devin-oauth";
-    case "meta":
-    case "llama":
-    case "meta-oauth":
-      return "meta-oauth";
     case "azure":
     case "azure-entra":
       return "azure-entra";

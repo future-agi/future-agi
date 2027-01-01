@@ -26,6 +26,10 @@ def _payload(custom_properties):
     [
         {"tier": "enterprise"},
         {"interests": ["music", "sports"], "tier": "enterprise"},
+        {"age": 42, "vip": True, "discount": 0.5},
+        {"open_orders": 0, "vip": False},
+        {"lucky_numbers": [7, 13]},
+        {"address": {"city": "Pune"}},
     ],
 )
 def test_persona_serializer_accepts_single_and_multi_value_custom_properties(
@@ -41,7 +45,10 @@ def test_persona_serializer_accepts_single_and_multi_value_custom_properties(
     [
         {"interests": []},
         {"interests": ["music", "   "]},
+        {"interests": ["music", None]},
         {"tier": "   "},
+        {"tier": None},
+        {"address": {}},
         {"": "value"},
     ],
 )

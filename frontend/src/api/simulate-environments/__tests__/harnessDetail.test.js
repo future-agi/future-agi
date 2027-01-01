@@ -3,7 +3,7 @@ import { harnessDetailToEnvironment } from "../harnessDetail";
 import {
   BUILD_STATUS,
   ENV_STATUS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 
 // The §6 example body from environments-api-contracts, trimmed to the fields the
 // adapter reads. Kept close to verbatim so the mapping is checked against the
@@ -257,6 +257,33 @@ describe("harnessDetailToEnvironment", () => {
     expect(world.tools).toHaveLength(1);
     expect(env.provenance.tools).toBe("real");
     expect(env.provenance.rules).toBe("real");
+  });
+
+  it("maps emptied rules and tools as empty once the contract is read, and leaves them unset without one", () => {
+    const emptied = harnessDetailToEnvironment({
+      ...DETAIL,
+      contract: { ...DETAIL.contract, hard_constraints: [], tools: [] },
+    }).env;
+    expect(emptied.rules).toEqual([]);
+    expect(emptied.tools).toEqual([]);
+    const unread = harnessDetailToEnvironment({
+      ...DETAIL,
+      contract: null,
+    }).env;
+    expect(unread.rules).toBeUndefined();
+    expect(unread.tools).toBeUndefined();
+  });
+
+  it("maps the contract's objective verbatim, never the overview's description", () => {
+    expect(harnessDetailToEnvironment(DETAIL).env.objective).toBe(
+      "Handles refund conversations",
+    );
+    const none = harnessDetailToEnvironment({
+      ...DETAIL,
+      contract: { ...DETAIL.contract, one_liner: null },
+    }).env;
+    expect(none.objective).toBeNull();
+    expect(none.description).toBe("Books rides");
   });
 
   it("attaches the new structured contract fields verbatim", () => {

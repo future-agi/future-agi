@@ -1,10 +1,11 @@
 """Dataset run-metric definitions, previews and persisted-score values."""
 
 from django.db import DatabaseError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.derived_metrics import (
     DerivedMetricsQuerySerializer,
@@ -51,6 +52,15 @@ class DerivedMetricsJSONParser(BoundedJSONParser):
 class DatasetDerivedMetricsView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [DerivedMetricsJSONParser]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        # A session started by support can read and preview run metrics but
+        # never replace or clear the saved list.
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         query_serializer=DerivedMetricsQuerySerializer,

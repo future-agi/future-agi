@@ -27,8 +27,13 @@ MONTHS = (
     "Dec",
 )
 
+# The Sync History note of an import that stopped because its connection was
+# paused (integrations/temporal/activities.py).
+PAUSED_DURING_SYNC = "The connection was paused during this sync."
+
 FIXED_NOTES = frozenset(
     {
+        PAUSED_DURING_SYNC,
         "Target project was deleted. Please reconfigure.",
         "Target project was deleted during sync. Please reconfigure.",
         "Project deleted during sync",
@@ -44,6 +49,34 @@ SKIPPED_NOTE = re.compile(
 REFUSED_NOTE = re.compile(
     r"(?:1 row was not imported: its id is|[0-9]{1,12} rows were not imported: "
     r"their ids are) already used in another project\."
+)
+# A long Langfuse import that paused at its time budget and goes on from its
+# saved page (integrations/temporal/activities.py). It carries a count only.
+CONTINUES_NOTE = re.compile(
+    r"Backfill in progress: [0-9]{1,12} page\(s\) completed, "
+    r"continuing on next sync\."
+)
+# Traces a Langfuse sync could not import: those the next sync tries again, and
+# those it gave up on (integrations/temporal/activities.py
+# _failed_traces_message). They carry a count only.
+RETRIED_TRACES_NOTE = re.compile(
+    r"(?:1 trace was not imported\. The next sync tries it again\.|"
+    r"[0-9]{1,12} traces were not imported\. The next sync tries them again\.)"
+)
+SKIPPED_TRACES_NOTE = re.compile(
+    r"(?:1 trace could not be imported and is skipped\.|"
+    r"[0-9]{1,12} traces could not be imported and are skipped\.)"
+)
+# What one Langfuse sync can say, in the order it says it. Each part may be
+# missing.
+_IMPORT_NOTES = (
+    CONTINUES_NOTE,
+    RETRIED_TRACES_NOTE,
+    SKIPPED_TRACES_NOTE,
+    REFUSED_NOTE,
+)
+IMPORT_NOTE = re.compile(
+    "".join(f"(?:{note.pattern}(?: |$))?" for note in _IMPORT_NOTES)
 )
 
 
@@ -75,7 +108,7 @@ def public_sync_message(log) -> str | None:
     if (
         raw_str in FIXED_NOTES
         or SKIPPED_NOTE.fullmatch(raw_str)
-        or REFUSED_NOTE.fullmatch(raw_str)
+        or IMPORT_NOTE.fullmatch(raw_str)
     ):
         return raw_str
     details = safe_details(log.error_details)
@@ -118,7 +151,7 @@ def stopped_import_sentence(connection, log) -> str:
 
 def public_status_message(connection) -> str | None:
     raw = connection.status_message
-    if not raw or raw in FIXED_NOTES:
+    if not raw or raw in FIXED_NOTES or IMPORT_NOTE.fullmatch(raw):
         return str(raw) if raw is not None else None
     latest = getattr(connection, "latest_sync_log", None)
     log = latest[0] if latest else None

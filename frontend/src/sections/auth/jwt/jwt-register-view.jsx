@@ -45,6 +45,7 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
+import { signupFailure } from "src/utils/authOutcomeEvents";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
@@ -62,6 +63,7 @@ import {
   rememberSocialProvider,
   signInSearch,
 } from "./social-signup";
+import { leaveNoticeForLogin } from "./password-success-notice";
 import RecaptchaAlert from "./recaptcha-alert";
 import { useAuthTranslate } from "src/locales/use-locales";
 
@@ -403,6 +405,10 @@ export default function JwtRegisterView() {
   const workEmailRejected = errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
+    let method = "email";
+    if (onboarding_gcp_token) method = "gcp_marketplace";
+    else if (onboarding_token) method = "aws_marketplace";
+    trackEvent(Events.signupSubmitted, { method });
     persistReturnTo();
     setErrorMsg("");
     setRecaptchaFailed(false);
@@ -415,6 +421,10 @@ export default function JwtRegisterView() {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
+        trackEvent(Events.signupFailed, {
+          reason_code: "recaptcha_failed",
+          status_code: 0,
+        });
         setLoading(false);
         setRecaptchaFailed(true);
         trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
@@ -503,10 +513,15 @@ export default function JwtRegisterView() {
         // });
 
         if (isOSS) {
+          if (!response.result?.access) {
+            // Not the first account: the answer carries no session, and does
+            // not say whether an account was made.
+            leaveNoticeForLogin("signup", enqueueSnackbar);
+            navigate(paths.auth.jwt.login + search);
+            setLoading(false);
+            return;
+          }
           try {
-            if (!response.result?.access) {
-              throw new Error("signup response carried no access token");
-            }
             await login({ status: 200, data: response.result });
             // Stops the auth guard re-firing the conversions sent above.
             localStorage.setItem("signupProvider", "email");
@@ -540,6 +555,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      trackEvent(Events.signupFailed, signupFailure(error));
       clearPendingAuthMethod();
       setLoading(false);
       if (

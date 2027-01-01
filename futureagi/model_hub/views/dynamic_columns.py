@@ -1,15 +1,18 @@
+import inspect
 import json
 import re
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from functools import partial
+from datetime import timedelta
+from functools import partial, wraps
 from typing import Any
 
 import numpy as np
 import structlog
 from django.db import close_old_connections, transaction
 from django.db.models import Q
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -65,6 +68,11 @@ from model_hub.serializers.develop_dataset_contracts import (
     PreviewDatasetOperationResponseSerializer,
 )
 from model_hub.services import column_code
+from model_hub.services.gateway_provider_keys import lookup_gateway_vendor_key
+from model_hub.services.rerun_cells import (
+    give_every_rerun_row_a_cell,
+    prepare_source_rerun_cells,
+)
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.utils.api_column_errors import (
     UNEXPECTED_API_CALL_ERROR,
@@ -98,8 +106,15 @@ from model_hub.utils.utils import (
     remove_empty_text_from_messages,
 )
 from model_hub.utils.workspace_scope import request_organization
-from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
+from model_hub.views.run_prompt import (
+    LiteralSpeechMediaError,
+    TemplateRenderError,
+    populate_placeholders,
+)
 from model_hub.views.utils.disabled_code import (
+    CODE_EXECUTION_DISABLED_TYPE,
+    CONDITIONAL_OPERATION,
+    EXECUTE_CODE_OPERATION,
     code_execution_disabled_message,
     code_refusal_applies,
     conditional_config_uses_code,
@@ -111,6 +126,7 @@ from model_hub.views.utils.disabled_code import (
 # Define a Celery task for running the evaluation
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
+from tfc.temporal.drop_in.decorator import _max_attempts
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
@@ -122,6 +138,12 @@ logger = structlog.get_logger(__name__)
 # Constants for batch processing
 # =============================================================================
 BATCH_SIZE = 500  # Number of cells to process in each batch for bulk operations
+# The queue takes at most 2 MB of input per job, which is about 50,000 row ids.
+# A larger selection is shared out over several jobs.
+ROWS_PER_JOB = 20_000
+# Longer than a column job with its retries: a cell that is Running for more
+# than this belongs to no job.
+RUNNING_CELL_LIFETIME = timedelta(hours=6)
 
 
 def _invalid_embedding_config(embedding_config) -> bool:
@@ -240,23 +262,156 @@ def _conditional_branch_column_ids_valid(config, dataset) -> bool:
     return True
 
 
+def _code_refusal(operation_type, conditional_config=None):
+    """Why this deployment can't run the custom code of an operation, or None."""
+    if code_refusal_applies(operation_type, conditional_config):
+        return code_execution_disabled_message()
+    if operation_uses_code(operation_type, conditional_config) and custom_code_paused():
+        return PAUSED_MESSAGE
+    return None
+
+
+def _queue_column_job(job, *args, row_ids=None):
+    """Queue a column job for the whole column, or for exactly ``row_ids``."""
+    if row_ids is None:
+        job.delay(*args)
+        return
+    for start in range(0, len(row_ids), ROWS_PER_JOB):
+        job.delay(*args, row_ids=row_ids[start : start + ROWS_PER_JOB])
+
+
+def _cells_of_run(column_id, row_ids):
+    """The live cells a column job may change: all, or those of its rows."""
+    cells = Cell.objects.filter(column_id=column_id, deleted=False)
+    return cells if row_ids is None else cells.filter(row_id__in=row_ids)
+
+
+def _status_after_run(column_id, job_failed):
+    """How the column stands after a job that covered only some of its rows.
+
+    The rows outside the run keep their results, so they count too.
+    """
+    cells = Cell.objects.filter(column_id=column_id, deleted=False, row__deleted=False)
+    # Another run of this column is still busy. An older release can have left
+    # cells Running for good, so only recent ones count.
+    if cells.filter(
+        status=CellStatus.RUNNING.value,
+        updated_at__gte=timezone.now() - RUNNING_CELL_LIFETIME,
+    ).exists():
+        return StatusType.RUNNING
+    # Of the jobs that finish, only these two kinds report failed cells in the
+    # column's status; the others end Completed.
+    counts_failures = Column.objects.filter(
+        id=column_id,
+        source__in=(SourceChoices.API_CALL.value, SourceChoices.VECTOR_DB.value),
+    ).exists()
+    if not job_failed and not (
+        counts_failures and cells.filter(status=CellStatus.ERROR.value).exists()
+    ):
+        return StatusType.COMPLETED
+    if cells.filter(status=CellStatus.PASS.value).exists():
+        return StatusType.PARTIAL_COMPLETED
+    return StatusType.FAILED
+
+
+def _settle_column_run(column_id, row_ids, error=None):
+    """Leave no cell of a finished job Running, and set the column's status."""
+    unfinished = _cells_of_run(column_id, row_ids).filter(
+        status=CellStatus.RUNNING.value
+    )
+    if error is None:
+        # The job had nothing to compute from: the row has no source cell.
+        unfinished.update(status=CellStatus.PASS.value)
+        if row_ids is None:
+            return  # The job itself set the status of the whole column.
+    else:
+        # Only the refusals of custom code are sentences for the reader.
+        is_refusal = (
+            isinstance(error, column_code.ColumnCodeSetupError)
+            or getattr(error, "type", None) == CODE_EXECUTION_DISABLED_TYPE
+        )
+        reason = str(error) if is_refusal else column_code.STOPPED_REASON
+        unfinished.update(
+            status=CellStatus.ERROR.value,
+            value_infos=json.dumps({"reason": reason}),
+        )
+    column = Column.objects.filter(id=column_id)
+    with transaction.atomic():
+        # Two jobs of one column that end together each see the other's cells
+        # as they are, so the last one never leaves the column Running.
+        column.select_for_update().first()
+        status = _status_after_run(column_id, job_failed=error is not None)
+        column.update(status=status.value)
+
+
+def _settles_its_cells(job):
+    """Every column job ends the same way, also when it fails.
+
+    Its own cells don't stay Running, and the cells and the status of the rest
+    of the column stay true.
+    """
+    signature = inspect.signature(job)
+
+    @wraps(job)
+    def run(*args, **kwargs):
+        from tfc.logging.temporal.context import try_activity_info
+
+        call = signature.bind(*args, **kwargs)
+        call.apply_defaults()
+        column_id = call.arguments["new_column_id"]
+        row_ids = call.arguments["row_ids"]
+        activity = try_activity_info()
+        if row_ids is not None and activity is not None and activity.attempt > 1:
+            # A retry repeats no call for a row that already has its answer.
+            row_ids = [
+                str(row_id)
+                for row_id in _cells_of_run(column_id, row_ids)
+                .filter(status=CellStatus.RUNNING.value)
+                .values_list("row_id", flat=True)
+            ]
+            call.arguments["row_ids"] = row_ids
+        try:
+            job(*call.args, **call.kwargs)
+        except Exception as error:
+            will_retry = (
+                activity is not None
+                and activity.attempt < _max_attempts(job.__name__)
+                and not getattr(error, "non_retryable", False)
+            )
+            if not will_retry:
+                try:
+                    _settle_column_run(column_id, row_ids, error=error)
+                except Exception:
+                    # The database can be why the job failed: raise that error.
+                    logger.exception("column_run_not_settled", column_id=str(column_id))
+            raise
+        _settle_column_run(column_id, row_ids)
+
+    return run
+
+
 class AddVectorDBColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     organization_id = None
 
     def _get_api_key_for_provider(self, organization_id, workspace_id, provider):
-        """Get API key for a provider, filtering by workspace"""
+        """The workspace's saved key for a provider, else its AI Gateway key."""
         api_key_entry = ApiKey.objects.filter(
             organization_id=organization_id,
             workspace_id=workspace_id,
             provider=provider,
         ).first()
-        if not api_key_entry:
+        if api_key_entry:
+            return api_key_entry.actual_key
+        gateway_key = lookup_gateway_vendor_key(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if not gateway_key:
             raise ValueError(
                 f"API key not configured for {provider}. Please add your API key in settings."
             )
-        return api_key_entry.actual_key
+        return gateway_key
 
     @staticmethod
     def _secret_key(secret_id, dataset):
@@ -736,11 +891,7 @@ class ExtractJsonColumnView(APIView):
         """
         from model_hub.services.extract_json_cell import extract_json_value
 
-        try:
-            close_old_connections()
-            return extract_json_value(cell.value, json_key)
-        finally:
-            close_old_connections()
+        return extract_json_value(cell.value, json_key)
 
     @validated_request(
         request_serializer=ExtractJsonColumnRequestSerializer,
@@ -1236,47 +1387,71 @@ class AddApiColumnView(APIView):
         try:
             # Process parameters
             processed_params = {}
-            for param_name, param_config in config.get("params", {}).items():
-                if param_config["type"] == "PlainText":
-                    processed_params[param_name] = param_config["value"]
-                elif param_config["type"] == "Secret":
-                    processed_params[param_name] = secret_value(param_config["value"])
-                elif param_config["type"] == "Variable":
-                    try:
-                        raw_val = param_config["value"]
-                        if "{{" in raw_val:
-                            processed_params[param_name] = self._replace_variables(
-                                raw_val, cell.row
-                            )
-                        else:
-                            processed_params[param_name] = (
-                                self._resolve_cell_value(raw_val, cell.row) or ""
-                            )
-                    except Exception as e:
-                        logger.error(f"Error replacing variable: {str(e)}")
+            raw_params = config.get("params") or {}
+            if isinstance(raw_params, dict):
+                for param_name, param_config in raw_params.items():
+                    if not isinstance(param_config, dict):
+                        processed_params[param_name] = (
+                            self._replace_variables(param_config, cell.row)
+                            if isinstance(param_config, str)
+                            and "{{" in param_config
+                            and cell
+                            and cell.row
+                            else param_config
+                        )
+                        continue
+                    param_type = param_config.get("type")
+                    param_val = param_config.get("value")
+                    if param_type == "PlainText":
+                        processed_params[param_name] = param_val
+                    elif param_type == "Secret":
+                        processed_params[param_name] = secret_value(param_val)
+                    elif param_type == "Variable":
+                        try:
+                            if isinstance(param_val, str) and "{{" in param_val:
+                                processed_params[param_name] = self._replace_variables(
+                                    param_val, cell.row
+                                )
+                            else:
+                                processed_params[param_name] = (
+                                    self._resolve_cell_value(param_val, cell.row) or ""
+                                )
+                        except Exception as e:
+                            logger.error(f"Error replacing variable: {str(e)}")
 
             # Process headers
             processed_headers = {}
-            for header_name, header_config in config.get("headers", {}).items():
-                if header_config["type"] == "PlainText":
-                    processed_headers[header_name] = header_config["value"]
-                elif header_config["type"] == "Secret":
-                    processed_headers[header_name] = secret_value(
-                        header_config["value"]
-                    )
-                elif header_config["type"] == "Variable":
-                    try:
-                        raw_val = header_config["value"]
-                        if "{{" in raw_val:
-                            processed_headers[header_name] = self._replace_variables(
-                                raw_val, cell.row
-                            )
-                        else:
-                            processed_headers[header_name] = self._resolve_cell_value(
-                                raw_val, cell.row
-                            )
-                    except Exception as e:
-                        logger.error(f"Error replacing variable: {str(e)}")
+            raw_headers = config.get("headers") or {}
+            if isinstance(raw_headers, dict):
+                for header_name, header_config in raw_headers.items():
+                    if not isinstance(header_config, dict):
+                        processed_headers[header_name] = (
+                            self._replace_variables(header_config, cell.row)
+                            if isinstance(header_config, str)
+                            and "{{" in header_config
+                            and cell
+                            and cell.row
+                            else header_config
+                        )
+                        continue
+                    header_type = header_config.get("type")
+                    header_val = header_config.get("value")
+                    if header_type == "PlainText":
+                        processed_headers[header_name] = header_val
+                    elif header_type == "Secret":
+                        processed_headers[header_name] = secret_value(header_val)
+                    elif header_type == "Variable":
+                        try:
+                            if isinstance(header_val, str) and "{{" in header_val:
+                                processed_headers[header_name] = (
+                                    self._replace_variables(header_val, cell.row)
+                                )
+                            else:
+                                processed_headers[header_name] = (
+                                    self._resolve_cell_value(header_val, cell.row)
+                                )
+                        except Exception as e:
+                            logger.error(f"Error replacing variable: {str(e)}")
 
             # Process body if it exists
             body = {}
@@ -1861,6 +2036,7 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                     col_id=column_id,
                     model_name=config.get("model"),
                     template_format=resolve_prompt_template_format(config),
+                    output_format=config.get("output_format"),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 try:
@@ -1905,6 +2081,9 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
 
         except TemplateRenderError:
             raise
+        except LiteralSpeechMediaError as e:
+            # The row's error, not an empty result.
+            return str(e), {"reason": str(e)}
         except Exception as e:
             traceback.print_exc()
             logger.error(f"Error processing branch: {str(e)}")
@@ -2094,12 +2273,24 @@ class GetOperationConfigView(APIView):
             if not operation_column:
                 return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
 
-            return self._gm.success_response(
-                {
-                    "column_id": str(operation_column.id),
-                    "metadata": sanitize_operation_metadata(operation_column),
-                }
-            )
+            result = {
+                "column_id": str(operation_column.id),
+                "metadata": sanitize_operation_metadata(operation_column),
+            }
+            # Only these two kinds can hold custom code; for them the source and
+            # the operation have the same rule as in a rerun.
+            if operation_column.source == SourceChoices.PYTHON_CODE.value:
+                refusal = _code_refusal(EXECUTE_CODE_OPERATION)
+            elif operation_column.source == SourceChoices.CONDITIONAL.value:
+                refusal = _code_refusal(
+                    CONDITIONAL_OPERATION,
+                    (operation_column.metadata or {}).get("config"),
+                )
+            else:
+                refusal = None
+            if refusal:
+                result["rerun_refusal"] = refusal
+            return self._gm.success_response(result)
 
         except Exception as e:
             logger.exception(f"Error in getting operation configurations: {str(e)}")
@@ -2372,93 +2563,148 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 if operation_type == "conditional"
                 else None
             )
-            if code_refusal_applies(operation_type, conditional_config):
-                return self._gm.bad_request(code_execution_disabled_message())
-            if (
-                operation_uses_code(operation_type, conditional_config)
-                and custom_code_paused()
-            ):
-                return self._gm.bad_request(PAUSED_MESSAGE)
+            refusal = _code_refusal(operation_type, conditional_config)
+            if refusal:
+                return self._gm.bad_request(refusal)
 
-            if metadata:
-                column.metadata = effective_metadata
-                column.save(update_fields=["metadata"])
+            selected_row_ids, selection_refusal = self._selected_rows(data, column)
+            if selection_refusal is not None:
+                return selection_refusal
 
-            row_ids = None
-            if scope in ("failed", "failed_only"):
-                failed_row_ids = list(
-                    Cell.objects.filter(
-                        column_id=column.id,
-                        deleted=False,
-                        status=CellStatus.ERROR.value,
-                    ).values_list("row_id", flat=True)
+            # The queue can fail. Then the settings and the cells stay as they
+            # were, instead of waiting for a job that never runs.
+            with transaction.atomic():
+                if metadata:
+                    column.metadata = effective_metadata
+                    column.save(update_fields=["metadata"])
+                response = self._clear_and_queue(
+                    column, operation_type, effective_metadata, scope, selected_row_ids
                 )
-                if not failed_row_ids:
-                    column.status = StatusType.COMPLETED.value
-                    column.save(update_fields=["status"])
-                    return self._gm.success_response(
-                        {
-                            "message": "No failed cells to rerun",
-                            "column_id": str(column.id),
-                            "status": "completed",
-                        }
-                    )
-                row_ids = [str(rid) for rid in failed_row_ids]
-                Cell.objects.filter(
-                    column_id=column.id,
-                    row_id__in=failed_row_ids,
-                    deleted=False,
-                ).update(
-                    value=None,
-                    value_infos=json.dumps({}),
-                    status=CellStatus.RUNNING.value,
-                )
-            else:
-                # Clear existing cell values but keep the cells
-                Cell.objects.filter(column_id=column.id, deleted=False).update(
-                    value=None,
-                    value_infos=json.dumps({}),
-                    status=CellStatus.RUNNING.value,
-                )
-
-            # Reset column status
-            column.status = StatusType.RUNNING.value
-            column.save(update_fields=["status"])
-
-            if operation_type == "classify":
-                return self._rerun_classification(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
-            elif operation_type == "extract_entities":
-                return self._rerun_entity_extraction(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
-            elif operation_type == "extract_json":
-                return self._rerun_json_extraction(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
-            elif operation_type == "execute_code":
-                return self._rerun_python_code(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
-            elif operation_type == "conditional":
-                return self._rerun_conditional(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
-            elif operation_type == "vector_db":
-                return self._rerun_vector_db(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
-            elif operation_type == "api_call":
-                return self._rerun_api_call(
-                    column, effective_metadata, column.dataset.id, row_ids=row_ids
-                )
+                if response.status_code >= 400:
+                    transaction.set_rollback(True)
+            return response
 
         except Exception as e:
             logger.exception(f"Error in rerunning operation: {str(e)}")
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RERUN_OPERATION")
             )
+
+    def _selected_rows(self, data, column):
+        """``(row ids, refusal)`` for the rows a request selects.
+
+        The ids are None when the request has no ``row_ids`` at all: that means
+        the whole column, as older clients send it. An empty selection is
+        refused, so it can never turn into the whole column.
+        """
+        if "row_ids" not in data:
+            return None, None
+        named = set(data["row_ids"])
+        if not named:
+            return None, self._gm.bad_request(get_error_message("MISSING_ROW_IDS"))
+        row_ids = [
+            str(row_id)
+            for row_id in Row.objects.filter(
+                dataset_id=column.dataset_id, deleted=False, id__in=named
+            )
+            .order_by("order")
+            .values_list("id", flat=True)
+        ]
+        # A row of another dataset, or one that was deleted meanwhile.
+        if len(row_ids) != len(named):
+            return None, self._gm.not_found("Row not found")
+        return row_ids, None
+
+    def _clear_and_queue(
+        self, column, operation_type, metadata, scope, selected_row_ids
+    ):
+        """Set the cells of this run to Running and queue the job for them."""
+        row_ids = selected_row_ids
+        cleared = {
+            "value": None,
+            "value_infos": json.dumps({}),
+            "status": CellStatus.RUNNING.value,
+            # update() leaves updated_at alone, and it tells a cell that waits
+            # for a job from one that an older release left Running.
+            "updated_at": timezone.now(),
+        }
+        if scope in ("failed", "failed_only"):
+            failed_cells = Cell.objects.filter(
+                column_id=column.id,
+                deleted=False,
+                row__deleted=False,
+                status=CellStatus.ERROR.value,
+            )
+            if selected_row_ids is not None:
+                failed_cells = failed_cells.filter(row_id__in=selected_row_ids)
+            failed_row_ids = list(failed_cells.values_list("row_id", flat=True))
+            if not failed_row_ids:
+                if selected_row_ids is None:
+                    column.status = StatusType.COMPLETED.value
+                    column.save(update_fields=["status"])
+                return self._gm.success_response(
+                    {
+                        "message": "No failed cells to rerun",
+                        "column_id": str(column.id),
+                        "status": "completed",
+                        "rows": 0,
+                    }
+                )
+            row_ids = [str(rid) for rid in failed_row_ids]
+            Cell.objects.filter(
+                column_id=column.id,
+                row_id__in=failed_row_ids,
+                deleted=False,
+            ).update(**cleared)
+        elif selected_row_ids is not None:
+            # Two requests at once must not both add the same missing cell.
+            Column.objects.select_for_update().get(id=column.id)
+            cells = Cell.objects.filter(
+                column_id=column.id, row_id__in=selected_row_ids, deleted=False
+            )
+            present = {str(rid) for rid in cells.values_list("row_id", flat=True)}
+            cells.update(**cleared)
+            # A row added after the column has no cell yet. Give it one, so that
+            # it shows as running like the other selected rows.
+            Cell.objects.bulk_create(
+                [
+                    Cell(
+                        dataset_id=column.dataset_id,
+                        column_id=column.id,
+                        row_id=row_id,
+                        value=None,
+                        value_infos=json.dumps({}),
+                        status=CellStatus.RUNNING.value,
+                    )
+                    for row_id in selected_row_ids
+                    if row_id not in present
+                ],
+                batch_size=BATCH_SIZE,
+            )
+        else:
+            # Clear existing cell values but keep the cells. A deleted row can
+            # keep live cells: no job would ever finish them, so skip them.
+            Cell.objects.filter(
+                column_id=column.id, deleted=False, row__deleted=False
+            ).update(**cleared)
+
+        # Reset column status
+        column.status = StatusType.RUNNING.value
+        column.save(update_fields=["status"])
+
+        rerun = {
+            "classify": self._rerun_classification,
+            "extract_entities": self._rerun_entity_extraction,
+            "extract_json": self._rerun_json_extraction,
+            "execute_code": self._rerun_python_code,
+            "conditional": self._rerun_conditional,
+            "vector_db": self._rerun_vector_db,
+            "api_call": self._rerun_api_call,
+        }[operation_type]
+        response = rerun(column, metadata, column.dataset.id, row_ids=row_ids)
+        if row_ids is not None and response.status_code < 400:
+            response.data["result"]["rows"] = len(row_ids)
+        return response
 
     def _rerun_config_error(self, operation_type, metadata):
         if operation_type == "classify":
@@ -2516,8 +2762,8 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 )
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            classify_column_async.delay(
+            _queue_column_job(
+                classify_column_async,
                 source_column_id,
                 labels,
                 model,
@@ -2525,7 +2771,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 dataset_id,
                 str(column.id),
                 True,
-                **task_kwargs,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2556,8 +2802,8 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 )
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            extract_async.delay(
+            _queue_column_job(
+                extract_async,
                 source_column_id,
                 instruction,
                 model,
@@ -2565,7 +2811,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 dataset_id,
                 str(column.id),
                 True,
-                **task_kwargs,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2596,15 +2842,15 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 )
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            extract_json_async.delay(
+            _queue_column_job(
+                extract_json_async,
                 source_column_id,
                 json_key,
                 concurrency,
                 dataset_id,
                 str(column.id),
                 True,
-                **task_kwargs,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2638,9 +2884,14 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 )
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            execute_python_code_async.delay(
-                code, dataset_id, concurrency, str(column.id), True, **task_kwargs
+            _queue_column_job(
+                execute_python_code_async,
+                code,
+                dataset_id,
+                concurrency,
+                str(column.id),
+                True,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2678,14 +2929,14 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 return self._gm.bad_request(PAUSED_MESSAGE)
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            conditional_column_async.delay(
+            _queue_column_job(
+                conditional_column_async,
                 conditional_config,
                 dataset_id,
                 concurrency,
                 str(column.id),
                 True,
-                **task_kwargs,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2717,8 +2968,8 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 )
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            add_vector_db_column_async.delay(
+            _queue_column_job(
+                add_vector_db_column_async,
                 vector_db_config,
                 dataset_id,
                 concurrency,
@@ -2729,7 +2980,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 if column.dataset.workspace_id
                 else None,
                 True,
-                **task_kwargs,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2765,9 +3016,14 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                 )
 
             # Trigger the async task
-            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
-            add_api_column_async.delay(
-                api_config, dataset_id, concurrency, str(column.id), True, **task_kwargs
+            _queue_column_job(
+                add_api_column_async,
+                api_config,
+                dataset_id,
+                concurrency,
+                str(column.id),
+                True,
+                row_ids=row_ids,
             )
 
             return self._gm.success_response(
@@ -2786,6 +3042,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def classify_column_async(
     column_id,
     labels,
@@ -2798,13 +3055,15 @@ def classify_column_async(
 ):
     concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
-    # Process cells concurrently with select_related for optimization
+    # Process cells concurrently with select_related for optimization.
+    # A deleted row can keep live cells; never call the model for them.
     source_cells_qs = Cell.objects.filter(
         column_id=column_id,
         column__dataset_id=dataset_id,
         column__deleted=False,
         dataset_id=dataset_id,
         row__dataset_id=dataset_id,
+        row__deleted=False,
         deleted=False,
     ).select_related("row", "column")
     if row_ids is not None:
@@ -2815,11 +3074,15 @@ def classify_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        prepare_source_rerun_cells(
+            [cell.row_id for cell in source_cells],
+            dataset_id,
+            new_column_id,
+            selected_row_ids=row_ids,
+        )
         # Update existing cells with select_related
         existing_cells = list(
-            Cell.objects.filter(column_id=new_column_id, deleted=False).select_related(
-                "row"
-            )
+            _cells_of_run(new_column_id, row_ids).select_related("row")
         )
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
         cells_to_update = []
@@ -2871,6 +3134,12 @@ def classify_column_async(
                 except Exception as e:
                     failed_cells += 1
                     logger.error(f"Error processing cell: {str(e)}")
+                    failed_cell = existing_cells_map.get(str(cell.row_id))
+                    if failed_cell is not None:
+                        failed_cell.value = None
+                        failed_cell.value_infos = json.dumps({"reason": str(e)})
+                        failed_cell.status = CellStatus.ERROR.value
+                        cells_to_update.append(failed_cell)
 
         # Bulk update and create (optimization)
         if cells_to_update:
@@ -2934,6 +3203,7 @@ def classify_column_async(
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def extract_async(
     source_column_id,
     instruction,
@@ -2945,13 +3215,15 @@ def extract_async(
     row_ids=None,
 ):
     concurrency = bounded_concurrency(concurrency)
-    # Process cells concurrently with select_related (optimization)
+    # Process cells concurrently with select_related (optimization).
+    # A deleted row can keep live cells; never call the model for them.
     source_cells_qs = Cell.objects.filter(
         column_id=source_column_id,
         column__dataset_id=dataset_id,
         column__deleted=False,
         dataset_id=dataset_id,
         row__dataset_id=dataset_id,
+        row__deleted=False,
         deleted=False,
     ).select_related("row", "column")
     if row_ids is not None:
@@ -2963,11 +3235,15 @@ def extract_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        prepare_source_rerun_cells(
+            [cell.row_id for cell in source_cells],
+            dataset_id,
+            new_column_id,
+            selected_row_ids=row_ids,
+        )
         # Update existing cells with select_related
         existing_cells = list(
-            Cell.objects.filter(column_id=new_column_id, deleted=False).select_related(
-                "row"
-            )
+            _cells_of_run(new_column_id, row_ids).select_related("row")
         )
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
         cells_to_update = []
@@ -3022,6 +3298,12 @@ def extract_async(
                     traceback.print_exc()
                     logger.error(f"Failed to process cell: {str(e)}")
                     failed_cells += 1
+                    failed_cell = existing_cells_map.get(str(cell.row_id))
+                    if failed_cell is not None:
+                        failed_cell.value = None
+                        failed_cell.value_infos = json.dumps({"reason": str(e)})
+                        failed_cell.status = CellStatus.ERROR.value
+                        cells_to_update.append(failed_cell)
 
         # Bulk update and create (optimization)
         if cells_to_update:
@@ -3088,6 +3370,7 @@ def extract_async(
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def extract_json_async(
     column_id,
     json_key,
@@ -3107,6 +3390,7 @@ def extract_json_async(
         column__deleted=False,
         dataset_id=dataset_id,
         row__dataset_id=dataset_id,
+        row__deleted=False,
         deleted=False,
     )
     if row_ids is not None:
@@ -3115,8 +3399,15 @@ def extract_json_async(
     failed_cells = 0
 
     if is_rerun:
+        rerun_source_cells = list(source_cells)
+        prepare_source_rerun_cells(
+            [cell.row_id for cell in rerun_source_cells],
+            dataset_id,
+            new_column_id,
+            selected_row_ids=row_ids,
+        )
         # Update existing cells
-        existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
+        existing_cells = _cells_of_run(new_column_id, row_ids)
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
 
         # Wrap function with OTel context propagation for thread safety
@@ -3126,7 +3417,7 @@ def extract_json_async(
             # Submit all cells for processing
             future_to_cell = {
                 executor.submit(wrapped_process_cell, cell, json_key): cell
-                for cell in source_cells
+                for cell in rerun_source_cells
             }
 
             # Process results as they complete
@@ -3221,6 +3512,7 @@ def extract_json_async(
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def execute_python_code_async(
     code, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
@@ -3236,8 +3528,14 @@ def execute_python_code_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        rerun_rows = list(rows)
+        give_every_rerun_row_a_cell(
+            [row.id for row in rerun_rows],
+            dataset_id,
+            new_column_id,
+        )
         # Update existing cells
-        existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
+        existing_cells = _cells_of_run(new_column_id, row_ids)
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
 
         # Wrap function with OTel context propagation for thread safety
@@ -3246,7 +3544,7 @@ def execute_python_code_async(
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             future_to_row = {
                 executor.submit(wrapped_execute_python_code, row, code): row
-                for row in rows
+                for row in rerun_rows
             }
 
             for future in as_completed(future_to_row):
@@ -3361,6 +3659,7 @@ def execute_python_code_async(
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def conditional_column_async(
     config, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
@@ -3378,8 +3677,14 @@ def conditional_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        rerun_rows = list(rows)
+        give_every_rerun_row_a_cell(
+            [row.id for row in rerun_rows],
+            dataset_id,
+            new_column_id,
+        )
         # Update existing cells
-        existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
+        existing_cells = _cells_of_run(new_column_id, row_ids)
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
 
         # Wrap function with OTel context propagation for thread safety
@@ -3390,7 +3695,7 @@ def conditional_column_async(
                 executor.submit(
                     wrapped_process_row, row, config, organization_id, new_column_id
                 ): row
-                for row in rows
+                for row in rerun_rows
             }
 
             for future in as_completed(future_to_row):
@@ -3491,6 +3796,7 @@ def conditional_column_async(
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def add_vector_db_column_async(
     config,
     dataset_id,
@@ -3519,10 +3825,7 @@ def add_vector_db_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     existing = (
-        {
-            cell.row_id: cell
-            for cell in Cell.objects.filter(column_id=new_column_id, deleted=False)
-        }
+        {cell.row_id: cell for cell in _cells_of_run(new_column_id, row_ids)}
         if is_rerun
         else {}
     )
@@ -3604,6 +3907,7 @@ def add_vector_db_column_async(
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
+@_settles_its_cells
 def add_api_column_async(
     config, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
@@ -3624,11 +3928,14 @@ def add_api_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        give_every_rerun_row_a_cell(
+            [row.id for row in rows],
+            dataset_id,
+            new_column_id,
+        )
         # Update existing cells with select_related
         existing_cells = list(
-            Cell.objects.filter(column_id=new_column_id, deleted=False).select_related(
-                "row"
-            )
+            _cells_of_run(new_column_id, row_ids).select_related("row")
         )
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
 

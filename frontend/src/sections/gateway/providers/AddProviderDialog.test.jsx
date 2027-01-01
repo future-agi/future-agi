@@ -31,6 +31,7 @@ import {
   SYSTEM_ONE_MODELS_HELP,
 } from "./modelCompatibility";
 import AddProviderDialog from "./AddProviderDialog";
+import { GATEWAY_CONFIG_QUERY_KEY } from "./hooks/gatewayConfigCache";
 
 const {
   updateMutate,
@@ -572,6 +573,56 @@ describe("AddProviderDialog validation", () => {
       true,
     );
     expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("replaces the key of a saved provider whose address lists no models", async () => {
+    // A self-hosted address may answer /models with an empty list for any key.
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("custom", {
+      base_url: "https://llm.example.com",
+      default_timeout: 30,
+      models: ["llama-3"],
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Update key" }),
+    );
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: DEBOUNCED_WAIT,
+    });
+
+    // The empty list is still said, as a warning.
+    expect(
+      await screen.findByText(/check that it is valid for this provider/i),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-new",
+      models: ["llama-3"],
+    });
+  });
+
+  it("still blocks Add when a typed key lists no models", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+
+    expect(
+      await screen.findByText(
+        /check that it is valid for this provider/i,
+        undefined,
+        { timeout: DEBOUNCED_WAIT },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add provider" })).toBeDisabled();
   });
 
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
@@ -2486,6 +2537,7 @@ describe("AddProviderDialog provider names", () => {
       timeout: DEBOUNCED_WAIT,
     });
     expect(fetchMutate.mock.calls[0][0]).toEqual({
+      providerName: "perplexity",
       baseUrl: "https://api.perplexity.ai",
       apiKey: "pplx-test",
       apiFormat: "openai",
@@ -2725,5 +2777,121 @@ describe("AddProviderDialog provider limit bounds", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
     const { config } = updateMutate.mock.calls[0][0];
     expect(config.models).toEqual(["gpt-4o", "gpt-4o-mini"]);
+  });
+});
+
+describe("AddProviderDialog gateway ceiling, provider name and preset names", () => {
+  const CEILING =
+    "Timeout cannot exceed this gateway's maximum request timeout";
+  const renderWith = (props, gateway) => {
+    const client = new QueryClient();
+    if (gateway)
+      client.setQueryData([GATEWAY_CONFIG_QUERY_KEY, "gw-1"], { gateway });
+    savedProjection.models = props.provider?.config.models || [];
+    return render(
+      <QueryClientProvider client={client}>
+        <AddProviderDialog open onClose={vi.fn()} gatewayId="gw-1" {...props} />
+      </QueryClientProvider>,
+    );
+  };
+  const openai = (config = {}) => ({
+    provider: {
+      name: "openai",
+      config: {
+        base_url: "https://api.openai.com",
+        api_format: "openai",
+        models: ["gpt-4o"],
+        ...config,
+      },
+    },
+  });
+  const save = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  const setTimeoutTo = (value) =>
+    fireEvent.change(connectionField("Timeout"), { target: { value } });
+
+  beforeEach(() => {
+    updateMutate.mockReset();
+    fetchState.isPending = false;
+    fetchMutate.mockReset();
+  });
+
+  it("refuses a timeout above the gateway's maximum and takes one at it", async () => {
+    renderWith(openai(), { max_request_timeout_ms: 300000 });
+    setTimeoutTo("600s");
+    expect(
+      screen.getByText("Exceeds this gateway's maximum request timeout (300s)"),
+    ).toBeInTheDocument();
+    save();
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(screen.getAllByText(new RegExp(CEILING)).length).toBeGreaterThan(0);
+
+    setTimeoutTo("5m");
+    save();
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(updateMutate.mock.calls[0][0])).toContain(
+      '"default_timeout":300',
+    );
+  });
+
+  it("holds the save of a provider stored above the maximum until it is lowered", () => {
+    renderWith(openai({ default_timeout: 600 }), {
+      max_request_timeout_ms: 300000,
+    });
+    save();
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(screen.getAllByText(new RegExp(CEILING)).length).toBeGreaterThan(0);
+  });
+
+  it("does not guess a maximum the gateway did not report", async () => {
+    renderWith(openai());
+    setTimeoutTo("600s");
+    expect(screen.queryByText(/Exceeds this gateway/)).toBeNull();
+    setTimeoutTo("2147483648");
+    save();
+    expect(updateMutate).not.toHaveBeenCalled();
+    setTimeoutTo("600s");
+    save();
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+  });
+
+  it("opens the Vercel AI Gateway preset for the gateway's name of it", () => {
+    renderWith({ initialPreset: "vercel" });
+    expect(screen.queryByText(/provider preset is not/)).toBeNull();
+    expect(connectionField(/^Base URL/)).toHaveValue(
+      "https://ai-gateway.vercel.sh",
+    );
+  });
+
+  it("names the provider when Refresh models looks up a replacement key", async () => {
+    renderWith({
+      provider: {
+        name: "perplexity",
+        config: {
+          base_url: "https://api.perplexity.ai",
+          api_format: "openai",
+          api_path_prefix: "",
+          models: ["sonar"],
+          api_key: "****",
+        },
+      },
+    });
+    const replace = screen.queryByRole("button", { name: /replace|update/i });
+    if (replace) fireEvent.click(replace);
+    fireEvent.change(screen.getByLabelText(/^(New )?API key/i), {
+      target: { value: "typed-replacement" },
+    });
+    // The typed key is looked up by itself first.
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("refresh-provider-models-btn")).toBeEnabled(),
+      { timeout: DEBOUNCED_WAIT },
+    );
+    fetchMutate.mockClear();
+    fireEvent.click(screen.getByTestId("refresh-provider-models-btn"));
+    expect(fetchMutate.mock.calls[0][0]).toMatchObject({
+      providerName: "perplexity",
+      apiKey: "typed-replacement",
+    });
   });
 });

@@ -1,6 +1,7 @@
 from app.servable_models import ModelServing
 from app.servable_models.constants import (
     MODEL_NAME_TO_SENTENCE_TRANSFORMER_MODEL_MAPPING,
+    trust_remote_code_enabled,
 )
 from sentence_transformers import SentenceTransformer
 
@@ -14,7 +15,7 @@ class EmbeddingModel(ModelServing):
         if EmbeddingModel._model_instance is None:
             EmbeddingModel._model_instance = SentenceTransformer(
                 MODEL_NAME_TO_SENTENCE_TRANSFORMER_MODEL_MAPPING["embedding"],
-                trust_remote_code=True,
+                trust_remote_code=trust_remote_code_enabled(),
             )
         self.model = EmbeddingModel._model_instance
 

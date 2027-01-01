@@ -22,8 +22,11 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 
-const { api } = vi.hoisted(() => ({
+const role = vi.hoisted(() => ({ canEdit: true }));
+const { api, siem } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  // The deployment's SIEM switch, as mcp-status reports it (off by default).
+  siem: { on: false },
 }));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -51,7 +54,7 @@ vi.mock("../../context/useGatewayContext", () => ({
 }));
 
 vi.mock("../../hooks/useGatewayAdmin", () => ({
-  useGatewayAdmin: () => ({ canEdit: true }),
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
   gatewayAdminRefusal: () => null,
 }));
 
@@ -109,13 +112,38 @@ beforeEach(() => {
               catalog: true,
               tool_call_explorer: true,
               tool_call_download: true,
+              siem_export: siem.on,
             },
           },
         },
       };
     }
+    // While the export is off the server knows no SIEM route.
+    if (u.includes("/siem/")) {
+      if (!siem.on) throw { message: "Something went wrong", statusCode: 404 };
+      return {
+        data: {
+          status: true,
+          result: {
+            export_available: true,
+            can_manage: true,
+            destinations: [],
+          },
+        },
+      };
+    }
     if (u.includes("/config/")) {
-      return { data: { status: true, result: { mcp: { enabled: true, virtual_servers: { s1: { title: "Server 1" } } } } } };
+      return {
+        data: {
+          status: true,
+          result: {
+            mcp: {
+              enabled: true,
+              virtual_servers: { s1: { title: "Server 1" } },
+            },
+          },
+        },
+      };
     }
     if (u.includes("/mcp-analytics/") || u.includes("/mcp/analytics/")) {
       return {
@@ -145,12 +173,24 @@ beforeEach(() => {
       };
     }
     if (/\/mcp\/tool-calls\/\d+\/?/.test(u)) {
-      return { data: { result: { id: 55, server_id: "s1", tool_name: "lookup", outcome: "success" } } };
+      return {
+        data: {
+          result: {
+            id: 55,
+            server_id: "s1",
+            tool_name: "lookup",
+            outcome: "success",
+          },
+        },
+      };
     }
     if (u.includes("/mcp/tool-calls/")) {
       return { data: { next: null, results: [] } };
     }
-    if (u.includes("/connector-catalog/") || u.includes("/connectors/catalog/")) {
+    if (
+      u.includes("/connector-catalog/") ||
+      u.includes("/connectors/catalog/")
+    ) {
       return {
         data: {
           status: true,
@@ -165,6 +205,26 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  siem.on = false;
+});
+
+describe("Unified hub Calls: SIEM export", () => {
+  it("has no SIEM export button while the deployment keeps the export off", async () => {
+    renderHub("/dashboard/gateway/connectors?hub=calls");
+    expect(
+      await screen.findByTestId("mcp-analytics-dashboard"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "SIEM export" })).toBeNull();
+  });
+
+  it("opens the export when the deployment has it on", async () => {
+    siem.on = true;
+    renderHub("/dashboard/gateway/connectors?hub=calls");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "SIEM export" }),
+    );
+    expect(await screen.findByText("No destinations yet.")).toBeInTheDocument();
+  });
 });
 
 describe("Unified hub Calls / Call Log deep-link routing", () => {
@@ -208,13 +268,30 @@ describe("Unified hub Calls / Call Log deep-link routing", () => {
     expect(screen.queryByTestId("mcp-analytics-dashboard")).toBeNull();
   });
 
+  it("tells a Member that the Call log holds their own calls", async () => {
+    role.canEdit = false;
+    try {
+      renderHub("/dashboard/gateway/connectors?hub=calls&sub=log");
+      expect(
+        await screen.findByText("Your own MCP tool calls."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Audit trail of MCP tool executions/i),
+      ).toBeNull();
+    } finally {
+      role.canEdit = true;
+    }
+  });
+
   it("opens Analytics by default when ?hub=calls has no call, server, or run", async () => {
     renderHub("/dashboard/gateway/connectors?hub=calls");
 
     expect(
       await screen.findByTestId("mcp-analytics-dashboard"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Audit trail of MCP tool executions/i)).toBeNull();
+    expect(
+      screen.queryByText(/Audit trail of MCP tool executions/i),
+    ).toBeNull();
   });
 
   it("carries the default Analytics range into Call Log", async () => {

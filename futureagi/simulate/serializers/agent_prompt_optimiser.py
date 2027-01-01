@@ -13,6 +13,7 @@ from simulate.models import (
     TrialItemResult,
 )
 from simulate.utils.llm import get_api_key_for_model
+from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 # Optional keys accepted by all optimizer types
 COMMON_OPTIONAL_CONFIG_KEYS = {"task_description"}
@@ -31,6 +32,14 @@ OPTIMISER_REQUIRED_CONFIG_KEYS = {
     "metaprompt": ["task_description", "num_rounds"],
     "promptwizard": ["mutate_rounds", "refine_iterations", "beam_size"],
 }
+
+
+def _validate_optimiser_limits(optimiser_type, configuration):
+    """Refuse numeric settings, or a run, outside the shared optimiser limits."""
+    try:
+        count_optimiser_trials(optimiser_type or "", configuration)
+    except OptimiserSettingsError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
 
 
 def _validate_optimiser_configuration(value, optimiser_type):
@@ -58,6 +67,8 @@ def _validate_optimiser_configuration(value, optimiser_type):
                 f"Unexpected keys provided for optimizer '{optimiser_type}': "
                 f"{', '.join(extra_keys)}"
             )
+
+        _validate_optimiser_limits(optimiser_type, value)
 
     return value
 
@@ -187,21 +198,23 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
         )
 
     def validate(self, attrs):
-        if "optimiser_type" in attrs or "configuration" in attrs:
-            existing_type = getattr(self.instance, "optimiser_type", None)
-            existing_config = getattr(self.instance, "configuration", None)
-            optimiser_type = attrs.get("optimiser_type", existing_type)
-            configuration = attrs.get("configuration", existing_config)
-            if self.instance is None or (optimiser_type, configuration) != (
-                existing_type,
-                existing_config,
-            ):
-                try:
-                    _validate_optimiser_configuration(configuration, optimiser_type)
-                except serializers.ValidationError as exc:
-                    raise serializers.ValidationError(
-                        {"configuration": exc.detail}
-                    ) from exc
+        existing_type = getattr(self.instance, "optimiser_type", None)
+        existing_config = getattr(self.instance, "configuration", None)
+        optimiser_type = attrs.get("optimiser_type", existing_type)
+        configuration = attrs.get("configuration", existing_config)
+        settings_sent = "optimiser_type" in attrs or "configuration" in attrs
+        settings = (optimiser_type, configuration)
+        stored = (existing_type, existing_config)
+        try:
+            if settings_sent and (self.instance is None or settings != stored):
+                _validate_optimiser_configuration(configuration, optimiser_type)
+            # Checked on every update, so stored settings outside the limits are
+            # refused even when the request leaves them as they are.
+            _validate_optimiser_limits(
+                optimiser_type, {} if configuration is None else configuration
+            )
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"configuration": exc.detail}) from exc
         return attrs
 
 

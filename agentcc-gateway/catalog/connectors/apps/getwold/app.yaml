@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getwold
+version: 1.0.0
+name: 3Q PDF & SheetKit
+description: 'One-time purchase, no subscription: Windows PDF app with 36 offline commands and 8 Excel templates.'
+vendor:
+  name: 3Q PDF & SheetKit
+  domains:
+  - getwold.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://getwold.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getwold.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

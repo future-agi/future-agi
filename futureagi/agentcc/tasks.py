@@ -2,7 +2,7 @@ import structlog
 from celery import shared_task
 
 from agentcc.approval_tasks import reconcile_mcp_approvals as reconcile_mcp_approvals
-from agentcc.services.webhook_delivery import deliver_webhook_events
+from agentcc.services.webhook_delivery import RUN_SEND_SECONDS, deliver_webhook_events
 
 logger = structlog.get_logger(__name__)
 
@@ -30,13 +30,23 @@ def check_gateway_health():
 
 
 @shared_task(name="agentcc.process_webhook_events")
-def process_webhook_events():
-    return deliver_webhook_events(limit=100)
+def process_webhook_events(org_id=None, limit=100):
+    return deliver_webhook_events(
+        org_id=org_id, limit=limit, max_seconds=RUN_SEND_SECONDS
+    )
+
+
+@shared_task(name="agentcc.maintain_webhook_events")
+def maintain_webhook_events_task() -> dict[str, int]:
+    """Expire stale pending webhook events and dead-letter orphaned rows."""
+    from agentcc.services.webhook_hygiene import maintain_webhook_events
+
+    return maintain_webhook_events()
 
 
 @shared_task(name="agentcc.purge_expired_request_logs")
 def purge_expired_request_logs_task() -> dict[str, dict[str, int]]:
-    """Delete gateway request logs past each org's effective retention window."""
+    """Mark gateway request logs past the window each org chose deleted."""
     from agentcc.services.retention import purge_expired_request_logs
 
     return purge_expired_request_logs()

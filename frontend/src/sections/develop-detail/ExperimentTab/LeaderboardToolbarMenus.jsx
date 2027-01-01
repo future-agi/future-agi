@@ -468,7 +468,7 @@ export function LeaderboardViewButton({
       >
         {row("Columns", edit(columnsText, onColumns, "view-columns-edit"))}
         {row("Evals", edit(evalsText, onEvals, "view-evals-edit", evalsAlert))}
-        {row("Group by", group)}
+        {group ? row("Group by", group) : null}
         {row("Baseline", baseline)}
         {runs ? row("Runs", runs) : null}
         {more ? (

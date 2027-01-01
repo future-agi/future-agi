@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
-	"math"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,9 +18,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
-	"github.com/futureagi/agentcc-gateway/internal/requestview"
-	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 func newAccountPoolQuotaHandlers(t *testing.T) (*Handlers, *accountpool.Manager, *accountpool.Account) {
@@ -73,7 +74,7 @@ func TestAccountPoolQuota_PooledSuccessRecordsUsageAndSettlesReservation(t *test
 	}
 	rc := pooledRC(acct.ID, id)
 	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 40, CompletionTokens: 60, TotalTokens: 100}}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(context.Background(), rc, nil)
 
 	if got := mgr.Quota().Snapshot(acct).DailyTokensUsed; got != 100 {
 		t.Fatalf("daily_tokens_used = %d, want 100", got)
@@ -97,7 +98,7 @@ func TestAccountPoolQuota_PooledUpstream429ReleasesReservationAndCoolsAccount(t 
 		t.Fatalf("reserve should be admitted")
 	}
 	rc := pooledRC(acct.ID, id)
-	h.recordAccountPoolOutcome(rc, &models.APIError{Status: http.StatusTooManyRequests, UpstreamStatus: http.StatusTooManyRequests, RetryAfterSec: 30})
+	h.recordAccountPoolOutcome(context.Background(), rc, &models.APIError{Status: http.StatusTooManyRequests, UpstreamStatus: http.StatusTooManyRequests, RetryAfterSec: 30})
 
 	if !mgr.Quota().IsCooling(acct.ID) {
 		t.Fatalf("an upstream 429 must put the account in cooldown")
@@ -110,196 +111,236 @@ func TestAccountPoolQuota_PooledUpstream429ReleasesReservationAndCoolsAccount(t 
 	}
 }
 
-func TestAccountPoolQuota_ReservationEstimateFromRequest(t *testing.T) {
-	h := &Handlers{}
-	maxTokens := 256
-	rc := &models.RequestContext{Request: &models.ChatCompletionRequest{MaxTokens: &maxTokens}}
-	tokens, _ := h.estimateAccountPoolReservation(rc, "gemini-2.5-flash")
-	if tokens < int64(maxTokens) {
-		t.Fatalf("estimate %d must include max_tokens %d", tokens, maxTokens)
-	}
-	if tokens, usd := h.estimateAccountPoolReservation(&models.RequestContext{}, "x"); tokens != 0 || usd != 0 {
-		t.Fatalf("no request body means a zero estimate, got %d/%v", tokens, usd)
-	}
-}
-
-func TestAccountPoolQuota_ReservationEstimateGenAIWithMaxOutputTokens(t *testing.T) {
-	const model = "gemini-2.5-flash"
-	dbPtr, db := newReservationModelDB(model, 8192, 1e-6, 4e-6)
-	h := &Handlers{modelDB: dbPtr}
-
-	body := []byte(`{
-		"systemInstruction": {"parts": [{"text": "You are concise."}]},
-		"contents": [{"role": "user", "parts": [{"text": "Explain atomic quota reservations in detail."}]}],
-		"generationConfig": {"maxOutputTokens": 512}
-	}`)
-	rc := &models.RequestContext{
-		EndpointType: "genai_generate",
-		PassThrough:  requestview.Gemini(body, model, false),
-	}
-
-	gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
-	wantPrompt := tokenizer.EstimateTokens([]models.Message{
-		{Role: "system", Content: json.RawMessage(`"You are concise."`)},
-		{Role: "user", Content: json.RawMessage(`"Explain atomic quota reservations in detail."`)},
+// Parallel calls without max_tokens must not be refused while the account's caps are almost
+// unused, also on a model whose own output cap is a large part of the daily token cap.
+func TestAccountPoolQuota_ParallelCallsWithoutMaxTokensAreAdmitted(t *testing.T) {
+	const model = "gpt-5.3-codex"
+	srv := newKeyAuthRouteServer(t)
+	srv.handlers.modelDB, _ = newReservationModelDB(model, 128000, 1.75e-6, 14e-6)
+	admin := accountpool.Caller{WorkspaceID: "org-parallel", UserID: "admin", IsAdmin: true}
+	view, err := srv.accountPoolMgr.CreateAccount(admin, accountpool.CreateAccountRequest{
+		Provider:         "openai",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-parallel-secret",
+		Models:           []string{model},
+		DailyTokenCap:    500000,
+		MonthlyUSDCap:    5,
 	})
-	wantTokens := int64(wantPrompt + 512)
-	wantUSD, _ := db.CalculateCost(model, wantPrompt, 512, modeldb.CostOptions{})
-
-	if gotTokens != wantTokens {
-		t.Fatalf("GenAI estimate with maxOutputTokens = %d, want %d (prompt=%d, out=512)", gotTokens, wantTokens, wantPrompt)
-	}
-	if gotUSD != wantUSD || gotUSD <= 0 {
-		t.Fatalf("GenAI USD estimate = %v, want %v (> 0)", gotUSD, wantUSD)
-	}
-}
-
-func TestAccountPoolQuota_ReservationEstimateGenAIWithoutMaxOutputTokensUsesModelCap(t *testing.T) {
-	const model = "gemini-2.5-flash"
-	const modelCap = 8192
-	dbPtr, db := newReservationModelDB(model, modelCap, 1e-6, 4e-6)
-	h := &Handlers{modelDB: dbPtr}
-
-	cases := []struct {
-		name string
-		body string
-	}{
-		{
-			name: "omitted",
-			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}]}`,
-		},
-		{
-			name: "zero",
-			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}],"generationConfig":{"maxOutputTokens":0}}`,
-		},
-		{
-			name: "negative",
-			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}],"generationConfig":{"maxOutputTokens":-50}}`,
-		},
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	wantPrompt := tokenizer.EstimateTokens([]models.Message{
-		{Role: "user", Content: json.RawMessage(`"Summarize the deployment architecture."`)},
-	})
-	wantTokens := int64(wantPrompt + modelCap)
-	wantUSD, _ := db.CalculateCost(model, wantPrompt, modelCap, modeldb.CostOptions{})
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rc := &models.RequestContext{
-				EndpointType: "genai_generate",
-				PassThrough:  requestview.Gemini([]byte(tc.body), model, false),
-			}
-			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
-			if gotTokens != wantTokens {
-				t.Fatalf("GenAI estimate (%s) = %d, want %d (prompt=%d, cap=%d)", tc.name, gotTokens, wantTokens, wantPrompt, modelCap)
-			}
-			if gotUSD != wantUSD || gotUSD <= 0 {
-				t.Fatalf("GenAI USD (%s) = %v, want %v", tc.name, gotUSD, wantUSD)
-			}
-		})
+	caller := accountpool.Caller{WorkspaceID: "org-parallel", UserID: "alice", KeyID: "key-1"}
+	for i := 1; i <= 8; i++ {
+		// No call ends before the next one starts, so every reservation stays held.
+		rc := &models.RequestContext{Request: &models.ChatCompletionRequest{
+			Model:    model,
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		}}
+		_, _, ok, err := srv.handlers.selectAccountPoolProvider(t.Context(), rc, caller, model, nil, nil)
+		if err != nil || !ok {
+			t.Fatalf("parallel call %d: ok=%v err=%v, want the connected account", i, ok, err)
+		}
+		if got := srv.accountPoolMgr.Quota().ReservationAccount(rc.Metadata[accountPoolReservationKey]); got != view.ID {
+			t.Fatalf("parallel call %d holds a reservation on %q, want %q", i, got, view.ID)
+		}
 	}
 }
 
-func TestAccountPoolQuota_ReservationEstimateChatWithoutMaxTokensUsesModelCap(t *testing.T) {
-	const model = "gpt-4o"
-	const modelCap = 16384
-	dbPtr, db := newReservationModelDB(model, modelCap, 2.5e-6, 10e-6)
-	h := &Handlers{modelDB: dbPtr}
-
-	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Write a short summary of rate limiting."`)}}
-	wantPrompt := tokenizer.EstimateTokens(msgs)
-	wantTokens := int64(wantPrompt + modelCap)
-	wantUSD, _ := db.CalculateCost(model, wantPrompt, modelCap, modeldb.CostOptions{})
-
-	zero := 0
-	neg := -10
+// A daily token cap and a monthly USD cap count what finished calls used. Calls that run at
+// the same moment all get the account, however long their prompts and max_tokens are, until
+// the recorded use has reached the cap.
+func TestAccountPoolQuota_CapsCountRecordedUseOnly(t *testing.T) {
+	const model = "gpt-5.3-codex"
 	for _, tc := range []struct {
-		name      string
-		maxTokens *int
+		name       string
+		tokenCap   int64
+		usdCap     float64
+		usedTokens int64
+		usedUSD    float64
+		prompt     string
+		maxTokens  int
+		calls      int
+		refused    bool
 	}{
-		{name: "omitted", maxTokens: nil},
-		{name: "zero", maxTokens: &zero},
-		{name: "negative", maxTokens: &neg},
+		{name: "long max_tokens", tokenCap: 200_000, prompt: "hi", maxTokens: 64_000, calls: 5},
+		{name: "long prompts near the cap", tokenCap: 1_000_000, usedTokens: 990_000, prompt: strings.Repeat("word ", 8_000), maxTokens: 16, calls: 2},
+		{name: "a monthly USD cap", usdCap: 1, prompt: "hi", maxTokens: 64_000, calls: 5},
+		{name: "a used-up token cap", tokenCap: 200_000, usedTokens: 200_000, prompt: "hi", maxTokens: 16, calls: 1, refused: true},
+		{name: "a used-up USD cap", usdCap: 1, usedUSD: 1, prompt: "hi", maxTokens: 16, calls: 1, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rc := &models.RequestContext{
-				Request: &models.ChatCompletionRequest{
-					Model:     model,
-					Messages:  msgs,
-					MaxTokens: tc.maxTokens,
-				},
+			srv := newKeyAuthRouteServer(t)
+			srv.handlers.modelDB, _ = newReservationModelDB(model, 128000, 1.75e-6, 14e-6)
+			admin := accountpool.Caller{WorkspaceID: "org-caps", UserID: "admin", IsAdmin: true}
+			view, err := srv.accountPoolMgr.CreateAccount(admin, accountpool.CreateAccountRequest{
+				Provider:         "openai",
+				Label:            "Primary",
+				AuthType:         accountpool.AuthTypeOAuth2,
+				Scope:            accountpool.ScopeWorkspacePool,
+				OAuthAccessToken: "oa-caps-secret",
+				Models:           []string{model},
+				DailyTokenCap:    tc.tokenCap,
+				MonthlyUSDCap:    tc.usdCap,
+			})
+			if err != nil {
+				t.Fatalf("CreateAccount: %v", err)
 			}
-			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
-			if gotTokens != wantTokens {
-				t.Fatalf("chat estimate (%s) = %d, want %d (prompt=%d, cap=%d)", tc.name, gotTokens, wantTokens, wantPrompt, modelCap)
+			fallbackOff := false
+			if _, err := srv.accountPoolMgr.UpdatePolicy(admin, accountpool.UpdatePolicyRequest{FallbackToBYOK: &fallbackOff}); err != nil {
+				t.Fatalf("UpdatePolicy: %v", err)
 			}
-			if gotUSD != wantUSD || gotUSD <= 0 {
-				t.Fatalf("chat USD (%s) = %v, want %v", tc.name, gotUSD, wantUSD)
+			quota := srv.accountPoolMgr.Quota()
+			quota.RecordUsage(view.ID, tc.usedTokens, tc.usedUSD)
+
+			content, err := json.Marshal(tc.prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			caller := accountpool.Caller{WorkspaceID: "org-caps", UserID: "alice", KeyID: "key-1"}
+			for i := 1; i <= tc.calls; i++ {
+				// No call ends before the next one starts.
+				rc := &models.RequestContext{Request: &models.ChatCompletionRequest{
+					Model: model, Messages: []models.Message{{Role: "user", Content: content}}, MaxTokens: &tc.maxTokens,
+				}}
+				_, _, ok, err := srv.handlers.selectAccountPoolProvider(t.Context(), rc, caller, model, nil, nil)
+				if tc.refused {
+					var refusal *models.APIError
+					if ok || !errors.As(err, &refusal) || refusal.Status != http.StatusTooManyRequests || refusal.Code != codeAccountPoolExhausted {
+						t.Fatalf("call %d: ok=%v err=%v, want 429 %s", i, ok, err, codeAccountPoolExhausted)
+					}
+					continue
+				}
+				if err != nil || !ok {
+					t.Fatalf("call %d: ok=%v err=%v, want the connected account", i, ok, err)
+				}
+				if got := quota.OpenReservations(view.ID); got != i {
+					t.Fatalf("%d open reservations during call %d", got, i)
+				}
 			}
 		})
 	}
 }
 
-func TestAccountPoolQuota_ReservationEstimateChatWithMaxTokensUnchanged(t *testing.T) {
-	const model = "gpt-4o"
-	dbPtr, db := newReservationModelDB(model, 16384, 2.5e-6, 10e-6)
-	h := &Handlers{modelDB: dbPtr}
-
-	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Hello world"`)}}
-	maxTok := 256
-	rc := &models.RequestContext{
-		Request: &models.ChatCompletionRequest{
-			Model:     model,
-			Messages:  msgs,
-			MaxTokens: &maxTok,
-		},
+// Two Messages requests at once are both answered by the account, though max_tokens of one is
+// more than the account's whole daily cap.
+func TestAnthropicRouteServesParallelCallsWithinTheRecordedUse(t *testing.T) {
+	const model = "llama-3.3-70b"
+	srv := newKeyAuthRouteServer(t)
+	started, finish := make(chan struct{}, 2), make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-finish
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","created":1,"model":"` + model + `","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	defer upstream.Close()
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+	srv.handlers.orgProviderCache = orgCache
+	_, key := srv.keyStore.Create("parallel-member", "alice", nil, nil, map[string]string{"org_id": "org-messages", "user_id": "alice"})
+	view, err := srv.accountPoolMgr.CreateAccount(accountpool.Caller{WorkspaceID: "org-messages", UserID: "admin", IsAdmin: true}, accountpool.CreateAccountRequest{
+		Provider: "groq", Label: "Primary", AuthType: accountpool.AuthTypeOAuth2, Scope: accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-messages-secret", Models: []string{model}, DailyTokenCap: 1000,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
 	}
-	wantPrompt := tokenizer.EstimateTokens(msgs)
-	wantTokens := int64(wantPrompt + maxTok)
-	wantUSD, _ := db.CalculateCost(model, wantPrompt, maxTok, modeldb.CostOptions{})
 
-	gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
-	if gotTokens != wantTokens {
-		t.Fatalf("chat estimate with max_tokens = %d, want %d", gotTokens, wantTokens)
+	answers := make(chan *httptest.ResponseRecorder, 2)
+	send := func() {
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages",
+			strings.NewReader(`{"model":"`+model+`","max_tokens":64000,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		answers <- w
 	}
-	if gotUSD != wantUSD || gotUSD <= 0 {
-		t.Fatalf("chat USD with max_tokens = %v, want %v", gotUSD, wantUSD)
+	var early *httptest.ResponseRecorder
+	for i := 1; i <= 2 && early == nil; i++ {
+		go send()
+		select {
+		case <-started:
+		case early = <-answers:
+		case <-time.After(5 * time.Second):
+			t.Errorf("call %d did not reach the account", i)
+		}
+	}
+	close(finish)
+	if early != nil {
+		t.Fatalf("a call ended before the account answered: %d %s", early.Code, early.Body)
+	}
+	for range 2 {
+		if w := <-answers; w.Code != http.StatusOK {
+			t.Errorf("answered %d, want 200: %s", w.Code, w.Body)
+		}
+	}
+	if got := srv.accountPoolMgr.Quota().OpenReservations(view.ID); got != 0 {
+		t.Errorf("%d reservations are open after both calls", got)
 	}
 }
 
-func TestAccountPoolQuota_ReservationEstimateNoOverflowAndNoOutputActions(t *testing.T) {
-	const model = "gemini-2.5-flash"
-	dbPtr, _ := newReservationModelDB(model, 8192, 1e-6, 4e-6)
-	h := &Handlers{modelDB: dbPtr}
-
-	huge := math.MaxInt
-	rcOverflow := &models.RequestContext{
-		Request: &models.ChatCompletionRequest{
-			Model:     model,
-			Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"overflow guard check"`)}},
-			MaxTokens: &huge,
-		},
-	}
-	gotOverflow, _ := h.estimateAccountPoolReservation(rcOverflow, model)
-	if gotOverflow < 0 || gotOverflow != math.MaxInt64 {
-		t.Fatalf("overflow estimate = %d, want math.MaxInt64 (non-negative)", gotOverflow)
-	}
-
-	embedBody := []byte(`{"content":{"parts":[{"text":"embed this sentence"}]}}`)
-	rcEmbed := &models.RequestContext{
-		EndpointType: "genai_embed",
-		PassThrough:  requestview.GeminiEmbedContent(embedBody),
-	}
-	gotEmbed, _ := h.estimateAccountPoolReservation(rcEmbed, model)
-	if gotEmbed <= 0 || gotEmbed >= 8192 {
-		t.Fatalf("embed estimate = %d, want > 0 and without output cap 8192", gotEmbed)
-	}
-}
-
-// A chat request refused after a pooled account was selected must not keep the
-// quota it reserved: the reservation would otherwise pin the account's caps until it expires.
+// A chat request refused after a pooled account was selected must not keep its reservation.
 func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a refused request must not reach the upstream provider")
+	}))
+	defer upstream.Close()
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"github-models": {BaseURL: upstream.URL, APIFormat: "openai", Type: "github-models"},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+	srv.handlers.orgProviderCache = orgCache
+	// An organization's key may not send a deferred job. That is refused once the account is
+	// chosen and before the pipeline runs, which gives a reservation back in a way of its own.
+
+	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
+		"org_id":  "org-refusal",
+		"user_id": "alice",
+	})
+	adminCaller := accountpool.Caller{WorkspaceID: "org-refusal", UserID: "admin", IsAdmin: true}
+	const dailyCap = 1000
+	view, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
+		Provider:         "github-models",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-refusal-secret",
+		Models:           []string{"meta/llama-4-maverick"},
+		DailyTokenCap:    dailyCap,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"meta/llama-4-maverick","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-agentcc-async", "true")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code/100 != 4 || !strings.Contains(w.Body.String(), "async inference") {
+		t.Fatalf("expected the refusal of the job, got %d; body=%s", w.Code, w.Body.String())
+	}
+
+	if got := srv.accountPoolMgr.Quota().OpenReservations(view.ID); got != 0 {
+		t.Fatalf("%d reservations are open after the refusal", got)
+	}
+	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "github-models", DailyTokenCap: dailyCap}
+	if _, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0); !ok {
+		t.Fatalf("the refused request must release its reservation so the account has headroom under its daily cap again")
+	}
+}
+
+// The same for a request that the pipeline refuses, before anything is sent.
+func TestChatCompletionPipelineRefusalReleasesAccountPoolReservation(t *testing.T) {
 	srv := newKeyAuthRouteServer(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("a refused request must not reach the upstream provider")
@@ -310,6 +351,8 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
+	// Refuses the request after routing selected the account, before dispatch.
+	srv.handlers.engine = pipeline.NewEngine(refusingCredits{})
 
 	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
 		"org_id":  "org-refusal",
@@ -331,32 +374,33 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-		strings.NewReader(`{"model":"llama-3.3-70b","n":2,"max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+		strings.NewReader(`{"model":"llama-3.3-70b","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported_parameter") {
-		t.Fatalf("expected the n > 1 refusal, got %d; body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "managed_credits_insufficient") {
+		t.Fatalf("expected the pre-dispatch refusal, got %d; body=%s", w.Code, w.Body.String())
 	}
 
 	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "groq", DailyTokenCap: dailyCap}
 	id, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
 	if !ok {
-		t.Fatalf("the refused request must release its reservation so the account has headroom under its daily cap again")
+		t.Fatalf("the refused request must release its reservation, so that the account has headroom under its daily cap again")
 	}
 	srv.accountPoolMgr.Quota().Release(id)
 }
 
-// A 202-accepted async chat request must transfer its pooled-account quota
-// reservation to the background job so concurrent requests cannot exceed the
-// account's cap while the job runs, and must release the hold once the job finishes.
-// If queueing fails (SubmitErr error), the HTTP handler must still release the hold.
+// A 202-accepted async chat request hands its pooled-account reservation to the
+// background job, which releases it when it has finished. Jobs that run at the
+// same time each have their own, and none keeps the account from another job.
+// If queueing fails (SubmitErr error), the HTTP handler must still release it.
 func TestChatCompletionAsyncAcceptedHoldsAccountPoolReservationUntilFinished(t *testing.T) {
 	srv := newKeyAuthRouteServer(t)
 
 	started := make(chan struct{}, 2)
 	releaseUpstream := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseUpstream) })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case started <- struct{}{}:
@@ -367,6 +411,7 @@ func TestChatCompletionAsyncAcceptedHoldsAccountPoolReservationUntilFinished(t *
 		_, _ = w.Write([]byte(`{"id":"chatcmpl-async","object":"chat.completion","created":1,"model":"llama-3.3-70b","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
 	}))
 	defer upstream.Close()
+	defer release() // also when the test stops early
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
 		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
 	}, false)
@@ -423,63 +468,64 @@ func TestChatCompletionAsyncAcceptedHoldsAccountPoolReservationUntilFinished(t *
 		return req
 	}
 
-	// 1. First async request is accepted with 202 and starts executing upstream.
-	w1 := httptest.NewRecorder()
-	handler.ServeHTTP(w1, makeReq())
-	if w1.Code != http.StatusAccepted {
-		t.Fatalf("first async request = %d, want 202; body=%s", w1.Code, w1.Body.String())
-	}
-	var accepted struct {
-		JobID string `json:"job_id"`
-	}
-	if err := json.Unmarshal(w1.Body.Bytes(), &accepted); err != nil || accepted.JobID == "" {
-		t.Fatalf("decode 202 response: err=%v body=%s", err, w1.Body.String())
-	}
+	quota := srv.accountPoolMgr.Quota()
 
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for async job to reach upstream")
-	}
-
-	// 2. While job 1 is still running, its reservation must block an excess concurrent request.
-	w2 := httptest.NewRecorder()
-	handler.ServeHTTP(w2, makeReq())
-	if w2.Code != http.StatusTooManyRequests || !strings.Contains(w2.Body.String(), "account_pool_exhausted") {
-		t.Fatalf("concurrent request past pool cap = %d, want 429 account_pool_exhausted; body=%s", w2.Code, w2.Body.String())
-	}
-
-	// 3. Unblock upstream and wait for the job to complete; reservation must be released.
-	close(releaseUpstream)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if snap := store.Get(accepted.JobID); snap != nil && snap.Status == async.StatusCompleted {
-			break
+	// 1. Two async requests are accepted with 202 and run at the same time, each with its
+	// reservation.
+	var jobs []string
+	for i := 1; i <= 2; i++ {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, makeReq())
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("async request %d = %d, want 202; body=%s", i, w.Code, w.Body.String())
 		}
+		var accepted struct {
+			JobID string `json:"job_id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &accepted); err != nil || accepted.JobID == "" {
+			t.Fatalf("decode 202 response: err=%v body=%s", err, w.Body.String())
+		}
+		jobs = append(jobs, accepted.JobID)
+
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for async job %d to reach upstream", i)
+		}
+		if got := quota.OpenReservations(view.ID); got != i {
+			t.Fatalf("%d open reservations while %d jobs run", got, i)
+		}
+	}
+
+	// 2. Unblock upstream and wait for both jobs to complete; no reservation stays.
+	release()
+	deadline := time.Now().Add(3 * time.Second)
+	for _, id := range jobs {
+		for time.Now().Before(deadline) {
+			if snap := store.Get(id); snap != nil && snap.Status == async.StatusCompleted {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if snap := store.Get(id); snap == nil || snap.Status != async.StatusCompleted {
+			t.Fatalf("async job did not complete cleanly: %+v", snap)
+		}
+	}
+	for quota.OpenReservations(view.ID) != 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	snap := store.Get(accepted.JobID)
-	if snap == nil || snap.Status != async.StatusCompleted {
-		t.Fatalf("async job did not complete cleanly: %+v", snap)
+	if got := quota.OpenReservations(view.ID); got != 0 {
+		t.Fatalf("%d reservations are open after the jobs have finished", got)
 	}
 
-	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-async-pool", Provider: "groq", DailyTokenCap: dailyCap}
-	resvID, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
-	if !ok {
-		t.Fatalf("reservation must be released after async job completes so account has headroom again")
-	}
-	srv.accountPoolMgr.Quota().Release(resvID)
-
-	// 4. If SubmitErr fails (stopped worker), the handler defer must still release the reservation.
+	// 3. If SubmitErr fails (stopped worker), the handler defer must still release the reservation.
 	worker.Stop()
 	w3 := httptest.NewRecorder()
 	handler.ServeHTTP(w3, makeReq())
 	if w3.Code != http.StatusServiceUnavailable {
 		t.Fatalf("stopped worker submit = %d, want 503; body=%s", w3.Code, w3.Body.String())
 	}
-	resvID2, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
-	if !ok {
-		t.Fatalf("failed async submission must release its reservation immediately")
+	if got := quota.OpenReservations(view.ID); got != 0 {
+		t.Fatalf("%d reservations are open after a job that was not accepted", got)
 	}
-	srv.accountPoolMgr.Quota().Release(resvID2)
 }

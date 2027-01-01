@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from unittest import mock
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test.utils import CaptureQueriesContext, override_settings
 from rest_framework import status
 
@@ -31,6 +31,7 @@ from model_hub.models.choices import (
     AnnotationExportJobStatus,
     AnnotationQueueStatusChoices,
     AnnotatorRole,
+    CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
     QueueItemSourceType,
@@ -54,6 +55,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 EXPORT_URL = "/model-hub/annotation-queues/{queue_id}/export/"
+EXPORT_TO_DATASET_URL = "/model-hub/annotation-queues/{queue_id}/export-to-dataset/"
 
 
 def _unwrap(data):
@@ -325,6 +327,58 @@ def test_resolve_source_content_uses_cell_cache_then_falls_back(
             "col_2": "r0c2",
         }
     )
+
+
+@pytest.mark.django_db
+def test_a_failed_cell_is_no_data_in_an_exported_dataset(
+    auth_client, organization, workspace, user
+):
+    """The file shows the error as the grid does; a dataset would hold it as data."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=2
+    )
+    for column, name in zip(seed["columns"], ("input", "output", "note"), strict=True):
+        Column.objects.filter(pk=column.pk).update(name=name)
+    # Of the first row, one cell failed; of the second, all.
+    first, second = seed["rows"]
+    failed = Cell.objects.filter(row=second) | Cell.objects.filter(
+        row=first, column=seed["columns"][1]
+    )
+    failed.update(value="RateLimitError", status=CellStatus.ERROR.value)
+
+    url = EXPORT_URL.format(queue_id=seed["queue"].id)
+    exported = auth_client.get(f"{url}?export_format=json")
+    assert exported.status_code == status.HTTP_200_OK, exported.data
+    by_order = {row["order"]: row for row in _unwrap(exported.data)}
+    assert by_order[0]["source"]["fields"]["output"] == "RateLimitError"
+
+    resp = auth_client.post(
+        url.replace("/export/", "/export-to-dataset/"),
+        {
+            "dataset_name": "Exported rows",
+            "status_filter": QueueItemStatus.PENDING.value,
+            "column_mapping": [
+                {"field": field, "column": column, "enabled": True}
+                for field, column in (
+                    ("input", "question"),
+                    ("output", "answer"),
+                    ("attr:dataset_row:fields.note", "note"),
+                )
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    copied: dict[int, dict[str, str]] = {}
+    for cell in Cell.objects.filter(
+        dataset_id=_unwrap(resp.data)["dataset_id"]
+    ).select_related("row", "column"):
+        copied.setdefault(cell.row.order, {})[cell.column.name] = cell.value
+    # The rows of a dataset count from 0; the page shows order 0 as row 1.
+    assert copied == {
+        0: {"question": "r0c0", "answer": "", "note": "r0c2"},
+        1: {"question": "", "answer": "", "note": ""},
+    }
 
 
 def _make_root_chspan(*, project_id, trace_id):
@@ -670,3 +724,95 @@ def test_export_trace_items_no_project_n_plus_one(
     # dropped from the export queryset).
     point_reads = _project_point_reads(cap)
     assert len(point_reads) <= 1, [q["sql"] for q in point_reads]
+
+
+@pytest.mark.django_db
+def test_export_to_dataset_failure_after_create_leaves_no_dataset(
+    auth_client, organization, workspace, user
+):
+    """A write failure mid-export rolls back the newly created dataset, columns,
+    and rows so an immediate retry with the same name succeeds."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=3
+    )
+    queue = seed["queue"]
+    QueueItem.objects.filter(queue=queue).update(status=QueueItemStatus.COMPLETED.value)
+    export_name = f"atomic-export-{uuid.uuid4().hex[:8]}"
+    columns_before = Column.objects.count()
+    rows_before = Row.objects.count()
+    url = EXPORT_TO_DATASET_URL.format(queue_id=queue.id)
+    payload = {"dataset_name": export_name, "status_filter": "all"}
+
+    prev_raise = auth_client.raise_request_exception
+    auth_client.raise_request_exception = False
+    try:
+        with mock.patch.object(
+            Cell.objects, "bulk_create", side_effect=DatabaseError("boom")
+        ):
+            failed = auth_client.post(url, payload, format="json")
+    finally:
+        auth_client.raise_request_exception = prev_raise
+
+    assert failed.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert not Dataset.objects.filter(name=export_name).exists()
+    assert Column.objects.count() == columns_before
+    assert Row.objects.count() == rows_before
+
+    retry = auth_client.post(url, payload, format="json")
+    assert retry.status_code == status.HTTP_200_OK, retry.data
+    result = _unwrap(retry.data)
+    assert result["rows_created"] == 3
+    assert Dataset.objects.filter(name=export_name).exists()
+
+
+@pytest.mark.django_db
+def test_export_to_dataset_existing_dataset_failure_adds_no_rows(
+    auth_client, organization, workspace, user
+):
+    """A write failure while appending to an existing dataset leaves its rows,
+    columns, and column_order untouched."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=3
+    )
+    queue = seed["queue"]
+    QueueItem.objects.filter(queue=queue).update(status=QueueItemStatus.COMPLETED.value)
+
+    target = Dataset.objects.create(
+        name=f"existing-target-{uuid.uuid4().hex[:8]}",
+        source=DatasetSourceChoices.BUILD.value,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    seed_col = Column.objects.create(
+        name="seed_col",
+        data_type=DataTypeChoices.TEXT.value,
+        dataset=target,
+        source=SourceChoices.OTHERS.value,
+        status=StatusType.COMPLETED.value,
+    )
+    target.column_order = [str(seed_col.id)]
+    target.column_config = {str(seed_col.id): {"is_frozen": False, "is_visible": True}}
+    target.save(update_fields=["column_order", "column_config"])
+    seed_row = Row.objects.create(dataset=target, order=1)
+    Cell.objects.create(dataset=target, row=seed_row, column=seed_col, value="keep")
+
+    url = EXPORT_TO_DATASET_URL.format(queue_id=queue.id)
+    payload = {"dataset_id": str(target.id), "status_filter": "all"}
+
+    prev_raise = auth_client.raise_request_exception
+    auth_client.raise_request_exception = False
+    try:
+        with mock.patch.object(
+            Cell.objects, "bulk_create", side_effect=DatabaseError("boom")
+        ):
+            failed = auth_client.post(url, payload, format="json")
+    finally:
+        auth_client.raise_request_exception = prev_raise
+
+    assert failed.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR
+    target.refresh_from_db()
+    assert Row.objects.filter(dataset=target, deleted=False).count() == 1
+    assert Column.objects.filter(dataset=target, deleted=False).count() == 1
+    assert Cell.objects.filter(dataset=target, deleted=False).count() == 1
+    assert list(target.column_order or []) == [str(seed_col.id)]

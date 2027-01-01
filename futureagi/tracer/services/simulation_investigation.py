@@ -6,7 +6,14 @@ from collections import Counter
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Prefetch, Q
+from django.db.models import (
+    Exists,
+    F,
+    OuterRef,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
 from django.utils import timezone
 
 from simulate.models import SimulateEvalConfig
@@ -32,6 +39,7 @@ from simulate.services.run_results_v3_queries import GRADED_FAILURE, run_calls_q
 from tfc.utils.api_errors import ApiErrorCode
 from tracer.ee_boundary import (
     TraceInvestigationUsagePricing,
+    plan_credit_amount,
     price_trace_investigation_usage,
 )
 from tracer.models.project import Project, ProjectSourceChoices
@@ -46,6 +54,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
 )
 from tracer.services.simulation_diagnosis import build_diagnosis
+from tracer.services.trace_investigation_billing import billed_cost
 
 logger = logging.getLogger(__name__)
 
@@ -517,15 +526,27 @@ _EMPTY_DIAGNOSIS = {
 }
 
 
-def _safe_price_usage(raw_cost_usd: Decimal) -> TraceInvestigationUsagePricing:
+def _safe_price_usage(
+    raw_cost_usd: Decimal, org_id: object = None
+) -> TraceInvestigationUsagePricing:
+    """The price of a model cost, as ``org_id``'s plan is billed for it."""
     try:
-        return price_trace_investigation_usage(raw_cost_usd)
+        pricing = price_trace_investigation_usage(raw_cost_usd)
+        if not pricing.applicable or pricing.credit_amount is None:
+            return pricing
+        return TraceInvestigationUsagePricing(
+            True,
+            plan_credit_amount(org_id, pricing.credit_amount, raw_cost_usd),
+            pricing.reason,
+        )
     except Exception:
         logger.warning("debug_analysis_cost_pricing_failed", exc_info=True)
         return TraceInvestigationUsagePricing(False, None, "pricing_error")
 
 
-def _estimated_cost_payload(calls_count: int, *, already_run: bool) -> dict:
+def _estimated_cost_payload(
+    calls_count: int, *, already_run: bool, org_id: object = None
+) -> dict:
     if calls_count <= 0:
         probe = _safe_price_usage(Decimal("0.01"))
         if not probe.applicable:
@@ -543,8 +564,8 @@ def _estimated_cost_payload(calls_count: int, *, already_run: bool) -> dict:
             "calls_count": 0,
             "already_run": already_run,
         }
-    low = _safe_price_usage(_ESTIMATED_CALL_COST_USD_LOW * calls_count)
-    high = _safe_price_usage(_ESTIMATED_CALL_COST_USD_HIGH * calls_count)
+    low = _safe_price_usage(_ESTIMATED_CALL_COST_USD_LOW * calls_count, org_id)
+    high = _safe_price_usage(_ESTIMATED_CALL_COST_USD_HIGH * calls_count, org_id)
     if (
         not low.applicable
         or not high.applicable
@@ -581,9 +602,13 @@ def _debug_analysis_cost(
     readable call count (same predicate as ``ensure_simulation_investigation``),
     never ``failing_call_count``.
     """
+    org_id = execution.run_test.organization_id
     if status == "completed":
+        prefetch_related_objects(reports, "gateway_calls")
         priced_costs = [
-            report.cost_usd for report in reports if report.cost_usd is not None
+            billed_cost(report.cost_usd, report.gateway_calls.all(), report.created_at)
+            for report in reports
+            if report.cost_usd is not None
         ]
         calls_count = len(jobs)
         if not priced_costs:
@@ -612,7 +637,7 @@ def _debug_analysis_cost(
                 "calls_count": calls_count,
                 "already_run": True,
             }
-        pricing = _safe_price_usage(total_usd)
+        pricing = _safe_price_usage(total_usd, org_id)
         if not pricing.applicable or pricing.credit_amount is None:
             return {
                 "status": "unavailable",
@@ -629,7 +654,7 @@ def _debug_analysis_cost(
             "already_run": True,
         }
     if status in ("pending", "running"):
-        return _estimated_cost_payload(len(jobs), already_run=True)
+        return _estimated_cost_payload(len(jobs), already_run=True, org_id=org_id)
     readable = _readable_calls_queryset(execution, hidden_calls)
     if status == "not_requested" and jobs:
         # Partial rerun: unchanged successful and in-flight calls cost nothing extra.
@@ -637,7 +662,91 @@ def _debug_analysis_cost(
             id__in=[job.call_execution_id for job in jobs if not _unread(job)]
         )
     readable_count = readable.count()
-    return _estimated_cost_payload(readable_count, already_run=False)
+    return _estimated_cost_payload(readable_count, already_run=False, org_id=org_id)
+
+
+# A run can hold thousands of calls, so the failure message stays short: each
+# reason is cut, and only the first reasons and call IDs are written out.
+_CALL_ERROR_LIMIT = 200
+_FAILURE_REASON_LIMIT = 300
+_FAILURE_REASONS_SHOWN = 10
+_FAILURE_CALL_IDS_SHOWN = 5
+
+
+def _shortened(text: str, limit: int) -> str:
+    """The text on one line, never longer than the limit."""
+    line = " ".join(text.split())
+    return line if len(line) <= limit else f"{line[: limit - 3]}..."
+
+
+def _call_count(count: int) -> str:
+    return "1 call" if count == 1 else f"{count} calls"
+
+
+def _failure_reason(job: TraceInvestigationJob, cancellation_reason: str) -> str:
+    """Why the call's analysis ended unread, or "" when nothing recorded it.
+
+    The call's ``ended_reason`` is not used: it says how the conversation stopped,
+    which is set on calls that went well too.
+    """
+    report = job.current_report
+    if report is not None and (reason := (report.error_message or "").strip()):
+        return reason
+    if reason := cancellation_reason.strip():
+        return reason
+    call = job.call_execution
+    if call is not None and (reason := (call.error_message or "").strip()):
+        return f"The call's own error: {_shortened(reason, _CALL_ERROR_LIMIT)}"
+    return ""
+
+
+def _failure_group(reason: str, call_ids: list[str]) -> str:
+    shown = ", ".join(call_ids[:_FAILURE_CALL_IDS_SHOWN])
+    hidden = len(call_ids) - _FAILURE_CALL_IDS_SHOWN
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return f"{reason} ({_call_count(len(call_ids))}: {shown}{more})"
+
+
+def _failure_message(jobs: list[TraceInvestigationJob]) -> str:
+    """Why no call of the run could be read, with every failed call accounted for."""
+    # Only the current generation's attempt explains the current failure.
+    cancellation_reasons: dict[uuid.UUID, str] = dict(
+        TraceInvestigationAttempt.no_workspace_objects.filter(
+            job__in=jobs, generation=F("job__generation")
+        )
+        .exclude(cancellation_reason="")
+        .values_list("job_id", "cancellation_reason")
+    )
+    if len(jobs) == 1:
+        reason = _failure_reason(jobs[0], cancellation_reasons.get(jobs[0].id, ""))
+        return reason or "Debug analysis could not read 1 call. Retry the analysis."
+
+    grouped_details: dict[str, list[str]] = {}
+    unexplained: list[str] = []
+    for job in jobs:
+        call_id = str(job.call_execution_id)
+        reason = _failure_reason(job, cancellation_reasons.get(job.id, ""))
+        if reason:
+            label = _shortened(reason, _FAILURE_REASON_LIMIT)
+            grouped_details.setdefault(label, []).append(call_id)
+        else:
+            unexplained.append(call_id)
+
+    groups = list(grouped_details.items())
+    parts = [
+        _failure_group(reason, call_ids)
+        for reason, call_ids in groups[:_FAILURE_REASONS_SHOWN]
+    ]
+    hidden_groups = groups[_FAILURE_REASONS_SHOWN:]
+    if hidden_groups:
+        noun = "reason" if len(hidden_groups) == 1 else "reasons"
+        hidden_calls = sum(len(call_ids) for _, call_ids in hidden_groups)
+        parts.append(f"{len(hidden_groups)} more {noun} ({_call_count(hidden_calls)})")
+    if unexplained:
+        parts.append(
+            _failure_group("no reason recorded; retry the analysis", unexplained)
+        )
+    return f"Debug analysis failed for {_call_count(len(jobs))}: {' | '.join(parts)}"
 
 
 def debug_analysis_state(
@@ -700,10 +809,7 @@ def debug_analysis_state(
         status = "completed"
     error_message = None
     if status == "failed":
-        error_message = next(
-            (report.error_message for report in reports if report.error_message),
-            "Debug analysis failed",
-        )
+        error_message = _failure_message(jobs)
 
     # Findings follow the run's call order, then each report's own order.
     order = {report.id: index for index, report in enumerate(succeeded)}

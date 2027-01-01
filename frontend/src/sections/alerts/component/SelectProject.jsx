@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   TextField,
   Typography,
   useMediaQuery,
@@ -13,7 +12,6 @@ import {
 } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { useProjectList } from "src/sections/projects/LLMTracing/common";
@@ -89,14 +87,6 @@ export default function SelectProject({
         >
           Choose a project
         </Typography>
-        <IconButton onClick={dismiss}>
-          <SvgColor
-            sx={{
-              bgcolor: "text.primary",
-            }}
-            src="/assets/icons/ic_close.svg"
-          />
-        </IconButton>
       </DialogTitle>
       <DialogContent
         sx={{

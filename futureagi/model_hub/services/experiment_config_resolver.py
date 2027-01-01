@@ -8,6 +8,8 @@ consume directly — one model per config, no inner loop needed.
 
 from copy import copy
 
+from tfc.utils.upgrade_time import created_before_migration
+
 PARAM_ALIASES = {
     "maxTokens": "max_tokens",
     "topP": "top_p",
@@ -16,7 +18,10 @@ PARAM_ALIASES = {
     "responseFormat": "response_format",
     "toolChoice": "tool_choice",
 }
+# For an agent's LLM node saved without a format, as the agent runtime reads it.
 DEFAULT_EXPERIMENT_TEMPLATE_FORMAT = "mustache"
+# Experiments read a prompt version's saved format from this release on.
+SAVED_FORMAT_MIGRATION = ("model_hub", "0144_datasets_experiments_v2_triggers")
 VERSION_PARAMS = frozenset(
     {
         "temperature",
@@ -46,6 +51,24 @@ def normalize_prompt_params(params):
         }
     )
     return normalized
+
+
+def _runs_with_its_stored_settings(epc, saved):
+    """True for a variant from before SAVED_FORMAT_MIGRATION.
+
+    Such a variant ran with what it stored and nothing else: its version's tools
+    and settings were not used, and the camelCase limits its form saved were not
+    sent. Its rerun rows stand next to rows made that way. A version saved with
+    a format after the migration never ran like this: a variant switched to it
+    takes that version's settings and format.
+    """
+    if not created_before_migration(
+        epc.experiment_dataset.created_at, *SAVED_FORMAT_MIGRATION
+    ):
+        return False
+    return not saved.get("template_format") or created_before_migration(
+        epc.prompt_version.created_at, *SAVED_FORMAT_MIGRATION
+    )
 
 
 def _version_configuration(epc):
@@ -134,14 +157,25 @@ def resolve_prompt_config(exp_prompt_config):
     elif configuration.get("tools") and not configuration.get("tool_choice"):
         configuration["tool_choice"] = saved.get("tool_choice", "auto")
 
-    # Render in the format the prompt was written in: the experiment's own
-    # choice, else the format the version was saved with. Prompts saved
-    # before the format existed use Mustache, the default everywhere else.
-    configuration["template_format"] = (
-        configuration.get("template_format")
-        or saved.get("template_format")
-        or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
-    )
+    if _runs_with_its_stored_settings(exp_prompt_config, saved):
+        configuration = dict(exp_prompt_config.configuration or {})
+        model_config = dict(exp_prompt_config.model_config or {})
+        effective = dict(exp_prompt_config.model_params or {})
+
+    # Render in the experiment's own choice, else in the format the version was
+    # saved with. A version from before SAVED_FORMAT_MIGRATION, a version saved
+    # without a format and inline messages without one carry no format: that is
+    # the renderer's default, Jinja with a list cell as its JSON text, which is
+    # how experiments always rendered them. It is not the same as "jinja2",
+    # which reads a list cell as a list.
+    if not configuration.get("template_format"):
+        saved_format = saved.get("template_format")
+        if saved_format and not created_before_migration(
+            exp_prompt_config.prompt_version.created_at, *SAVED_FORMAT_MIGRATION
+        ):
+            configuration["template_format"] = saved_format
+        else:
+            configuration.pop("template_format", None)
 
     config = {
         "name": exp_prompt_config.name,
@@ -176,13 +210,18 @@ def prompt_settings_changed(epc, model_config, model_params, configuration):
 
     def settings(record):
         resolved = resolve_prompt_config(record)
-        config = dict(resolved["configuration"])
+        # A variant from before the upgrade resolves to its stored camelCase
+        # names and nulls. The editor sends the same values in snake_case.
+        config, model, params = (
+            normalize_prompt_params(resolved[key])
+            for key in ("configuration", "model_config", "model_params")
+        )
         # An empty tool list with auto selection is the legacy form's default,
         # equivalent to omission if the version also has no tools to inherit.
         if not config.get("tools") and config.get("tool_choice") in (None, "", "auto"):
             config.pop("tools", None)
             config.pop("tool_choice", None)
-        return resolved["model_config"], resolved["model_params"], config
+        return model, params, config
 
     # Python's numeric comparison keeps 0 == 0.0 after DRF FloatField validation,
     # unlike json.dumps, without rounding away real parameter changes.

@@ -8,6 +8,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/connectortriggers"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/server"
 )
@@ -64,16 +65,33 @@ func configureConnectorTriggerControlPlane(d *wiringDeps) error {
 		deliverySigningSecret = candidate
 	}
 	index := redisstate.NewConnectorTriggerStore(d.redis, redisKeyPrefix(d.cfg))
+	codec, err := mcp.NewStateCodec(d.cfg.MCP.StateKeys, false)
+	if err != nil {
+		return err
+	}
+	var tenantsLoaded func() (bool, bool) // Without a control plane there is no load to wait for.
+	if d.cfg.ControlPlane.URL != "" {
+		tenantsLoaded = func() (bool, bool) {
+			return d.tenantStore.OrgConfigsLoaded(), d.tenantStore.InitialSyncComplete()
+		}
+	}
 	cp, err := connectortriggers.NewControlPlane(connectortriggers.ControlPlaneOptions{
 		Tenants:               d.tenantStore,
+		TenantsLoaded:         tenantsLoaded,
 		Catalog:               manifestCat,
 		Index:                 index,
+		Secrets:               index,
+		SecretCodec:           codec,
+		PublicBaseURL:         d.cfg.Server.ConnectorTriggerPublicURL,
 		StateKeys:             d.cfg.MCP.StateKeys,
 		DeliveryBaseURL:       deliveryBaseURL,
 		DeliverySigningSecret: deliverySigningSecret,
 		AdminTokens: func() []string {
 			if d.cfg == nil {
 				return nil
+			}
+			if d.cfg.Admin.Token == "" {
+				return []string{d.cfg.ControlPlane.AdminToken}
 			}
 			return []string{d.cfg.Admin.Token, d.cfg.Admin.PreviousToken, d.cfg.ControlPlane.AdminToken}
 		},

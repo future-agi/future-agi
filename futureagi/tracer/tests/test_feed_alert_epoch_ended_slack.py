@@ -156,7 +156,7 @@ def test_notify_issue_epoch_ended_posts_reply_to_alert_slack_thread() -> None:
     assert "<https://app.example.com/epochs/1|View epoch>" in args[2]
 
 
-def test_notify_issue_epoch_ended_falls_back_to_matching_rule_channel() -> None:
+def test_notify_issue_epoch_ended_posts_nothing_to_a_rule_without_a_thread() -> None:
     cluster = _cluster(source="production", status="open")
     rule = SimpleNamespace(
         slack_connection_id=uuid4(),
@@ -190,14 +190,9 @@ def test_notify_issue_epoch_ended_falls_back_to_matching_rule_channel() -> None:
             epoch_url="https://app.example.com/epochs/2",
         )
 
-    assert sent is True
-    args = slack_svc.post_message.call_args.args
-    kwargs = slack_svc.post_message.call_args.kwargs
-    assert args[1] == "C_RULE"
-    assert kwargs["thread_ts"] is None
-    assert "Epoch ended: No safe improvement" in args[2]
-    assert "View PR" not in args[2]
-    assert "<https://app.example.com/epochs/2|View epoch>" in args[2]
+    # The rule matches, but the issue never alerted in its channel.
+    assert sent is False
+    slack_svc.post_message.assert_not_called()
 
 
 def test_notify_issue_epoch_ended_skips_rules_whose_filters_do_not_match() -> None:

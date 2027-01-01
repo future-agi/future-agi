@@ -314,11 +314,9 @@ def test_only_a_retryable_deferred_selection_counts_as_one() -> None:
     assert not _is_selection_deferred_error(RuntimeError("programming error"))
 
 
-def test_the_activity_and_the_workflows_name_one_deferral_type() -> None:
-    from tfc.temporal.eval_tasks.activities import SELECTION_DEFERRED_TYPE
+def test_the_workflows_keep_the_selection_deferral_type() -> None:
     from tfc.temporal.eval_tasks.workflows import _SELECTION_DEFERRED_TYPE
 
-    assert SELECTION_DEFERRED_TYPE == _SELECTION_DEFERRED_TYPE
     assert _SELECTION_DEFERRED_TYPE == "EvalTaskSelectionDeferred"
 
 
@@ -609,6 +607,7 @@ async def test_a_long_historical_wait_continues_as_new_and_selects_again(
                 batch_size=7,
                 max_concurrent=3,
                 heartbeat_s=60,
+                run_entry_timeout_s=300,
                 workflow_confirmed_stopped=True,
             ),
             first_closed=False,
@@ -621,6 +620,7 @@ async def test_a_long_historical_wait_continues_as_new_and_selects_again(
     assert next_run.batch_size == 7
     assert next_run.max_concurrent == 3
     assert next_run.heartbeat_s == 60
+    assert next_run.run_entry_timeout_s == 300
     assert next_run.lost_entry_ids == ["entry-a", "entry-b"]
 
 

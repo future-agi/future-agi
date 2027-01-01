@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -37,6 +38,26 @@ func orgBudgetBlock(scope, detail, period string, start, now time.Time) *models.
 		recovery = "The budget is exhausted until it resets or is raised. The reset time is unknown."
 	}
 	return withBudgetRefusal(orgBudgetExceeded(scope, period, detail+". "+recovery), budgetRefusalCause, period, reset, now)
+}
+
+// orgEstimateBlock is orgBudgetBlock for a limit that still has money left,
+// which the call's estimate alone would pass.
+func orgEstimateBlock(scope, detail string, longPrompt bool, period string, start, now time.Time) *models.APIError {
+	reset := budgetResetAt(period, start)
+	recovery := "The budget never resets."
+	if !reset.IsZero() {
+		recovery = "The budget resets at " + reset.Format(time.RFC3339) + "."
+	}
+	return withBudgetRefusal(orgBudgetExceeded(scope, period, detail+"."+longPromptReason(longPrompt)+" "+recovery), estimateRefusalCause, period, reset, now)
+}
+
+// longPromptReason is the sentence, after a space, that says why an estimate is
+// high.
+func longPromptReason(longPrompt bool) string {
+	if !longPrompt {
+		return ""
+	}
+	return " " + billing.LongPromptReason
 }
 
 // budgetBlockMessage is the message of every budget block: the first
@@ -74,6 +95,7 @@ const RefusalCodeBudgetExhausted = "GATEWAY_BUDGET_EXHAUSTED"
 // tenant's own names, and the message already carries them.
 const (
 	budgetRefusalCause   = "The gateway did not send this request because a spending budget that covers it is used up."
+	estimateRefusalCause = "The gateway did not send this request because its estimated cost is more than what is left of a spending budget that covers it."
 	dailyCapRefusalCause = "The gateway did not send this request because the daily model-spend cap cannot cover it."
 )
 
@@ -109,6 +131,19 @@ func trackerBudgetBlock(scope, detail, period string, start, now time.Time) *mod
 		Code:    "budget_exceeded",
 		Message: budgetBlockMessage(scope, period, detail),
 	}, budgetRefusalCause, period, budgetResetAt(period, start), now)
+}
+
+// trackerEstimateBlock is trackerBudgetBlock for a limit that still has money
+// left (CheckResult.OnEstimate), which the call's estimate usd would pass.
+func trackerEstimateBlock(scope, detail string, usd, left float64, longPrompt bool, period string, start, now time.Time) *models.APIError {
+	cost := "$" + usdAmount(usd) + " is more than what is left"
+	if left >= 0 {
+		cost = exceedsLeft(usd, left)
+	}
+	detail += "; this request's worst-case cost " + cost + "." + longPromptReason(longPrompt)
+	err := trackerBudgetBlock(scope, detail, period, start, now)
+	err.Cause = estimateRefusalCause
+	return err
 }
 
 // trackerScope names the budget the tracker blocked on from its BlockedBy

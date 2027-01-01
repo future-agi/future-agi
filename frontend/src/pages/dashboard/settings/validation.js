@@ -1,5 +1,6 @@
 import logger from "src/utils/logger";
 import { z } from "zod";
+import { validMatchPattern } from "src/components/custom-model-dropdown/CustomModelPatternFields";
 
 export const CreateUserFormValidation = z.object({
   userName: z
@@ -120,6 +121,38 @@ const vertexJSONValidation = z
     }
   });
 
+// What the JSON tab holds: one JSON object, or with `plainKey` an API key on
+// its own. Anything else gives null and is refused. Sent as the key instead, a
+// mistyped JSON loses its api_base, and the key of a private server goes to
+// the provider's own address.
+export const readCredentialText = (text, { plainKey = false } = {}) => {
+  const trimmed = (text ?? "").trim();
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // Not JSON: it may still be a key on its own.
+  }
+  return plainKey && /^[^\s{}[\]"]+$/.test(trimmed) ? { key: trimmed } : null;
+};
+
+const NOT_ONE_JSON_OBJECT =
+  "This is not valid JSON. Check the commas, quotes and brackets.";
+const NOT_JSON_OR_KEY = `${NOT_ONE_JSON_OBJECT} You can also enter the API key and the base URL in the Form tab.`;
+
+// Checked on the field, not in superRefine: that one is skipped while a price
+// is still empty, and the button would stay off without a word. Text left on
+// the JSON tab never holds up the Form tab.
+const credentialTextValidation = (currentTab, message, options) => {
+  const text = z.string().optional();
+  if (currentTab !== "JSON") return text;
+  return text.refine((val) => !val || !!readCredentialText(val, options), {
+    message,
+  });
+};
+
 // 0 is a real price: self-hosted and local models cost nothing per token.
 // An empty field reaches the schema as "" (or NaN), so the type error is the
 // "required" case.
@@ -142,11 +175,7 @@ export const customModelValidation = (currentTab) =>
       modelName: z.string().min(1, "Model name is required"),
       inputTokenCost: tokenCostValidation("Input token cost"),
       outputTokenCost: tokenCostValidation("Output token cost"),
-      matchPattern: z
-        .string()
-        .max(200)
-        .refine((value) => !/[\s?[\]]/.test(value))
-        .optional(),
+      matchPattern: z.string().refine(validMatchPattern).optional(),
       matchPriority: z.coerce
         .number()
         .int()
@@ -160,13 +189,23 @@ export const customModelValidation = (currentTab) =>
       awsRegionName: z.string().optional(),
       vertexCredentialJson: vertexJSONValidation,
       vertexLocation: z.string().optional(),
-      awsCredentialsJson: z.string().optional(),
+      awsCredentialsJson: credentialTextValidation(
+        currentTab,
+        NOT_ONE_JSON_OBJECT,
+      ),
       azureApiBase: z.string().optional(),
       azureApiVersion: z.string().optional(),
       apiKey: z.string().optional(),
-      azureCredentialJson: z.string().optional(),
+      azureCredentialJson: credentialTextValidation(
+        currentTab,
+        NOT_ONE_JSON_OBJECT,
+      ),
       azureEndpointType: z.string().optional(),
-      openAiCredentialJson: z.string().optional(),
+      openAiCredentialJson: credentialTextValidation(
+        currentTab,
+        NOT_JSON_OR_KEY,
+        { plainKey: true },
+      ),
       customConfiguration: customConfigurationValidation.optional(),
       apiBase: z.string().optional(),
     })
@@ -296,7 +335,8 @@ export const customModelValidation = (currentTab) =>
         if (!data.apiBase?.trim() && filled.length === 0) {
           ctx.addIssue({
             path: ["customConfiguration"],
-            message: "At least one custom configuration (e.g. api_base) is required",
+            message:
+              "At least one custom configuration (e.g. api_base) is required",
             code: "custom",
           });
         }

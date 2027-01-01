@@ -569,7 +569,7 @@ func TestConsoleRunCapHasNoFallbackPlan(t *testing.T) {
 		if capped {
 			rc.ModelCap = models.ModelCap{Capped: true, Models: []string{crE2ECapped}}
 		}
-		fixFallbackRoute(rc)
+		h.fixFallbackRoute(rc)
 		return h.effectiveFallbackPlan(rc, rc.FallbackRoute())
 	}
 	if got := plan(true); len(got) != 0 {

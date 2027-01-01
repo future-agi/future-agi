@@ -54,7 +54,11 @@ import {
   useCommandStore,
 } from "./commandRegistry";
 import { currentProtoStage } from "src/sections/experiment-detail/results/shareLink";
-import { activePaletteHost, registerPaletteHost } from "./shortcutOwner";
+import {
+  activePaletteHost,
+  isCodeEditorTarget,
+  registerPaletteHost,
+} from "./shortcutOwner";
 import { guardedNavigate } from "./navigationGuard";
 import { AREA_LABEL, areaOf, goToRank, inArea } from "./paletteAreas";
 import {
@@ -252,7 +256,7 @@ Row.propTypes = {
 };
 
 /**
- * CommandPalette — Search commands or Cmd/Ctrl+Shift+P anywhere, the one
+ * CommandPalette — Search commands or Cmd/Ctrl+K anywhere, the one
  * palette of the whole product. Mounted once in the dashboard layout, and on
  * the Console tab (which has no dashboard layout) by ConsolePaletteHost;
  * only the first mounted host renders and takes the key. Groups: the current
@@ -293,16 +297,15 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K. Plain
-  // Cmd/Ctrl+K is reserved for Falcon AI when that feature is available.
-  // Capture phase, for every focused element.
+  // Palette shortcuts: Cmd/Ctrl+K, Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K.
+  // Capture phase, for every focused element, except that a code editor keeps
+  // Cmd/Ctrl+K (its chord prefix) and Cmd/Ctrl+Shift+K (its "delete line").
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
-      if (!matchesAction(e, "palette")) {
-        if (!(e.metaKey || e.ctrlKey) || e.altKey || !e.shiftKey) return;
-        if (String(e.key).toLowerCase() !== "k") return;
-      }
+      if (!matchesAction(e, "palette")) return;
+      const isK = String(e.key).toLowerCase() === "k";
+      if (isK && isCodeEditorTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;

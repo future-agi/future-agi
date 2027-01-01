@@ -87,6 +87,22 @@ _MARKDOWN_LINK = re.compile(r"!?\[[^\[\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))")
 _REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|(\S+))", re.M)
 _CODE_PATH = re.compile(r"(?<!`)`((?:scripts|references|assets)/[^`\n]+)`(?!`)")
 
+# The three rules below match what `fagi skills sync` and the SDK installer refuse
+# for Claude Code (futureagi-cli internal/skillsync/content.go and futureagi-sdk
+# fi/context/adapters/codex.py). Keep them the same, so that a version that can be
+# published can also be installed.
+#
+# An inline !`command`. The spaces allowed before the backtick are written out
+# because the installers read exactly this set.
+_SHELL_SUBST = re.compile(r"![ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*`")
+# Claude Code runs a ```! block wherever it stands in SKILL.md.
+_SHELL_FENCE_MARK = "```!"
+# A line that opens a code fence with "!" in its info string, after any indent,
+# quote or list marker. Match it on one line at a time.
+_FENCE_PREFIX = re.compile(r"(?:[ \t>]|[-+*][ \t]|[0-9]{1,9}[.)][ \t])*")
+_MARKDOWN_EXTENSIONS = {".md", ".markdown"}
+_INSTALL_CODES = {"shell_substitution", "skill_md_nested", "frontmatter_duplicate_key"}
+
 
 def estimate_tokens(text: str) -> int:
     """Estimate tokens from Unicode characters, not encoded bytes."""
@@ -438,6 +454,87 @@ def _frontmatter_checks(frontmatter: dict, expected_name: str | None) -> list[di
     return items
 
 
+def _opens_shell_fence(line: str) -> bool:
+    start = cast(re.Match, _FENCE_PREFIX.match(line)).end()
+    fence = line[start : start + 1]
+    if fence not in ("`", "~"):
+        return False
+    info = line[start:].lstrip(fence)
+    if len(line) - start - len(info) < 3 or "!" not in info:
+        return False
+    # The info string of a backtick fence has no backtick before its "!":
+    # "```x``` then!" is an inline code span, not a fence.
+    return fence == "~" or "`" not in info[: info.index("!")]
+
+
+def _shell_command_line(content: str) -> int | None:
+    """The first line with a command Claude Code would run on loading the text."""
+    offsets = [content.find(_SHELL_FENCE_MARK)]
+    inline = _SHELL_SUBST.search(content)
+    if inline:
+        offsets.append(inline.start())
+    start = 0
+    for line in content.splitlines(keepends=True):
+        if _opens_shell_fence(line.splitlines()[0]):
+            offsets.append(start)
+            break
+        start += len(line)
+    found = [offset for offset in offsets if offset >= 0]
+    return content.count("\n", 0, min(found)) + 1 if found else None
+
+
+def _shell_command_checks(path: str, content: str) -> list[dict]:
+    if posixpath.splitext(path)[1].lower() not in _MARKDOWN_EXTENSIONS:
+        return []
+    line = _shell_command_line(content)
+    if line is None:
+        return []
+    if posixpath.basename(path) == "SKILL.md":
+        return [
+            _item(
+                "shell_substitution",
+                "error",
+                "Remove the !`command` or ```! block. Claude Code would run it when the skill loads, so skill sync refuses to install it.",
+                path=path,
+                line=line,
+            )
+        ]
+    # Only SKILL.md is run on loading, and sync installs the other files.
+    return [
+        _item(
+            "shell_substitution",
+            "warning",
+            "This !`command` or ```! block is not run from this file, but would be if it were moved into SKILL.md.",
+            path=path,
+            line=line,
+        )
+    ]
+
+
+def _duplicate_frontmatter_checks(skill_md: str) -> list[dict]:
+    """Repeated top-level keys. YAML keeps the last value and hides the others."""
+    lines = skill_md.splitlines(keepends=True)
+    end = next(
+        index for index in range(1, len(lines)) if lines[index].rstrip("\r\n") == "---"
+    )
+    node = yaml.compose("".join(lines[1:end]), Loader=yaml.SafeLoader)
+    seen: set[str] = set()
+    items: list[dict] = []
+    for key, _ in cast(yaml.MappingNode, node).value:
+        if key.value in seen:
+            items.append(
+                _item(
+                    "frontmatter_duplicate_key",
+                    "error",
+                    "Keep each frontmatter option once. This one repeats an option above it.",
+                    path="SKILL.md",
+                    line=key.start_mark.line + 2,  # The --- line, and lines from 1.
+                )
+            )
+        seen.add(key.value)
+    return items
+
+
 def _link_checks(path: str, content: str, paths: set[str]) -> list[dict]:
     items: list[dict] = []
     matches = (
@@ -446,7 +543,7 @@ def _link_checks(path: str, content: str, paths: set[str]) -> list[dict]:
             for pattern in (_MARKDOWN_LINK, _REFERENCE_LINK)
             for match in pattern.finditer(content)
         ]
-        if posixpath.splitext(path)[1].lower() in {".md", ".markdown"}
+        if posixpath.splitext(path)[1].lower() in _MARKDOWN_EXTENSIONS
         else []
     )
     matches.extend(
@@ -701,7 +798,8 @@ def run_checks(
     ``stored`` checks content already stored (a saved draft or a published
     version) against the STORED_MAX_* bounds, so lowering a setting does not
     block reading, testing or compiling it; new content keeps the configured
-    bounds. On ``strict_paths``, suspected secrets and executable content are
+    bounds. The rules on what skill sync can install are warnings there, for the
+    same reason. On ``strict_paths``, suspected secrets and executable content are
     errors rather than advisory findings.
     """
     max_files, max_file_bytes, max_version_bytes = (
@@ -740,6 +838,15 @@ def run_checks(
                     "path_invalid",
                     "error",
                     "Use a relative POSIX path with no empty, dot, parent or trailing-space segments; allow at most 255 characters and eight segments.",
+                    path=path,
+                )
+            )
+        if path.endswith("/SKILL.md"):
+            items.append(
+                _item(
+                    "skill_md_nested",
+                    "error",
+                    "Keep one SKILL.md, at the root of the skill. Skill sync refuses to install a skill inside a skill.",
                     path=path,
                 )
             )
@@ -824,6 +931,7 @@ def run_checks(
         frontmatter, _, parsed_items = parse_frontmatter(texts["SKILL.md"])
         items.extend(parsed_items)
         if frontmatter is not None:
+            items.extend(_duplicate_frontmatter_checks(texts["SKILL.md"]))
             items.extend(_frontmatter_checks(frontmatter, expected_name))
             for secret, kind in _frontmatter_secrets(frontmatter):
                 if secret not in secrets:
@@ -856,7 +964,14 @@ def run_checks(
                 )
             )
     for path, content in texts.items():
+        items.extend(_shell_command_checks(path, content))
         items.extend(_link_checks(path, content, set(texts)))
+    if stored:
+        # These rules are newer than some stored versions. Such a version stays
+        # readable and testable; it can no longer be published.
+        for item in items:
+            if item["code"] in _INSTALL_CODES:
+                item["severity"] = "warning"
     if strict_paths:
         # A generated change must not introduce secrets (including in a name)
         # or executable content. Match file identities before display redaction.

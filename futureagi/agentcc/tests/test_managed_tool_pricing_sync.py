@@ -25,16 +25,30 @@ from tfc.temporal.schedules.managed_tool_pricing import (
 )
 
 
-def test_all_26_managed_tool_cards_verified_and_zero_markup():
+def test_all_verified_managed_tool_cards_zero_markup():
     assert DEFAULT_MANAGED_TOOL_MARKUP_BPS == 0
-    assert len(VERIFIED_MANAGED_TOOL_CARDS) == 26
+    assert len(VERIFIED_MANAGED_TOOL_CARDS) == 35
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         assert card.markup_bps == 0
-        assert re.fullmatch(r"2026-12-(?:1[1-4])", card.last_verified_at)
+        assert re.fullmatch(r"2026-12-(?:1[1-4]|3[01])", card.last_verified_at)
         assert card.source_url.startswith("https://")
         assert card.billed_micros_per_unit == card.upstream_micros_per_unit
 
-    for free_app in ("sec-edgar", "arxiv-papers-mcp", "noaa-weather-mcp"):
+    for wave2_app in (
+        "google-gemini",
+        "google-maps",
+        "elevenlabs",
+        "cohere",
+    ):
+        assert get_managed_tool_price_card(wave2_app) is not None
+    for free_app in (
+        "sec-edgar",
+        "arxiv-papers-mcp",
+        "noaa-weather-mcp",
+        "frankfurter-fx",
+        "wikipedia",
+        "nws-weather",
+    ):
         card = get_managed_tool_price_card(free_app)
         assert card is not None
         assert card.upstream_micros_per_unit == 0
@@ -55,7 +69,7 @@ def test_go_gateway_price_table_matches_django_catalog_to_the_micro():
         app_id, unit, usd_str, verified_at, url = m.groups()
         go_cards[app_id] = (unit, round(float(usd_str) * 1_000_000), verified_at, url)
 
-    assert len(go_cards) == 26
+    assert len(go_cards) == 35
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         assert card.app_id in go_cards
         go_unit, go_micros, go_verified_at, go_url = go_cards[card.app_id]
@@ -101,18 +115,18 @@ def test_managed_tool_pricing_schedule_and_sync_activity():
 
     res = sync_managed_tool_price_cards()
     assert res["status"] == "synced"
-    assert res["card_count"] == 26
+    assert res["card_count"] == 35
     assert res["default_markup_bps"] == 0
     payload = get_managed_tool_price_cards_payload()
     assert payload["schema"] == "tool-price-card-v1"
-    assert payload["count"] == 26
-    assert len(payload["cards"]) == 26
+    assert payload["count"] == 35
+    assert len(payload["cards"]) == 35
     for card in payload["cards"]:
         assert "usd_per_unit" in card
         assert "vendor_pricing_url" in card
         assert card["vendor_pricing_url"].startswith("https://")
     activity_res = sync_managed_tool_price_cards_activity()
-    assert activity_res["card_count"] == 26
+    assert activity_res["card_count"] == 35
 
 
 def test_internal_price_cards_view_accepts_mcp_internal_header_and_fails_closed(
@@ -140,7 +154,7 @@ def test_internal_price_cards_view_accepts_mcp_internal_header_and_fails_closed(
     assert ok.status_code == 200
     body = ok.json()
     assert body["schema"] == "tool-price-card-v1"
-    assert body["count"] == 26
+    assert body["count"] == 35
     assert body["default_markup_bps"] == 0
     exa = next(c for c in body["cards"] if c["app_id"] == "exa")
     assert exa["usd_per_unit"] == 0.004
@@ -157,3 +171,98 @@ def test_internal_price_cards_view_accepts_mcp_internal_header_and_fails_closed(
     assert rated["upstream_cost_micros"] == exa["billed_micros_per_unit"] == 4000
     assert rated["execution_fee_micros"] == MANAGED_EXECUTION_FEE_MICROS == 1500
     assert rated["total_billed_micros"] == 5500
+
+
+def test_every_mapped_active_managed_app_has_django_and_go_price_card():
+    """Invariant: every catalog app with both a standard env mapping and an
+    active managed provider must carry a verified price card so live calls
+    never fail with managed_price_missing."""
+    import gzip
+    import json
+
+    from agentcc.services.connector_catalog_parts import bundle_path
+    from agentcc.services.managed_connector_catalog import STANDARD_VENDOR_KEY_ENV_MAP
+
+    bundle = json.load(gzip.open(bundle_path()))
+    active_apps = {
+        a["id"]
+        for a in bundle.get("apps", [])
+        if (a.get("lifecycle") or {}).get("status") == "active"
+    }
+    active_managed = {
+        p["app"]
+        for p in bundle.get("providers", [])
+        if p.get("id") == "managed"
+        and p.get("app") in active_apps
+        and (p.get("lifecycle") or {}).get("status") == "active"
+    }
+    priced = {c.app_id for c in VERIFIED_MANAGED_TOOL_CARDS}
+    mapped_active = set(STANDARD_VENDOR_KEY_ENV_MAP) & active_managed
+    missing = sorted(mapped_active - priced)
+    assert missing == [], f"Mapped active managed apps missing price cards: {missing}"
+
+
+def test_no_new_priced_managed_app_uses_unreviewed_upstream_mcp():
+    """Security invariant: every newly priced active managed connector (outside
+    the pre-existing grandfathered base set) must use an explicit audited tool
+    list (kind=rest operations or non-empty tools.items allowlist), never an
+    opaque upstream_mcp surface on a shared vendor key."""
+    import gzip
+    import json
+
+    from agentcc.services.connector_catalog_parts import bundle_path
+
+    grandfathered_base = frozenset(
+        {
+            "parallel-search",
+            "parallel-task",
+            "exa",
+            "firecrawl",
+            "perplexity",
+            "tavily",
+            "brave-search",
+            "jina-ai",
+            "serper",
+            "serpapi",
+            "apify",
+            "browserbase",
+            "scrapegraphai",
+            "spider-cloud",
+            "wolfram-alpha",
+            "openweather",
+            "sec-edgar",
+            "kagi",
+            "you-com",
+            "diffbot",
+            "scrapingbee",
+            "zenrows",
+            "linkup",
+            "valyu",
+            "arxiv-papers-mcp",
+            "noaa-weather-mcp",
+        }
+    )
+    bundle = json.load(gzip.open(bundle_path()))
+    active_apps = {
+        a["id"]
+        for a in bundle.get("apps", [])
+        if (a.get("lifecycle") or {}).get("status") == "active"
+    }
+    priced = {c.app_id for c in VERIFIED_MANAGED_TOOL_CARDS}
+    violations = []
+    for p in bundle.get("providers", []):
+        app_id = p.get("app")
+        if (
+            p.get("id") != "managed"
+            or app_id not in active_apps
+            or app_id not in priced
+            or app_id in grandfathered_base
+            or (p.get("lifecycle") or {}).get("status") != "active"
+        ):
+            continue
+        tools = p.get("tools") or {}
+        if tools.get("source") == "upstream_mcp" and not tools.get("items"):
+            violations.append(app_id)
+    assert violations == [], (
+        f"Newly priced managed apps must not expose unreviewed upstream_mcp: {violations}"
+    )

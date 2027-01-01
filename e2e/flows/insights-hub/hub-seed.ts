@@ -16,7 +16,8 @@ export const insightsNav = (page: Page) =>
   page.getByRole('navigation').getByRole('link', { name: /^Insights/ });
 export const insightsTabs = (page: Page) =>
   page.getByRole('navigation', { name: 'Insights tabs', exact: true });
-export const hubTab = (page: Page, name: 'Topics' | 'Ask' | 'Reports') =>
+// The third tab, at /reports, is named Insights as the hub is.
+export const hubTab = (page: Page, name: 'Topics' | 'Ask' | 'Insights') =>
   insightsTabs(page).getByRole('button', { name, exact: true });
 export const projectChanges = (page: Page) =>
   page.getByRole('link', { name: 'Project changes', exact: true });
@@ -37,7 +38,7 @@ export async function openLicensedTopics(page: Page, projectId: string, projectN
   await ui(picker).toHaveValue(projectName);
   await ui(hubTab(page, 'Topics')).toHaveAttribute('aria-pressed', 'true');
   await ui(hubTab(page, 'Ask')).toHaveAttribute('aria-pressed', 'false');
-  await ui(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'false');
+  await ui(hubTab(page, 'Insights')).toHaveAttribute('aria-pressed', 'false');
 }
 
 // tracer/urls.py; ProjectSerializer requires model_type (OBS-E2E-053 seeds the same body).

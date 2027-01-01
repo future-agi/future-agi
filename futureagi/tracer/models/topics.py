@@ -105,6 +105,13 @@ class AssignedBy(models.TextChoices):
     LABEL = "label", "Label"
 
 
+class ReadingVerdict(models.TextChoices):
+    """What a person says of a unit's reading."""
+
+    RIGHT = "right", "Right"
+    WRONG = "wrong", "Wrong"
+
+
 class FactOutcome(models.TextChoices):
     RESOLVED = "resolved", "Resolved"
     PARTIALLY_RESOLVED = "partially_resolved", "Partially resolved"
@@ -195,6 +202,11 @@ def _require_live_projects(project_ids: Iterable[Any], using: str) -> None:
         raise ProjectDeleted("Topics are not written to a deleted project.")
 
 
+# Where ``TopicConfig.backfill_progress`` keeps what the project says its
+# agent does.
+AGENT_DESCRIPTION = "agent_description"
+
+
 class TopicConfig(BaseModel):
     """A project's Topics settings: whether sessions are sorted into topics,
     through which lenses, over which sessions, and how far the sorting got.
@@ -235,6 +247,9 @@ class TopicConfig(BaseModel):
     naming_language = models.CharField(max_length=32, blank=True, default="")
     # The newest session end already read.
     last_swept_at = models.DateTimeField(null=True, blank=True)
+    # How far the first sort and each new lens's sort got, and what the project
+    # says its agent does (``agent_description``). A new sort starts from
+    # ``new_progress``, which keeps the latter.
     backfill_progress = models.JSONField(default=dict, blank=True)
     # What one reading covers (CONTRACT C2); set on the first enable.
     unit = models.CharField(
@@ -278,6 +293,29 @@ class TopicConfig(BaseModel):
 
     def __str__(self):
         return f"Topics config for {self.project_id} ({self.status})"
+
+    @property
+    def agent_description(self) -> str:
+        """What the project says its agent does, in its own words: given with
+        each session the model reads, so what the agent should have done is
+        known. Empty when it was not said."""
+        return str((self.backfill_progress or {}).get(AGENT_DESCRIPTION) or "")
+
+    @agent_description.setter
+    def agent_description(self, value) -> None:
+        # A new dict, never the one shared with another reader of the row.
+        progress = dict(self.backfill_progress or {})
+        progress.pop(AGENT_DESCRIPTION, None)
+        text = str(value or "").strip()
+        if text:
+            progress[AGENT_DESCRIPTION] = text
+        self.backfill_progress = progress
+
+    def new_progress(self, **progress) -> dict:
+        """The ``backfill_progress`` a sort starts or ends on: ``progress``
+        alone, with what the project says its agent does kept."""
+        said = self.agent_description
+        return {**progress, **({AGENT_DESCRIPTION: said} if said else {})}
 
 
 class TopicTaxonomyVersion(BaseModel):
@@ -804,6 +842,35 @@ class TopicSessionFact(BaseModel):
                 condition=models.Q(deleted=False),
                 name="topic_latest_read_idx",
             ),
+            # The window reads' columns (totals, a topic page's numbers, the
+            # units in scope), so they read the index alone, not the rows.
+            models.Index(
+                fields=["project", "started_at"],
+                include=[
+                    "id",
+                    "unit",
+                    "user_id",
+                    "outcome",
+                    "feeling",
+                    "sentiment",
+                    "no_tool",
+                    "silent_failure",
+                    "failure_present",
+                    "reading_mode",
+                    "metrics",
+                    "signals",
+                ],
+                condition=models.Q(deleted=False),
+                name="topic_fact_window_cover_idx",
+            ),
+            # A window's units and their users alone (the Topics list's
+            # distinct users): far narrower than the index above.
+            models.Index(
+                fields=["project", "started_at"],
+                include=["id", "user_id"],
+                condition=models.Q(deleted=False),
+                name="topic_fact_window_users_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -820,7 +887,9 @@ class TopicSessionFact(BaseModel):
 class TopicAssignment(BaseModel):
     """Where one unit sits in one lens: its topic (null is Other) and
     subtopic. A person's move (``assigned_by="human"``) is never replaced by
-    the sorting."""
+    the sorting. A subtopic without a topic is a note for the sorting alone,
+    of where a nightly run under way has the unit go: the unit is in Other
+    (``tracer.services.topics.night``)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(
@@ -874,6 +943,14 @@ class TopicAssignment(BaseModel):
                 condition=models.Q(deleted=False),
                 name="topic_asg_window_idx",
             ),
+            # A lens's window with each unit's fact and topics, so its joins
+            # and counts read the index alone, not the rows.
+            models.Index(
+                fields=["project", "lens", "started_at"],
+                include=["fact", "topic", "sub_topic"],
+                condition=models.Q(deleted=False),
+                name="topic_asg_window_cover_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -885,6 +962,209 @@ class TopicAssignment(BaseModel):
 
     def __str__(self):
         return f"Topic assignment {self.lens}:{self.unit_id}"
+
+
+class TopicReadingVerdict(models.Model):
+    """What one person says of one unit's reading in one lens: that it is
+    right or that it is wrong and then, where they say so, that nothing broke
+    or the turn where it really broke (the reading's own [Turn N] count).
+
+    ``read_at`` is the reading's. A person's next word replaces their row and
+    taking it back deletes it (``tracer.services.topics.verdicts``). It goes
+    with the reading: it is deleted when the unit is read again and when its
+    fact is tombstoned or erased. No count, chart or report reads it, and
+    writing one never touches the fact."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # No constraint in the database: the fact's own holds it to a project that
+    # is there, and adding one would hold up every write to the projects.
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="topic_reading_verdicts",
+        db_constraint=False,
+    )
+    lens = models.CharField(max_length=64)
+    # Found by the constraint's index, whose first column it is.
+    fact = models.ForeignKey(
+        TopicSessionFact,
+        on_delete=models.CASCADE,
+        related_name="verdicts",
+        db_index=False,
+    )
+    actor = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="topic_reading_verdicts",
+    )
+    verdict = models.CharField(max_length=8, choices=ReadingVerdict.choices)
+    # With "wrong" only, and never both.
+    nothing_broke = models.BooleanField(default=False)
+    broke_turn = models.PositiveIntegerField(null=True, blank=True)
+    read_at = models.DateTimeField()
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "tracer_topic_reading_verdict"
+        ordering = ["-at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fact", "lens", "actor"],
+                name="topic_reading_verdict_unique",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(nothing_broke=False, broke_turn__isnull=True)
+                    | models.Q(
+                        verdict="wrong", nothing_broke=True, broke_turn__isnull=True
+                    )
+                    | models.Q(
+                        verdict="wrong", nothing_broke=False, broke_turn__isnull=False
+                    )
+                ),
+                name="topic_reading_verdict_place",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Topic reading verdict {self.lens}: {self.verdict}"
+
+
+# The topic id an hour's counts keep for Other (no topic) and no sub-topic,
+# so the counts' key has no NULL in it.
+NO_TOPIC = uuid.UUID(int=0)
+
+
+class TopicHourCount(models.Model):
+    """One lens's units of one UTC hour (``hour``, its start) in one topic
+    and sub-topic (NO_TOPIC for none), with the counts the Topics grouped
+    reads sum over them (``tracer.services.topics.hour_counts``). The lens
+    "" holds every live unit of the hour, whatever it was sorted into. A row
+    is only ever a recount of its hour's units; an hour written since its
+    recount is marked (``TopicHourMark``) and is not read from here."""
+
+    id = models.BigAutoField(primary_key=True)
+    # Found by the constraint's index, whose first column it is.
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
+    lens = models.CharField(max_length=64, blank=True, default="")
+    hour = models.DateTimeField()
+    unit = models.CharField(max_length=16)
+    topic_id = models.UUIDField(default=NO_TOPIC)
+    sub_topic_id = models.UUIDField(default=NO_TOPIC)
+    n = models.BigIntegerField(default=0)
+    no_tool = models.BigIntegerField(default=0)
+    silent = models.BigIntegerField(default=0)
+    errored = models.BigIntegerField(default=0)
+    # The Hit an error measure's own rule (``measures.error_q``): an error
+    # logged or, where no error count is stored, a failure.
+    hit_error = models.BigIntegerField(default=0)
+    cost_sum = models.FloatField(default=0)
+    cost_n = models.BigIntegerField(default=0)
+    o_resolved = models.BigIntegerField(default=0)
+    o_partial = models.BigIntegerField(default=0)
+    o_escalated = models.BigIntegerField(default=0)
+    o_unresolved = models.BigIntegerField(default=0)
+    o_unclear = models.BigIntegerField(default=0)
+    f_satisfied = models.BigIntegerField(default=0)
+    f_neutral = models.BigIntegerField(default=0)
+    f_confused = models.BigIntegerField(default=0)
+    f_frustrated = models.BigIntegerField(default=0)
+    s_reasked = models.BigIntegerField(default=0)
+    s_corrected = models.BigIntegerField(default=0)
+    s_left_mid = models.BigIntegerField(default=0)
+    s_asked_human = models.BigIntegerField(default=0)
+    # Read by a model (not the basic reading), and with a failure or a
+    # logged error.
+    model_read = models.BigIntegerField(default=0)
+    erroring = models.BigIntegerField(default=0)
+    # Lens "" only: the units the falls-short lens found no problem in.
+    no_problem = models.BigIntegerField(default=0)
+    # Units a read scoped by its facts counts elsewhere or not at all: the
+    # fact is deleted, of another project or started in another hour than
+    # its assignment says. Such a read uses the hour only when this is 0.
+    odd = models.BigIntegerField(default=0)
+
+    class Meta:
+        db_table = "tracer_topic_hour_count"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "lens", "hour", "unit", "topic_id", "sub_topic_id"],
+                name="topic_hour_count_key",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Topic hour count {self.lens}:{self.hour}"
+
+
+class TopicHourMark(models.Model):
+    """A lens's UTC hour whose units a transaction changed (the lens "" for
+    the facts themselves), so its counts (``TopicHourCount``) are read from
+    the units until ``hour_counts.roll_up`` has recounted it. Written by
+    statement triggers on the assignments and the facts (migration 0175) in
+    the transaction that changed them, one row a transaction: ``txid`` is
+    that transaction's own id, so no two writers ever wait for each other
+    here."""
+
+    id = models.BigAutoField(primary_key=True)
+    # Found by the constraint's index, whose first column it is.
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
+    lens = models.CharField(max_length=64, blank=True, default="")
+    hour = models.DateTimeField()
+    txid = models.BigIntegerField()
+    # When the transaction started: with ``txid``, a key no other
+    # transaction has, also after a restore into another database server.
+    marked_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "tracer_topic_hour_mark"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "lens", "hour", "txid", "marked_at"],
+                name="topic_hour_mark_key",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Topic hour mark {self.lens}:{self.hour}"
+
+
+class TopicHourCountState(models.Model):
+    """A project's hour counts. ``marked_at`` is null while it holds units
+    written before the hours were marked (migration 0175): its grouped reads
+    read the units until ``hour_counts.roll_up`` has marked each of its
+    hours. A project with no row was marked from its first unit."""
+
+    project = models.OneToOneField(
+        Project,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="+",
+        db_constraint=False,
+    )
+    marked_at = models.DateTimeField(null=True, blank=True)
+    # The last recount of one of its hours.
+    rolled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "tracer_topic_hour_count_state"
+
+    def __str__(self):
+        return f"Topic hour counts of {self.project_id}"
 
 
 class TopicCentroid(BaseModel):

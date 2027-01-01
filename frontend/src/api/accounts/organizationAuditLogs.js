@@ -40,6 +40,10 @@ const ACTION_LABELS = Object.freeze({
   "gateway_api_key.secret_rotated": "Rotated gateway API key secret",
   "gateway_api_key.secret_grace_ended": "Ended gateway key rotation grace period",
   "gateway_api_key.secret_grace_expired": "Gateway key rotation grace period expired",
+  "gateway_settings.activated":
+    "Put a saved version of the gateway settings back into use",
+  "gateway_settings.guardrails_changed":
+    "Changed the guardrails of the gateway settings in use",
   "api_key.created": "Created API key",
   "api_key.enabled": "Enabled API key",
   "api_key.disabled": "Disabled API key",
@@ -109,6 +113,7 @@ const FIELD_LABELS = Object.freeze({
   old_role: "Previous role",
   new_role: "New role",
   org_role: "Organization role",
+  org_level: "Organization role",
   ws_level: "Workspace role",
   workspace_level: "Workspace role",
   level: "Access level",
@@ -147,6 +152,7 @@ const FIELD_LABELS = Object.freeze({
   models: "Allowed models",
   allowed_models: "Allowed models",
   workspace_id: "Workspace ID",
+  workspace_ids: "Workspaces",
   user_id: "User ID",
   target_id: "Target ID",
 });
@@ -200,8 +206,39 @@ export function formatAuditFieldLabel(field) {
   return toSentenceCase(normalized);
 }
 
-function formatDetailPrimitive(key, value) {
+// Roles are stored as numbers (futureagi/tfc/constants/levels.py).
+const LEVEL_LABELS = Object.freeze({
+  1: "Viewer",
+  2: "Operator",
+  3: "Member",
+  8: "Admin",
+  15: "Owner",
+});
+const LEVEL_KEYS = new Set([
+  "level",
+  "org_level",
+  "ws_level",
+  "workspace_level",
+]);
+
+function formatListItem(key, item, workspaceNames) {
+  if (key === "updated_fields") return formatAuditFieldLabel(item);
+  if (key === "workspace_ids") return workspaceNames[item] || String(item);
+  if (item && typeof item === "object") {
+    // A workspace an invite gives: {workspace_id, level}, `level` optional.
+    if (!item.workspace_id) return JSON.stringify(item);
+    const name = workspaceNames[item.workspace_id] || item.workspace_id;
+    const role = LEVEL_LABELS[item.level];
+    return role ? `${name} (${role})` : String(name);
+  }
+  return String(item);
+}
+
+function formatDetailPrimitive(key, value, workspaceNames) {
   if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number" && LEVEL_KEYS.has(key)) {
+    return LEVEL_LABELS[value] || String(value);
+  }
   if (typeof value === "boolean") {
     if (key === "is_active" || key === "active") {
       return value ? "Active" : "Inactive";
@@ -210,16 +247,16 @@ function formatDetailPrimitive(key, value) {
   }
   if (Array.isArray(value)) {
     const items = value
-      .map((item) =>
-        key === "updated_fields" ? formatAuditFieldLabel(item) : String(item),
-      )
+      .map((item) => formatListItem(key, item, workspaceNames))
       .filter(Boolean);
     return items.length > 0 ? items.join(", ") : null;
   }
   if (typeof value === "object") {
     if ("old" in value || "new" in value) {
-      const from = formatDetailPrimitive(key, value.old) ?? "None";
-      const to = formatDetailPrimitive(key, value.new) ?? "None";
+      const from =
+        formatDetailPrimitive(key, value.old, workspaceNames) ?? "None";
+      const to =
+        formatDetailPrimitive(key, value.new, workspaceNames) ?? "None";
       return `${from} → ${to}`;
     }
     return JSON.stringify(value);
@@ -234,6 +271,12 @@ export function formatOrgAuditDetails(entry) {
     entry?.changes && typeof entry.changes === "object" ? entry.changes : {};
   const metadata =
     entry?.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
+
+  // The names of the workspaces and the address of the person the entry stores
+  // by id only, as the server reads them.
+  const workspaceNames = entry?.workspace_names ?? {};
+  const format = (key, value) =>
+    formatDetailPrimitive(key, value, workspaceNames);
 
   const hasWorkspaceName = Boolean(
     changes.workspace_name || metadata.workspace_name,
@@ -261,7 +304,11 @@ export function formatOrgAuditDetails(entry) {
 
   const pushPair = (rawKey, formattedValue) => {
     if (formattedValue === null || formattedValue === undefined) return;
-    const key = String(rawKey).trim().toLowerCase();
+    let key = String(rawKey).trim().toLowerCase();
+    if (key === "workspace_id" && workspaceNames[formattedValue]) {
+      key = "workspace_name";
+      formattedValue = workspaceNames[formattedValue];
+    }
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
     pairs.push({
@@ -270,6 +317,8 @@ export function formatOrgAuditDetails(entry) {
       value: formattedValue,
     });
   };
+
+  if (!hasMemberEmail) pushPair("target_email", entry?.target_email);
 
   const hasBeforeAfter =
     ("before" in changes &&
@@ -287,8 +336,8 @@ export function formatOrgAuditDetails(entry) {
     const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
     keys.forEach((k) => {
       if (shouldSkipKey(k)) return;
-      const bVal = formatDetailPrimitive(k, before[k]);
-      const aVal = formatDetailPrimitive(k, after[k]);
+      const bVal = format(k, before[k]);
+      const aVal = format(k, after[k]);
       if (bVal !== null && aVal !== null && bVal !== aVal) {
         pushPair(k, `${bVal} → ${aVal}`);
       } else if (aVal !== null) {
@@ -300,13 +349,13 @@ export function formatOrgAuditDetails(entry) {
   } else {
     Object.entries(changes).forEach(([k, v]) => {
       if (shouldSkipKey(k)) return;
-      pushPair(k, formatDetailPrimitive(k, v));
+      pushPair(k, format(k, v));
     });
   }
 
   Object.entries(metadata).forEach(([k, v]) => {
     if (shouldSkipKey(k)) return;
-    pushPair(k, formatDetailPrimitive(k, v));
+    pushPair(k, format(k, v));
   });
 
   return pairs;
@@ -329,6 +378,8 @@ export async function fetchOrganizationAuditLogs(params = {}) {
   });
   const response = await axiosInstance.get(ORGANIZATION_AUDIT_LOGS_URL, {
     params: cleanParams,
+    // The page says when the plan has no audit logs; no error toast as well.
+    upgradeRefusalHandled: true,
   });
   const payload = response?.data?.result ?? response?.data ?? {};
   return {
@@ -372,5 +423,7 @@ export function useOrganizationAuditLogPages(
     getNextPageParam: nextOrganizationAuditOffset,
     enabled,
     staleTime: 30_000,
+    // The panel shows every failure of this read itself.
+    meta: { errorHandled: true },
   });
 }

@@ -103,16 +103,21 @@ DeadLetter.propTypes = {
   onDiscard: PropTypes.func.isRequired,
 };
 
-export default function SiemExportDrawer({ open, onClose }) {
-  const destinations = useSiemDestinations(open);
-  const forbidden = destinations.error?.response?.status === 403;
-  const deliveries = useSiemDeliveries(
-    open && !forbidden && destinations.isSuccess,
-  );
-  const failures = useSiemDeliveries(
-    open && !forbidden && destinations.isSuccess,
-    "dead_letter",
-  );
+export default function SiemExportDrawer({
+  open,
+  onClose,
+  switchedOff,
+  hosted,
+}) {
+  // With the deployment's switch off the server has no such address.
+  const destinations = useSiemDestinations(open && !switchedOff);
+  // src/utils/axios rejects with statusCode and no `response`.
+  const forbidden =
+    (destinations.error?.statusCode ?? destinations.error?.response?.status) ===
+    403;
+  const loaded = open && !switchedOff && !forbidden && destinations.isSuccess;
+  const deliveries = useSiemDeliveries(loaded);
+  const failures = useSiemDeliveries(loaded, "dead_letter");
   const discard = useSiemWrite(siemWrites.discard);
   const [discarding, setDiscarding] = useState(null);
   const result = destinations.data;
@@ -122,8 +127,19 @@ export default function SiemExportDrawer({ open, onClose }) {
   // dead letter that still needs attention.
   const deadLetters = failures.data || [];
 
+  // On a hosted gateway the customer has no operator to ask.
+  const waiting =
+    !hosted && (deliveries.data || []).some((row) => row.status === "pending");
+
   let content;
-  if (forbidden) {
+  if (switchedOff) {
+    content = (
+      <Typography typography="s2" color="text.secondary">
+        SIEM export is off on this deployment.
+        {!hosted && " Gateway settings > General says how it is turned on."}
+      </Typography>
+    );
+  } else if (forbidden) {
     content = (
       <Typography typography="s2" color="text.secondary">
         Only an organization Owner or Admin can manage SIEM export.
@@ -189,6 +205,12 @@ export default function SiemExportDrawer({ open, onClose }) {
           </Section>
         )}
         <Section title="Recent deliveries">
+          {waiting && (
+            <Typography typography="s2" color="text.secondary">
+              Pending deliveries leave when the operator runs the command
+              agentcc_siem_deliver. Nothing runs it by itself.
+            </Typography>
+          )}
           {deliveries.isError ? (
             <Alert
               severity="error"
@@ -300,4 +322,6 @@ export default function SiemExportDrawer({ open, onClose }) {
 SiemExportDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  switchedOff: PropTypes.bool,
+  hosted: PropTypes.bool,
 };

@@ -1091,7 +1091,8 @@ export function traceUploadScript({ entry, ids }) {
   L.push("                project_name=PROJECT_NAME,");
   L.push("                project_version_name=RUN_LABEL,");
   L.push("                verbose=False,");
-  if (isOtelPreview(entry))
+  // agent.py of a harness records its steps with the global tracer.
+  if (isOtelPreview(entry) || ids?.globalTracer)
     L.push("                set_global_tracer_provider=True,");
   L.push("            )");
   L.push("        finally:");
@@ -1139,7 +1140,11 @@ export function traceUploadScript({ entry, ids }) {
     '        or any(str(r["id"]) not in found or not matches_input(r) for r in picked)',
   );
   L.push("    ):");
-  L.push("        version_id = save_version(picked, version_id)");
+  L.push(
+    "        # Snapshot all live rows so --limit N never leaves a partial version.",
+  );
+  L.push("        snapshot = rows if len(rows) <= MAX_TRIES else picked");
+  L.push("        version_id = save_version(snapshot, version_id)");
   L.push("        found = version_items(version_id)");
   L.push(
     '    if args.rows in ("failed", "new"):  # a finished item stays as it is',
@@ -1480,7 +1485,7 @@ const PY_EXAMPLE_IDS = Object.freeze([
   "",
   "",
   "def save_version(rows, parent_id):",
-  '    """Save the rows that run as a new version of this dataset; returns its id."""',
+  '    """Save this dataset\'s rows as a snapshot version; returns its id."""',
   "    items = []",
   "    for row in rows:",
   '        values = {k: v for k, v in row.items() if k != "id"}',

@@ -121,7 +121,7 @@ func TestAccountPoolAnthropicOAuth_SelectAndTestProbe(t *testing.T) {
 					Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
 				},
 			}
-			p, upstreamModel, ok, err := srv.handlers.selectAccountPoolProvider(context.Background(), rc, tc.caller, "anthropic/"+tc.model, nil)
+			p, upstreamModel, ok, err := srv.handlers.selectAccountPoolProvider(context.Background(), rc, tc.caller, "anthropic/"+tc.model, nil, nil)
 			if err != nil || !ok || p == nil || upstreamModel != tc.model {
 				t.Fatalf("selectAccountPoolProvider ok=%v model=%q err=%v", ok, upstreamModel, err)
 			}
@@ -152,8 +152,9 @@ func TestAccountPoolAnthropicOAuth_SelectAndTestProbe(t *testing.T) {
 				if got := h.Get("x-api-key"); got != "" {
 					t.Errorf("call %d: x-api-key must be empty, got %q", i, got)
 				}
-				if got := h.Get("anthropic-beta"); got != accountpool.AnthropicOAuthBetaHeader {
-					t.Errorf("call %d: anthropic-beta = %q, want %q", i, got, accountpool.AnthropicOAuthBetaHeader)
+				wantBeta := "claude-code-20250219," + accountpool.AnthropicOAuthBetaHeader
+				if got := h.Get("anthropic-beta"); got != wantBeta {
+					t.Errorf("call %d: anthropic-beta = %q, want %q", i, got, wantBeta)
 				}
 				if ua := strings.ToLower(h.Get("User-Agent")); strings.Contains(ua, "claude-code/") {
 					t.Errorf("call %d: unexpected fake claude-code User-Agent %q", i, ua)

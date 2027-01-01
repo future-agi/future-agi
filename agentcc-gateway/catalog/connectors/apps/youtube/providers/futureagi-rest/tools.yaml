@@ -1,0 +1,48 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/youtube-v3.discovery.json.gz
+server: https://youtube.googleapis.com
+serverSource: https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest
+tools:
+  - name: search_videos
+    title: Search YouTube videos
+    description: Search YouTube videos, channels, and playlists by keyword.
+    operation: { method: GET, path: /youtube/v3/search }
+    params:
+      describe:
+        part: Resource parts to return, typically snippet.
+        q: Search query text.
+        type: Resource type filter.
+        videoPaidProductPlacement: Restrict results to videos with paid product placement.
+        maxResults: Maximum number of results, up to 50.
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+    scopes: [https://www.googleapis.com/auth/youtube.readonly]
+    scopeSource: https://developers.google.com/youtube/v3/guides/authentication
+
+  - name: get_video_details
+    title: Get YouTube video statistics
+    description: Retrieve video details and statistics.
+    operation: { method: GET, path: /youtube/v3/videos }
+    params:
+      describe:
+        part: Resource parts to return.
+        id: Comma-separated video IDs.
+        locale: Language used for localized metadata.
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+    scopes: [https://www.googleapis.com/auth/youtube.readonly]
+    scopeSource: https://developers.google.com/youtube/v3/guides/authentication
+
+  - name: get_channel_details
+    title: Get YouTube channel details
+    description: Retrieve channel details and statistics.
+    operation: { method: GET, path: /youtube/v3/channels }
+    params:
+      describe:
+        part: Resource parts to return.
+        id: Channel ID.
+        forHandle: Channel handle.
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+    scopes: [https://www.googleapis.com/auth/youtube.readonly]
+    scopeSource: https://developers.google.com/youtube/v3/guides/authentication

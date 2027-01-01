@@ -3,10 +3,11 @@
 import io
 import json
 import socket
+import urllib.error
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import clickhouse_connect
 import psycopg
@@ -163,9 +164,6 @@ def test_unsafe_connections_rejected(key, value):
         {"pg_user": ""},
         {"hosted": "false"},
         {"peerdb_url": "http://secret@flow"},
-        {"trajectory_dedup_mode": "ON"},
-        {"trajectory_dedup_mode": ""},
-        {"trajectory_dedup_mode": "shadow"},
     ],
 )
 def test_direct_config_cannot_bypass_validation(changes):
@@ -222,9 +220,9 @@ def test_default_is_read_only_and_closes_clients(harness):
     harness.pg.execute.assert_not_called()  # no advisory lock in inspection mode
     assert harness.pg.read_only is True
     assert harness.pg.isolation_level is psycopg.IsolationLevel.REPEATABLE_READ
-    assert (
-        harness.pg_connect.call_args.kwargs["options"]
-        == "-c statement_timeout=10000 -c lock_timeout=2000"
+    assert harness.pg_connect.call_args.kwargs["options"] == (
+        "-c statement_timeout=10000 -c lock_timeout=2000"
+        " -c idle_in_transaction_session_timeout=0"
     )
     ch_args = harness.ch_connect.call_args.kwargs
     assert ch_args["query_retries"] == 0
@@ -460,89 +458,6 @@ def test_native_write_boundary_rejects_cdc_and_source_ddl(harness, monkeypatch):
     harness.raw.insert.assert_not_called()
 
 
-def test_native_write_boundary_admits_only_the_packaged_040_upgrade(
-    harness, monkeypatch
-):
-    monkeypatch.setattr(cli.native, "inspect_native", Mock(return_value=()))
-    upgrade = cli.native.native_upgrade_statements("default")
-
-    def bootstrap(client, **kwargs):
-        for sql in (
-            # Another database, one column, or a changed type is not packaged.
-            upgrade["spans"].replace("default.spans", "other.spans", 1),
-            upgrade["spans"].split(",\n")[0] + ";",
-            upgrade["spans"].replace("'inline'", "'items_v1'", 1),
-            upgrade["spans"].replace("ADD COLUMN", "MODIFY COLUMN", 1),
-        ):
-            with pytest.raises(cli.InstallError, match="packaged DDL"):
-                client.command(sql)
-        client.command(upgrade["trajectory_items"])
-        client.command(upgrade["spans"])
-        return ("trajectory_items", cli.native.NATIVE_040_UPGRADE)
-
-    monkeypatch.setattr(cli.native, "bootstrap_native", bootstrap)
-    assert harness.run(phase="native", apply=True) == {
-        "ready": True,
-        "created_objects": ["trajectory_items"],
-        "applied_upgrades": [cli.native.NATIVE_040_UPGRADE],
-        "applied": True,
-    }
-    assert [c.args[0] for c in harness.raw.command.call_args_list] == [
-        upgrade["trajectory_items"],
-        upgrade["spans"],
-    ]
-    harness.raw.insert.assert_not_called()
-
-
-def test_native_inspection_reports_the_named_upgrade_separately(harness, monkeypatch):
-    monkeypatch.setattr(
-        cli.native,
-        "inspect_native",
-        Mock(return_value=("spans_hourly_rollup_mv", cli.native.NATIVE_040_UPGRADE)),
-    )
-    assert harness.run(phase="native") == {
-        "ready": False,
-        "missing_objects": ["spans_hourly_rollup_mv"],
-        "pending_upgrades": [cli.native.NATIVE_040_UPGRADE],
-        "applied": False,
-    }
-    harness.raw.command.assert_not_called()
-
-
-@pytest.mark.parametrize("value", [None, "", "off", " OFF "])
-def test_dedup_mode_off_or_unset_is_the_default(value):
-    env = {} if value is None else {"FI_TRAJECTORY_DEDUP_MODE": value}
-    assert cli.Config.from_env(env).trajectory_dedup_mode == "off"
-
-
-@pytest.mark.parametrize("value", ["canary", "on", " On "])
-@pytest.mark.parametrize("apply", [False, True])
-def test_native_phase_refuses_trajectory_dedup_in_this_release(value, apply):
-    """A downgrade to the previous release is safe only while no span
-    references trajectory items, so this release keeps dedup off on OSS."""
-    config = cli.Config.from_env({"FI_TRAJECTORY_DEDUP_MODE": value})
-    assert config.trajectory_dedup_mode == value.strip().lower()
-    pg_connect, ch_connect, request = Mock(), Mock(), Mock()
-    with pytest.raises(cli.InstallError, match="FI_TRAJECTORY_DEDUP_MODE must be off"):
-        cli.run(
-            config,
-            apply=apply,
-            phase="native",
-            pg_connect=pg_connect,
-            ch_connect=ch_connect,
-            request=request,
-        )
-    pg_connect.assert_not_called()
-    ch_connect.assert_not_called()
-    request.assert_not_called()
-
-
-@pytest.mark.parametrize("value", ["onn", "true", "1"])
-def test_unknown_dedup_mode_is_rejected(value):
-    with pytest.raises(cli.InstallError, match="off, canary or on"):
-        cli.Config.from_env({"FI_TRAJECTORY_DEDUP_MODE": value})
-
-
 def test_native_write_boundary_allows_packaged_039_spans_upgrade(harness, monkeypatch):
     monkeypatch.setattr(
         cli.native,
@@ -628,6 +543,8 @@ def test_failure_stops_without_retry_and_closes_open_resources(harness, phase):
     [
         {"ENV_TYPE": "prod", "CLOUD_DEPLOYMENT": "US"},
         {"ENV_TYPE": "production", "CLOUD_DEPLOYMENT": "EU"},
+        # A one-off job that was started without ENV_TYPE.
+        {"CLOUD_DEPLOYMENT": "EU"},
         {"CH_USE_REPLICATED_ENGINES": "true"},
     ],
 )
@@ -726,6 +643,114 @@ def test_inventory_failure_never_becomes_empty_success(monkeypatch, body):
             "GET", "/v1/mirrors/list"
         )
     opener.open.assert_called_once()
+
+
+@pytest.fixture
+def peerdb_mocks(monkeypatch):
+    opener = Mock()
+    monkeypatch.setattr(cli.urllib.request, "build_opener", Mock(return_value=opener))
+    sleep = Mock()
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    return opener.open, sleep
+
+
+@pytest.mark.parametrize("code", [408, 499, 502, 503, 504])
+def test_status_retries_transient_gateway_errors(peerdb_mocks, code):
+    send, sleep = peerdb_mocks
+    body = io.BytesIO(b"secret")
+    failure = urllib.error.HTTPError("http://flow", code, "secret", {}, body)
+    send.side_effect = [failure, io.BytesIO(b'{"flowJobName": "mirror"}')]
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(90))
+    payload = {"flowJobName": "mirror"}
+    assert request("POST", "/v1/mirrors/status", payload) == payload
+    assert body.closed
+    assert send.call_count == 2
+    for args in send.call_args_list:
+        assert args.kwargs["timeout"] == 30
+        assert json.loads(args.args[0].data) == payload
+    sleep.assert_called_once_with(0.5)
+
+
+def test_status_retries_open_and_read_timeouts_with_remaining_budget(peerdb_mocks):
+    send, sleep = peerdb_mocks
+    now = [0.0]
+
+    def advance(seconds):
+        now[0] += seconds
+
+    class SlowResponse(io.BytesIO):
+        def read(self, size=-1):
+            raise TimeoutError("secret")
+
+    sleep.side_effect = advance
+    stream = SlowResponse()
+    send.side_effect = [
+        urllib.error.URLError(TimeoutError("secret")),
+        stream,
+        io.BytesIO(b'{"flowJobName": "mirror"}'),
+    ]
+    deadline = cli.Deadline(12, clock=lambda: now[0])
+    request = cli.peerdb_transport("http://flow:8113", deadline)
+    assert request("POST", "/v1/mirrors/status") == {"flowJobName": "mirror"}
+    assert stream.closed
+    assert sleep.call_args_list == [call(0.5), call(1)]
+    assert [args.kwargs["timeout"] for args in send.call_args_list] == [12, 11.5, 10.5]
+
+
+def test_status_stops_at_whole_job_deadline(peerdb_mocks):
+    send, sleep = peerdb_mocks
+    send.side_effect = TimeoutError("secret")
+    clock = Mock(side_effect=[0, 0, 0.75, 1])
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(1, clock=clock))
+    with pytest.raises(cli.InstallError, match="deadline"):
+        request("POST", "/v1/mirrors/status")
+    send.assert_called_once()
+    sleep.assert_called_once_with(0.25)
+
+
+def test_status_retry_exhaustion_is_bounded_and_sanitized(peerdb_mocks, capsys):
+    send, sleep = peerdb_mocks
+    send.side_effect = ConnectionResetError("secret")
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(90))
+    with pytest.raises(cli.InstallError, match="mirror status attempt 3/3") as exc:
+        request("POST", "/v1/mirrors/status", {"flowJobName": "secret"})
+    assert send.call_count == 3
+    assert sleep.call_args_list == [call(0.5), call(1)]
+    err = capsys.readouterr().err
+    assert "connection interrupted" in err
+    assert "secret" not in err + str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.HTTPError("http://flow", 403, "secret", {}, io.BytesIO()),
+        io.BytesIO(b"invalid JSON"),
+        io.BytesIO(b"x" * 1048577),
+    ],
+)
+def test_status_permanent_failure_is_terminal(peerdb_mocks, failure):
+    send, sleep = peerdb_mocks
+    send.side_effect = [failure]
+    request = cli.peerdb_transport("http://flow:8113", cli.Deadline(90))
+    with pytest.raises(cli.InstallError, match="mirror status attempt 1/3"):
+        request("POST", "/v1/mirrors/status")
+    send.assert_called_once()
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/v1/peers/create", "/v1/flows/cdc/create"])
+def test_create_timeout_never_replays_writes(peerdb_mocks, path):
+    send, sleep = peerdb_mocks
+    send.side_effect = TimeoutError("secret")
+    request = cli.peerdb_transport(
+        "http://flow:8113", cli.Deadline(90), allow_create=True
+    )
+    with pytest.raises(cli.InstallError, match="inventory request failed"):
+        request("POST", path, {"password": "secret"})
+    send.assert_called_once()
+    assert send.call_args.kwargs["timeout"] == 10
+    sleep.assert_not_called()
 
 
 def test_inventory_transport_uses_no_proxy_or_redirect(monkeypatch):

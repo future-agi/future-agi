@@ -18,8 +18,36 @@ export const DEFAULT_ALERT_METRIC = "error_count";
 export const ALERT_CHANNEL_TYPE_OPTIONS = [
   { value: "webhook", label: "Webhook" },
   { value: "slack", label: "Slack" },
+  { value: "teams", label: "Microsoft Teams" },
+  { value: "google_chat", label: "Google Chat" },
+  { value: "pagerduty", label: "PagerDuty" },
   { value: "log", label: "Log Only" },
 ];
+
+export function requiresAlertHttps(type, signingSecret) {
+  return (
+    type === "teams" ||
+    type === "google_chat" ||
+    type === "pagerduty" ||
+    (type === "webhook" && Boolean(signingSecret))
+  );
+}
+
+// A saved URL may still show its scheme, with just the token masked.
+export function invalidAlertHttpsUrl(value) {
+  const url = String(value || "").trim();
+  if (!url || /^__encrypted__(?:[0-9a-f]{16})?$/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol !== "https:" ||
+      !parsed.hostname ||
+      Boolean(parsed.username || parsed.password)
+    );
+  } catch {
+    return true;
+  }
+}
 
 // The severities an alert rule can carry. The gateway sends the rule's
 // severity with every alert (the webhook payload's `severity`, a line in the
@@ -55,10 +83,48 @@ export const GATEWAY_EMPTY_ALERT_WINDOW = "1m";
 // A duration as the gateway reads it (Go time.ParseDuration): one or more
 // number+unit pairs, e.g. 30s, 15m, 1h30m; "0" alone is zero.
 const GO_DURATION = /^(?:0|(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+)$/;
+const GO_DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/g;
+const GO_DURATION_UNIT_MS = Object.freeze({
+  ns: 1e-6,
+  us: 1e-3,
+  µs: 1e-3,
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+});
+
+export const MIN_ALERT_WINDOW_MS = 1000;
 
 export function isAlertDuration(value) {
   return typeof value === "string" && GO_DURATION.test(value.trim());
 }
+
+export function parseAlertDurationMs(value) {
+  if (!isAlertDuration(value)) return null;
+  const trimmed = value.trim();
+  if (trimmed === "0") return 0;
+  let totalMs = 0;
+  for (const match of trimmed.matchAll(GO_DURATION_PART)) {
+    const amount = Number(match[1]);
+    const multiplier = GO_DURATION_UNIT_MS[match[2]];
+    if (!Number.isFinite(amount) || !multiplier) return null;
+    totalMs += amount * multiplier;
+  }
+  return Number.isFinite(totalMs) ? totalMs : null;
+}
+
+export function isAlertWindowDuration(value) {
+  const ms = parseAlertDurationMs(value);
+  return ms !== null && ms >= MIN_ALERT_WINDOW_MS;
+}
+
+// The gateway does not run a rule whose window it cannot use, and reads the
+// window as stored, spaces included. A rule with none counts over one minute.
+const runsWithWindow = (window) =>
+  window == null ||
+  window === "" ||
+  (isAlertWindowDuration(window) && window === window.trim());
 
 // Whether a rule runs on this gateway, from what the gateway reports
 // (contract K2: GET /-/config org_sections_enforced, passed through by the
@@ -93,6 +159,14 @@ export function alertRuleStatus({ rule, alertingEnabled, sectionsEnforced }) {
       color: "warning",
       tooltip:
         "This gateway does not run org alert rules: its alerting plugin is not installed.",
+    };
+  }
+  if (!runsWithWindow(rule?.window)) {
+    return {
+      label: "Not running: fix window",
+      color: "warning",
+      tooltip:
+        "The gateway runs a rule only when its window is a duration of at least 1s. Edit the rule and set one, such as 5m.",
     };
   }
   return {

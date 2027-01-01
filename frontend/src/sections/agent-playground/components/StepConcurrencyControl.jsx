@@ -4,6 +4,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { useUpdateGraph } from "../../../api/agent-playground/agent-playground";
 import {
+  useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
   useWorkflowRunStoreShallow,
 } from "../store";
@@ -94,8 +95,11 @@ export default function StepConcurrencyControl() {
       { id: currentAgent.id, max_concurrent_nodes: parsed },
       {
         onError: (error) => {
-          setCurrentAgent({ ...currentAgent, max_concurrent_nodes: previous });
-          setValue(String(previous));
+          const latestAgent = useAgentPlaygroundStore.getState().currentAgent;
+          if (latestAgent?.id === currentAgent.id) {
+            setCurrentAgent({ ...latestAgent, max_concurrent_nodes: previous });
+            setValue(String(previous));
+          }
           enqueueSnackbar(saveErrorMessage(error), { variant: "error" });
         },
       },

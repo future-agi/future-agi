@@ -18,9 +18,13 @@ import { CSS } from "@dnd-kit/utilities";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 // Shown on a control this release keeps visible but cannot run.
 const NOT_IN_RELEASE = "Not available in this release";
+// The Imagine tab a drawer opens before its view is saved.
+const NEW_IMAGINE_TAB = "__new_imagine__";
 
 // Shared 24px bordered pill button
 export const ToolbarPill = React.forwardRef(
@@ -212,12 +216,16 @@ const DrawerToolbar = ({
   onCloseTab,
   onCreateTab,
   createTabPending = false,
+  // Why "Create new view" is off for this person (e.g. a Viewer), given
+  // instead of onCreateTab.
+  createTabDisabledReason,
   onCreateImagineTab,
   onReorderTabs,
   onFilterOpen,
   onDisplayOpen,
   hasActiveFilter,
   readOnly = false,
+  canManageViews = true,
   readOnlyTabTooltip,
   hideFilter = false,
   hideDisplay = false,
@@ -228,6 +236,16 @@ const DrawerToolbar = ({
   );
   const displayRef = useRef(null);
   const { isOSS } = useDeploymentMode();
+  // The server refuses a Viewer every change of a saved view, their own
+  // included, and the chat that builds an Imagine view.
+  const isViewer = !useCanStartRuns();
+  const viewsLocked = isViewer || !canManageViews;
+  const canCreateTab = Boolean(onCreateTab) && !viewsLocked;
+  const imagineOff = isOSS
+    ? "Imagine is not available in OSS"
+    : isViewer
+      ? viewerCant("build views with Imagine")
+      : null;
   const theme = useTheme();
   const phone = theme.breakpoints.down("sm");
 
@@ -245,6 +263,16 @@ const DrawerToolbar = ({
   const defaultTabs = effectiveTabs.filter((t) => t.isDefault);
   const customTabs = effectiveTabs.filter((t) => !t.isDefault);
   const sortableIds = customTabs.map((t) => t.id);
+
+  // No close button on a tab this person may not close. A tab that is not
+  // saved yet closes without a request, so a Viewer may close it.
+  const closeHandler = (tab) =>
+    readOnly ||
+    tab.canClose === false ||
+    tab.canDelete === false ||
+    (isViewer && tab.id !== NEW_IMAGINE_TAB)
+      ? null
+      : () => onCloseTab?.(tab.id);
 
   const handleDragEnd = (event) => {
     const { active, over } = event;
@@ -341,7 +369,7 @@ const DrawerToolbar = ({
               },
             }}
           >
-            {onReorderTabs ? (
+            {onReorderTabs && !isViewer ? (
               <DndContext
                 sensors={sensors}
                 collisionDetection={closestCenter}
@@ -360,7 +388,7 @@ const DrawerToolbar = ({
                       isActive={(activeTabId || "trace") === tab.id}
                       isDefault={false}
                       onClick={() => onTabChange?.(tab.id)}
-                      onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                      onClose={closeHandler(tab)}
                       tooltip={readOnly ? readOnlyTabTooltip : undefined}
                     />
                   ))}
@@ -375,7 +403,7 @@ const DrawerToolbar = ({
                   isActive={(activeTabId || "trace") === tab.id}
                   isDefault={false}
                   onClick={() => onTabChange?.(tab.id)}
-                  onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                  onClose={closeHandler(tab)}
                   tooltip={readOnly ? readOnlyTabTooltip : undefined}
                 />
               ))
@@ -386,11 +414,14 @@ const DrawerToolbar = ({
         {/* "+" create view button — works only when the drawer can create a
             view it shows as a tab; otherwise shown disabled with a reason and
             no click path; hidden in read-only mode */}
-        {!readOnly && !onCreateTab && (
+        {!readOnly && !canCreateTab && (
           <CustomTooltip
             show
             describeChild
-            title={NOT_IN_RELEASE}
+            title={
+              createTabDisabledReason ||
+              (viewsLocked ? viewerCant("save or share views") : NOT_IN_RELEASE)
+            }
             placement="bottom"
             arrow
             size="small"
@@ -417,7 +448,7 @@ const DrawerToolbar = ({
             </ButtonBase>
           </CustomTooltip>
         )}
-        {!readOnly && onCreateTab && (
+        {!readOnly && canCreateTab && (
           <CustomTooltip
             show
             title="Create new view"
@@ -453,19 +484,18 @@ const DrawerToolbar = ({
         {!readOnly && onCreateImagineTab && (
           <CustomTooltip
             show
-            title={
-              isOSS ? "Imagine is not available in OSS" : "Imagine with AI"
-            }
+            title={imagineOff || "Imagine with AI"}
             placement="bottom"
             arrow
             size="small"
           >
             {/* Kept mounted rather than `disabled` so the tooltip still fires on hover */}
             <ButtonBase
+              aria-disabled={imagineOff ? true : undefined}
               onClick={() => {
-                if (!isOSS) onCreateImagineTab?.();
+                if (!imagineOff) onCreateImagineTab?.();
               }}
-              disableRipple={isOSS}
+              disableRipple={Boolean(imagineOff)}
               sx={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -476,9 +506,9 @@ const DrawerToolbar = ({
                 ml: 0.5,
                 flexShrink: 0,
                 color: "text.disabled",
-                opacity: isOSS ? 0.5 : 1,
-                cursor: isOSS ? "not-allowed" : "pointer",
-                "&:hover": isOSS
+                opacity: imagineOff ? 0.5 : 1,
+                cursor: imagineOff ? "not-allowed" : "pointer",
+                "&:hover": imagineOff
                   ? {}
                   : {
                       bgcolor: "action.hover",
@@ -563,6 +593,8 @@ DrawerToolbar.propTypes = {
       label: PropTypes.string.isRequired,
       icon: PropTypes.string,
       isDefault: PropTypes.bool,
+      canClose: PropTypes.bool,
+      canDelete: PropTypes.bool,
     }),
   ),
   activeTabId: PropTypes.string,
@@ -570,12 +602,14 @@ DrawerToolbar.propTypes = {
   onCloseTab: PropTypes.func,
   onCreateTab: PropTypes.func,
   createTabPending: PropTypes.bool,
+  createTabDisabledReason: PropTypes.string,
   onCreateImagineTab: PropTypes.func,
   onReorderTabs: PropTypes.func,
   onFilterOpen: PropTypes.func,
   onDisplayOpen: PropTypes.func,
   hasActiveFilter: PropTypes.bool,
   readOnly: PropTypes.bool,
+  canManageViews: PropTypes.bool,
   readOnlyTabTooltip: PropTypes.string,
   hideFilter: PropTypes.bool,
   hideDisplay: PropTypes.bool,

@@ -25,12 +25,12 @@ securityContext does:
 Then one Python and one JavaScript eval go through POST /execute. Each must
 answer its expected value, from inside a jail: the Python eval reads its own
 hostname (nsjail's UTS namespace names it NSJAIL) and whether /proc/self exists
-(each run gets an empty /proc); the JavaScript eval runs without ``require``
-(which is undefined inside ``new Function``) and checks ``process.pid === 1``
+(each run gets an empty /proc); the JavaScript eval checks ``process.pid === 1``
 (nsjail's PID namespace) and ``process.cwd() === "/tmp"``. With a token set the
 server never uses the fallback.
 
-Opt-in (builds an image, needs Docker):
+Opt-in (builds an image, needs Docker); .github/workflows/code-executor-image-ci.yml
+runs it on the image it has built:
 
     FA_EXECUTOR_HARDENED_IMAGE_TEST=1 python -m unittest deploy/tests/test_code_executor_hardened_image.py -v
 

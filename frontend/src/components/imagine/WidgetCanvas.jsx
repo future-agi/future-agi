@@ -2,10 +2,9 @@ import React, { useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
-import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
+import useDynamicAnalysis from "./useDynamicAnalysis";
 import useImagineStore, { analysisKey } from "./useImagineStore";
 
 const DEFAULT_ROW_HEIGHT = 260;
@@ -28,6 +27,9 @@ export default function WidgetCanvas({
   projectId,
   savedViewId,
   onSaveView,
+  // Rerun drops the shown analysis first, so it is not offered to somebody
+  // whose new one the server refuses.
+  canRerun = true,
 }) {
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
@@ -54,7 +56,7 @@ export default function WidgetCanvas({
   );
 
   // Run and poll analysis for this canvas's saved view
-  useDynamicAnalysis(resolvedWidgets, traceData, {
+  const rerunAnalysis = useDynamicAnalysis(resolvedWidgets, traceData, {
     traceId,
     projectId,
     savedViewId,
@@ -62,8 +64,8 @@ export default function WidgetCanvas({
 
   // Handler for the "Rerun" button on dynamic widgets
   const handleRunAnalysis = useCallback(
-    (widget) => runAnalysis(widget, { traceId, projectId, savedViewId }),
-    [traceId, projectId, savedViewId],
+    (widget) => rerunAnalysis(widget),
+    [rerunAnalysis],
   );
 
   if (!resolvedWidgets?.length) {
@@ -139,20 +141,12 @@ export default function WidgetCanvas({
               },
             }}
           >
-            {/* The widget read a side that holds only a preview; its config
-                shows the unavailable value in its place, never the preview. */}
-            {widget.contentUnavailable?.length > 0 && (
-              <Box sx={{ flexShrink: 0, px: 1.5, pt: 1 }}>
-                <ContentUnavailableChip
-                  sides={widget.contentUnavailable}
-                  previewShown={false}
-                />
-              </Box>
-            )}
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={savedViewId ? handleRunAnalysis : undefined}
+              onRunAnalysis={
+                savedViewId && canRerun ? handleRunAnalysis : undefined
+              }
               onSaveView={!savedViewId ? onSaveView : undefined}
             />
           </Box>
@@ -175,4 +169,5 @@ WidgetCanvas.propTypes = {
   projectId: PropTypes.string,
   savedViewId: PropTypes.string,
   onSaveView: PropTypes.func,
+  canRerun: PropTypes.bool,
 };

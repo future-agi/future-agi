@@ -1,0 +1,87 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/graph-v1.0-openapi.yaml.gz
+tools:
+  - name: list_notebooks
+    title: List notebooks
+    description: List the signed-in user's OneNote notebooks. The response's @odata.nextLink holds the
+      next page; use skip to reach it.
+    operation:
+      operationId: me.onenote.ListNotebooks
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+      exclude:
+        - $search
+        - $count
+        - $expand
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Notes.Read
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/onenote-list-notebooks?view=graph-rest-1.0
+  - name: list_sections
+    title: List sections
+    description: List the sections across the user's OneNote notebooks.
+    operation:
+      operationId: me.onenote.ListSections
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+      exclude:
+        - $search
+        - $count
+        - $expand
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Notes.Read
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/onenote-list-sections?view=graph-rest-1.0
+  - name: list_pages
+    title: List pages
+    description: List the user's OneNote pages with their titles and times. filter takes OData, for example
+      contains(tolower(title),'plan').
+    operation:
+      operationId: me.onenote.ListPages
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+      exclude:
+        - $search
+        - $count
+        - $expand
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Notes.Read
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/onenote-list-pages?view=graph-rest-1.0
+  - name: get_page_content
+    title: Read a page
+    description: Read the HTML content of one OneNote page by its id from list_pages.
+    operation:
+      operationId: me.onenote.GetPagesContent
+    params:
+      rename:
+        onenotePage-id: pageId
+      describe:
+        onenotePage-id: The page id, from list_pages.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Notes.Read
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/page-get?view=graph-rest-1.0

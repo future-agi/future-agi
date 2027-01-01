@@ -48,15 +48,28 @@ export function buildVoiceCallAnnotationSources({
  * span, or trace_session — and the sidebar must query for all of them so labels
  * from every queue this trace belongs to are visible together.
  *
- * Pre-fix the trace drawer only sent the selected span, which silently dropped
- * any queue whose items were added at trace or session level.
+ * When a child span is selected (or the drawer explicitly targets a span),
+ * query only that observation_span so inline annotations target the selected
+ * span instead of resolving to the parent trace and overwriting trace scores.
  */
 export function buildTraceAnnotationSources({
   traceId,
   spanId,
+  rootSpanId,
   sessionId,
   projectId,
+  targetSpanOnly = false,
 }) {
+  const isChildSpan = Boolean(spanId && rootSpanId && spanId !== rootSpanId);
+  if (spanId && (targetSpanOnly || isChildSpan)) {
+    return [
+      {
+        sourceType: "observation_span",
+        sourceId: spanId,
+        projectId,
+      },
+    ];
+  }
   const sources = [];
   if (traceId) {
     sources.push({

@@ -26,9 +26,6 @@ from model_hub.models.experiments import (
 from model_hub.models.run_prompt import UserResponseSchema
 from model_hub.models.tts_voices import TTSVoice
 from model_hub.services.column_service import create_experiment_column
-from model_hub.services.experiment_config_resolver import (
-    DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
-)
 from model_hub.services.experiment_tools import experiment_tools
 from model_hub.services.experiment_utils import is_experiment_cancelled
 from model_hub.services.row_failures import (
@@ -40,6 +37,7 @@ from model_hub.services.row_failures import (
     MODEL_NOT_IN_CATALOG,
     PROVIDER_FAILED,
     PROVIDER_FAILED_MESSAGE,
+    PROVIDER_REFUSED,
     ROW_FAILED,
     ROW_LIMITS_NEED_OWN_KEY,
     coded_error,
@@ -887,6 +885,30 @@ def normalize_voice_config(run_prompt_config: dict, organization_id: uuid.UUID) 
     return run_prompt_config
 
 
+def _reset_stopped_evals(experiment):
+    """Let a new run evaluate the metrics an earlier run left stopped or failed.
+
+    RUNNING rather than NOT_STARTED, which the evaluation sweeper would pick up
+    as a separate dataset run. The flag goes first, so that a stop pressed once
+    the metric is RUNNING again keeps its own flag.
+    """
+    from tfc.utils.distributed_state import evaluation_tracker
+
+    stopped = experiment.user_eval_template_ids.filter(
+        status__in=[
+            StatusType.ERROR.value,
+            StatusType.CANCELLED.value,
+            StatusType.FAILED.value,
+        ]
+    )
+    metric_ids = list(stopped.values_list("id", flat=True))
+    for metric_id in metric_ids:
+        evaluation_tracker.clear_cancel_flag(metric_id)
+    UserEvalMetric.objects.filter(id__in=metric_ids).update(
+        status=StatusType.RUNNING.value
+    )
+
+
 class ExperimentRunner:
     def __init__(self, experiment_id: uuid.UUID, cancel_event=None):
         self.experiment_id = experiment_id
@@ -1526,11 +1548,11 @@ class ExperimentRunner:
                     row.id,
                     column.id,
                     model_name=model,
-                    # Legacy configs without a format use the experiment
-                    # default. Cell values are inserted as written.
-                    template_format=model_config.get("template_format")
-                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                    # None is the renderer's default (see resolve_prompt_config).
+                    # Cell values are inserted as written.
+                    template_format=model_config.get("template_format"),
                     escape_mustache=False,
+                    output_format=output_format,
                 )
                 if output_format != "audio":
                     messages = remove_empty_text_from_messages(messages)
@@ -1801,6 +1823,7 @@ class ExperimentRunner:
         self.experiment.status = StatusType.RUNNING.value
         self.experiment.save()
         self.empty_or_create_evals_column()
+        _reset_stopped_evals(self.experiment)
 
         try:
             # Spawn process_prompt tasks for each prompt_config + model combination
@@ -2924,23 +2947,8 @@ class _NativeGraphRecorder:
                         AGENT_STEP_FAILED_MESSAGE,
                         AGENT_STEP_FAILED,
                     )
-        if not node.ref_graph_version_id and not interrupted and status != "SKIPPED":
-            self.guard()
-            from tfc.temporal.agent_playground.activities import _call_sinks_safe
-
-            _call_sinks_safe(
-                (node.config or {}).get("_output_sinks", []),
-                node_id=str(node_id),
-                node_name=node.name,
-                template_name=node.node_template.name if node.node_template_id else "",
-                inputs=inputs,
-                outputs=outputs,
-                status=status,
-                metadata={
-                    "graph_execution_id": str(execution_id),
-                    **({"error": error} if error else {}),
-                },
-            )
+        # Members write a node's config, so a sink named there is never called.
+        # seal() writes the output cells, to the columns pinned in the plan.
         with self.locked():
             if status == "SUCCESS":
                 routed = route_node_outputs(
@@ -3288,6 +3296,12 @@ class _NativeGraphRecorder:
                     "Successful graph receipt requires its actual matching allocation"
                 )
             self.state["sealed"] = True
+            # The sealed score references keep the evaluators' texts; the graph
+            # state, read with every results page, does not keep a second copy.
+            self.state["evaluator_results"] = {
+                key: {k: v for k, v in outcome.items() if k != "explanation"}
+                for key, outcome in self.state["evaluator_results"].items()
+            }
             self.save()
             # Same transaction as every output cell: persistence cannot leave an
             # admissible receipt after an output write failed. Evaluator writes
@@ -3715,6 +3729,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
         )
         started = time.monotonic()
         output, error, trace_id, root_span_id = None, None, None, None
+        model_ms = None
         value_info = {}
         response = ""
         sent = {}
@@ -3739,8 +3754,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     item.input["values"],
                     context["columns"],
                     config["model"],
-                    configuration.get("template_format")
-                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                    configuration.get("template_format"),
                 )
                 if config and not eval_only
                 else messages
@@ -3801,9 +3815,12 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     else:
                         trace_id = uuid.uuid4().hex
                         root_span_id = uuid.uuid4().hex[:16]
+                    asked = time.monotonic()
                     response, value_info = prompt_response(
                         provider, experiment, row_id, column_id
                     )
+                    # The model's own time; ``latency`` also has the evaluators'.
+                    model_ms = (time.monotonic() - asked) * 1000
                 value_info = dict(value_info or {})
                 value_info["reason"] = value_info.get("data", {}).get("response")
                 output = response
@@ -3827,6 +3844,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
             if code in (
                 MANAGED_CALL_REFUSED,
                 MODEL_NOT_IN_CATALOG,
+                PROVIDER_REFUSED,
                 ROW_FAILED,
                 ROW_LIMITS_NEED_OWN_KEY,
             ):
@@ -3928,6 +3946,9 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     evaluators[pin["metric_id"]].record_execution_failure(row_id)
                 )
         latency = (time.monotonic() - started) * 1000
+        # The results time the model, not the evaluators of the try. A run that
+        # only evaluates stored answers asked no model: no time, like its cost.
+        answer_ms = None if eval_only else latency if model_ms is None else model_ms
         # Record the prompt provider's reported usage and known price even when
         # evaluators are attached. Evaluator billing is separate, not a reason to
         # discard this execution evidence or invent a combined trial total.
@@ -3959,7 +3980,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                 status="failed" if error else "completed",
                 output=output,
                 error=error,
-                latency_ms=latency,
+                latency_ms=answer_ms,
                 trace_id=trace_id,
                 root_span_id=root_span_id,
                 token_usage=token_usage,
@@ -4019,7 +4040,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                             "name": _model_label,
                             "span_kind": "LLM",
                             "start_time": _now_iso,
-                            "duration_ms": latency,
+                            "duration_ms": answer_ms,
                             "total_tokens": _total_tok,
                             "cost": float(cost) if cost is not None else 0.0,
                             "status_code": "ERROR" if error else "OK",
@@ -4109,11 +4130,11 @@ def _process_row_impl(
                 row_id,
                 column_id,
                 model_name=model,
-                # Legacy configs without a format use the experiment default.
+                # None is the renderer's default (see resolve_prompt_config).
                 # Cell values are inserted as written.
-                template_format=model_config.get("template_format")
-                or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                template_format=model_config.get("template_format"),
                 escape_mustache=False,
+                output_format=output_format,
             )
             if output_format != "audio":
                 messages = remove_empty_text_from_messages(messages)

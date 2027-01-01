@@ -27,7 +27,8 @@ export function nodeMetrics(node) {
     visits,
     tries,
     passShare: tries ? (tries - (node.error_count ?? 0)) / tries : null,
-    meanMs: visits ? node.avg_latency_ms ?? 0 : null,
+    // The server sends 0 for spans that recorded no time.
+    meanMs: visits ? node.avg_latency_ms || null : null,
     meanTokens: visits ? (node.total_tokens ?? 0) / visits : null,
     meanCost: visits ? (node.total_cost ?? 0) / visits : null,
     failing: { ...(node.failing_checks ?? {}) },

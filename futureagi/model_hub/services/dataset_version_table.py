@@ -11,6 +11,8 @@ from rest_framework.exceptions import APIException, ValidationError
 
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
 from model_hub.services.dataset_failed_filters import (
+    COLLAB_FILTERS,
+    FAILED_FILTERS,
     _nested_matches,
     _nested_values,
     nested_filter_path,
@@ -22,6 +24,14 @@ from model_hub.services.dataset_table_format import (
 from model_hub.services.dataset_version_native import (
     SnapshotUnavailable,
     adapt_native_snapshot,
+)
+
+# Filters of the live grid that read what a version does not hold: results (an
+# expression can name one), comments, assignments and detected languages.
+LATEST_ONLY_FILTERS = (
+    FAILED_FILTERS
+    | COLLAB_FILTERS
+    | {"system:cell_error", "system:expression", "system:language"}
 )
 
 VERSIONING_SWITCH = "DSX_DATASET_VERSIONING_ENABLED"
@@ -267,6 +277,11 @@ def _select(rows, columns, query):
         allowed = column_map.keys() | system
         if "filter_config" in rule:
             allowed |= nested.keys()
+        if rule["column_id"] in LATEST_ONLY_FILTERS and "filter_config" in rule:
+            raise ValidationError(
+                "This filter works on the latest rows only. Clear it, or go back "
+                "to the latest version."
+            )
         if rule["column_id"] not in allowed:
             raise ValidationError({"filters": "Unknown snapshot column."})
         config = rule.get("filter_config")

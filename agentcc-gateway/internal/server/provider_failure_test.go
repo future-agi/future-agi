@@ -1,9 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -60,6 +62,15 @@ func TestProviderFailureKeepsWellFormedCodesAndOtherErrors(t *testing.T) {
 	if got := attributeProviderFailure(e, "p", credentialOrg); got.Status != http.StatusBadGateway || got.Code != codeProviderAuthFailed {
 		t.Errorf("raw 401: %+v", got)
 	}
+	// A 403 for content moderation keeps its status and code, but the message does
+	// not send the reader to the API key.
+	for _, owner := range []string{credentialOrg, credentialManaged, credentialGateway, credentialPool} {
+		e = &models.APIError{Status: 403, Code: "content_filter", Message: "flagged", ProviderStatus: 403}
+		if got := attributeProviderFailure(e, "p", owner); got.Status != http.StatusBadGateway || got.Code != codeProviderAuthFailed ||
+			got.Message != `Provider "p" refused this request because of its content (HTTP 403). This is not a problem with an API key.` {
+			t.Errorf("moderation 403 on %s: %+v", owner, got)
+		}
+	}
 	// The gateway's own errors are unchanged, and the input is never modified.
 	own := models.ErrForbidden("nope")
 	if got := providerFailure(&models.RequestContext{Provider: "p", Metadata: map[string]string{}}, own); got != own {
@@ -82,13 +93,13 @@ func TestProviderFailureKeepsWellFormedCodesAndOtherErrors(t *testing.T) {
 
 func TestStampProviderKeepsTheFirstProvider(t *testing.T) {
 	e := &models.APIError{Status: 500, ProviderStatus: 500}
-	stampProvider(e, "primary")
-	stampProvider(e, "fallback")
+	stampProvider(nil, e, "primary")
+	stampProvider(nil, e, "fallback")
 	if e.Provider != "primary" {
 		t.Fatalf("provider %q, want the first stamp", e.Provider)
 	}
 	own := models.ErrForbidden("nope")
-	stampProvider(own, "p")
+	stampProvider(nil, own, "p")
 	if own.Provider != "" {
 		t.Fatal("a gateway error was stamped")
 	}
@@ -165,5 +176,58 @@ func TestProviderFailure_ModelLevel403IsNotProviderAuth(t *testing.T) {
 	gotAuthMeta, ok := gotAuth.Metadata.(map[string]any)
 	if !ok || gotAuthMeta["error_class"] != routing.ClientClassProviderAuth {
 		t.Fatalf("bad key 403 error_class = %v, want %q", gotAuth.Metadata, routing.ClientClassProviderAuth)
+	}
+}
+
+// A 403 about the account's plan, its access to a model or its money reaches the caller in
+// the provider's words. Only one that faults the key, or says nothing of the kind, tells
+// them to replace the key.
+func TestProviderFailure_PlanAndBilling403KeepTheProvidersReason(t *testing.T) {
+	const blamesTheKey = "rejected the API key saved for it"
+	for _, tc := range []struct {
+		code, message string
+		wantCode      string
+		wantClass     string
+	}{
+		{"", "Free tier users do not have access to this model", codeProviderModelNotPermitted, routing.ClientClassModelNotPermitted},
+		{"forbidden", "Your current plan does not include this model. Upgrade your plan to use it.", codeProviderModelNotPermitted, routing.ClientClassModelNotPermitted},
+		{"", "This organization is not entitled to gpt-5", codeProviderModelNotPermitted, routing.ClientClassModelNotPermitted},
+		{"", "A valid credit card is required on file to service requests", "provider_403", routing.ClientClassProviderCredits},
+		{"billing_not_active", "Your account is not active", "billing_not_active", routing.ClientClassProviderCredits},
+		{"", "Insufficient credits. Add more to continue.", "provider_403", routing.ClientClassProviderCredits},
+		{"invalid_api_key", "Free tier users do not have access to this model", codeProviderAuthFailed, routing.ClientClassProviderAuth},
+		{"", "Invalid API key. Check your billing page.", codeProviderAuthFailed, routing.ClientClassProviderAuth},
+		{"", "Forbidden", codeProviderAuthFailed, routing.ClientClassProviderAuth},
+	} {
+		t.Run(tc.code+" "+tc.message, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]any{"error": map[string]any{"message": tc.message, "type": "forbidden", "code": tc.code}})
+			w := dxRequest(dxNativeGatewayReply(t, "openai", http.StatusForbidden, string(body)), http.MethodPost, "/v1/chat/completions",
+				`{"model":"gpt-probe","messages":[{"role":"user","content":"hi"}]}`, map[string]string{"Authorization": "Bearer sk-agentcc-dx-native"})
+			var got struct {
+				Error struct {
+					Message, Code string
+					Metadata      map[string]any
+				}
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("HTTP %d: %s", w.Code, w.Body)
+			}
+			auth := tc.wantCode == codeProviderAuthFailed
+			wantStatus := http.StatusForbidden
+			if auth {
+				wantStatus = http.StatusBadGateway
+			}
+			if w.Code != wantStatus || got.Error.Code != tc.wantCode || got.Error.Metadata["error_class"] != tc.wantClass {
+				t.Errorf("HTTP %d %s (%v), want %d %s (%s): %s", w.Code, got.Error.Code, got.Error.Metadata["error_class"], wantStatus, tc.wantCode, tc.wantClass, w.Body)
+			}
+			if strings.Contains(got.Error.Message, blamesTheKey) != auth || strings.Contains(got.Error.Message, tc.message) == auth {
+				t.Errorf("message %q", got.Error.Message)
+			}
+		})
+	}
+	// A 401 is about the key whatever it says.
+	unauthorized := &models.APIError{Status: 401, ProviderStatus: 401, Message: "Free tier users do not have access to this model"}
+	if got := attributeProviderFailure(unauthorized, "vercel-ai-gateway", credentialOrg); got.Code != codeProviderAuthFailed || !strings.Contains(got.Message, blamesTheKey) {
+		t.Errorf("401: %s %q", got.Code, got.Message)
 	}
 }

@@ -23,12 +23,17 @@ import { GatewayPageFrame } from "../components/frame";
 
 import ConnectedAccountBadge from "../providers/ConnectedAccountBadge";
 import ConnectedAccountTestResult from "../providers/ConnectedAccountTestResult";
+import QuotaWindowBar from "../providers/QuotaWindowBar";
+import { extractQuotaWindows } from "../utils/resetWindow";
 import useConnectedAccountModels, {
   CONNECTED_ACCOUNTS_MANAGE_PATH,
   DEFAULT_TEST_PROMPT,
+  TEST_PROMPT_HELP,
+  TEST_PROMPT_MAX,
   connectedModelKey,
   parseConnectedModelKey,
   providerLabelFor,
+  testPromptLength,
   useConnectedTestRun,
 } from "../providers/hooks/useConnectedAccountModels";
 
@@ -36,8 +41,8 @@ const MAX_HISTORY = 8;
 
 /**
  * Gateway playground for Connected Accounts (?connectedModel=pool:<p>/<m>):
- * chat and compare runs through the user's connected accounts. Every run is
- * a real request the user starts; nothing is sent on load.
+ * short test runs through the user's connected accounts, side by side. Every
+ * run is a real request the user starts; nothing is sent on load.
  */
 export default function ConnectedAccountPlayground({
   modelKey,
@@ -73,8 +78,12 @@ export default function ConnectedAccountPlayground({
       (m) =>
         parsed && m.id === connectedModelKey(parsed.provider, parsed.modelId),
     ) || null;
-  const [prompt, setPrompt] = useState(initialPrompt || DEFAULT_TEST_PROMPT);
-  const [system, setSystem] = useState("");
+  const [prompt, setPrompt] = useState(
+    (initialPrompt || DEFAULT_TEST_PROMPT).slice(0, TEST_PROMPT_MAX),
+  );
+  const promptLength = testPromptLength(prompt);
+  const promptTooLong = promptLength > TEST_PROMPT_MAX;
+  const windows = extractQuotaWindows(selected?.quota);
   const [history, setHistory] = useState([]);
   const { running, result, run, reset } = useConnectedTestRun();
 
@@ -91,21 +100,20 @@ export default function ConnectedAccountPlayground({
   };
 
   const handleRun = async () => {
-    if (!selected || !prompt.trim() || running) return;
+    if (!selected || !prompt.trim() || promptTooLong || running) return;
     const out = await run({
       provider: selected.provider,
       modelId: selected.modelId,
       prompt,
-      system,
     });
     if (out) {
       setHistory((h) =>
         [
           {
             at: Date.now(),
-            model: selected.displayName,
             provider: selected.providerLabel,
             ...out,
+            model: out.model || selected.displayName,
           },
           ...h,
         ].slice(0, MAX_HISTORY),
@@ -155,16 +163,7 @@ export default function ConnectedAccountPlayground({
           </Alert>
         )}
 
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              sm: "minmax(0, 1fr) minmax(0, 2fr)",
-            },
-            gap: 1.5,
-          }}
-        >
+        <Box sx={{ display: "grid", maxWidth: 480, gap: 1 }}>
           {isLoading && groups.length === 0 ? (
             <Stack
               spacing={0.5}
@@ -203,30 +202,33 @@ export default function ConnectedAccountPlayground({
                 ...g.models.map((m) => (
                   <MenuItem key={m.id} value={m.id} sx={{ typography: "s1" }}>
                     {m.displayName}
+                    {m.modelsVerified === false ? " · unverified" : ""}
                   </MenuItem>
                 )),
               ])}
             </TextField>
           )}
-          <TextField
-            size="small"
-            label="System (optional)"
-            value={system}
-            onChange={(e) => setSystem(e.target.value)}
-            inputProps={{ maxLength: 8000 }}
-          />
+          {windows.map((item) => (
+            <QuotaWindowBar
+              key={item.id}
+              window={item}
+              testId={`connected-playground-window-${item.id}`}
+            />
+          ))}
         </Box>
         <TextField
           label="Prompt"
           size="small"
           multiline
-          minRows={4}
-          maxRows={12}
+          minRows={2}
+          maxRows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
+          error={promptTooLong}
+          helperText={`${promptLength} / ${TEST_PROMPT_MAX} · ${TEST_PROMPT_HELP}`}
           inputProps={{
             "data-testid": "connected-playground-prompt",
-            maxLength: 8000,
+            maxLength: TEST_PROMPT_MAX,
           }}
         />
         <Stack direction="row" justifyContent="flex-end">
@@ -234,7 +236,7 @@ export default function ConnectedAccountPlayground({
             variant="contained"
             color="primary"
             size="small"
-            disabled={!selected || !prompt.trim() || running}
+            disabled={!selected || !prompt.trim() || promptTooLong || running}
             onClick={handleRun}
             data-testid="connected-playground-run-btn"
           >

@@ -7,7 +7,7 @@ import re
 import time
 import traceback
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
@@ -50,7 +50,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from common.utils.page_limits import clamp_page_size
+from common.utils.page_limits import API_MAX_PAGE_SIZE, clamp_page_size
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Column, Row
 from model_hub.models.evals_metric import EvalTemplate
@@ -59,6 +59,8 @@ from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
 from model_hub.services.error_localizer_service import error_localizer_enabled
+from model_hub.services.gateway_provider_keys import gateway_provider_connected
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -91,10 +93,11 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
+from simulate.selectors.run_cost import run_cost_summaries
 from simulate.selectors.run_resume import status_reasons, unfinished_and_status_reasons
 from simulate.selectors.runs import (
     planned_scenario_count,
-    run_agent_version,
+    run_agent_versions,
     user_executions,
 )
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
@@ -189,6 +192,7 @@ from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
+    public_provider_call_data,
 )
 from simulate.services.call_rerun import (
     EVAL_ONLY_CLAIM_KEY,
@@ -238,6 +242,10 @@ from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
 )
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.run_outcome import hosted_receipt_outcomes, outcome_fields
 from simulate.services.run_regrade import (
     NO_COMPLETED_CALL_MESSAGE,
@@ -261,6 +269,8 @@ from simulate.services.run_reliability_v3 import (
     default_baselines,
     run_verdict_summaries,
 )
+from simulate.services.run_results_v3 import call_scenario_names
+from simulate.services.run_results_v3_expressions import safe_json_float
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -280,7 +290,10 @@ from simulate.utils.agent_optimiser import (
     populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
-from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
+from simulate.utils.csv_export import (
+    escape_csv_cell_unless_plain,
+    prepare_csv_cell,
+)
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
@@ -318,10 +331,12 @@ from simulate.utils.test_execution_utils import (
     collect_execution_eval_outputs,
     repair_execution_column_order,
     resolve_execution_agent_type,
+    scenario_name_q,
     visible_transcripts_prefetch,
 )
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.ee_gates import strip_turing_from_config_options
+from tfc.services.csv_export import wants_exact_csv_values
 from tfc.settings import settings as app_settings
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.utils.api_contracts import validated_request
@@ -703,6 +718,14 @@ def _bounded_run_test_list_read(view_method):
     return wrapped
 
 
+def _skipped_dataset_row_count(execution_metadata) -> int:
+    """How many saved dataset rows a run skipped when it started, else 0."""
+    count = (execution_metadata or {}).get("skipped_dataset_row_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return 0
+    return count
+
+
 def _empty_call_log_summary(reason: str) -> dict:
     return {
         "total_entries": 0,
@@ -808,7 +831,7 @@ def _withhold_row_recordings(row: dict, *recording_sources) -> dict:
     )
 
 
-class RunTestListView(APIView):
+class RunTestListView(CallersCreditUnitMixin, APIView):
     """
     API View to list run tests for an organization with pagination and search
     """
@@ -901,7 +924,7 @@ class RunTestListView(APIView):
             )
 
 
-class CreateRunTestView(APIView):
+class CreateRunTestView(CallersCreditUnitMixin, APIView):
     """
     API View to create a new RunTest
     """
@@ -1014,6 +1037,20 @@ class CreateRunTestView(APIView):
             if eval_templates is None:
                 return self.gm.not_found("Evaluation template not found.")
 
+            evaluations_config = validated_data.get("evaluations_config", [])
+            try:
+                runtime_configs = [
+                    normalize_eval_runtime_config(
+                        eval_templates[str(entry["template_id"])].config,
+                        entry.get("config", {}),
+                    )
+                    if entry.get("template_id")
+                    else None
+                    for entry in evaluations_config
+                ]
+            except ValueError as exc:
+                return self.gm.bad_request(str(exc))
+
             # Create the RunTest
             with transaction.atomic():
                 # simulator_agent = SimulatorAgent.objects.get(
@@ -1042,12 +1079,13 @@ class CreateRunTestView(APIView):
                 run_test.scenarios.set(scenarios)
 
                 # Handle evaluations - create SimulateEvalConfig instances
-                evaluations_config = validated_data.get("evaluations_config", [])
                 eval_config_ids = validated_data.get("eval_config_ids", [])
 
                 # Create SimulateEvalConfig instances from evaluations_config
                 if evaluations_config:
-                    for eval_config_data in evaluations_config:
+                    for eval_config_data, runtime_config in zip(
+                        evaluations_config, runtime_configs, strict=True
+                    ):
                         # Get EvalTemplate by ID if template_id is provided (converted from templateId by middleware)
                         template_id = eval_config_data.get("template_id")
                         group_id = eval_config_data.get("eval_group")
@@ -1062,10 +1100,7 @@ class CreateRunTestView(APIView):
                                 name=eval_config_data.get(
                                     "name", f"Eval-{template_id}"
                                 ),
-                                config=normalize_eval_runtime_config(
-                                    eval_template.config,
-                                    eval_config_data.get("config", {}),
-                                ),
+                                config=runtime_config,
                                 mapping=eval_config_data.get("mapping", {}),
                                 run_test=run_test,
                                 filters=eval_config_data.get("filters", []),
@@ -1074,6 +1109,7 @@ class CreateRunTestView(APIView):
                                 ),
                                 model=eval_config_data.get("model", None),
                                 eval_group=eval_group,
+                                kb_id_id=eval_config_data.get("kb_id") or None,
                             )
 
                 # Add existing evaluation configs if provided
@@ -1107,7 +1143,7 @@ class CreateRunTestView(APIView):
             )
 
 
-class RunTestDetailView(APIView):
+class RunTestDetailView(CallersCreditUnitMixin, APIView):
     """
     API View to retrieve, update, or delete a specific RunTest
     """
@@ -1292,7 +1328,7 @@ class RunTestDetailView(APIView):
             )
 
 
-class RunTestExecutionView(APIView):
+class RunTestExecutionView(CallersCreditUnitMixin, APIView):
     """
     API View to execute a test run with all its scenarios
     """
@@ -1315,6 +1351,7 @@ class RunTestExecutionView(APIView):
             500: RunTestErrorResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     def post(self, request, run_test_id, *args, **kwargs):
         """Execute a test run"""
@@ -1475,7 +1512,10 @@ class RunTestExecutionView(APIView):
                     return Response(
                         HostedHarnessError(
                             "run_limit_unavailable",
-                            "Run credit limits are not enforced on this execution path.",
+                            "This voice simulation cannot have a credit limit."
+                            if is_voice_agent
+                            else "Text simulations cannot have a credit limit. "
+                            "Limits hold for environment runs and voice simulations.",
                             status_code=422,
                         ).as_dict(),
                         status=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1518,6 +1558,9 @@ class RunTestExecutionView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result.get("total_calls", 0),
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": [
                             str(scenario_id) for scenario_id in final_scenario_ids
                         ],
@@ -1548,6 +1591,8 @@ class RunTestExecutionView(APIView):
 
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
+        It runs every live row of each scenario's dataset, so the run test's saved
+        row selection (``dataset_row_ids``) neither stops the run nor skips a row.
         """
         from simulate.services.alk_simulate_ingestion import (
             NATIVE_TEMPORAL_RESULT_SINK,
@@ -2162,7 +2207,7 @@ class AllActiveTestsView(APIView):
             )
 
 
-class RunTestAPIView(APIView):
+class RunTestAPIView(CallersCreditUnitMixin, APIView):
     """
     API View to list run tests for an organization with pagination and search
     """
@@ -2481,7 +2526,7 @@ class CallExecutionAPIView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -2896,6 +2941,9 @@ class RunTestKPIsView(APIView):
                     else None
                 ),
                 "total_duration": total_duration,
+                "skipped_dataset_row_count": _skipped_dataset_row_count(
+                    test_executor.execution_metadata
+                ),
             }
 
             # Add evaluation averages to response
@@ -3492,6 +3540,14 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            # A soft-deleted template still backs this run's column, and an
+            # Admin/Owner on a non-default workspace still reads the
+            # organization's legacy no-workspace templates; other workspaces'
+            # and organizations' templates stay hidden.
+            has_global_access = bool(
+                hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(user_organization)
+            )
             visible_template_ids = visible_eval_template_ids(
                 [
                     config.eval_template_id
@@ -3500,9 +3556,9 @@ class TestExecutionDetailView(APIView):
                 ],
                 user_organization.id,
                 getattr(request, "workspace", None),
-                has_global_workspace_access=bool(
-                    getattr(request, "has_global_workspace_access", False)
-                ),
+                has_global_workspace_access=has_global_access,
+                include_deleted=True,
+                include_legacy_org_level=True,
             )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
@@ -4506,7 +4562,7 @@ class CallExecutionDetailView(APIView):
             # collapsed raw_log tree. `include_call_logs=False` skips the
             # blocking GET against `artifact.logUrl`; CallExecutionLogsView
             # handles that asynchronously via the ingest task.
-            pcd = call_execution.provider_call_data or {}
+            pcd = public_provider_call_data(call_execution.provider_call_data or {})
             vapi_data = pcd.get("vapi") if isinstance(pcd.get("vapi"), dict) else None
             if vapi_data:
                 from tracer.utils.vapi import _extract_eval_attributes
@@ -5363,7 +5419,7 @@ class RunTestDeleteView(APIView):
             )
 
 
-class RunTestComponentsUpdateView(APIView):
+class RunTestComponentsUpdateView(CallersCreditUnitMixin, APIView):
     """
     API View to update components of a run test (AgentDefinition, SimulatorAgent, Scenarios)
     with scenarios replacement - maintains only the specified scenarios as final state
@@ -5876,6 +5932,7 @@ class AddEvalConfigView(APIView):
                         filters=eval_config_data.get("filters", []),
                         error_localizer=eval_config_data.get("error_localizer", False),
                         model=eval_config_data.get("model", None),
+                        kb_id_id=eval_config_data.get("kb_id") or None,
                     )
 
                     # Add the new name to existing_names to prevent duplicates within the same request
@@ -6067,7 +6124,7 @@ class GetEvalConfigStructureView(APIView):
             # path where it could be re-executed.
             api_key_available = ApiKey.objects.filter(
                 organization=organization, provider="openai"
-            ).exists()
+            ).exists() or gateway_provider_connected(organization.id, "openai")
 
             # Build final_config with defaults from eval_config
             final_config = template.config.get("config", {})
@@ -6235,9 +6292,8 @@ class UpdateEvalConfigView(APIView):
                 status=status.HTTP_200_OK,
             )
         except HostedHarnessError as exc:
-            # The run's credit headroom moved between the preflight and the
-            # re-grade (run_limit_reached), or spend could not be read. Nothing
-            # was queued. An edit is already saved, so say so instead of
+            # The service refused after the preflight passed. Nothing was
+            # queued. An edit is already saved, so say so instead of
             # reporting a failed update.
             if bare_rerun:
                 return refuse(exc.code, exc.message, exc.status_code)
@@ -6382,16 +6438,7 @@ class UpdateEvalConfigView(APIView):
                     from simulate.services.hosted_harness import HostedHarnessError
 
                     try:
-                        # One unit per completed call for this eval, plus the
-                        # tool-call eval when the run test grades it, as
-                        # regrade_run_evals counts them below.
-                        preflight_harness_regrade(
-                            test_execution,
-                            evals_per_call=(
-                                2 if run_test.enable_tool_evaluation else 1
-                            ),
-                            organization_id=run_test.organization_id,
-                        )
+                        preflight_harness_regrade(test_execution)
                     except HostedHarnessError as exc:
                         return self._regrade_refusal(
                             run_test,
@@ -6689,8 +6736,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
 
 MAX_EXECUTION_IDS = 100
 # Summary rows are small, and the runs filter index reads them 500 at a time
-# (frontend RUN_INDEX_PAGE_SIZE), so they keep a cap above the global one.
-EXECUTION_SUMMARY_MAX_PAGE_SIZE = 500
+# (frontend RUN_INDEX_PAGE_SIZE), so a lower global cap does not go below that.
+EXECUTION_SUMMARY_MAX_PAGE_SIZE = max(500, API_MAX_PAGE_SIZE)
 
 
 def _execution_summaries(request, run_test, status_filter: str) -> Response:
@@ -6857,7 +6904,6 @@ class RunTestExecutionsView(APIView):
                 direct_q = (
                     models.Q(status__regex=pattern)
                     | models.Q(agent_definition__agent_name__regex=pattern)
-                    | models.Q(run_test__name__regex=pattern)
                     | models.Q(Exists(calls_match))
                 )
                 version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
@@ -6880,13 +6926,16 @@ class RunTestExecutionsView(APIView):
                     ).values_list("id", flat=True)
                 }
 
-                # Also support matching execution IDs and scenario_ids JSON list
+                # Also support matching execution IDs and scenario_ids JSON list.
+                # An ID counts from its first 8 characters, as the page shows
+                # it: a shorter text is in most random IDs by chance.
                 scenario_filtered_ids = []
                 search_lower = search_query.lower()
+                may_be_id = len(search_lower) >= 8
                 for execution_id, scenario_ids in base_executions.values_list(
                     "id", "scenario_ids"
                 ):
-                    if search_lower in str(execution_id).lower():
+                    if may_be_id and str(execution_id).startswith(search_lower):
                         scenario_filtered_ids.append(execution_id)
                         continue
                     if (
@@ -6967,6 +7016,9 @@ class RunTestExecutionsView(APIView):
             )
             agent_turn_counts = {}
             chat_duration_map = {}
+            token_totals_map: dict[str, int] = {}
+            hosted_jobs_by_exec: dict[Any, HostedHarnessJob] = {}
+            cost_summaries: dict[Any, dict[str, Any] | None] = {}
             if execution_ids:
                 turn_counts_qs = (
                     ChatMessageModel.objects.filter(
@@ -6981,6 +7033,43 @@ class RunTestExecutionsView(APIView):
                     str(tc["call_execution__test_execution_id"]): tc["count"]
                     for tc in turn_counts_qs
                 }
+
+                token_totals_qs = (
+                    CallExecution.objects.filter(
+                        test_execution_id__in=execution_ids,
+                        deleted=False,
+                    )
+                    .order_by()
+                    .values("test_execution_id")
+                    .annotate(
+                        total_tokens=Sum(
+                            safe_json_float("conversation_metrics_data", "total_tokens")
+                        )
+                    )
+                )
+                for row in token_totals_qs:
+                    raw_total = row["total_tokens"]
+                    if raw_total is not None:
+                        token_totals_map[str(row["test_execution_id"])] = int(
+                            round(float(raw_total))
+                        )
+
+                hosted_jobs_by_exec = {
+                    job.test_execution_id: job
+                    for job in HostedHarnessJob.no_workspace_objects.filter(
+                        test_execution_id__in=execution_ids,
+                    ).defer(
+                        "stage_outputs",
+                        "failure",
+                        "capability_snapshot",
+                    )
+                }
+                for te in page_list:
+                    te.run_test = run_test
+                    TestExecution.hosted_harness_job.related.set_cached_value(
+                        te, hosted_jobs_by_exec.get(te.id)
+                    )
+                cost_summaries = run_cost_summaries(page_list)
 
                 # Batch fetch chat duration (first→last message) for prompt-based sims
                 if run_test.source_type == RunTest.SourceTypes.PROMPT:
@@ -7009,35 +7098,30 @@ class RunTestExecutionsView(APIView):
             execution_data = []
             stops = stop_summaries(test_execution.id for test_execution in page_list)
             unfinished, reasons = unfinished_and_status_reasons(page_list)
-            live_exec_ids = [
-                te.id
+            named_versions = run_agent_versions(page_list)
+            capacity_queues: dict[str, dict] = {}
+            waiting_job_map = {
+                te.id: job.id
                 for te in page_list
                 if te.status
                 in {
                     TestExecution.ExecutionStatus.PENDING,
                     TestExecution.ExecutionStatus.RUNNING,
                 }
-            ]
-            capacity_queues: dict[str, dict] = {}
-            if live_exec_ids:
-                from simulate.models import HostedHarnessJob
+                and (job := hosted_jobs_by_exec.get(te.id)) is not None
+                and job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+            }
+            if waiting_job_map:
                 from simulate.services.sandbox_admission import (
                     batch_capacity_queue_summaries,
                 )
 
-                waiting_job_map = dict(
-                    HostedHarnessJob.no_workspace_objects.filter(
-                        test_execution_id__in=live_exec_ids,
-                        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY,
-                    ).values_list("test_execution_id", "id")
-                )
-                if waiting_job_map:
-                    by_job = batch_capacity_queue_summaries(waiting_job_map.values())
-                    capacity_queues = {
-                        str(te_id): by_job[str(job_id)]
-                        for te_id, job_id in waiting_job_map.items()
-                        if str(job_id) in by_job
-                    }
+                by_job = batch_capacity_queue_summaries(waiting_job_map.values())
+                capacity_queues = {
+                    str(te_id): by_job[str(job_id)]
+                    for te_id, job_id in waiting_job_map.items()
+                    if str(job_id) in by_job
+                }
 
             for test_execution in page_list:
                 # Use annotated values instead of querying
@@ -7136,7 +7220,7 @@ class RunTestExecutionsView(APIView):
                         )
                     elif agent_definition:
                         # Fallback - use agent_definition directly (legacy executions)
-                        named = run_agent_version(test_execution)
+                        named = named_versions[test_execution.id]
                         agent_version_name = named.version_name if named else "N/A"
                         agent_definition_name = agent_definition.agent_name
                         agent_type = agent_definition.agent_type
@@ -7231,6 +7315,8 @@ class RunTestExecutionsView(APIView):
                         "capacity_queue": capacity_queues.get(str(test_execution.id)),
                         "run_number": run_numbers.get(test_execution.id),
                         "default_baseline": baselines.get(str(test_execution.id)),
+                        "total_tokens": token_totals_map.get(str(test_execution.id)),
+                        "cost": cost_summaries.get(test_execution.id),
                     }
                 )
 
@@ -7251,9 +7337,6 @@ class RunTestExecutionsView(APIView):
             return _gm.internal_server_error_response(
                 f"Failed to retrieve test executions: {str(e)}"
             )
-
-
-_escape_csv_cell = escape_csv_cell
 
 
 class CSVExportView(APIView):
@@ -7372,7 +7455,7 @@ class CSVExportView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7381,7 +7464,8 @@ class CSVExportView(APIView):
 
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
-            call_executions = call_executions.order_by("-created_at", "-id")
+            ordered_calls = list(call_executions.order_by("-created_at", "-id"))
+            scenario_names = call_scenario_names(ordered_calls)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7402,7 +7486,7 @@ class CSVExportView(APIView):
 
             # Get all unique evaluation names from eval_outputs to create dynamic columns
             eval_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 for eval_config_id, eval_data in iter_live_eval_outputs(
                     call_execution.eval_outputs, live_eval_config_ids
                 ):
@@ -7411,7 +7495,7 @@ class CSVExportView(APIView):
 
             # Get all unique tool output names from tool_outputs to create dynamic columns
             tool_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 if call_execution.tool_outputs:
                     for (
                         tool_eval_id,
@@ -7446,14 +7530,21 @@ class CSVExportView(APIView):
                 fieldnames.append(tool_name)
                 fieldnames.append(f"{tool_name}_reason")
 
-            # Create a CSV writer and neutralise formula-prefixed headers/cells
+            # Create a CSV writer and neutralise formula-prefixed headers/cells;
+            # a program with an API key gets the values as they are.
             writer = csv.writer(response)
+            exact = wants_exact_csv_values(request)
+
+            def csv_cells(values):
+                if exact:
+                    return list(values)
+                return [escape_csv_cell_unless_plain(value) for value in values]
 
             # Write the header
-            writer.writerow([_escape_csv_cell(name) for name in fieldnames])
+            writer.writerow(csv_cells(fieldnames))
 
             # Write data rows
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 # Calculate duration
                 duration = None
                 duration = call_execution.duration_seconds
@@ -7482,7 +7573,7 @@ class CSVExportView(APIView):
                     "Call Type": call_type,
                     "Status": call_execution.status,
                     "Duration": duration or "",
-                    "Scenario": call_execution.scenario.name,
+                    "Scenario": scenario_names[str(call_execution.id)],
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
                     "Audio URL": (
@@ -7537,7 +7628,7 @@ class CSVExportView(APIView):
                     }
 
                 writer.writerow(
-                    [_escape_csv_cell(row_data.get(name, "")) for name in fieldnames]
+                    csv_cells(row_data.get(name, "") for name in fieldnames)
                 )
 
             return response
@@ -7548,6 +7639,34 @@ class CSVExportView(APIView):
             return self.gm.internal_server_error_response(
                 f"Failed to export data: {str(e)}"
             )
+
+
+def _summary_eval_configs(request, run_test, organization) -> list[SimulateEvalConfig]:
+    """The run's live eval configs whose template the caller may read.
+
+    The same template scope as the run grid: built-in templates, the active
+    workspace's templates (soft-deleted ones included) and the organization's
+    legacy no-workspace templates on the default workspace, or on any workspace
+    for an Admin/Owner.
+    """
+    eval_configs = list(_get_eval_configs_with_template(run_test))
+    has_global_access = bool(
+        hasattr(request.user, "has_global_workspace_access")
+        and request.user.has_global_workspace_access(organization)
+    )
+    visible_template_ids = visible_eval_template_ids(
+        [config.eval_template_id for config in eval_configs],
+        organization.id,
+        getattr(request, "workspace", None),
+        has_global_workspace_access=has_global_access,
+        include_deleted=True,
+        include_legacy_org_level=True,
+    )
+    return [
+        config
+        for config in eval_configs
+        if str(config.eval_template_id) in visible_template_ids
+    ]
 
 
 class RunTestEvalSummaryView(APIView):
@@ -7586,7 +7705,7 @@ class RunTestEvalSummaryView(APIView):
                 organization=user_organization,
                 deleted=False,
             )
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _summary_eval_configs(request, run_test, user_organization)
 
             if not eval_configs:
                 return self._gm.success_response([])
@@ -7647,7 +7766,7 @@ class RunTestEvalSummaryComparisonView(APIView):
                 deleted=False,
             )
 
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _summary_eval_configs(request, run_test, user_organization)
 
             if not eval_configs:
                 return self._gm.success_response({})
@@ -8226,6 +8345,7 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",
+        "usage_check_failed",
     }
 )
 
@@ -8898,6 +9018,21 @@ def _dispatch_eval_only_rerun_for_execution(
     )
 
 
+def _rerun_message(
+    what: str, rerun_type: str, *, started: int, refusals: Sequence[str]
+) -> str:
+    """What a dispatched bulk rerun did; it only started what it really started."""
+    if not started:
+        reason = refusals[0] if refusals else "no call can be rerun."
+        return f"Nothing was rerun ({rerun_type}): {reason}"
+    if refusals:
+        return (
+            f"Bulk {what} rerun started ({rerun_type}); "
+            f"{len(refusals)} not rerun: {refusals[0]}"
+        )
+    return f"Bulk {what} rerun prepared and initiated successfully ({rerun_type})"
+
+
 def _skipped_execution_result(test_execution_id: Any, reason: str) -> dict[str, Any]:
     return {
         "test_execution_id": str(test_execution_id),
@@ -8910,7 +9045,7 @@ def _skipped_execution_result(test_execution_id: Any, reason: str) -> dict[str, 
     }
 
 
-class CallExecutionRerunView(APIView):
+class CallExecutionRerunView(CallersCreditUnitMixin, APIView):
     """
     API View to handle bulk call execution rerun requests
     """
@@ -8936,6 +9071,7 @@ class CallExecutionRerunView(APIView):
             503: ErrorResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     def post(self, request, test_execution_id):
         """
@@ -9087,7 +9223,12 @@ class CallExecutionRerunView(APIView):
                     "message": (
                         f"Bulk call execution rerun prepared; async dispatch failed and can be retried ({rerun_type})"
                         if summary.dispatch_error
-                        else f"Bulk call execution rerun prepared and initiated successfully ({rerun_type})"
+                        else _rerun_message(
+                            "call execution",
+                            rerun_type,
+                            started=len(summary.successful_reruns),
+                            refusals=[f["error"] for f in summary.failed_reruns],
+                        )
                     ),
                     "test_execution_id": str(test_execution_id),
                     "rerun_type": rerun_type,
@@ -9432,7 +9573,12 @@ class CallExecutionRerunView(APIView):
                 "message": (
                     f"Bulk call execution rerun prepared; async dispatch failed and can be retried ({rerun_type})"
                     if dispatch_error_message
-                    else f"Bulk call execution rerun prepared and initiated successfully ({rerun_type})"
+                    else _rerun_message(
+                        "call execution",
+                        rerun_type,
+                        started=len(response_successful_reruns),
+                        refusals=[f["error"] for f in response_failed_reruns],
+                    )
                 ),
                 "test_execution_id": str(test_execution_id),
                 "rerun_type": rerun_type,
@@ -9509,18 +9655,19 @@ class TestExecutionRerunView(APIView):
                 snapshot = call_snapshot(
                     call_execution, recordings_memo=recordings_memo
                 )
-                snapshots_to_create.append(snapshot)
-                closing[call_execution.id] = (
-                    snapshot.id,
-                    attempt_end(call_execution),
-                )
-                closing_urls[call_execution.id] = frozenset(
+                attempt_ending = attempt_end(call_execution)
+                attempt_urls = frozenset(
                     recording_urls_in(call_recording_source(call_execution))
                 )
+                # Before anything is listed for delete or reset: a call that cannot
+                # be queued again keeps its messages and its result.
+                _create_rerun_call_execution(call_execution)
+                snapshots_to_create.append(snapshot)
+                closing[call_execution.id] = (snapshot.id, attempt_ending)
+                closing_urls[call_execution.id] = attempt_urls
                 call_ids_to_delete_transcripts.append(call_execution.id)
                 call_execution.reset_to_default(save=False)
                 call_executions_to_update.append(call_execution)
-                _create_rerun_call_execution(call_execution)
                 successful_reruns.append(str(call_execution.id))
             except Exception as e:
                 logger.error(
@@ -9622,6 +9769,17 @@ class TestExecutionRerunView(APIView):
             rerun_type = request.validated_data["rerun_type"]
             select_all = request.validated_data.get("select_all", False)
             test_execution_ids = request.validated_data.get("test_execution_ids", [])
+
+            # A prompt simulation has no agent to call again, so its finished chats
+            # must not be reset.
+            if (
+                rerun_type != "eval_only"
+                and run_test.source_type == RunTest.SourceTypes.PROMPT
+            ):
+                return self._gm.bad_request(
+                    "Prompt simulations cannot be re-run from here. "
+                    "Start a new run instead."
+                )
 
             # Repository-uploaded agents carry their authoritative modality in
             # the saved ALK contract. Do not apply the native AgentDefinition
@@ -10045,7 +10203,23 @@ class TestExecutionRerunView(APIView):
                     "message": (
                         f"Bulk test execution rerun prepared; {dispatch_error_count} async dispatches failed and can be retried ({rerun_type})"
                         if dispatch_error_count
-                        else f"Bulk test execution rerun prepared and initiated successfully ({rerun_type})"
+                        else _rerun_message(
+                            "test execution",
+                            rerun_type,
+                            started=overall_success_count,
+                            refusals=[
+                                *(
+                                    failed["error"]
+                                    for result in results
+                                    for failed in result["failed_reruns"]
+                                ),
+                                *(
+                                    result["reason"]
+                                    for result in results
+                                    if result.get("skipped")
+                                ),
+                            ],
+                        )
                     ),
                     "run_test_id": str(run_test_id),
                     "rerun_type": rerun_type,

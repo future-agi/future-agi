@@ -246,3 +246,55 @@ def test_command_handle_wires_optional_validate_and_temporal_schedules(monkeypat
         "call:register_temporal_schedules",
     ]
     assert "[bootstrap] ready in " in out.getvalue()
+
+
+def test_migrate_and_seed_postgres_uses_default_direct_when_pg_direct_host_is_set(
+    monkeypatch,
+):
+    seen: list[tuple[str, dict]] = []
+
+    def fake_call(command, log, **options):
+        seen.append((command, options))
+
+    monkeypatch.setenv("PG_DIRECT_HOST", "pg-direct.internal")
+    monkeypatch.setattr(bootstrap_postgres, "call", fake_call)
+
+    bootstrap_postgres.migrate_and_seed_postgres(lambda _msg: None)
+
+    migrate_calls = [opts for name, opts in seen if name == "migrate"]
+    assert migrate_calls == [
+        {"interactive": False, "verbosity": 1, "database": "default_direct"}
+    ]
+
+
+def test_postgres_endpoints_and_wait_include_direct_host_when_configured(monkeypatch):
+    monkeypatch.setenv("PG_DIRECT_HOST", "pg-direct.internal")
+    monkeypatch.setenv("PG_DIRECT_PORT", "5433")
+
+    endpoints = bootstrap_postgres.postgres_endpoints(
+        {
+            "PG_HOST": "pg-direct.internal",
+            "PG_PORT": "5432",
+            "PG_DIRECT_HOST": "pg-direct.internal",
+            "PG_DIRECT_PORT": "5433",
+        }
+    )
+    assert ("Postgres", "pg-direct.internal", 5433) in endpoints
+
+    default_conn = Mock()
+    direct_conn = Mock()
+    monkeypatch.setattr(bootstrap_postgres, "wait_tcp", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        bootstrap_postgres,
+        "postgres_endpoints",
+        lambda env=None: [("Postgres", "pg-direct.internal", 5433)],
+    )
+    with patch.object(
+        bootstrap_postgres,
+        "connections",
+        {"default": default_conn, "default_direct": direct_conn},
+    ):
+        bootstrap_postgres.wait_for_postgres(10, lambda _msg: None)
+
+    default_conn.ensure_connection.assert_called_once()
+    direct_conn.ensure_connection.assert_called_once()

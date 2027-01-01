@@ -1,13 +1,16 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -70,11 +73,7 @@ func (h *Handlers) deprecationNow() time.Time {
 }
 
 func (h *Handlers) isModelShutDown(orgCfg *tenant.OrgConfig, providerID, model string) bool {
-	if h.deprecations == nil || model == "" {
-		return false
-	}
-	bare := strings.TrimPrefix(model, providerID+"/")
-	_, gone := h.deprecations.ShutDown(h.deprecationHost(orgCfg, providerID), bare, h.deprecationNow())
+	_, gone := h.endedModel(orgCfg, providerID, model)
 	return gone
 }
 
@@ -131,6 +130,18 @@ func enrichModelObject(em *models.EnrichedModelObject, info *modeldb.ModelInfo) 
 	}
 }
 
+// enrichStatedFreePricing sets explicit $0 pricing on em when em has no
+// monetary pricing yet and db records the model as stated-free for
+// (model, provider, table).
+func enrichStatedFreePricing(em *models.EnrichedModelObject, db *modeldb.ModelDB, model, provider, table string) {
+	if em.Pricing != nil || db == nil {
+		return
+	}
+	if db.StatedFree(model, provider, table) {
+		em.Pricing = &models.ModelPricingAPI{}
+	}
+}
+
 // modelsScope reports whether the request's key is limited to its org's
 // providers, as the request path decides it (orgProvidersOnly, the same
 // decision capabilityRoutes.reachable makes), with the key and its org's
@@ -177,7 +188,13 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
 	for _, m := range allModels {
 		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
-			continue
+			// Another provider of the name can go on.
+			others := h.registry.ProvidersFor(m.ID)
+			i := slices.IndexFunc(others, func(id string) bool { return !h.isModelShutDown(orgCfg, id, m.ID) })
+			if i < 0 {
+				continue
+			}
+			m.OwnedBy = others[i]
 		}
 		em := models.EnrichedModelObject{
 			ID:      m.ID,
@@ -189,8 +206,10 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 			table := quote(m)
 			key := db.PriceKey(m.ID, m.OwnedBy, table)
 			if info, ok := db.Get(key); ok {
-				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+				info = db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table)
+				enrichModelObject(&em, db.OnTable(table).ConnectionPriced(info, m.OwnedBy, m.ID))
 			}
+			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
 		enriched = append(enriched, em)
 	}
@@ -237,7 +256,25 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 			if !keyAllowsProvider(key, providerID) {
 				continue
 			}
-			for _, m := range orgCfg.Providers[providerID].Models {
+			pc := orgCfg.Providers[providerID]
+			providerModels := []string(nil)
+			if pc != nil {
+				providerModels = pc.Models
+			}
+			// Vercel's public catalog is the bounded fallback for an org key
+			// saved without explicit model IDs. Normal org providers still
+			// require their pushed Models list; we do not assume arbitrary
+			// unlisted IDs are routable.
+			var vercel *catalog.Snapshot
+			if config.IsVercel(providerID) && h.catalog != nil {
+				vercel = vercelCatalog(h.catalog.Load(), providerID)
+			}
+			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() && vercel != nil {
+				for _, model := range vercel.Sorted() {
+					providerModels = append(providerModels, model.ID)
+				}
+			}
+			for _, m := range providerModels {
 				if m == "" {
 					continue
 				}
@@ -272,12 +309,13 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				seen[displayID] = true
 				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
+				var table string
 				if db != nil {
 					lookupOrgID := orgID
 					if lookupOrgID == "" && key != nil {
 						lookupOrgID = key.Metadata["org_id"]
 					}
-					table := h.priceTableName(lookupOrgID, owner)
+					table = h.priceTableName(lookupOrgID, owner)
 					priceKey := db.PriceKey(m, owner, table)
 					if table != "" {
 						base, _ = db.Get(priceKey)
@@ -287,10 +325,23 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 						base, _ = db.ForProvider(owner, m)
 					}
 					base = db.WithSourcedPricing(base, priceKey, m, owner, table)
+					base = db.OnTable(table).ConnectionPriced(base, owner, m)
 				}
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
 				}
+				// Vercel states the kind of each of its models. On its own rows that
+				// wins over the price table, which can file the model as another kind.
+				if vercel != nil && (owner == providerID || em.Mode == "") {
+					listed := vercel.Models[m]
+					if listed == nil {
+						listed = vercel.Models[strings.TrimPrefix(m, providerID+"/")]
+					}
+					if listed != nil && listed.Mode != "" {
+						em.Mode = string(listed.Mode)
+					}
+				}
+				enrichStatedFreePricing(&em, db, m, owner, table)
 				out = append(out, em)
 			}
 		}
@@ -316,6 +367,57 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 		}
 	}
 	return out
+}
+
+// vercelCatalog is Vercel's catalog: the one kept for providerID, else the one kept under
+// another name, and nil without one.
+func vercelCatalog(cat *catalog.Catalog, providerID string) *catalog.Snapshot {
+	if cat == nil {
+		return nil
+	}
+	var found *catalog.Snapshot
+	for _, snap := range cat.Snapshots() {
+		if strings.EqualFold(snap.ProviderID, providerID) {
+			found = snap
+			break
+		}
+		if found == nil && (config.IsVercel(snap.ProviderID) || snap.CatalogSource == catalog.SourceVercel) {
+			found = snap
+		}
+	}
+	return found
+}
+
+// vercelKeyServing is the org's usable Vercel key that has no model list of its own and
+// whose catalog has model, by its id or behind the "<provider>/" prefix: the key's ID (the
+// smallest of several that excluded does not name) and the catalog's id of the model. Such
+// a key is listed with that catalog (orgModelObjectsForID), so a call of a listed model
+// runs on it.
+func (h *Handlers) vercelKeyServing(orgCfg *tenant.OrgConfig, model string, excluded map[string]bool) (string, string) {
+	if orgCfg == nil || h.catalog == nil {
+		return "", ""
+	}
+	var bestID, bestModel string
+	for providerID, pcfg := range orgCfg.Providers {
+		if !config.IsVercel(providerID) || excluded[providerID] || (bestID != "" && providerID >= bestID) ||
+			!orgProviderUsable(pcfg) || len(pcfg.Models) > 0 {
+			continue
+		}
+		snap := vercelCatalog(h.catalog.Load(), providerID)
+		if snap == nil {
+			continue
+		}
+		if m := snap.Models[model]; m != nil {
+			bestID, bestModel = providerID, m.ID
+			continue
+		}
+		if prefix, bare, ok := strings.Cut(model, "/"); ok && strings.EqualFold(prefix, providerID) {
+			if m := snap.Models[bare]; m != nil {
+				bestID, bestModel = providerID, m.ID
+			}
+		}
+	}
+	return bestID, bestModel
 }
 
 // applyOrgLimitsAndSwitches puts ov's token limits and capability switches on
@@ -466,8 +568,10 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 			table := quote(m)
 			key := db.PriceKey(m.ID, m.OwnedBy, table)
 			if info, ok := db.Get(key); ok {
-				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+				info = db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table)
+				enrichModelObject(&em, db.OnTable(table).ConnectionPriced(info, m.OwnedBy, m.ID))
 			}
+			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
 		return em
 	}
@@ -510,7 +614,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 		for _, m := range snap.Sorted() {
 			listing := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}
 			verdict, ok := managedOffer(listing, org, h.catalog.Now(), len(orgs) == 0, h)
-			if !ok {
+			if !ok || h.isModelShutDown(org, snap.ProviderID, m.ID) {
 				continue
 			}
 			price := cheapestOfferPrices(offerEndpoints(listing, &verdict))
@@ -522,7 +626,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 				Object:          "model",
 				Created:         m.Created,
 				OwnedBy:         snap.ProviderID,
-				Mode:            "chat",
+				Mode:            string(cmp.Or(m.Mode, modeldb.ModeChat)),
 				MaxInputTokens:  m.ContextLength,
 				MaxOutputTokens: m.MaxOutputTokens,
 			}
@@ -677,17 +781,23 @@ func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
 }
 
 // resolveAllowedModelID returns the externally visible model ID permitted by
-// key's AllowedModels list using exact ACL matching (supporting either bare or
-// exact provider-qualified form).
+// key's AllowedModels rules (supporting exact IDs, '*' wildcards, and leading
+// '-' excludes across bare or provider-qualified forms).
 func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
-	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+	if key == nil || len(key.AllowedModels) == 0 {
 		return modelID, true
 	}
-	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
+	qualified := ""
+	if providerID != "" && !strings.HasPrefix(modelID, providerID+"/") {
+		qualified = providerID + "/" + modelID
+	}
+	if key.IsModelExcluded(modelID) || (qualified != "" && key.IsModelExcluded(qualified)) {
 		return "", false
 	}
-	qualified := providerID + "/" + modelID
-	if key.CanAccessModel(qualified) {
+	if key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if qualified != "" && key.CanAccessModel(qualified) {
 		return qualified, true
 	}
 	return "", false

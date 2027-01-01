@@ -1,11 +1,13 @@
 # RudderStack's hosted MCP server. It is its own authorization server and
 # advertises a registration endpoint, so clients register dynamically; the
-# scopes are mcp:read and mcp:write. EE cannot register a client, so it gets
-# none.
+# scopes are mcp:read and mcp:write. Live DCR probe on 2026-12-29 to
+# https://mcp.rudderstack.com/register returned HTTP 400 (client_secret_basic):
+# redirect_uri is not allowed by security policy. EE cannot register a client,
+# so it gets none.
 schema: "connector-manifest/v1#provider"
 app: rudderstack
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -26,6 +28,11 @@ auth:
     tokenBody: form
     clientAuth: body
     registration: [dcr]
+  clientApproval:
+    required: true
+    program: "RudderStack MCP DCR redirect-URI allowlist (observed live)"
+    url: https://www.rudderstack.com/docs/ai-features/rudderstack-mcp/
+    source: https://www.rudderstack.com/docs/ai-features/rudderstack-mcp/
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -61,4 +68,7 @@ sources:
   - fact: auth.oauth2.scopes
     url: https://mcp.rudderstack.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-20
+  - fact: auth.clientApproval
+    url: https://mcp.rudderstack.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-30
 x-omega: { ee: exclude }

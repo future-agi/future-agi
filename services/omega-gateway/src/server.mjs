@@ -55,6 +55,7 @@ import {
 } from "./credential.mjs";
 import {
   CSP_REPORT_PATH,
+  isCspReportPath,
   readCspReport,
   securityHeaders,
   serveStatic,
@@ -130,7 +131,7 @@ const REMINT_BELOW_SECONDS = 20;
 // EE's workspace envelope version: a hidden feature's 404 is the body EE gives an app that is not offered.
 const WORKSPACE_SCHEMA_VERSION = "omega-workspace/v1";
 const EXPOSED_HEADERS =
-  "retry-after, server-timing, x-request-id, x-upstream-request-id, etag, x-omega-operation-id, x-omega-receipt-id, x-omega-idempotency-key, content-disposition";
+  "retry-after, server-timing, x-request-id, x-upstream-request-id, etag, x-omega-operation-id, x-omega-receipt-id, x-omega-idempotency-key, content-disposition, mcp-protocol-version, mcp-session-id";
 
 // OME-609. A request Node's HTTP parser refuses (a control byte in a header, an unknown method,
 // Transfer-Encoding with Content-Length, headers over the limit) never reaches `dispatch`. Node's
@@ -296,7 +297,7 @@ function corsHeaders(request, config) {
     "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true",
     "access-control-allow-headers":
-      "authorization, content-type, idempotency-key, if-match, if-none-match, last-event-id, x-api-key, x-secret-key, x-organization-id, x-workspace-id, traceparent, tracestate, x-omega-event-id, x-omega-timestamp, x-omega-trigger-signature",
+      "authorization, content-type, idempotency-key, if-match, if-none-match, last-event-id, mcp-protocol-version, mcp-session-id, x-api-key, x-secret-key, x-organization-id, x-workspace-id, traceparent, tracestate, x-omega-event-id, x-omega-timestamp, x-omega-trigger-signature",
     "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
     "access-control-expose-headers": EXPOSED_HEADERS,
     "timing-allow-origin": origin,
@@ -741,7 +742,7 @@ async function handle(
       preflightPath !== null &&
       !PROBE_PATHS.includes(preflight.path) &&
       !PROBE_PATHS.includes(preflightPath) &&
-      !(isConsole && preflight.path === CSP_REPORT_PATH)
+      !(isConsole && isCspReportPath(preflight.path))
     ) {
       let decision = decidePreflight(preflightPath, manifest);
       if (!decision.allowed && decision.reason === "route_not_in_manifest") {
@@ -825,7 +826,7 @@ async function handle(
   }
   if (
     isConsole &&
-    target.path === CSP_REPORT_PATH &&
+    isCspReportPath(target.path) &&
     request.method === "POST"
   ) {
     const report = await readCspReport(request);

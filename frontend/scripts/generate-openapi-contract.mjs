@@ -28,9 +28,17 @@ const readQueryRoutesPath = path.join(
   "contracts",
   "read-query-routes.generated.ts",
 );
+const strictBodyPath = path.join(
+  frontendRoot,
+  "src",
+  "api",
+  "contracts",
+  "strict-body.generated.js",
+);
 
 const swagger = JSON.parse(fs.readFileSync(swaggerPath, "utf8"));
 const neededDefinitionNames = new Set();
+const bodyDefinitionNames = new Set();
 
 function definitionName(ref) {
   const match = String(ref || "").match(/^#\/definitions\/(.+)$/);
@@ -46,6 +54,48 @@ function collectRefs(schema) {
   const name = definitionName(schema.$ref);
   if (name) neededDefinitionNames.add(name);
   Object.values(schema).forEach(collectRefs);
+}
+
+function collectBodyRefs(schema) {
+  if (!schema || typeof schema !== "object") return;
+  if (Array.isArray(schema)) {
+    schema.forEach(collectBodyRefs);
+    return;
+  }
+  const name = definitionName(schema.$ref);
+  if (name) bodyDefinitionNames.add(name);
+  Object.values(schema).forEach(collectBodyRefs);
+}
+
+const BODY_SCHEMA_KEYS = new Set([
+  "$ref",
+  "additionalProperties",
+  "items",
+  "properties",
+  "type",
+]);
+
+function compactBodySchema(schema) {
+  if (!schema || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) return schema.map(compactBodySchema);
+
+  const compact = {};
+  for (const key of BODY_SCHEMA_KEYS) {
+    if (!Object.hasOwn(schema, key)) continue;
+    if (key === "properties") {
+      compact.properties = Object.fromEntries(
+        Object.entries(schema.properties || {}).map(([name, value]) => [
+          name,
+          compactBodySchema(value),
+        ]),
+      );
+    } else if (key === "items" || key === "additionalProperties") {
+      compact[key] = compactBodySchema(schema[key]);
+    } else {
+      compact[key] = schema[key];
+    }
+  }
+  return compact;
 }
 
 const DOC_METADATA_KEYS = new Set(["title", "description"]);
@@ -156,7 +206,10 @@ Object.keys(swagger.paths || {})
           ]),
       );
 
-      if (bodyParameter?.schema) collectRefs(bodyParameter.schema);
+      if (bodyParameter?.schema) {
+        collectRefs(bodyParameter.schema);
+        collectBodyRefs(bodyParameter.schema);
+      }
       Object.values(queryParameters).forEach((parameter) =>
         collectRefs(parameter.schema),
       );
@@ -165,16 +218,18 @@ Object.keys(swagger.paths || {})
       methods[method] = {
         operationId: operation.operationId || null,
         ...(operation["x-read-query-post"] && { readQueryPost: true }),
-        runtimeRequestValidation: Boolean(
-          operation["x-runtime-request-validation"],
-        ),
-        runtimeResponseValidation: Boolean(
-          operation["x-runtime-response-validation"],
-        ),
-        requestBody: bodyParameter?.schema
-          ? stripDocMetadata(bodyParameter.schema)
-          : null,
-        queryParameters,
+        // What an operation doesn't have is left out: with thousands of them,
+        // writing it out took the file to its size budget.
+        ...(operation["x-runtime-request-validation"] && {
+          runtimeRequestValidation: true,
+        }),
+        ...(operation["x-runtime-response-validation"] && {
+          runtimeResponseValidation: true,
+        }),
+        ...(bodyParameter?.schema && {
+          requestBody: stripDocMetadata(bodyParameter.schema),
+        }),
+        ...(Object.keys(queryParameters).length && { queryParameters }),
         responses,
       };
     });
@@ -212,6 +267,78 @@ if (danglingDefinitions.length > 0) {
   );
   process.exit(1);
 }
+
+const bodyDefinitions = {};
+const danglingBodyDefinitions = [];
+const bodyPending = [...bodyDefinitionNames].sort();
+while (bodyPending.length) {
+  const name = bodyPending.shift();
+  if (bodyDefinitions[name]) continue;
+  const definition = swagger.definitions?.[name];
+  if (!definition) {
+    danglingBodyDefinitions.push(name);
+    continue;
+  }
+  bodyDefinitions[name] = compactBodySchema(definition);
+
+  const before = bodyDefinitionNames.size;
+  collectBodyRefs(definition);
+  if (bodyDefinitionNames.size !== before) {
+    [...bodyDefinitionNames]
+      .filter(
+        (nextName) =>
+          !bodyDefinitions[nextName] && !bodyPending.includes(nextName),
+      )
+      .sort()
+      .forEach((nextName) => bodyPending.push(nextName));
+  }
+}
+
+if (danglingBodyDefinitions.length > 0) {
+  console.error(
+    `api_contracts/openapi/swagger.json contains ${danglingBodyDefinitions.length} dangling body #/definitions/ reference(s): ${danglingBodyDefinitions.sort().join(", ")}`,
+  );
+  process.exit(1);
+}
+
+const bodyPaths = Object.keys(endpoints).map((pathName) => [
+  pathName,
+  Object.keys(endpoints[pathName]).sort(),
+]);
+const requestBodies = Object.fromEntries(
+  Object.entries(endpoints)
+    .map(([pathName, methods]) => [
+      pathName,
+      Object.fromEntries(
+        Object.entries(methods)
+          .filter(([, operation]) => operation.requestBody)
+          .map(([method, operation]) => [
+            method,
+            compactBodySchema(operation.requestBody),
+          ]),
+      ),
+    ])
+    .filter(([, methods]) => Object.keys(methods).length > 0),
+);
+
+const formatBodyPaths = (paths) =>
+  `[\n${paths
+    .map(
+      ([pathName, methods]) =>
+        `    [${JSON.stringify(pathName)}, ${JSON.stringify(methods)}]`,
+    )
+    .join(",\n")}\n  ]`;
+
+const strictBody = `// DO NOT EDIT THIS FILE DIRECTLY.
+// Generated from ../../../../api_contracts/openapi/swagger.json.
+// This compact manifest keeps request-body field checks out of page bundles.
+
+export const STRICT_BODY_CONTRACT = Object.freeze({
+  "paths": ${formatBodyPaths(bodyPaths)},
+  "requestBodies": ${formatObjectEntries(requestBodies)},
+  "definitions": ${formatObjectEntries(bodyDefinitions)}
+});
+`;
 
 const contract = {
   generatedFrom: "api_contracts/openapi/swagger.json",
@@ -317,6 +444,7 @@ const readQueryRoutesBody = await prettier.format(readQueryRoutesRawBody, {
 const outputs = [
   [outputPath, body],
   [readQueryRoutesPath, readQueryRoutesBody],
+  [strictBodyPath, strictBody],
 ];
 
 if (process.argv.includes("--check")) {

@@ -212,18 +212,30 @@ class Command(BaseCommand):
         self.stdout.write(
             "  C. Dropping the CH legacy chain via CH25_DROP_LEGACY_CDC_CHAIN boot path..."
         )
-        try:
-            from tracer.services.clickhouse.client import get_clickhouse_client
-            from tracer.services.clickhouse.schema import (
-                get_legacy_chain_drop_statements,
-            )
+        from tracer.services.clickhouse.client import get_clickhouse_client
+        from tracer.services.clickhouse.schema import (
+            get_legacy_chain_drop_statements,
+        )
 
+        chain = get_legacy_chain_drop_statements()
+        dropped = 0
+        try:
             ch = get_clickhouse_client()
-            for name, ddl in get_legacy_chain_drop_statements():
+            for name, ddl in chain:
                 ch.execute(ddl)
+                dropped += 1
                 self.stdout.write(f"     dropped {name}")
         except Exception as e:
-            self.stderr.write(f"     CH legacy-chain drop skipped: {e}")
+            # Stop here, never skip ahead: each view goes before the table it
+            # writes to, and a view left without that table fails every insert
+            # into its source.
+            remaining = ", ".join(name for name, _ in chain[dropped:])
+            raise SystemExit(
+                f"ABORT: step C stopped after {dropped} of {len(chain)} objects: {e}\n"
+                f"Still to drop: {remaining}\n"
+                "Fix the cause and re-run --execute --yes; objects already dropped "
+                "are skipped."
+            ) from e
         self.stdout.write(
             self.style.SUCCESS(
                 "Reversible cutover done. Soak, watch span volume + collector dead-letters, then "

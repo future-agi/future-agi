@@ -16,6 +16,7 @@ STAGE_READING_SOURCES = STATUS_READING_SOURCES
 STAGE_APPLYING_SOURCES = STATUS_APPLYING_SOURCES
 STAGE_SOURCE_READ_FAILED = "source_read_failed"
 STAGE_SOURCE_NEEDS_REPAIR = "source_needs_repair"
+STAGE_CANCELLING = "cancelling"
 # A design waits for a person: the design review's, or an adaptation's in review, until it is approved.
 STATUS_AWAITING_APPROVAL = "awaiting_approval"
 # How agent-learning-kit's adaptation workbench opens its approval question (`approval_question`).
@@ -104,3 +105,7 @@ NON_BEHAVIOURAL_SCENARIO_FIELDS: frozenset[str] = frozenset(
 # where the browser can make one, else another short random key.
 FIT_PROGRESS_ID_CHARS = r"[A-Za-z0-9_-]{1,64}"
 FIT_PROGRESS_ID_PATTERN = rf"^{FIT_PROGRESS_ID_CHARS}$"
+
+# What a hand edit of an environment's contract changes, and how.
+HAND_EDIT_KINDS = ("rule", "use_case", "objective", "tool")
+HAND_EDIT_OPS = ("add", "edit", "remove")

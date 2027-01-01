@@ -52,25 +52,28 @@ func prepareInspectionContract(ctx context.Context, rc *models.RequestContext, c
 	if rc.Inspection == nil {
 		rc.Inspection = models.NewInspectionState(contract)
 	}
-	if rc.GuardrailInputUnsupported != "" {
-		return
-	}
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
-	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
-	}
-	if completeTextRequest(request) {
-		rc.Inspection.Complete(models.InspectionInput, request)
-	}
+	rc.AfterSelectedGuardrailRequest(func() {
+		if rc.GuardrailInputUnsupported != "" {
+			return
+		}
+		request := rc.Request
+		if rc.GuardrailRequest != nil {
+			request = rc.GuardrailRequest
+		}
+		if rc.SelectedGuardrailRequest() != nil {
+			request = rc.SelectedGuardrailRequest()
+		}
+		if completeTextRequest(request) {
+			rc.Inspection.Complete(models.InspectionInput, request)
+		}
+	})
 }
 
 // completeOutputInspection records a complete output payload receipt on
 // rc.Inspection before post-stage guardrails evaluate key-scoped output checks.
+// It records nothing for a key without a policy.
 func completeOutputInspection(rc *models.RequestContext) {
-	if rc == nil || rc.Inspection == nil || rc.GuardrailOutputUnsupported != "" {
+	if rc == nil || rc.Inspection == nil || rc.GuardrailOutputUnsupported != "" || rc.KeyHasNoPolicy() {
 		return
 	}
 	response := rc.Response
@@ -86,8 +89,13 @@ func completeOutputInspection(rc *models.RequestContext) {
 }
 
 func chatOperationFor(rc *models.RequestContext) string {
-	if rc != nil && rc.EndpointType == "anthropic_messages" {
-		return "anthropic.messages"
+	if rc != nil {
+		switch rc.EndpointType {
+		case "anthropic_messages":
+			return "anthropic.messages"
+		case "responses":
+			return "responses.create"
+		}
 	}
 	return "chat.completions"
 }

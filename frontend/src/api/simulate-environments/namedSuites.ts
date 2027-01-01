@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { getApiErrorData, getApiErrorStatus } from "src/utils/apiError";
+import { isShowableText } from "src/utils/safeMessage";
 import { apiPath } from "src/api/contracts/api-surface";
 import type {
   HarnessNamedSuiteApi,
@@ -76,11 +78,42 @@ export function behindLatestKeysOf(suite: NamedSuite): string[] {
   );
 }
 
+/**
+ * Extracts a user-facing server error message (for example an HTTP 409
+ * duplicate suite name refusal) from either an AxiosError or the unwrapped
+ * custom error rejected by `src/utils/axios`, collapsing 5xx, transport, or
+ * non-showable payloads to `fallback`.
+ */
+export function namedSuiteErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  const data = getApiErrorData(error);
+  const status = getApiErrorStatus(error);
+  if (
+    data.transportCode === "ERR_NETWORK" ||
+    (status !== null && status >= 500)
+  ) {
+    return fallback;
+  }
+  const candidate = [data.message, data.detail].find(
+    (value): value is string =>
+      typeof value === "string" && value.trim().length > 0,
+  );
+  const trimmed = candidate?.trim() ?? "";
+  if (trimmed && isShowableText(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
+}
+
 export async function listNamedSuites(
   environmentId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<NamedSuite[]> {
   const response = await axios.get<NamedSuiteListResponse>(
     namedSuitesPath(environmentId),
+    { signal },
   );
   return response.data.suites;
 }
@@ -122,7 +155,8 @@ export function useNamedSuites(
   const { enabled = true } = options;
   return useQuery({
     queryKey: namedSuitesKey(environmentId ?? ""),
-    queryFn: () => listNamedSuites(environmentId as string),
+    queryFn: ({ signal }) =>
+      listNamedSuites(environmentId as string, { signal }),
     enabled: Boolean(environmentId) && enabled,
     staleTime: 30_000,
     retry: false,

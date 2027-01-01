@@ -94,12 +94,19 @@ afterEach(() => {
   client.clear();
 });
 
-async function startUpload() {
-  const view = render(
-    <QueryClientProvider client={client}>
-      <UploadFileModal open onClose={mocks.close} refreshGrid={mocks.refresh} />
-    </QueryClientProvider>,
-  );
+const modal = (props) => (
+  <QueryClientProvider client={client}>
+    <UploadFileModal
+      open
+      onClose={mocks.close}
+      refreshGrid={mocks.refresh}
+      {...props}
+    />
+  </QueryClientProvider>
+);
+
+async function startUpload(props) {
+  const view = render(modal(props));
   fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "Import test" },
   });
@@ -113,6 +120,76 @@ async function startUpload() {
 
 const createdMessages = () =>
   mocks.notify.mock.calls.filter(([message]) => message.startsWith("Created"));
+
+const CLOSE_LABEL = "Close, the import continues";
+/** The server has taken the file and is importing it. */
+const importRunning = () =>
+  waitFor(() =>
+    expect(screen.getByRole("button", { name: CLOSE_LABEL })).toBeEnabled(),
+  );
+
+describe("leaving the window while the server imports", () => {
+  beforeEach(() => {
+    progress = { processing_status: "queued", is_processing: true };
+  });
+
+  it("locks the window only while the file itself is sent", async () => {
+    let accept;
+    mocks.post.mockReturnValue(
+      new Promise((resolve) => {
+        accept = resolve;
+      }),
+    );
+    await startUpload();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: "Close upload" })).toBeDisabled();
+
+    accept({ data: { result: { dataset_id: "dataset-1", ...progress } } });
+    await importRunning();
+    expect(screen.getByRole("button", { name: "Close upload" })).toBeEnabled();
+  });
+
+  it.each([CLOSE_LABEL, "Close upload"])(
+    "%s closes it, refreshes the list and never navigates later",
+    async (closeButton) => {
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      const onDone = vi.fn();
+      const view = await startUpload({ onDone });
+      await importRunning();
+
+      fireEvent.click(screen.getByRole("button", { name: closeButton }));
+      expect(mocks.close).toHaveBeenCalledOnce();
+      expect(onDone).toHaveBeenCalledOnce();
+      expect(mocks.refresh).toHaveBeenCalledOnce();
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["develop", "dataset-list"],
+      });
+
+      view.rerender(modal({ open: false, onDone }));
+      progress = { processing_status: "completed", is_completed: true };
+      await client.invalidateQueries();
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(createdMessages()).toHaveLength(0);
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      expect(mocks.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("opens the dataset that is being imported", async () => {
+    await startUpload();
+    await importRunning();
+    fireEvent.click(screen.getByRole("button", { name: "Open the dataset" }));
+    expect(mocks.close).toHaveBeenCalledOnce();
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
+        "/dashboard/develop/dataset-1?tab=data",
+      ),
+    );
+    expect(createdMessages()).toHaveLength(0);
+  });
+});
 
 describe("upload completion lifecycle", () => {
   it("keeps the upload pending through automatic retries and completes once", async () => {
@@ -130,7 +207,8 @@ describe("upload completion lifecycle", () => {
     );
     expect(screen.getByLabelText("Name")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Import 1 row" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByText("Creating 1 row…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: CLOSE_LABEL })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Import 1 row" }));
     expect(mocks.post).toHaveBeenCalledTimes(1);
     const query = client.getQueryCache().find({
@@ -153,6 +231,26 @@ describe("upload completion lifecycle", () => {
     );
     expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(mocks.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a CSV whose quote is never closed and names its line", async () => {
+    mocks.content = 'a,b\n"unclosed,1\nx,2\n';
+    render(modal());
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Import test" },
+    });
+    fireEvent.click(screen.getByText("Choose fixture"));
+
+    expect((await screen.findByTestId("upload-problem")).textContent).toBe(
+      "The CSV has a quote that is never closed. Correct the file and upload it again; no rows will be imported.",
+    );
+    expect(
+      screen.getByText("Line 2: This quote is never closed"),
+    ).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: /^Import/ });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 
   it("blocks malformed CSV before sending the original file", async () => {
@@ -179,6 +277,22 @@ describe("upload completion lifecycle", () => {
     expect(screen.queryByText(/will be skipped/)).toBeNull();
     fireEvent.click(submit);
     expect(mocks.post).toHaveBeenCalledTimes(0);
+  });
+
+  it("warns about a repeated column name and still imports the file", async () => {
+    mocks.content = "id,name,name\n1,Ann,Lee\n";
+    await startUpload();
+
+    expect(screen.getByTestId("upload-warning")).toHaveTextContent(
+      'The repeated ones are imported as "name_1".',
+    );
+    expect(screen.queryByTestId("upload-problem")).toBeNull();
+    const preview = within(screen.getByRole("table", { name: "File preview" }));
+    expect(
+      preview.getAllByRole("cell").map((cell) => cell.textContent),
+    ).toEqual(["1", "1", "Ann", "Lee"]);
+    const file = mocks.post.mock.calls[0][1].get("file");
+    expect(await file.text()).toBe(mocks.content);
   });
 
   it("imports ordinary and smart-quoted CSV rows", async () => {
@@ -315,10 +429,6 @@ describe("upload completion lifecycle", () => {
       const invalidate = vi.spyOn(client, "invalidateQueries");
       const view = await startUpload();
       await waitFor(() => expect(mocks.get).toHaveBeenCalled());
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-      expect(
-        screen.getByRole("button", { name: "Close upload" }),
-      ).toBeDisabled();
 
       progress = {
         processing_status: "completed",

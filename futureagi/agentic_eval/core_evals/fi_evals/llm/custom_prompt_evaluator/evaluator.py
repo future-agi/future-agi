@@ -33,8 +33,24 @@ from agentic_eval.core.utils.jinja_utils import (
     replace_placeholders_literally,
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
+from agentic_eval.core.utils.judged_examples import (
+    is_judged_example,
+    judged_examples_section,
+)
 from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.reasoning_capabilities import (
+    JUDGE_MAX_TOKENS_RANGE as _JUDGE_MAX_TOKENS_RANGE,
+)
+from agentic_eval.core.utils.reasoning_capabilities import (
+    JUDGE_MODEL_PARAM_KEYS as _JUDGE_MODEL_PARAM_KEYS,
+)
+from agentic_eval.core.utils.reasoning_capabilities import (
+    JUDGE_TEMPERATURE_RANGE as _JUDGE_TEMPERATURE_RANGE,
+)
+from agentic_eval.core.utils.reasoning_capabilities import (
+    parse_reasoning_effort,
+)
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
@@ -123,9 +139,7 @@ def _spaced_field_position_error(
 # Judge model generation parameters a binding may set in
 # ``run_config.model_params``. Only keys the judge call actually sends are
 # accepted; keep in sync with frontend/src/sections/evals/utils/judgeModelParams.js.
-JUDGE_MODEL_PARAM_KEYS = ("temperature", "max_tokens")
-_JUDGE_TEMPERATURE_RANGE = (0.0, 2.0)
-_JUDGE_MAX_TOKENS_RANGE = (1, 65536)
+JUDGE_MODEL_PARAM_KEYS = _JUDGE_MODEL_PARAM_KEYS
 
 
 def judge_model_params(raw) -> dict:
@@ -155,6 +169,9 @@ def judge_model_params(raw) -> dict:
         and _JUDGE_MAX_TOKENS_RANGE[0] <= max_tokens <= _JUDGE_MAX_TOKENS_RANGE[1]
     ):
         params["max_tokens"] = max_tokens
+    reasoning_effort = parse_reasoning_effort(raw.get("reasoning_effort"))
+    if reasoning_effort is not None:
+        params["reasoning_effort"] = reasoning_effort
     return params
 
 
@@ -211,11 +228,22 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
         self.template_format = kwargs.get("template_format", "mustache")
         self._is_turing = ModelConfigs.is_turing(model) if model else False
+        self._is_protect = ModelConfigs.is_protect(model) if model else False
         # A binding's judge model params (run_config.model_params). Future
         # AGI's built-in judges run with their own fixed settings, so the
         # override applies to provider models only.
+        raw_model_params = kwargs.get("model_params")
+        merged_raw_params: Any = raw_model_params
+        if kwargs.get("reasoning_effort") is not None:
+            merged_dict = (
+                dict(raw_model_params) if isinstance(raw_model_params, dict) else {}
+            )
+            merged_dict["reasoning_effort"] = kwargs["reasoning_effort"]
+            merged_raw_params = merged_dict
         generation_params = (
-            {} if self._is_turing else judge_model_params(kwargs.get("model_params"))
+            {}
+            if (self._is_turing or self._is_protect)
+            else judge_model_params(merged_raw_params)
         )
 
         super().__init__(
@@ -726,6 +754,10 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             system_content = (
                 (system_content or "") + "\n\n" + GT_CALIBRATION_INSTRUCTION
             )
+        judged_examples = judged_examples_section(self._few_shot_examples)
+        if judged_examples:
+            # Appended after rendering: an example's own braces stay text.
+            system_content = f"{system_content or ''}\n\n{judged_examples}".strip()
 
         messages = [
             {
@@ -741,9 +773,11 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             media_block_count=len(media_blocks),
         )
 
-        # Add few-shot examples as user/assistant message pairs
+        # Add plain few-shot examples as user/assistant message pairs
         if self._few_shot_examples:
             for example in self._few_shot_examples:
+                if is_judged_example(example):
+                    continue  # Already in the system message, with its verdict
                 if example.get("input"):
                     messages.append({"role": "user", "content": example["input"]})
                 if example.get("output"):

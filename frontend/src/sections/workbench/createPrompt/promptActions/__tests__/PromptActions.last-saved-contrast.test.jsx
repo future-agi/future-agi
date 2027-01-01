@@ -6,7 +6,7 @@ import {
   getContrastRatio,
 } from "@mui/material/styles";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -91,6 +91,44 @@ function renderHeader(theme) {
     </ThemeProvider>,
   );
 }
+
+// The width the page reports to MUI's useMediaQuery (jsdom has no layout).
+const realMatchMedia = window.matchMedia;
+function setWidth(width) {
+  window.matchMedia = (query) => {
+    const max = /max-width:\s*([\d.]+)px/.exec(query);
+    const min = /min-width:\s*([\d.]+)px/.exec(query);
+    return {
+      matches:
+        (!max || width <= Number(max[1])) && (!min || width >= Number(min[1])),
+      media: query,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+  };
+}
+
+// At 390 px Run Prompt sat at x = 514, in a page that hides what sticks out.
+describe("Prompt editor header by screen width", () => {
+  afterEach(() => {
+    window.matchMedia = realMatchMedia;
+  });
+
+  it.each([
+    [390, "wrap"],
+    [1440, "nowrap"],
+  ])("at %i px the title and button rows are set to %s", (width, wrap) => {
+    setWidth(width);
+    renderHeader(appTheme("light"));
+    const header = screen.getByTestId("prompt-header");
+    const buttons = header.lastElementChild;
+    expect(buttons).toContainElement(screen.getByText("Run Prompt"));
+    expect(getComputedStyle(header).flexWrap).toBe(wrap);
+    expect(getComputedStyle(buttons).flexWrap).toBe(wrap);
+  });
+});
 
 describe("Prompt editor Last saved line", () => {
   it.each(["light", "dark"])("reads at 4.5:1 or better in %s", (mode) => {

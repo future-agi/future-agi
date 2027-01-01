@@ -1,5 +1,6 @@
 /* eslint-disable no-restricted-syntax -- ds: data colours (span-type encodings) */
 import { isIncompleteCost, monetaryCostLabel } from "./common";
+import { isFilterableAgentNode } from "./graphFilterUtils";
 /**
  * AgentGraph — Aggregate agent DAG visualization
  *
@@ -222,6 +223,7 @@ const handleStyle = {
 export const AgentNode = ({ data }) => {
   const color = getColor(data.type);
   const isSentinel = data.type === "start" || data.type === "end";
+  const isFilterable = isFilterableAgentNode(data);
   const isStart = data.type === "start";
   const isEnd = data.type === "end";
   const isVertical = data._direction === "TB";
@@ -566,16 +568,16 @@ export const AgentNode = ({ data }) => {
             },
             minWidth: isSentinel ? 44 : 80,
             justifyContent: isSentinel ? "center" : "flex-start",
-            cursor: isSentinel ? "default" : "pointer",
+            cursor: isFilterable ? "pointer" : "default",
             // Ghosts read as semi-transparent without losing the badge.
             opacity: isGhost ? 0.6 : isDimmed ? 0.3 : 1,
             transition: "all 150ms ease",
-            "&:hover": isSentinel
-              ? {}
-              : {
+            "&:hover": isFilterable
+              ? {
                   boxShadow: `0 0 0 2px ${diffRingColor ?? color.border}`,
                   opacity: 1,
-                },
+                }
+              : {},
           }}
         >
           {/* Diff badge (top-right) — only rendered when this node was tagged
@@ -638,7 +640,8 @@ export const AgentNode = ({ data }) => {
               <Typography
                 sx={{ fontSize: 11, color: "text.disabled", lineHeight: 1 }}
               >
-                {data.span_count.toLocaleString()} spans
+                {data.span_count.toLocaleString()}{" "}
+                {data.span_count === 1 ? "span" : "spans"}
               </Typography>
             )}
           </Box>
@@ -1160,6 +1163,7 @@ const AgentGraphInner = ({
   data,
   isLoading,
   isError,
+  refusal,
   pollingPaused,
   direction = "LR",
   onNodeClick,
@@ -1285,7 +1289,8 @@ const AgentGraphInner = ({
         }}
       >
         <Typography variant="body2" sx={{ fontSize: 11 }}>
-          We couldn&apos;t load the agent graph. Please retry in a moment.
+          {refusal ||
+            "We couldn't load the agent graph. Please retry in a moment."}
         </Typography>
       </Box>
     );
@@ -1397,11 +1402,7 @@ const AgentGraphInner = ({
         elementsSelectable={false}
         zoomOnScroll={false}
         onNodeClick={(_, node) => {
-          if (
-            node.data?.type !== "start" &&
-            node.data?.type !== "end" &&
-            onNodeClick
-          ) {
+          if (isFilterableAgentNode(node?.data) && onNodeClick) {
             onNodeClick(node.data);
           }
         }}
@@ -1426,6 +1427,7 @@ AgentGraphInner.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,
@@ -1454,6 +1456,7 @@ AgentGraph.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,

@@ -45,7 +45,15 @@ from simulate.models import (
 )
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_versioning import archives, hashing
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    LaunchOutdated,
+    attempt_superseded,
+    check_launch_cycle,
+    launch_cycle,
+    launch_superseded,
+    lock_environment_of,
+)
 from simulate.services.hosted_sandbox.base import SandboxCommandStep
 from simulate.services.hosted_sandbox.guest_files import (
     read_archive_to_spool,
@@ -95,6 +103,9 @@ _CERTIFY_REPORT_TIMEOUT_SECONDS = 15
 # certifies it so parallel repeats wait and reuse the sealed bundle instead of running
 # duplicate --certify-only sandboxes.
 CERTIFY_CLAIM_KEY = "certify_claim"
+# On an assembled run, the number of its last launch; on a claim, that of the launch
+# which made it.
+LAUNCH_NUMBER = "launch_number"
 DEFAULT_CERTIFY_CLAIM_TTL_SECONDS = 360
 DEFAULT_CERTIFY_WAIT_SECONDS = 5.0
 _RESET = {
@@ -144,7 +155,8 @@ class CertifyWaitRequired(Exception):
     """Another live launch is currently certifying this exact HarnessAssembledBundle row.
 
     Raised before attempt or sandbox creation so HostedHarnessGatewayWorkflow can sleep
-    without holding a worker thread or starting a duplicate certify sandbox.
+    without holding a worker thread or starting a duplicate certify sandbox. A launch
+    whose own claim lapsed meanwhile gets it as it registers, and deletes its sandbox.
     """
 
     def __init__(
@@ -160,6 +172,80 @@ class CertifyWaitRequired(Exception):
         super().__init__(
             f"waiting {wait_seconds:.1f}s for job {leader_job_id} to certify bundle {bundle_id}"
         )
+
+
+@dataclass
+class CertifyLaunch:
+    """One launch of a job, as its certification claim names it.
+
+    A launch claims first and registers its attempt later, when the job can have another
+    launch: a rerun's, or the retry of one whose worker went quiet. So the claim names
+    the attempt its launch will register, and only that launch, its attempt and their
+    cleanup act on it.
+    """
+
+    # The job's run and attempt number when the launch began, and the launch's own
+    # number, which orders it among the launches of its job (see _next_launch_number).
+    cycle: int
+    attempt_number: int
+    number: int
+    # None for a caller that only assembles the run: it joins the claim its job holds.
+    attempt_id: uuid.UUID | None = None
+    # The claim this launch wrote, until it releases it. Another launch may replace it
+    # on the bundle meanwhile, so the two are compared under the bundle's lock.
+    claim: dict[str, Any] | None = None
+
+    @classmethod
+    def begin(
+        cls, job: HostedHarnessJob, attempt_id: uuid.UUID | None = None
+    ) -> CertifyLaunch:
+        return cls(
+            cycle=launch_cycle(job),
+            attempt_number=job.current_attempt_number,
+            number=0 if attempt_id is None else _next_launch_number(job),
+            attempt_id=attempt_id,
+        )
+
+    def hold_claim(self, locked_job: HostedHarnessJob, extra_seconds: int = 0) -> None:
+        """Renew the claim this launch wrote, for its usual lease and ``extra_seconds``.
+        The caller has the job locked, and the environment ahead of it, and the bundle
+        is locked here, so what is read of its claim stands until the caller commits.
+
+        LaunchOutdated is raised once a later launch of the job claimed the bundle or
+        registered an attempt. A launch that has no claim of its own gives way as soon
+        as a later one has begun: what it registers can end the job.
+        CertifyWaitRequired is raised when the claim lapsed and another run certifies
+        the bundle, or has settled it: that is no failed launch, and the job's next one
+        waits for that run or reads its result.
+        """
+        bundle_id = locked_job.assembled_bundle_id
+        moved_on = locked_job.current_attempt_number != self.attempt_number
+        if bundle_id is not None and moved_on:
+            raise launch_superseded()
+        rows = HarnessAssembledBundle._base_manager.filter(
+            state=HarnessAssembledBundle.State.PENDING
+        )
+        rows = rows.filter(id=bundle_id) if bundle_id is not None else rows.none()
+        bundle = rows.select_for_update().first()
+        certificate = bundle.certificate if bundle is not None else None
+        if self.claim is None:
+            if _begun_since(self, locked_job):
+                raise launch_superseded()
+            if _claimed_since(self, certificate, locked_job):
+                raise launch_superseded()
+            return
+        held = _claim_of(certificate, locked_job)
+        if held is not None and not _same_claim(held, self.claim):
+            raise launch_superseded()
+        leader_id = _claim_is_active(certificate, locked_job)
+        if bundle is None or leader_id is not None:
+            raise CertifyWaitRequired(
+                bundle_id=str(bundle_id),
+                leader_job_id=leader_id or "",
+                wait_seconds=certify_wait_seconds(),
+            )
+        # Still its own, or lapsed and taken by a run that has given it up since.
+        self.claim = _extend_claim(bundle, self.claim, extra_seconds)
 
 
 def legacy_runtime(runtime: Any) -> bool:
@@ -242,7 +328,10 @@ def agent_bundle_hash(runtime: Any) -> str:
 
 def same_bundle_agent(agent_version_id: Any, other_id: Any, environment: Any) -> bool:
     """Whether two agent versions run the same bundles in ``environment``: a
-    value-only change does. A shared legacy row stands for the environment's facts."""
+    value-only change does. A shared legacy row stands for the environment's facts,
+    and a row a build recorded is none unless ``environment`` is the build made from
+    it."""
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if not agent_version_id or not other_id:
@@ -252,9 +341,12 @@ def same_bundle_agent(agent_version_id: Any, other_id: Any, environment: Any) ->
     runtimes = [
         effective_runtime(
             environment,
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version_id=version_id
-            ).first(),
+            lent_side_row(
+                environment,
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    agent_version_id=version_id
+                ).first(),
+            ),
         )
         for version_id in (agent_version_id, other_id)
     ]
@@ -1253,11 +1345,7 @@ _ENDED = (
     HostedHarnessJob.State.FAILED,
     HostedHarnessJob.State.CANCELED,
 )
-_INACTIVE_CLAIM_STATES = (
-    *_ENDED,
-    HostedHarnessJob.State.RETRY_WAIT,
-    HostedHarnessJob.State.PARKED,
-)
+_INACTIVE_CLAIM_STATES = (*_ENDED, HostedHarnessJob.State.PARKED)
 
 
 def _claim_is_active(
@@ -1297,13 +1385,20 @@ def _claim_is_active(
         return None
     owner = (
         HostedHarnessJob.no_workspace_objects.filter(id=owner_id)
-        .values_list("state", "cancel_requested_at")
+        .values_list("state", "cancel_requested_at", "current_attempt_number")
         .first()
     )
     if owner is None:
         return None
-    owner_state, cancel_requested_at = owner
-    if owner_state in _INACTIVE_CLAIM_STATES or cancel_requested_at is not None:
+    owner_state, cancel_requested_at, attempt_number = owner
+    if cancel_requested_at is not None:
+        return None
+    if owner_state == HostedHarnessJob.State.RETRY_WAIT:
+        # Also the state of a retry that is launching, until it registers: its claim is
+        # for the attempt after the one that failed.
+        claimed_for = int(claim.get("attempt_number") or 0)
+        return owner_id if claimed_for > attempt_number else None
+    if owner_state in _INACTIVE_CLAIM_STATES:
         return None
     return owner_id
 
@@ -1337,17 +1432,160 @@ def _sibling_certification_failure(
     )
 
 
+def _lock_job(job: HostedHarnessJob) -> HostedHarnessJob | None:
+    """Lock the run after its environment, ahead of the bundle that both write."""
+    lock_environment_of(job)
+    runs = HostedHarnessJob._base_manager.select_for_update()
+    locked: HostedHarnessJob | None = runs.filter(id=job.id).first()
+    return locked
+
+
+def _launch_count(job: HostedHarnessJob) -> int:
+    """The number of the last launch of ``job`` that had begun when it was read."""
+    return int((_assembly(job) or {}).get(LAUNCH_NUMBER) or 0)
+
+
+def _numbered(job: HostedHarnessJob, number: int) -> dict[str, Any]:
+    """The payload of ``job`` once its launch with ``number`` has begun."""
+    payload = job.payload or {}
+    assembly = {**(_assembly(job) or {}), LAUNCH_NUMBER: number}
+    metadata = {**(payload.get("metadata") or {}), "assembly": assembly}
+    return {**payload, "metadata": metadata}
+
+
+def _next_launch_number(job: HostedHarnessJob) -> int:
+    """The number of the launch that ``job`` was read for: above those of the launches
+    that began ahead of it, and above the claim that stands, whatever became of the
+    count. It is drawn under the job's lock, so no two launches draw at once, and
+    LaunchOutdated is raised when another launch drew one, or the job was queued again,
+    since ``job`` was read. A run that is not assembled claims no bundle, and its
+    launches have none (0)."""
+    if _assembly(job) is None:
+        return 0
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        check_launch_cycle(locked, launch_cycle(job))
+        last = _launch_count(locked)
+        if last > _launch_count(job):
+            raise launch_superseded()
+        bundle_id = locked.assembled_bundle_id
+        if bundle_id is not None:
+            certificate = (
+                HarnessAssembledBundle._base_manager.filter(id=bundle_id)
+                .values_list("certificate", flat=True)
+                .first()
+            )
+            claim = _claim_of(certificate, locked) or {}
+            last = max(last, int(claim.get(LAUNCH_NUMBER) or 0))
+        locked.payload = _numbered(locked, last + 1)
+        locked.save(update_fields=["payload", "updated_at"])
+    job.payload = _numbered(job, last + 1)
+    return last + 1
+
+
+def _claim_of(
+    certificate: Mapping[str, Any] | None, job: HostedHarnessJob
+) -> dict[str, Any] | None:
+    """The certification claim ``job`` holds, whichever of its launches made it."""
+    claim = (certificate or {}).get(CERTIFY_CLAIM_KEY)
+    if isinstance(claim, dict) and str(claim.get("job_id") or "") == str(job.id):
+        return claim
+    return None
+
+
+def _same_claim(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
+    """Whether both are one claim, however often it was renewed in between."""
+    return {**one, "expires_at": None} == {**other, "expires_at": None}
+
+
+def _extend_claim(
+    bundle: HarnessAssembledBundle, claim: Mapping[str, Any], extra_seconds: int = 0
+) -> dict[str, Any]:
+    """Write ``claim`` on the locked ``bundle`` again, with a full lease ahead of it."""
+    now = timezone.now()
+    expires_at = now + timedelta(seconds=certify_claim_ttl_seconds() + extra_seconds)
+    extended = {**claim, "expires_at": expires_at.isoformat()}
+    HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(
+        certificate={**(bundle.certificate or {}), CERTIFY_CLAIM_KEY: extended},
+        updated_at=now,
+    )
+    return extended
+
+
+def _of_another_launch(claim: Mapping[str, Any], attempt: Any) -> bool:
+    """Whether another launch than the one that registered ``attempt`` made ``claim``.
+    What an earlier attempt's launch left behind counts as none, and a claim that names
+    no attempt goes by the number it was made for."""
+    number = int(getattr(attempt, "attempt_number", 0) or 0)
+    claimed_for = int(claim.get("attempt_number") or 0)
+    if number <= 0 or claimed_for < number:
+        return False
+    named = claim.get("attempt_id")
+    return claimed_for > number if named is None else named != str(attempt.id)
+
+
+def _claimed_by_another_launch(
+    certificate: Mapping[str, Any] | None, job: HostedHarnessJob, attempt: Any
+) -> bool:
+    """Whether the bundle is claimed for another launch of the same job, so what
+    ``attempt`` found is not to be published over that claim."""
+    claim = _claim_of(certificate, job)
+    return claim is not None and _of_another_launch(claim, attempt)
+
+
+def _begun_since(launch: CertifyLaunch, locked_job: HostedHarnessJob) -> bool:
+    """Whether a later launch of the job than ``launch`` has begun, claimed or not."""
+    return launch.attempt_id is not None and _launch_count(locked_job) > launch.number
+
+
+def _claimed_since(
+    launch: CertifyLaunch, certificate: Mapping[str, Any] | None, job: HostedHarnessJob
+) -> bool:
+    """Whether a launch of ``job`` that began after ``launch`` claimed the bundle. The
+    attempt a claim names tells the two apart and their numbers order them: workers'
+    clocks can differ, and two launches can begin at one time."""
+    held = _claim_of(certificate, job)
+    if held is None or launch.attempt_id is None:
+        return False
+    if held.get("attempt_id") == str(launch.attempt_id):
+        return False
+    return int(held.get(LAUNCH_NUMBER) or 0) >= launch.number
+
+
+def _refuse_outdated_launch(
+    launch: CertifyLaunch,
+    locked_job: HostedHarnessJob | None,
+    certificate: Mapping[str, Any] | None,
+) -> None:
+    """Raise LaunchOutdated when the locked job was queued again or registered another
+    attempt since ``launch`` began, or when one that began later holds the claim."""
+    if locked_job is None or launch_cycle(locked_job) != launch.cycle:
+        raise LaunchOutdated(
+            "launch_cycle_superseded", "A newer run owns this launch", status_code=409
+        )
+    if locked_job.current_attempt_number != launch.attempt_number or _claimed_since(
+        launch, certificate, locked_job
+    ):
+        raise launch_superseded()
+
+
 def _claim_certify(
-    bundle_id: Any, job: HostedHarnessJob
+    bundle_id: Any, job: HostedHarnessJob, launch: CertifyLaunch | None = None
 ) -> tuple[HarnessAssembledBundle | None, str | None]:
-    """Atomically inspect or claim certification of ``bundle_id`` under its row lock.
+    """Atomically inspect or claim certification of ``bundle_id`` under its row lock and
+    its run's, so a launch that the run has moved past claims nothing (LaunchOutdated).
 
     Returns ``(bundle, leader_job_id)``. When ``leader_job_id`` is non-None, that live
     sibling owns the active claim and this caller should defer without launching a sandbox.
     When ``bundle.state == READY`` with an object key, returns ``(bundle, None)`` without
-    writing a claim so the caller upgrades immediately to a cache hit.
+    writing a claim so the caller upgrades immediately to a cache hit. A claim made here
+    is kept on ``launch``; one it only joined stays its own launch's to release.
     """
+    launch = launch or CertifyLaunch.begin(job)
     with transaction.atomic():
+        locked_job = _lock_job(job)
         bundle = (
             HarnessAssembledBundle._base_manager.select_for_update()
             .filter(id=bundle_id)
@@ -1357,6 +1595,7 @@ def _claim_certify(
             return None, None
         if bundle.state == HarnessAssembledBundle.State.READY and bundle.object_key:
             return bundle, None
+        _refuse_outdated_launch(launch, locked_job, bundle.certificate)
         sibling_failure = _sibling_certification_failure(bundle, job)
         if sibling_failure is not None:
             raise sibling_failure
@@ -1372,14 +1611,19 @@ def _claim_certify(
         if leader_id is not None:
             return bundle, leader_id
         expires_at = now + timedelta(seconds=certify_claim_ttl_seconds())
-        certificate = {
-            **(bundle.certificate or {}),
-            CERTIFY_CLAIM_KEY: {
+        claim = _claim_of(bundle.certificate, job)
+        joined = claim is not None and launch.attempt_id is None
+        if claim is None or not joined:
+            claim = {
                 "job_id": str(job.id),
+                "attempt_number": launch.attempt_number + 1,
+                LAUNCH_NUMBER: launch.number,
                 "claimed_at": now.isoformat(),
-                "expires_at": expires_at.isoformat(),
-            },
-        }
+            }
+            if launch.attempt_id is not None:
+                claim["attempt_id"] = str(launch.attempt_id)
+        claim = {**claim, "expires_at": expires_at.isoformat()}
+        certificate = {**(bundle.certificate or {}), CERTIFY_CLAIM_KEY: claim}
         updates: dict[str, Any] = {
             **(_RESET if was_failed else {}),
             "certificate": certificate,
@@ -1387,6 +1631,8 @@ def _claim_certify(
         }
         HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(**updates)
         bundle.certificate = certificate
+    if not joined:
+        launch.claim = claim
     logger.info(
         "harness_bundle_certify_claim",
         action="claimed",
@@ -1438,8 +1684,9 @@ def peek_certify_wait(job: HostedHarnessJob) -> CertifyWaitRequired | None:
     )
 
 
-def renew_certify_claim(job: HostedHarnessJob) -> bool:
+def renew_certify_claim(job: HostedHarnessJob, *, attempt: Any = None) -> bool:
     """Heartbeat the leader certification lease while certifying is still in progress.
+    ``attempt`` is the one certifying: the claim of another launch is not extended.
 
     Best-effort: logs on failure and never raises so polling continues unaffected.
     """
@@ -1461,7 +1708,7 @@ def renew_certify_claim(job: HostedHarnessJob) -> bool:
             if not isinstance(claim, dict):
                 return False
             owner_id = str(claim.get("job_id") or "")
-            if owner_id != str(job.id):
+            if owner_id != str(job.id) or _of_another_launch(claim, attempt):
                 if owner_id:
                     logger.info(
                         "harness_bundle_certify_claim",
@@ -1472,18 +1719,7 @@ def renew_certify_claim(job: HostedHarnessJob) -> bool:
                         bundle_id=str(bundle.id),
                     )
                 return False
-            now = timezone.now()
-            updated_claim = {
-                **claim,
-                "expires_at": (
-                    now + timedelta(seconds=certify_claim_ttl_seconds())
-                ).isoformat(),
-            }
-            certificate = {**bundle.certificate, CERTIFY_CLAIM_KEY: updated_claim}
-            HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(
-                certificate=certificate,
-                updated_at=now,
-            )
+            _extend_claim(bundle, claim)
         return True
     except Exception:  # noqa: BLE001 - best-effort heartbeat; TTL remains bounded
         logger.warning(
@@ -1496,11 +1732,31 @@ def renew_certify_claim(job: HostedHarnessJob) -> bool:
         return False
 
 
-def release_certify_claim(job: HostedHarnessJob) -> bool:
-    """Release this job's certification claim on a pending bundle if it still owns it."""
+def release_certify_claim(
+    job: HostedHarnessJob,
+    *,
+    launch: CertifyLaunch | None = None,
+    attempt: Any = None,
+    stopped: bool = False,
+) -> bool:
+    """Release this job's certification claim on a pending bundle if it still owns it.
+
+    A ``launch`` that has no attempt yet releases the claim it wrote and no other. A
+    poll or cleanup of an ``attempt`` releases the claim that attempt was launched with,
+    never one that another launch of the job made since. A job that has ended has no
+    launch left, so its claim is released whoever made it: the only case for a Stop
+    (``stopped``) that found no attempt. That is read under the job's lock, which
+    queueing it again and claiming both take. A caller that names none of them is ending
+    the job under that lock."""
     if job.assembled_bundle_id is None:
         return False
+    written = launch.claim if launch is not None else None
+    if launch is not None and written is None:
+        return False
     with transaction.atomic():
+        live_job = _lock_job(job) if attempt is not None or stopped else None
+        if live_job is not None and live_job.state in _ENDED:
+            live_job = None
         bundle = (
             HarnessAssembledBundle._base_manager.select_for_update()
             .filter(
@@ -1511,8 +1767,10 @@ def release_certify_claim(job: HostedHarnessJob) -> bool:
         )
         if bundle is None or not isinstance(bundle.certificate, dict):
             return False
-        claim = bundle.certificate.get(CERTIFY_CLAIM_KEY)
-        if not isinstance(claim, dict) or str(claim.get("job_id") or "") != str(job.id):
+        claim = _claim_of(bundle.certificate, job)
+        if claim is None or (written is not None and not _same_claim(claim, written)):
+            return False
+        if live_job is not None and not _releases(claim, attempt, live_job):
             return False
         remaining = {
             k: v for k, v in bundle.certificate.items() if k != CERTIFY_CLAIM_KEY
@@ -1531,10 +1789,37 @@ def release_certify_claim(job: HostedHarnessJob) -> bool:
     return True
 
 
-def release_certify_claim_best_effort(job: HostedHarnessJob) -> bool:
-    """Best-effort claim release for failure/cleanup paths; logs on error and never raises."""
+def _releases(
+    claim: Mapping[str, Any], attempt: Any, live_job: HostedHarnessJob
+) -> bool:
+    """Whether the end of ``attempt`` releases ``claim`` while its job goes on. One that
+    does not name the attempt is released only for the job's current attempt."""
+    if attempt is None:
+        return False
+    if claim.get("attempt_id") == str(attempt.id):
+        return True
+    number = int(attempt.attempt_number or 0)
+    return not (
+        _attempt_is_displaced(number, live_job) or _of_another_launch(claim, attempt)
+    )
+
+
+def release_certify_claim_best_effort(
+    job: HostedHarnessJob,
+    *,
+    launch: CertifyLaunch | None = None,
+    attempt: Any = None,
+    stopped: bool = False,
+) -> bool:
+    """Best-effort claim release for failure/cleanup paths; logs on error, never raises.
+    A ``launch`` has no claim from here on, whether it released it or had lost it."""
     try:
-        return release_certify_claim(job)
+        released = release_certify_claim(
+            job, launch=launch, attempt=attempt, stopped=stopped
+        )
+        if launch is not None:
+            launch.claim = None
+        return released
     except Exception:  # noqa: BLE001 - cleanup must not mask the primary outcome
         logger.warning(
             "harness_bundle_certify_claim",
@@ -1547,10 +1832,13 @@ def release_certify_claim_best_effort(job: HostedHarnessJob) -> bool:
 
 
 def _acquire_or_wait_certify(
-    bundle_id: Any, job: HostedHarnessJob, log: Mapping[str, Any]
+    bundle_id: Any,
+    job: HostedHarnessJob,
+    log: Mapping[str, Any],
+    launch: CertifyLaunch,
 ) -> HarnessAssembledBundle | None:
     """Claim certification for ``job``, return a newly-ready row, or raise ``CertifyWaitRequired``."""
-    claimed_bundle, leader_id = _claim_certify(bundle_id, job)
+    claimed_bundle, leader_id = _claim_certify(bundle_id, job, launch)
     if claimed_bundle is None:
         if runs_unsealed(job):
             raise assembly_unavailable()
@@ -1808,9 +2096,9 @@ def assembly_unavailable() -> HostedHarnessError:
 
 
 def _claim_or_reload(
-    bundle_id: Any, job: HostedHarnessJob, log: dict[str, Any]
+    bundle_id: Any, job: HostedHarnessJob, log: dict[str, Any], launch: CertifyLaunch
 ) -> tuple[HarnessAssembledBundle, bool, bool] | None:
-    reloaded = _acquire_or_wait_certify(bundle_id, job, log)
+    reloaded = _acquire_or_wait_certify(bundle_id, job, log, launch)
     if reloaded is None:
         return None
     ready = reloaded.state == HarnessAssembledBundle.State.READY and bool(
@@ -1820,7 +2108,10 @@ def _claim_or_reload(
 
 
 def _heal_provider_records(
-    bundle: HarnessAssembledBundle, job: HostedHarnessJob, log: dict[str, Any]
+    bundle: HarnessAssembledBundle,
+    job: HostedHarnessJob,
+    log: dict[str, Any],
+    launch: CertifyLaunch,
 ) -> tuple[HarnessAssembledBundle, bool, bool, dict[str, bytes] | None, bool] | None:
     """Check and optionally recertify a READY bundle for lost provider records.
 
@@ -1832,7 +2123,7 @@ def _heal_provider_records(
     if not lost_records:
         return bundle, True, False, checked_files, without_provider_records
     _recertify(bundle, (bundle.certificate or {}).get("recast"), job, heals=True)
-    step = _claim_or_reload(bundle.id, job, log)
+    step = _claim_or_reload(bundle.id, job, log, launch)
     if step is None:
         return None
     reloaded, ready, just_claimed = step
@@ -1883,13 +2174,16 @@ def _record_launch_assembly(
     job.bundle_digest = locked.bundle_digest
 
 
-def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
+def prepare_launch(
+    job: HostedHarnessJob, launch: CertifyLaunch | None = None
+) -> LaunchAssembly | None:
     """Point a pinned run at its assembled authoring archive, building it once.
 
     ``None`` keeps today's path: the run is not assembled, or it missed the cache while
     certifying is off and is pinned to the default pair; a run pinned off it, or to a
     default pair without a sealed bundle, raises ``assembly_unavailable``. The archive's
-    key is stored on the run, so a retry reuses it.
+    key is stored on the run, so a retry reuses it. A miss is claimed for ``launch``,
+    and that claim is released again when the archive cannot be built.
     """
     assembly = _assembly(job)
     if assembly is None:
@@ -1919,6 +2213,7 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
             raise assembly_unavailable()
         return None
     bundle: HarnessAssembledBundle = loaded_bundle
+    launch = launch or CertifyLaunch.begin(job)
     log = {
         "run_id": str(job.id),
         "environment_id": str(job.environment_id),
@@ -1934,7 +2229,7 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
     hit = bundle.state == HarnessAssembledBundle.State.READY and bool(bundle.object_key)
     claimed = False
     if not hit and certifies:
-        step = _claim_or_reload(bundle.id, job, log)
+        step = _claim_or_reload(bundle.id, job, log, launch)
         if step is None:
             return None
         bundle, hit, claimed = step
@@ -1982,7 +2277,7 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
         checked_files: dict[str, bytes] | None = None
         without_provider_records = False
         if hit and certify_enabled():
-            healed = _heal_provider_records(bundle, job, log)
+            healed = _heal_provider_records(bundle, job, log, launch)
             if healed is None:
                 return None
             bundle, hit, just_claimed, checked_files, without_provider_records = healed
@@ -2020,7 +2315,7 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                         return fallback()
                     certifies = True
                 else:
-                    step = _claim_or_reload(bundle.id, job, log)
+                    step = _claim_or_reload(bundle.id, job, log, launch)
                     if step is None:
                         return None
                     bundle, ready, just_claimed = step
@@ -2062,7 +2357,7 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
         )
     except BaseException:
         if claimed:
-            release_certify_claim_best_effort(job)
+            release_certify_claim_best_effort(job, launch=launch)
         raise
     logger.info("harness_bundle_cache", outcome=plan.outcome, composed=not built, **log)
     return plan
@@ -2370,6 +2665,18 @@ def certify_command(*, prove: bool = False, deadline_at: float | None = None) ->
 # --- fill ------------------------------------------------------------------------------
 
 
+def _attempt_is_displaced(attempt_number: int, locked_job: HostedHarnessJob) -> bool:
+    """Return True when ``attempt_number`` is behind the job's current or revoked
+    cutoff, or a launch has superseded that attempt."""
+    if attempt_number <= 0:
+        return False
+    current = int(getattr(locked_job, "current_attempt_number", 0) or 0)
+    revoked = int(getattr(locked_job, "credentials_revoked_through", 0) or 0)
+    if attempt_number < current or attempt_number <= revoked:
+        return True
+    return attempt_superseded(locked_job.id, attempt_number)
+
+
 def _set_fill_attempt(
     job: HostedHarnessJob, attempt_number: int, *, claim: bool
 ) -> bool:
@@ -2378,6 +2685,8 @@ def _set_fill_attempt(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
+        if claim and _attempt_is_displaced(attempt_number, locked):
+            return False
         payload = dict(locked.payload or {})
         metadata = dict(payload.get("metadata") or {})
         assembly = dict(metadata.get("assembly") or {})
@@ -2542,17 +2851,22 @@ def fill_bundle(
             id=job.assembled_bundle_id
         ).first()
         if bundle is None or bundle.state == HarnessAssembledBundle.State.READY:
-            # The run still records the bundle it certified.
+            # The run still records the bundle it certified unless this attempt
+            # has been displaced by a rerun, retry, or continuation.
             digest = manifest.get("digest")
             if isinstance(digest, str) and _BUNDLE_DIGEST.fullmatch(digest):
-                HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-                    bundle_digest=digest
-                )
+                with transaction.atomic():
+                    jobs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                    current_job = jobs.select_for_update().first()
+                    if current_job is not None and not _attempt_is_displaced(
+                        attempt_number, current_job
+                    ):
+                        jobs.update(bundle_digest=digest)
             logger.info("harness_bundle_cache", outcome="fill_skipped", **log)
             return
         paths = bundle_paths(manifest)
         if paths is None:
-            release_certify_claim_best_effort(job)
+            release_certify_claim_best_effort(job, attempt=attempt)
             logger.warning(
                 "harness_bundle_cache",
                 outcome="fill_skipped",
@@ -2567,7 +2881,7 @@ def fill_bundle(
         if packed.exit_code:
             # Packing the same files fails again, so the fill claim is kept, but release
             # the single-flight bundle lease so waiting siblings do not stall until TTL.
-            release_certify_claim_best_effort(job)
+            release_certify_claim_best_effort(job, attempt=attempt)
             logger.warning(
                 "harness_bundle_cache",
                 outcome="fill_skipped",
@@ -2592,7 +2906,7 @@ def fill_bundle(
             )
             return
         if not certifies_bundle(sealed):
-            release_certify_claim_best_effort(job)
+            release_certify_claim_best_effort(job, attempt=attempt)
             logger.warning(
                 "harness_bundle_cache",
                 outcome="fill_skipped",
@@ -2601,13 +2915,26 @@ def fill_bundle(
             )
             return
         digest, _ = manifest_facts(sealed)
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-            bundle_digest=digest
-        )
         body = archives.pack_archive(sealed)
         object_key = bundle_object_key(
             job.organization_id, bundle.job_id, bundle.assembly_key, body
         )
+        # Check displacement before uploading archive bytes so a displaced
+        # attempt does not stage an unneeded object.
+        if attempt_number > 0:
+            current_job = HostedHarnessJob.no_workspace_objects.filter(
+                id=job.id
+            ).first()
+            if current_job is not None and _attempt_is_displaced(
+                attempt_number, current_job
+            ):
+                logger.info(
+                    "harness_bundle_cache",
+                    outcome="fill_skipped",
+                    reason="attempt_displaced",
+                    **log,
+                )
+                return
         archives.put_archive(object_key, body)
         # What a row was certified again for stays on it, stamped with the harness that built it.
         # If this heal restored all kept provider target records, mark the row whole and settle the stamp.
@@ -2629,24 +2956,58 @@ def fill_bundle(
                     **heal_tried,
                     "harness": str(produced_harness),
                 }
-        filled = (
-            HarnessAssembledBundle._base_manager.filter(id=bundle.id)
-            .exclude(state=HarnessAssembledBundle.State.READY)
-            .update(
-                state=HarnessAssembledBundle.State.READY,
-                object_key=object_key,
-                sha256=archives.sha256_hex(body),
-                size=len(body),
-                bundle_digest=digest,
-                certificate={**certificate, **again},
-                certification_files=certification_files(sealed, object_key),
-                rl_certify_data=_sealed_rl_data(sealed, expected_bundle_digest=digest),
-                warnings=certify_warnings(sandbox),
-                built_by_attempt_id=attempt.id,
-                error=None,
-                updated_at=timezone.now(),
+        warnings = certify_warnings(sandbox)
+        # Guard post-I/O publication under the job lock so a displaced attempt
+        # never writes bundle_digest or marks the shared bundle READY, nor does one
+        # whose job already has another launch certifying the bundle.
+        with transaction.atomic():
+            lock_environment_of(job)
+            locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
             )
-        )
+            locked_bundle = (
+                HarnessAssembledBundle._base_manager.select_for_update()
+                .filter(id=bundle.id)
+                .first()
+            )
+            refused = None
+            if _attempt_is_displaced(attempt_number, locked_job):
+                refused = "attempt_displaced"
+            elif locked_bundle is not None and _claimed_by_another_launch(
+                locked_bundle.certificate, job, attempt
+            ):
+                refused = "claim_taken"
+            if refused is not None:
+                logger.info(
+                    "harness_bundle_cache",
+                    outcome="fill_skipped",
+                    reason=refused,
+                    **log,
+                )
+                return
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                bundle_digest=digest
+            )
+            filled = (
+                HarnessAssembledBundle._base_manager.filter(id=bundle.id)
+                .exclude(state=HarnessAssembledBundle.State.READY)
+                .update(
+                    state=HarnessAssembledBundle.State.READY,
+                    object_key=object_key,
+                    sha256=archives.sha256_hex(body),
+                    size=len(body),
+                    bundle_digest=digest,
+                    certificate={**certificate, **again},
+                    certification_files=certification_files(sealed, object_key),
+                    rl_certify_data=_sealed_rl_data(
+                        sealed, expected_bundle_digest=digest
+                    ),
+                    warnings=warnings,
+                    built_by_attempt_id=attempt.id,
+                    error=None,
+                    updated_at=timezone.now(),
+                )
+            )
         if filled:
             if (certificate.get("runtime") or {}).get("harness_version"):
                 cache.delete(f"harness-current-version:{job.organization_id}")
@@ -2679,11 +3040,13 @@ def mark_failed(
     failure: dict[str, Any],
     *,
     failed_actions: list[dict[str, str]] | None = None,
+    attempt: Any = None,
 ) -> None:
     """A rejected certify leaves its row failed with the actions it failed, so the next
     run rebuilds; a validation job's failure is marked as the validation's. A hit whose
     source check failed puts its row back to pending and forgets the job's memoised
-    launch, so the next attempt, a Resume included, certifies again or falls back.
+    launch, so the next attempt, a Resume included, certifies again or falls back. While
+    another launch of the job than ``attempt``'s certifies the row, it stays that one's.
     """
     from simulate.services.harness_versioning.validation import (
         FAILURE_SOURCE,
@@ -2694,8 +3057,21 @@ def mark_failed(
     assembly = _assembly(job)
     if assembly is None or job.assembled_bundle_id is None:
         return
+    attempt_number = (
+        int(getattr(attempt, "attempt_number", 0) or 0) if attempt is not None else 0
+    )
+    if attempt_number > 0:
+        current_job = HostedHarnessJob.no_workspace_objects.filter(id=job.id).first()
+        if current_job is not None and _attempt_is_displaced(
+            attempt_number, current_job
+        ):
+            return
     rows = HarnessAssembledBundle._base_manager.filter(id=job.assembled_bundle_id)
     if assembly.get("outcome") == "hit":
+        # The poll holds the job's lock, which a launch takes ahead of claiming.
+        certificate = rows.values_list("certificate", flat=True).first()
+        if _claimed_by_another_launch(certificate, job, attempt):
+            return
         # Only the object this run replayed; a newer fill stays.
         rows.filter(object_key=assembly.get("bundle_object_key")).update(
             **_RESET, updated_at=timezone.now()
@@ -2754,8 +3130,13 @@ def mark_failed(
             bundle = rows.select_for_update().first()
             if bundle is None or bundle.state == HarnessAssembledBundle.State.READY:
                 return
-            # A stale leader whose lease expired must not wipe another live leader's claim.
+            # A stale leader whose lease expired must not wipe another live leader's
+            # claim, nor an attempt the claim of its own job's next launch.
             leader_id = _claim_is_active(bundle.certificate, job)
+            if leader_id is None and _claimed_by_another_launch(
+                bundle.certificate, job, attempt
+            ):
+                leader_id = str(job.id)
             if leader_id is not None:
                 logger.info(
                     "harness_bundle_certify_claim",

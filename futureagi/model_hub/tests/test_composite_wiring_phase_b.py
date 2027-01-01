@@ -18,6 +18,7 @@ from model_hub.models.choices import (
     DatasetSourceChoices,
     OwnerChoices,
     SourceChoices,
+    StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import (
@@ -26,11 +27,15 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.models.evaluation import Evaluation, StatusChoices
+from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
 from model_hub.tasks.composite_runner import CompositeEvaluationRunner
 from model_hub.utils.composite_execution import (
     execute_composite_children_sync,
+    incomplete_composite_reason,
     resolve_child_weights,
 )
+from model_hub.views.experiment_runner import ExperimentRunner
+from tfc.utils.distributed_state import evaluation_tracker
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1267,8 +1272,233 @@ class TestCompositeAggregationEdgeCases:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def cancel_flags(monkeypatch):
+    """The ids holding a cancel flag, kept in memory instead of Redis."""
+    flags = set()
+    monkeypatch.setattr(
+        evaluation_tracker,
+        "should_cancel",
+        lambda eval_id, run_token=None: str(eval_id) in flags,
+    )
+    monkeypatch.setattr(
+        evaluation_tracker,
+        "clear_cancel_flag",
+        lambda eval_id: flags.discard(str(eval_id)),
+    )
+    return flags
+
+
+def _add_rows(row, input_column, count):
+    """``row`` plus ``count`` more rows with an input value."""
+    rows = [row]
+    for order in range(1, count + 1):
+        next_row = Row.objects.create(dataset=row.dataset, order=order)
+        Cell.objects.create(
+            dataset=row.dataset,
+            column=input_column,
+            row=next_row,
+            value=f"row {order}",
+            status=CellStatus.PASS.value,
+        )
+        rows.append(next_row)
+    return rows
+
+
+def _stop(metric, cancel_flags):
+    """What StopUserEvalView records: the cancel flag and the ERROR status."""
+    cancel_flags.add(str(metric.id))
+    UserEvalMetric.objects.filter(id=metric.id).update(status=StatusType.ERROR.value)
+
+
+def _status(metric):
+    return UserEvalMetric.objects.get(id=metric.id).status
+
+
 @pytest.mark.django_db
 class TestCompositeEvaluationRunner:
+    def test_retry_after_a_setup_failure_evaluates_every_row(
+        self, composite_metric, row, input_column, cancel_flags
+    ):
+        rows = _add_rows(row, input_column, 2)
+
+        with patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=_fake_run_eval_func,
+        ) as run_child:
+            with patch.object(
+                CompositeEvaluationRunner,
+                "_get_or_create_column",
+                side_effect=RuntimeError("column lookup failed"),
+            ):
+                with pytest.raises(RuntimeError):
+                    CompositeEvaluationRunner(composite_metric.id).run_prompt()
+            assert run_child.call_count == 0
+            assert _status(composite_metric) == StatusType.ERROR.value
+
+            CompositeEvaluationRunner(composite_metric.id).run_prompt()
+
+        # Two children per row.
+        assert run_child.call_count == 2 * len(rows)
+        assert _status(composite_metric) == StatusType.COMPLETED.value
+        passed = Cell.objects.filter(
+            column__source=SourceChoices.EVALUATION.value,
+            column__source_id=str(composite_metric.id),
+            status=CellStatus.PASS.value,
+            deleted=False,
+        )
+        assert set(passed.values_list("row_id", flat=True)) == {
+            item.id for item in rows
+        }
+
+    def test_stop_before_the_run_starts_calls_no_child(
+        self, composite_metric, row, cancel_flags
+    ):
+        result_column = Column.objects.create(
+            name=composite_metric.name,
+            dataset=row.dataset,
+            data_type="float",
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(composite_metric.id),
+        )
+        # Queued for this run, but not flipped by the stop itself.
+        cell = Cell.objects.create(
+            dataset=row.dataset,
+            column=result_column,
+            row=row,
+            value="",
+            status=CellStatus.RUNNING.value,
+        )
+        _stop(composite_metric, cancel_flags)
+
+        with patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=_fake_run_eval_func,
+        ) as run_child:
+            CompositeEvaluationRunner(composite_metric.id).run_prompt()
+
+        assert run_child.call_count == 0
+        assert _status(composite_metric) == StatusType.ERROR.value
+        # Later queued batches of the stopped run still see the stop.
+        assert str(composite_metric.id) in cancel_flags
+        cell.refresh_from_db()
+        assert cell.status == CellStatus.ERROR.value
+        assert cell.value == "Evaluation stopped by user"
+
+    @pytest.mark.parametrize(
+        "left_as",
+        [StatusType.ERROR.value, StatusType.CANCELLED.value, StatusType.FAILED.value],
+    )
+    @patch("model_hub.tasks.user_evaluation.close_old_connections")
+    def test_legacy_rerun_after_a_stop_or_failure_evaluates_its_rows(
+        self, _mock_close, composite_metric, row, input_column, cancel_flags, left_as
+    ):
+        from model_hub.tasks.user_evaluation import process_eval_batch_async_task
+
+        rows = _add_rows(row, input_column, 1)
+        experiment = ExperimentsTable.objects.create(
+            name="legacy-rerun",
+            dataset=row.dataset,
+            status=StatusType.COMPLETED.value,
+        )
+        experiment.user_eval_template_ids.add(composite_metric)
+        experiment_dataset = ExperimentDatasetTable.objects.create(
+            name="legacy-rerun-output", experiment=experiment
+        )
+        output_column = Column.objects.create(
+            name="legacy-rerun-output",
+            dataset=row.dataset,
+            data_type="text",
+            source=SourceChoices.EXPERIMENT.value,
+            source_id=str(experiment_dataset.id),
+        )
+        experiment_dataset.columns.add(output_column)
+        for item in rows:
+            Cell.objects.create(
+                dataset=row.dataset,
+                column=output_column,
+                row=item,
+                value="answer",
+                status=CellStatus.PASS.value,
+            )
+        _stop(composite_metric, cancel_flags)
+        UserEvalMetric.objects.filter(id=composite_metric.id).update(status=left_as)
+
+        with patch("model_hub.views.experiment_runner.run_base_col_eval_task"):
+            ExperimentRunner(experiment.id).run()
+
+        # RUNNING, not NOT_STARTED: the evaluation sweeper starts the latter.
+        assert _status(composite_metric) == StatusType.RUNNING.value
+        assert not cancel_flags
+
+        with patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=_fake_run_eval_func,
+        ) as run_child:
+            # The legacy path queues one batch per finished row.
+            for item in rows:
+                process_eval_batch_async_task._original_func(
+                    str(output_column.id),
+                    [str(item.id)],
+                    {
+                        "user_eval_metric_id": str(composite_metric.id),
+                        "experiment_dataset_id": str(experiment_dataset.id),
+                        "source": "experiment",
+                        "source_id": str(composite_metric.template.id),
+                    },
+                )
+
+        assert run_child.call_count == 2 * len(rows)
+        assert _status(composite_metric) == StatusType.COMPLETED.value
+        passed = Cell.objects.filter(
+            column__source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            column__source_id=(
+                f"{experiment_dataset.id}-{output_column.id}"
+                f"-sourceid-{composite_metric.id}"
+            ),
+            status=CellStatus.PASS.value,
+            deleted=False,
+        )
+        assert set(passed.values_list("row_id", flat=True)) == {
+            item.id for item in rows
+        }
+
+    def test_run_prompt_stops_before_remaining_rows(
+        self, composite_metric, row, input_column, cancel_flags
+    ):
+        rows = _add_rows(row, input_column, 4)
+
+        child_calls = []
+
+        def stop_after_first_child(config, mapping, template, *args, **kwargs):
+            child_calls.append(template.name)
+            if len(child_calls) == 1:
+                _stop(composite_metric, cancel_flags)
+            return _fake_run_eval_func(config, mapping, template, *args, **kwargs)
+
+        with patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=stop_after_first_child,
+        ):
+            runner = CompositeEvaluationRunner(
+                user_eval_metric_id=composite_metric.id,
+            )
+            runner.run_prompt(row_ids=[item.id for item in rows])
+
+        assert len(child_calls) == 2
+        assert _status(composite_metric) == StatusType.ERROR.value
+        assert not Evaluation.objects.filter(
+            input_data__row_id__in=[str(item.id) for item in rows]
+        ).exists()
+        result_cells = Cell.objects.filter(
+            column__source=SourceChoices.EVALUATION.value,
+            column__source_id=str(composite_metric.id),
+            deleted=False,
+        )
+        assert set(result_cells.values_list("status", "value")) == {
+            (CellStatus.ERROR.value, "Evaluation stopped by user")
+        }
+
     def test_run_prompt_writes_cell_and_evaluation_rows(
         self, composite_metric, row, organization, workspace
     ):
@@ -1310,6 +1540,189 @@ class TestCompositeEvaluationRunner:
         children = Evaluation.objects.filter(parent_evaluation=parent_eval)
         assert children.count() == 2
         assert {c.eval_template.name for c in children} == {"child-a", "child-b"}
+
+
+# ---------------------------------------------------------------------------
+# A composite with a failed child
+# ---------------------------------------------------------------------------
+
+
+def _child_a_fails(_config, _mapping, template, *_args, **_kwargs):
+    if template.name == "child-a":
+        raise RuntimeError("simulated child failure")
+    return _fake_run_eval_func(_config, _mapping, template)
+
+
+def _links(parent):
+    return list(
+        CompositeEvalChild.objects.filter(parent=parent)
+        .select_related("child")
+        .order_by("order")
+    )
+
+
+@pytest.mark.django_db
+class TestCompositeWithAFailedChild:
+    def _outcome(self, parent, organization, run=_child_a_fails):
+        with patch("model_hub.views.utils.evals.run_eval_func", side_effect=run):
+            return execute_composite_children_sync(
+                parent=parent,
+                child_links=_links(parent),
+                mapping={"input": "hello"},
+                config={},
+                org=organization,
+            )
+
+    def test_it_never_passes_on_the_score_of_the_others(
+        self, composite_parent, organization
+    ):
+        outcome = self._outcome(composite_parent, organization)
+
+        assert outcome.aggregate_score == pytest.approx(0.8)
+        assert outcome.aggregate_pass is False
+        assert incomplete_composite_reason(composite_parent, outcome) == (
+            "1 of 2 child evaluations failed. "
+            f"child-a: {outcome.child_results[0].error}"
+        )
+
+    def test_a_complete_composite_has_no_failure_reason(
+        self, composite_parent, organization
+    ):
+        outcome = self._outcome(composite_parent, organization, _fake_run_eval_func)
+
+        assert outcome.aggregate_pass is True
+        assert incomplete_composite_reason(composite_parent, outcome) is None
+
+    def test_without_aggregation_each_child_stands_alone(
+        self, composite_parent, organization
+    ):
+        composite_parent.aggregation_enabled = False
+
+        outcome = self._outcome(composite_parent, organization)
+
+        assert outcome.aggregate_pass is None
+        assert incomplete_composite_reason(composite_parent, outcome) is None
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        ("run", "status"), [(_child_a_fails, "error"), (_fake_run_eval_func, "success")]
+    )
+    def test_its_run_is_logged_as_an_error(
+        self, composite_parent, organization, run, status
+    ):
+        with (
+            patch("ee.usage.models.usage.APICallType"),
+            patch("ee.usage.models.usage.APICallLog") as log,
+        ):
+            self._outcome(composite_parent, organization, run)
+
+        assert log.objects.create.call_args.kwargs["status"] == status
+
+    def test_its_dataset_cell_is_an_error_with_the_reason(self, composite_metric, row):
+        with patch(
+            "model_hub.views.utils.evals.run_eval_func", side_effect=_child_a_fails
+        ):
+            CompositeEvaluationRunner(
+                user_eval_metric_id=composite_metric.id
+            ).run_prompt(row_ids=[row.id])
+
+        cell = Cell.objects.get(
+            column__source=SourceChoices.EVALUATION.value,
+            column__source_id=str(composite_metric.id),
+            row=row,
+        )
+        assert (cell.status, cell.value) == (CellStatus.ERROR.value, "error")
+        stored = json.loads(cell.value_infos)
+        assert stored["reason"].startswith("1 of 2 child evaluations failed. child-a: ")
+        assert [child["status"] for child in stored["children"]] == [
+            "failed",
+            "completed",
+        ]
+        parent = Evaluation.objects.get(
+            eval_template=composite_metric.template, parent_evaluation__isnull=True
+        )
+        assert parent.status == StatusChoices.FAILED
+        assert parent.error_message == stored["reason"]
+
+
+@pytest.mark.django_db
+class TestCodeChildWithoutInput:
+    """A user's code eval declares no required keys, so a mapping can miss it."""
+
+    CODE = "def evaluate(output=None, **kwargs):\n    return 'could not' not in output"
+
+    @pytest.fixture
+    def parent(self, composite_parent, child_a):
+        child_a.config = {
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomCodeEval",
+            "code": self.CODE,
+            "language": "python",
+            "required_keys": [],
+        }
+        child_a.save(update_fields=["config"])
+        return composite_parent
+
+    def _run(self, parent, organization, mapping, config=None):
+        ran = []
+
+        def run(_config, _mapping, template, *_args, **_kwargs):
+            ran.append(template.name)
+            return _fake_run_eval_func(_config, _mapping, template)
+
+        with patch("model_hub.views.utils.evals.run_eval_func", side_effect=run):
+            outcome = execute_composite_children_sync(
+                parent=parent,
+                child_links=_links(parent),
+                mapping=mapping,
+                config=config or {},
+                org=organization,
+            )
+        return ran, outcome
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            CODE,
+            "def evaluate(output, context):\n    return bool(context['row'])",
+            "def evaluate(output, **kwargs):\n    return bool(kwargs['reply'])",
+        ],
+        ids=["unread-kwargs", "context", "kwargs"],
+    )
+    def test_it_is_an_error_and_not_a_pass(self, parent, child_a, organization, code):
+        child_a.config["code"] = code
+        child_a.save(update_fields=["config"])
+
+        ran, outcome = self._run(
+            parent, organization, {"question": "Where?", "reply": "I could not."}
+        )
+
+        # It never ran, so nothing was scored or billed for it.
+        assert ran == ["child-b"]
+        code_child = outcome.child_results[0]
+        assert (code_child.status, code_child.score) == ("failed", None)
+        assert code_child.error == (
+            "This evaluation is missing input. Map each of these variables: output."
+        )
+        assert outcome.aggregate_pass is False
+
+    @pytest.mark.parametrize(
+        ("mapping", "config"),
+        [
+            ({"output": "I could not."}, None),
+            # An empty value is an input: whether it is allowed is not decided here.
+            ({"output": ""}, None),
+            ({"reply": "x"}, {"params": {"output": "fixed"}}),
+        ],
+        ids=["mapped", "mapped-to-an-empty-value", "fixed-by-a-param"],
+    )
+    def test_it_runs_when_a_variable_of_it_is_given(
+        self, parent, organization, mapping, config
+    ):
+        ran, outcome = self._run(parent, organization, mapping, config)
+
+        assert ran == ["child-a", "child-b"]
+        assert [cr.status for cr in outcome.child_results] == ["completed"] * 2
 
 
 # ---------------------------------------------------------------------------

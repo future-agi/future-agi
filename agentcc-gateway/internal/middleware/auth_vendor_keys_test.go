@@ -79,28 +79,25 @@ func TestKeyAuthAcceptsSpeechVendorKeyForms(t *testing.T) {
 	})
 }
 
-// The MCP handler matches the Bearer scheme case-insensitively, so KeyAuth
-// in front of /mcp must too, or those clients are locked out with 401.
+// CanonicalBearerScheme runs in front of KeyAuth and of every later reader of
+// the key, so the scheme is accepted in any letter case by all of them.
 func TestKeyAuthBearerSchemeIsCaseInsensitive(t *testing.T) {
 	keyStore := auth.NewKeyStore(config.AuthConfig{Keys: []config.AuthKeyConfig{{
 		Name: "test",
 		Key:  "valid-key",
 	}}})
-	handler := KeyAuth(keyStore, true, nil, testGatedRoots()...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := CanonicalBearerScheme(KeyAuth(keyStore, true, nil, testGatedRoots()...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})))
 
 	for _, tc := range []struct {
 		header string
 		want   int
 	}{
 		{header: "Bearer valid-key", want: http.StatusNoContent},
-		// DEV CHANGE NOT KEPT: dev matches the scheme case-insensitively. The
-		// line reads a key from "Bearer " exactly, in the gate, the handlers
-		// and the auth plugin alike, so these answer 401: the gate alone
-		// admitting them would pass a key the pipeline then refuses.
-		{header: "bearer valid-key", want: http.StatusUnauthorized},
-		{header: "BEARER valid-key", want: http.StatusUnauthorized},
+		{header: "bearer valid-key", want: http.StatusNoContent},
+		{header: "BEARER valid-key", want: http.StatusNoContent},
+		{header: "Bearer\tvalid-key", want: http.StatusUnauthorized},
 		{header: "bearer wrong-key", want: http.StatusUnauthorized},
 		{header: "Basic valid-key", want: http.StatusUnauthorized},
 	} {

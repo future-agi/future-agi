@@ -17,11 +17,29 @@ import (
 // headers are set and before handing the request to the HTTP client, retrying
 // once on a fresh connection after a pre-response transport error (e.g. HTTP/2 GOAWAY).
 func (p *Provider) do(req *http.Request) (*http.Response, error) {
+	return p.send(req, func(req *http.Request) (*http.Response, error) {
+		return p.httpClient.Do(req)
+	})
+}
+
+// doStream is do for an answer that is streamed (common.DoStream).
+func (p *Provider) doStream(req *http.Request) (*http.Response, error) {
+	return p.send(req, func(req *http.Request) (*http.Response, error) {
+		return common.DoStream(p.httpClient, req)
+	})
+}
+
+func (p *Provider) send(req *http.Request, call func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	p.headers.Apply(req)
-	resp, err := p.httpClient.Do(req)
+	resp, err := call(req)
 	if err == nil || req.Context().Err() != nil || !isPreResponseTransportError(err) || req.GetBody == nil {
 		return resp, err
 	}
+	// Every route relies on this one repeat, whether the connection was fresh or
+	// reused and however long the upstream had the request. The upstream may have
+	// worked on it: when the repeat ends without an answer too, the server counts
+	// the attempt as sent (dispatchMarks.earlier).
+	//
 	// The log names the kind of failure only: err quotes the whole URL
 	// called, and its cause the host and port dialed, any of which can hold
 	// a piece of the base URL's credentials.
@@ -35,7 +53,7 @@ func (p *Provider) do(req *http.Request) (*http.Response, error) {
 	retryReq := req.Clone(req.Context())
 	retryReq.Body = retryBody
 	retryReq.Close = true
-	return p.httpClient.Do(retryReq)
+	return call(retryReq)
 }
 
 func isPreResponseTransportError(err error) bool {

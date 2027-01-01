@@ -597,6 +597,7 @@ export function estimateRun(opts = {}) {
     (e) => e?.type === "judge" || e?.type === "llm" || e?.kind === "judge",
   );
   const judges = judgeEvals.length;
+  const unpricedJudges = judgeEvals.filter((e) => e?.unpriced);
   // options-truth L3 G3: each judge at its own judge model's price per call.
   const judgeUsdPerAttempt = judgeEvals.reduce(
     (s, e) =>
@@ -608,8 +609,11 @@ export function estimateRun(opts = {}) {
   );
   let rough = false;
   const perTarget = targets.map((t) => {
-    // options-truth L3 G3 (S5): a run with its own tries plays those.
-    const attempts = rows * Math.max(1, Math.round(Number(t?.tries) || trials));
+    // options-truth L3 G3 (S5): a run with its own tries plays those; one with
+    // its own rows (the others keep an earlier result) plays only those.
+    const attempts =
+      (Number.isFinite(t?.rows) ? t.rows : rows) *
+      Math.max(1, Math.round(Number(t?.tries) || trials));
     const key = t?.key ?? t?.id ?? null;
     const past = history
       .filter(
@@ -658,8 +662,22 @@ export function estimateRun(opts = {}) {
     judge_cost_usd: r6(judgeCost),
     // L5 G3: the judge models the judge calls are priced at.
     judge_models: [
-      ...new Set(judgeEvals.map((e) => e?.judge_model).filter(Boolean)),
+      ...new Set(
+        judgeEvals
+          .filter((e) => !e?.unpriced)
+          .map((e) => e?.judge_model)
+          .filter(Boolean),
+      ),
     ],
+    // The judge calls nobody can price, among `judge_calls`, and their models.
+    ...(unpricedJudges.length
+      ? {
+          unpriced_judge_calls: calls * unpricedJudges.length,
+          unpriced_judge_models: [
+            ...new Set(unpricedJudges.map((e) => e.judge_model)),
+          ],
+        }
+      : {}),
     total_usd: r6(cost + judgeCost),
     seconds,
     rough,

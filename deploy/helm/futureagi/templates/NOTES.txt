@@ -34,6 +34,15 @@ WARNING  Bundled datastores run as single replicas with no backups, for evaluati
          Point them at your own services for anything you would mind losing
          (examples/external.yaml).
 {{- end }}
+{{- if and (eq $v.objectStorage.mode "external") (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) }}
+
+WARNING  objectStorage.privateBucket is not set, so agent code, knowledge bases,
+         attachments and other private files share the upload bucket {{ $v.objectStorage.bucket }}.
+         GCS cannot deny anonymous reads by prefix: while that bucket is public,
+         these files can be read without a signature. Create a second bucket with
+         public access prevention and set objectStorage.privateBucket to it
+         (UPGRADING.md).
+{{- end }}
 
 1. Check that every pod is ready
 
@@ -152,10 +161,10 @@ WARNING  Bundled datastores run as single replicas with no backups, for evaluati
 DEPRECATED secrets.eeLicenseKey: move the key to license.existingSecret (or license.key).
 {{- end }}
 {{- $proxy := $v.global.proxy | default dict }}
-{{- if or $proxy.httpProxy $proxy.httpsProxy }}
+{{- if or $proxy.existingSecret $proxy.httpProxy $proxy.httpsProxy }}
 {{- /* host:port only: the URL may carry a login. */}}
 
-NOTE     Outbound traffic goes through the proxy {{ include "futureagi.urlHost" ($proxy.httpsProxy | default $proxy.httpProxy) }}; NO_PROXY covers the release's
+NOTE     Outbound traffic goes through the proxy {{ if $proxy.existingSecret }}(from Secret {{ $proxy.existingSecret }}){{ else }}{{ include "futureagi.urlHost" ($proxy.httpsProxy | default $proxy.httpProxy) }}{{ end }}; NO_PROXY covers the release's
          Services and datastores. The LLM gateway (agentcc-gateway) uses the proxy for every
          decision call (System One and OpenAI-format, including organization providers and the
          caller's own key) and its speech relay; its chat providers connect directly, so allow its
@@ -197,8 +206,8 @@ NOTE     The code sandbox (codeExecutor) runs non-privileged (privileged: false,
 {{- else }}
 
 NOTE     Code evals, including built-in function evals such as is_json, are refused: the code
-         sandbox is off (`codeExecutor.localFallback` is ignored and never runs evals in worker
-         pods). Turn it on with codeExecutor.enabled=true.
+         sandbox is off, and eval code never runs in the worker pods. Turn it on with
+         codeExecutor.enabled=true, unless CODE_EXECUTOR_URL names a sandbox of your own.
 {{- end }}
 {{- if not $v.serving.enabled }}
 
@@ -235,6 +244,11 @@ NOTE     The application keys (including AGENTCC_WEBHOOK_SECRET and GATEWAY_POOL
          of the eight is missing. (secrets.agentccWebhookSecret and secrets.gatewayPoolMasterKey,
          when set, provide those keys instead.)
 {{- end }}
+{{- if and $v.secrets.existingSecret (eq (include "futureagi.agentccConnectors.enabled" .) "true") }}
+
+NOTE     agentccConnectors.enabled requires AGENTCC_MCP_STATE_KEYS in Secret {{ $v.secrets.existingSecret }}
+         (at least 32 bytes of raw text). The gateway will not start without it.
+{{- end }}
 {{- $gwExtraEnv := $v.agentccGateway.extraEnv | default dict -}}
 {{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $gwExtraEnv)) -}}
 {{- if and $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not $gwCloud) (not (hasKey $gwExtraEnv "GATEWAY_POOL_MASTER_KEY")) }}
@@ -255,4 +269,12 @@ NOTE     API keys are verified with FI_API_SECRET_PEPPER from the Secret {{ $v.s
 NOTE     code-executor and the pods that call it read CODE_EXECUTOR_API_TOKEN from the Secret
          {{ $v.secrets.existingSecret }}. Without that key they start, but every code eval is
          refused: add it (e.g. openssl rand -hex 32).
+{{- end }}
+{{- $proxy := $v.global.proxy | default dict -}}
+{{- if and (not $proxy.existingSecret) (or (contains "@" (toString ($proxy.httpProxy | default ""))) (contains "@" (toString ($proxy.httpsProxy | default "")))) }}
+
+NOTE     global.proxy.httpProxy or global.proxy.httpsProxy contains embedded credentials.
+         Store authenticated proxy URLs in a Kubernetes Secret (keys httpProxy and/or httpsProxy)
+         and set global.proxy.existingSecret so they are referenced via secretKeyRef instead of
+         plaintext pod environment variables.
 {{- end }}

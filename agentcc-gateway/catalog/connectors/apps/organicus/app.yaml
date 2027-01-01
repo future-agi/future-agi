@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: organicus
+version: 1.0.0
+name: Organicus
+description: 'Your brand''s visibility in AI assistants: audit findings, weekly answers, and work to approve.'
+vendor:
+  name: Organicus
+  domains:
+  - organicus.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://organicus.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://organicus.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

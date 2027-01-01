@@ -11,9 +11,11 @@ from django.db.models import (
     Value,
     When,
 )
+from django.http import Http404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -77,6 +79,13 @@ _SYSTEM_TEMPLATE = Q(
     workspace__isnull=True,
     created_by__isnull=True,
 )
+
+
+def _validation_message(error: ValidationError) -> str:
+    """The text of a refused version; several messages stay a printed list."""
+    messages = error.messages
+    return messages[0] if len(messages) == 1 else str(error)
+
 
 agent_playground_errors = swagger_auto_schema(
     responses=AGENT_PLAYGROUND_ERROR_RESPONSES
@@ -297,6 +306,8 @@ class GraphViewSet(ModelViewSet):
             response_serializer = GraphCreateResponseSerializer(graph)
             return self._gm.create_response(response_serializer.data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception("Error creating graph", error=str(e))
             return self._gm.internal_server_error_response(
@@ -313,7 +324,8 @@ class GraphViewSet(ModelViewSet):
             instance = self.get_object()
             serializer = GraphDetailSerializer(instance)
             return self._gm.success_response(serializer.data)
-        except Graph.DoesNotExist:
+        except (Graph.DoesNotExist, ValidationError):
+            # An id that is no UUID names no graph either.
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except Exception as e:
             logger.exception("Error retrieving graph", error=str(e))
@@ -614,7 +626,7 @@ class GraphViewSet(ModelViewSet):
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_validation_message(e))
         except Exception as e:
             logger.exception("Error creating version", error=str(e))
             return self._gm.internal_server_error_response(
@@ -703,7 +715,7 @@ class GraphViewSet(ModelViewSet):
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_validation_message(e))
         except Exception as e:
             logger.exception("Error updating version", error=str(e))
             return self._gm.internal_server_error_response(
@@ -715,8 +727,9 @@ class GraphViewSet(ModelViewSet):
         """
         Soft-delete a specific version and its content (nodes, ports, edges).
 
-        Cannot delete if this is the only version for the graph.
-        Can delete active version - graph will then have no active version.
+        Cannot delete the only version of a graph, the active version, or a
+        version another version links to. Finished runs of the version stay in
+        the execution history; unfinished runs are cancelled and removed.
         """
         try:
             with transaction.atomic():
@@ -734,7 +747,11 @@ class GraphViewSet(ModelViewSet):
                     .exists()
                 ):
                     return self._gm.bad_request("Unable to delete a referenced version")
-                cascade_soft_delete_version_content(version)
+                if version.status == GraphVersionStatus.ACTIVE:
+                    return self._gm.bad_request(
+                        get_error_message("CANNOT_DELETE_ACTIVE_VERSION")
+                    )
+                cascade_soft_delete_version_content(version, keep_finished_runs=True)
 
             return self._gm.success_response(
                 {"message": "Version deleted successfully"}
@@ -781,7 +798,7 @@ class GraphViewSet(ModelViewSet):
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_validation_message(e))
         except Exception as e:
             logger.exception("Failed to activate version", error=str(e))
             return self._gm.internal_server_error_response(
@@ -892,8 +909,10 @@ class GraphViewSet(ModelViewSet):
             serializer = ReferenceableGraphSerializer(result, many=True)
             return self._gm.success_response({"graphs": serializer.data})
 
-        except Graph.DoesNotExist:
+        except (Graph.DoesNotExist, Http404, ValidationError):
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
+        except APIException:
+            raise
         except Exception as e:
             logger.exception("Error getting referenceable graphs", error=str(e))
             return self._gm.internal_server_error_response(

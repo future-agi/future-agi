@@ -15,7 +15,6 @@ FIXTURES = {
     "futureagi/api_docs/add columns/preview.bru": ("api_key", "pinecone_api_key"),
     "futureagi/api_docs/add columns/vector db.bru": ("api_key", "pinecone_api_key"),
     "futureagi/api_docs/create custom model.bru": ("key", "friendli_api_key"),
-    "futureagi/api_docs/accounts/Users/get logged in user.bru": ("access_token_id", "access_token_id"),
     "futureagi/api_docs/api-keys/Disable user secret key.bru": ("key_id", "user_secret_key_id"),
     "futureagi/api_docs/api-keys/Delete user secret key.bru": ("key_id", "user_secret_key_id"),
     "futureagi/api_docs/api-keys/Enable user secret key.bru": ("key_id", "user_secret_key_id"),

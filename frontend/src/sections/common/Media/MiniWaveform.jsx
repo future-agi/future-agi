@@ -27,6 +27,7 @@ export default function MiniWaveform({
   height = 20,
   progress = 0,
   color,
+  restColor,
   barWidth = 2,
   gap = 1,
 }) {
@@ -34,7 +35,7 @@ export default function MiniWaveform({
   const n = Math.max(1, Math.floor(width / (barWidth + gap)));
   const bars = useMemo(() => barsOf(peaks, n), [peaks, n]);
   const played = color ?? theme.palette.primary.main;
-  const rest = theme.palette.text.secondary;
+  const rest = restColor ?? theme.palette.text.secondary;
   const mid = height / 2;
   return (
     <svg
@@ -83,6 +84,7 @@ MiniWaveform.propTypes = {
   height: PropTypes.number,
   progress: PropTypes.number,
   color: PropTypes.string,
+  restColor: PropTypes.string,
   barWidth: PropTypes.number,
   gap: PropTypes.number,
 };

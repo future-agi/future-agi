@@ -51,6 +51,10 @@ services:
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    # Parallel queries share memory through /dev/shm, which Docker caps at
+    # 64 MB: a few large grouped reads at once (the Topics pages read their
+    # parts at once) then fail with "could not resize shared memory segment".
+    shm_size: 1gb
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -223,6 +227,7 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Actors and test conditions, which the actor flows cover.
       HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
@@ -241,6 +246,10 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # The server's Insights hub switch follows the web app's (settings.py:
+      # "set both"), so the reads only the hub makes (Ask's recent questions
+      # across projects) answer where the hub shows.
+      INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       # Test-only: lets `manage.py topics_fault` fail a Topics read to record
       # its error states (e2e/demo/insights/README.md). Off unless set to 1;
       # only tfc.settings.e2e reads it.
@@ -282,6 +291,7 @@ services:
       HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
@@ -302,6 +312,8 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # As the backend: the server's Insights hub switch follows the web app's.
+      INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
@@ -419,6 +431,7 @@ services:
       HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       # The reading sandbox's model endpoint is under the backend's public base URL.
@@ -705,6 +718,7 @@ services:
       VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
       VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
       VITE_TOPICS_LIVE: ${VITE_TOPICS_LIVE:-off}
+      VITE_TOPICS_CLOSE_LOOP: ${VITE_TOPICS_CLOSE_LOOP:-}
       VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}

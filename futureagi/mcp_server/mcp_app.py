@@ -277,7 +277,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         decrypt_oauth_token,
         is_canonical_oauth_token,
         session_hash_matches,
+        widen_pre_split_scopes,
     )
+    from mcp_server.refresh_tokens import refresh_family_revocation_reason
 
     if not is_canonical_oauth_token(token):
         return None
@@ -298,6 +300,14 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         return None
     if MCPOAuthAccessRevocation.is_revoked(token):
         logger.warning("mcp_oauth_token_revoked_db", user_id=payload.get("user_id"))
+        return None
+    family_revocation = refresh_family_revocation_reason(payload)
+    if family_revocation is not None:
+        logger.warning(
+            "mcp_oauth_refresh_family_revoked",
+            user_id=payload.get("user_id"),
+            reason=family_revocation,
+        )
         return None
 
     try:
@@ -372,12 +382,15 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
+    oauth_scopes = _parse_oauth_scopes(payload.get("scope"))
+    if payload.get("scope_version") is None:
+        oauth_scopes = frozenset(widen_pre_split_scopes(oauth_scopes))
     return _bind_context(
         MCPRequestContext(
             user=user,
             organization=organization,
             workspace=workspace,
-            oauth_scopes=_parse_oauth_scopes(payload.get("scope")),
+            oauth_scopes=oauth_scopes,
         )
     )
 

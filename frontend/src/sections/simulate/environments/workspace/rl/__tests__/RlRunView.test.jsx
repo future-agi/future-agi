@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import {
@@ -20,6 +21,7 @@ import {
   scenariosFromApi,
 } from "src/api/rl-training/runDetail";
 import { runDetailFromApi } from "src/api/rl-training/trainingRuns";
+import { rlTrainingKeys } from "src/api/rl-training/keys";
 
 const reads = vi.hoisted(() => ({
   run: null,
@@ -60,6 +62,7 @@ vi.mock("src/api/rl-training/runDetail", async (importOriginal) => ({
 }));
 
 const { default: RlRunView } = await import("../RlRunView");
+const { labelledPoints } = await import("../rl.constants");
 
 const ok = (data) => ({ data, isError: false, refetch: vi.fn() });
 const failed = () => ({ data: undefined, isError: true, refetch: vi.fn() });
@@ -78,15 +81,18 @@ const parts = (mode) => ({
 
 const theme = createTheme({ palette: palette("light") });
 const onBack = vi.fn();
-const renderView = () =>
+const renderView = (queryClient = new QueryClient()) =>
   render(
-    <ThemeProvider theme={theme}>
-      <RlRunView
-        env={{ id: "env-1", name: "Airline Rebooking Assistant" }}
-        runId="run-1"
-        onBack={onBack}
-      />
-    </ThemeProvider>,
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={theme}>
+        <RlRunView
+          env={{ id: "env-1", name: "Airline Rebooking Assistant" }}
+          runId="run-1"
+          runsCanStart
+          onBack={onBack}
+        />
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 const openTab = (name) => userEvent.click(screen.getByRole("tab", { name }));
 
@@ -100,12 +106,43 @@ beforeEach(() => {
   onBack.mockReset();
 });
 
+afterEach(() => vi.useRealTimers());
+
 describe("RlRunView", () => {
+  it.each([
+    ["running run", { state: "running" }, 30000],
+    [
+      "finished run whose held-out test is running",
+      { state: "finished", held_out: [{ state: "running" }] },
+      30000,
+    ],
+    ["finished run", { state: "finished", held_out: [] }, 60000],
+    ["cancelled run", { state: "cancelled", held_out: [] }, Infinity],
+  ])("re-reads a %s's header and tabs together", (_, row, ms) => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const header = rlTrainingKeys.run("env-1", "run-1");
+    const logs = rlTrainingKeys.runPart("env-1", "run-1", "logs", {});
+    [header, logs].forEach((key) => client.setQueryData(key, {}));
+    const reread = () =>
+      [header, logs].map((key) => client.getQueryState(key).isInvalidated);
+    reads.run = ok(
+      runDetailFromApi({ ...runDetail(runsFixture.full.results[3]), ...row }),
+    );
+    renderView(client);
+    act(() => vi.advanceTimersByTime(29999));
+    expect(reread()).toEqual([false, false]);
+    act(() => vi.advanceTimersByTime(1));
+    expect(reread()).toEqual([ms === 30000, ms === 30000]);
+    act(() => vi.advanceTimersByTime(30000));
+    expect(reread()).toEqual([ms <= 60000, ms <= 60000]);
+  });
+
   it("shows the run's numbers and curve, and goes back from the arrow", async () => {
     renderView();
     expect(screen.getAllByText("rebook-ppo-3")).not.toHaveLength(0);
     expect(
-      screen.getByText("Airline Rebooking Assistant · train · Your model ·"),
+      screen.getByText("Airline Rebooking Assistant · train · Your agent ·"),
     ).toBeInTheDocument();
     expect(screen.getByText("Pass rate by round")).toBeInTheDocument();
     expect(screen.queryByText("Previous run")).toBeNull();
@@ -113,6 +150,45 @@ describe("RlRunView", () => {
       screen.getByRole("button", { name: "Back to training runs" }),
     );
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  // The server's decimal text of 3,456 tokens at $2 a million.
+  it("shows a small charge in the header and on its attempt, never as 0", async () => {
+    reads.run = detail({
+      ...runsFixture.full.results[3],
+      credits: "0.0069120000",
+    });
+    reads.parts.attempts = ok(
+      attemptsFromApi({
+        count: 1,
+        results: [{ ...attemptsFixture.full[0], credits: "0.0069120000" }],
+      }),
+    );
+    renderView();
+    expect(screen.getByText("0.0069")).toBeInTheDocument();
+    await userEvent.hover(screen.getByText("Credits"));
+    expect(
+      await screen.findByText(/Sandbox time isn't included/),
+    ).toBeInTheDocument();
+    await openTab("Attempts");
+    const row = screen.getByRole("row", { name: /^Open attempt on/ });
+    expect(row.cells[6]).toHaveTextContent(/^0\.0069$/);
+  });
+
+  it("labels every round that fits, thinned evenly and always with the ends", () => {
+    const rounds = (count) =>
+      Array.from({ length: count }, (_, index) => `Round ${index + 1}`);
+    expect(labelledPoints(rounds(1), 0)).toEqual([0]);
+    expect(labelledPoints(rounds(3), 98)).toEqual([0, 1, 2]);
+    expect(labelledPoints(rounds(8), 40)).toEqual([0, 2, 4, 7]);
+  });
+
+  it("counts how often a scenario missed its most common failure", () => {
+    renderView();
+    const [failed] = scenariosFixture.full.results;
+    expect(screen.getByText(failed.title).closest("tr")).toHaveTextContent(
+      /Confirms the fare difference before rebooking4×$/,
+    );
   });
 
   it("draws no curve for untagged attempts", () => {

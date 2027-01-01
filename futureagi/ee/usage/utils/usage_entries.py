@@ -916,6 +916,12 @@ class WebSocketMessage:
     subscription_description: str
 
 
+@dataclass
+class RateLimitMessage(WebSocketMessage):
+    # One is sent per refused call, so the page keeps a closed one closed.
+    type: str = "rate_limit_notification"
+
+
 def insert_subscription_tier_entries(subscription_tier_entries):
     try:
         for tier in subscription_tier_entries:
@@ -1153,6 +1159,11 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
     exceeded, the latest such timestamp is the first time all windows admit a
     call.
     """
+    # Self-hosted (OSS/EE) installs do not enforce SaaS plan API rate limits
+    # (matching check_if_row_limit_reached and Entitlements.can_create).
+    if not DeploymentMode.is_cloud():
+        return False, {}
+
     if api_call_type in BYOK_EVALUATOR_CALLS or source == FIX_CHECK_RUN_EVAL_SOURCE:
         return False, {}
 
@@ -1401,7 +1412,7 @@ def log_api_call(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1571,7 +1582,7 @@ def log_and_deduct_cost_for_api_request(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1836,6 +1847,7 @@ def log_and_deduct_cost_for_resource_request(
                         amount=max(total_rows, 1),
                         properties={
                             "source": api_call_type,
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "total_rows": total_rows,
                         },
                     )
@@ -1889,9 +1901,9 @@ def deduct_cost_for_request(
         source_id = str(source_id)
 
     try:
-        organization_subscription = OrganizationSubscription.objects.filter(
-            organization=organization
-        ).first()
+        organization_subscription = create_organization_subscription_if_not_exists(
+            organization
+        )
 
         if api_call_type == "voice_call":
             # Always compute the duration-based cost from the Pricing table
@@ -2336,28 +2348,14 @@ def check_if_user_creation_is_allowed(organization, config):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
-            resource_limit_instance = ResourceLimits.objects.filter(
-                organization=organization,
-                resource_type__name=ResourceTypeChoices.USERS.value,
-            ).first()
-        if resource_limit_instance is None:
-            resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
-                resource_type__name=ResourceTypeChoices.USERS.value,
-                organization=None,
-            ).first()
+        resource_limit_instance, subscription_tier = _resource_limit(
+            organization, organization_subscription, ResourceTypeChoices.USERS.value
+        )
         if resource_limit_instance is None:
             detail = {}
             detail["resource_name"] = ResourceTypeChoices.USERS.value
             detail["limit"] = 0
-            detail["subscription_name"] = (
-                organization_subscription.subscription_tier.name
-            )
+            detail["subscription_name"] = subscription_tier.name
             return False, detail
 
         user_count = config.get("user_count", 1)
@@ -2367,9 +2365,7 @@ def check_if_user_creation_is_allowed(organization, config):
             detail = {}
             detail["resource_name"] = ResourceTypeChoices.USERS.value
             detail["limit"] = resource_limit_instance.limit
-            detail["subscription_name"] = (
-                organization_subscription.subscription_tier.name
-            )
+            detail["subscription_name"] = subscription_tier.name
             return False, detail
         return True, {}
     except Exception as e:
@@ -2417,6 +2413,61 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
         )
 
 
+def _active_contract_plan(organization):
+    """The plan of the contract that stands behind the organization today, or None."""
+    from ee.usage.models.custom_billing import (
+        ContractStatusChoices,
+        OrganizationBillingContract,
+    )
+
+    today = timezone.now().date()
+    return (
+        OrganizationBillingContract.objects.filter(
+            organization=organization, status=ContractStatusChoices.ACTIVE
+        )
+        .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+        .values_list("plan_key", flat=True)
+        .first()
+    )
+
+
+def _limits_tier(organization_subscription, contract_plan):
+    """The tier whose resource limits an organization gets.
+
+    Neither a contract nor a bought plan changes the older subscription tier, so
+    a paying organization can still carry a lower one. An enterprise or custom
+    contract or plan gets the custom tier's limits, every other paid one at least
+    the business tier's. A higher tier that is already set stays as it is.
+    """
+    tier = organization_subscription.subscription_tier
+    name = tier.name
+    for plan in (contract_plan, organization_subscription.plan):
+        if plan in (None, "developer", PlanChoices.FREE.value):
+            continue
+        if plan in (PlanChoices.ENTERPRISE.value, PlanChoices.CUSTOM.value):
+            name = SubscriptionTierChoices.CUSTOM.value
+        elif name == SubscriptionTierChoices.FREE.value:
+            name = SubscriptionTierChoices.BUSINESS.value
+    if name == tier.name:
+        return tier
+    return SubscriptionTier.objects.filter(name=name).first() or tier
+
+
+def _resource_limit(organization, organization_subscription, resource):
+    """The limit an organization has for ``resource`` (None if there is none) and
+    the tier it is held to. The number agreed with the organization counts under a
+    contract and on the custom tier; everybody else gets the number of the tier."""
+    contract_plan = _active_contract_plan(organization)
+    tier = _limits_tier(organization_subscription, contract_plan)
+    limits = ResourceLimits.objects.filter(resource_type__name=resource)
+    limit = None
+    if contract_plan or tier.name == SubscriptionTierChoices.CUSTOM.value:
+        limit = limits.filter(organization=organization).first()
+    if limit is None:
+        limit = limits.filter(subscription_tier=tier, organization=None).first()
+    return limit, tier
+
+
 def check_if_row_limit_reached(organization, row_count):
     # Self-hosted (OSS/EE) installs do not enforce SaaS Free-tier row caps
     # (matching Entitlements.can_create and check_if_dataset_creation_is_allowed).
@@ -2428,24 +2479,9 @@ def check_if_row_limit_reached(organization, row_count):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.ROWS.value
-        ).first()
-
-        resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
-            resource_limit_instance = ResourceLimits.objects.filter(
-                organization=organization, resource_type=resource_type
-            ).first()
-        if resource_limit_instance is None:
-            resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
-                resource_type=resource_type,
-                organization=None,
-            ).first()
+        resource_limit_instance, _ = _resource_limit(
+            organization, organization_subscription, ResourceTypeChoices.ROWS.value
+        )
         if resource_limit_instance is None:
             detail = {}
             detail["resource_name"] = ResourceTypeChoices.ROWS.value
@@ -2506,26 +2542,12 @@ def check_if_observe_creation_is_allowed(organization, existing=False):
             .count()
         )
 
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.OBSERVE.value
-        ).first()
-
         if not existing:
-            resource_limit_instance = None
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    organization=organization, resource_type=resource_type
-                ).first()
-
-            if resource_limit_instance is None:
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    subscription_tier=organization_subscription.subscription_tier,
-                    resource_type=resource_type,
-                    organization=None,
-                ).first()
+            resource_limit_instance, _ = _resource_limit(
+                organization,
+                organization_subscription,
+                ResourceTypeChoices.OBSERVE.value,
+            )
 
             if resource_limit_instance is None:
                 detail = {}
@@ -2584,26 +2606,12 @@ def check_if_prototype_creation_is_allowed(organization, existing=False):
             .count()
         )
 
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.PROTOTYPES.value
-        ).first()
-
         if not existing:
-            resource_limit_instance = None
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    organization=organization, resource_type=resource_type
-                ).first()
-
-            if resource_limit_instance is None:
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    subscription_tier=organization_subscription.subscription_tier,
-                    resource_type=resource_type,
-                    organization=None,
-                ).first()
+            resource_limit_instance, _ = _resource_limit(
+                organization,
+                organization_subscription,
+                ResourceTypeChoices.PROTOTYPES.value,
+            )
 
             if resource_limit_instance is None:
                 detail = {}
@@ -2719,25 +2727,11 @@ def check_if_kb_creation_is_allowed(organization):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.KNOWLEDGE_BASE.value
-        ).first()
-        logger.info(f"resource type: {resource_type}")
-        logger.info(f"resource type id : {resource_type.name}")
-        resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
-            resource_limit_instance = ResourceLimits.objects.filter(
-                organization=organization, resource_type=resource_type
-            ).first()
-        if resource_limit_instance is None:
-            resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
-                resource_type=resource_type,
-                organization=None,
-            ).first()
+        resource_limit_instance, _ = _resource_limit(
+            organization,
+            organization_subscription,
+            ResourceTypeChoices.KNOWLEDGE_BASE.value,
+        )
 
         if resource_limit_instance is None:
             logger.info("Resource tracker not found")

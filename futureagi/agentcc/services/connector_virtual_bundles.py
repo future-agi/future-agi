@@ -22,10 +22,28 @@ from agentcc.org_config_defaults import (
     normalize_cost_tracking_config,
 )
 from agentcc.permissions import may_change_gateway
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
 from agentcc.services.config_push import (
     OrgConfigRejected,
+    lock_org_payload,
     push_org_config,
     validate_org_config,
+)
+from agentcc.services.managed_models_default import initial_managed_models
+from agentcc.services.mcp_default_server import serves_org
+from agentcc.services.org_config_writer import lock_org
+from agentcc.services.virtual_bundle_rules import (
+    BundleRequest,
+    ConnectorTwice,
+    RuleWouldGo,
+    asks_for_writes,
+    bundle_after_save,
+    effect_of_save,
+    is_new_bundle,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,10 +51,22 @@ logger = logging.getLogger(__name__)
 VIRTUAL_SERVERS_FLAG = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
 MCP_VIRTUAL_SERVERS_DISABLED_CODE = "mcp_virtual_servers_disabled"
 GROUP_PRINCIPAL_PREFIX = "group:"
+# Settings are stored as they were sent; the gateway contract accepts both.
+_USER_IDS_SPELLINGS = ("user_ids", "userIds")
 BUNDLE_SLUG_INVALID = "bundle_slug_invalid"
 BUNDLE_SLUG_CONFLICT = "bundle_slug_conflicts_connector"
 BUNDLE_CONNECTORS_INVALID = "bundle_connectors_invalid"
 BUNDLE_CONNECTOR_NOT_CONNECTED = "bundle_connector_not_connected"
+BUNDLE_APPROVAL_RULE_ON = "bundle_approval_rule_on"
+BUNDLE_CONNECTOR_TWICE = "bundle_connector_twice"
+
+RULE_WOULD_GO_MESSAGE = (
+    "This bundle has an approval rule, and this save would take it away. Reload "
+    "the page: it shows the rule, and you can switch it off there. An API call "
+    'that means to take it away also sends "approval_policy": {"mode": "none"}.'
+)
+# The code an added connector is refused with for the same reason.
+MCP_CONFIG_SPELLING = "connector_mcp_config_spelling"
 
 GATEWAY_SYNC_FAILED_MESSAGE = (
     "Config saved but gateway sync failed. A gateway connected to this app "
@@ -81,6 +111,14 @@ class VirtualBundleConflictError(VirtualBundleError):
     status_code = 409
 
 
+class ApprovalStoreMissingError(VirtualBundleConflictError):
+    code = NO_STORE_CODE
+
+
+class ApprovalRuleOnError(VirtualBundleConflictError):
+    code = BUNDLE_APPROVAL_RULE_ON
+
+
 def virtual_servers_enabled() -> bool:
     """Return True unless Virtual MCP servers are explicitly disabled."""
     configured = getattr(settings, VIRTUAL_SERVERS_FLAG, _MISSING)
@@ -103,12 +141,6 @@ def _new_virtual_server_id() -> str:
     )
 
 
-def _qualify_tool_name(member: str, name: str) -> str:
-    if name.startswith(f"{member}__") or name.startswith(f"{member}/") or "*" in name:
-        return name
-    return f"{member}__{name}"
-
-
 def _active_org_config(org) -> AgentccOrgConfig | None:
     return (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -116,6 +148,16 @@ def _active_org_config(org) -> AgentccOrgConfig | None:
         )
         .order_by("-version")
         .first()
+    )
+
+
+def _makes_a_bundle(org, slug: str) -> bool:
+    config = _active_org_config(org)
+    mcp = config.mcp if config and isinstance(config.mcp, Mapping) else {}
+    servers, bundles = mcp.get("servers"), mcp.get("virtual_servers")
+    return is_new_bundle(
+        bundles.get(slug) if isinstance(bundles, Mapping) else None,
+        servers if isinstance(servers, Mapping) else (),
     )
 
 
@@ -150,38 +192,6 @@ def _normalize_members(connectors: list[str] | tuple[str, ...] | None) -> list[s
             code=BUNDLE_CONNECTORS_INVALID,
         )
     return members
-
-
-def _collect_member_policies(
-    members: list[str], vservers: Mapping[str, Any]
-) -> tuple[set[str], set[str], set[str]]:
-    """Preserve per-member exclusions, listed approvals, and tool denies."""
-    merged_excludes: set[str] = set()
-    merged_approval_tools: set[str] = set()
-    merged_deny_tools: set[str] = set()
-    for member in members:
-        own_vs = vservers.get(member)
-        if not isinstance(own_vs, Mapping):
-            continue
-        tools_cfg = own_vs.get("tools")
-        if isinstance(tools_cfg, Mapping):
-            for pat in tools_cfg.get("exclude") or []:
-                if isinstance(pat, str) and pat:
-                    merged_excludes.add(_qualify_tool_name(member, pat))
-        appr_cfg = own_vs.get("approval")
-        if isinstance(appr_cfg, Mapping):
-            for tname in appr_cfg.get("tools") or []:
-                if isinstance(tname, str) and tname:
-                    merged_approval_tools.add(_qualify_tool_name(member, tname))
-        access_cfg = own_vs.get("access")
-        if isinstance(access_cfg, Mapping):
-            for rule in access_cfg.get("rules") or []:
-                if not isinstance(rule, Mapping):
-                    continue
-                for tname in rule.get("deny") or []:
-                    if isinstance(tname, str) and tname:
-                        merged_deny_tools.add(_qualify_tool_name(member, tname))
-    return merged_excludes, merged_approval_tools, merged_deny_tools
 
 
 def normalize_allowed_groups(groups: Iterable[Any] | None) -> list[str]:
@@ -309,7 +319,7 @@ def resolve_group_member_user_ids(
 def _collect_mcp_group_ids(mcp: Mapping[str, Any] | None) -> list[str]:
     if not isinstance(mcp, Mapping):
         return []
-    vservers = mcp.get("virtual_servers")
+    vservers = mcp.get("virtual_servers", mcp.get("virtualServers"))
     if not isinstance(vservers, Mapping):
         return []
     collected: list[str] = []
@@ -327,7 +337,8 @@ def _collect_mcp_group_ids(mcp: Mapping[str, Any] | None) -> list[str]:
                     continue
                 match = rule.get("match")
                 if isinstance(match, Mapping):
-                    collected.extend(_extract_group_principals(match.get("user_ids")))
+                    for field in _USER_IDS_SPELLINGS:
+                        collected.extend(_extract_group_principals(match.get(field)))
     return normalize_allowed_groups(collected)
 
 
@@ -375,7 +386,7 @@ def expand_virtual_server_group_access(
     if not group_ids:
         return result
     members_by_group = resolve_group_member_user_ids(org_id, group_ids)
-    vservers = result.get("virtual_servers")
+    vservers = result.get("virtual_servers", result.get("virtualServers"))
     if not isinstance(vservers, dict):
         return result
     for vs in vservers.values():
@@ -394,14 +405,13 @@ def expand_virtual_server_group_access(
                 if not isinstance(rule, dict):
                     continue
                 match = rule.get("match")
-                if (
-                    isinstance(match, dict)
-                    and isinstance(match.get("user_ids"), list)
-                    and _extract_group_principals(match.get("user_ids"))
-                ):
-                    match["user_ids"] = _expand_principal_list(
-                        match["user_ids"], members_by_group
-                    )
+                if not isinstance(match, dict):
+                    continue
+                for field in _USER_IDS_SPELLINGS:
+                    if _extract_group_principals(match.get(field)):
+                        match[field] = _expand_principal_list(
+                            match[field], members_by_group
+                        )
     return result
 
 
@@ -439,7 +449,7 @@ def can_teammate_access_bundle(
     access = virtual_server.get("access")
     if not isinstance(access, Mapping):
         return True
-    if access.get("default_for_org") is True:
+    if serves_org(virtual_server):
         return True
 
     allowed_keys = {
@@ -521,7 +531,6 @@ def list_virtual_bundles(
         approval: Mapping[str, Any] = (
             raw_approval if isinstance(raw_approval, Mapping) else {}
         )
-        req_write = approval.get("require") in ("write", "destructive")
         bundles.append(
             {
                 "slug": slug,
@@ -531,7 +540,7 @@ def list_virtual_bundles(
                 "description": str(vs.get("description") or ""),
                 "members": members,
                 "mode": str(vs.get("mode") or "direct"),
-                "require_approval_for_write": req_write,
+                "require_approval_for_write": asks_for_writes(approval),
                 "approval": dict(approval),
                 "allowed_groups": extract_allowed_groups(vs),
             }
@@ -546,12 +555,21 @@ def save_virtual_bundle(
     title: str = "",
     description: str = "",
     connectors: list[str],
-    mode: str = "search",
-    require_approval_for_write: bool = True,
+    mode: str | None = None,
+    require_approval_for_write: bool | None = None,
+    take_approval_away: bool = False,
     allowed_groups: list[str] | None = None,
     actor=None,
 ) -> dict[str, Any]:
-    """Persist a Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and sync to gateway."""
+    """Persist a Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and sync to gateway.
+
+    What is stored, virtual_bundle_rules says: a bundle that is there keeps
+    everything the caller does not name.
+
+    ``require_approval_for_write`` None: not named, so a bundle that is there
+    keeps its rule and a new one asks for approval. False does not take a rule
+    away that the bundle has: only ``take_approval_away`` with it does.
+    """
     if not virtual_servers_enabled():
         raise VirtualServersDisabledError(
             "Virtual MCP servers are disabled on this deployment.",
@@ -559,27 +577,32 @@ def save_virtual_bundle(
         )
 
     clean_slug = _canonical_slug(slug)
-    clean_mode = (mode or "search").strip().lower()
+    clean_mode = (mode or "").strip().lower()
     if clean_mode == "router":
         clean_mode = "search"
-    if clean_mode not in _BUNDLE_MODES:
+    if clean_mode and clean_mode not in _BUNDLE_MODES:
         raise VirtualBundleInvalidError(
             f"Unsupported bundle mode {mode!r}; use 'search' or 'direct'.",
             code=BUNDLE_CONNECTORS_INVALID,
         )
     members = _normalize_members(connectors)
-    clean_title = (title or "").strip()[:120] or clean_slug
-    clean_desc = (description or "").strip()[:300] or (
-        f"Virtual MCP bundle composing {', '.join(members)}"
-    )
+    clean_title = (title or "").strip()[:120]
+    clean_desc = (description or "").strip()[:300]
 
-    change_desc = (
-        f"Save Virtual MCP bundle {clean_slug} "
-        f"({len(members)} connectors, mode={clean_mode}, "
-        f"write_approval={bool(require_approval_for_write)})"
-    )
+    # Only what the caller asks for: a rule that a connector brings along is not
+    # refused, so that its calls do not run unasked.
+    asks_for_approval = require_approval_for_write
+    if asks_for_approval is None:
+        asks_for_approval = _makes_a_bundle(org, clean_slug)
+    if asks_for_approval and refused_switch_on(
+        org, {"virtual_servers": {clean_slug: {"approval": {"require": "write"}}}}
+    ):
+        raise ApprovalStoreMissingError(NO_STORE_MESSAGE)
 
     with transaction.atomic():
+        # In the order of the other saves that take more than one of these.
+        lock_org(org.pk)
+        lock_org_payload(org.pk)
         active_config = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
             .filter(organization=org, is_active=True, deleted=False)
@@ -598,8 +621,8 @@ def save_virtual_bundle(
                 version=next_version,
                 is_active=True,
                 cost_tracking=default_cost_tracking_config(),
+                managed_models=initial_managed_models(org),
                 created_by=actor,
-                change_description=change_desc,
             )
             previous_mcp: dict[str, Any] = {}
         else:
@@ -633,11 +656,18 @@ def save_virtual_bundle(
                 identity=active_config.identity,
                 is_active=True,
                 created_by=actor,
-                change_description=change_desc,
             )
             previous_mcp = copy.deepcopy(new_config.mcp)
 
         mcp = previous_mcp if isinstance(previous_mcp, dict) else {}
+        # Bundles are written under the snake_case key only, so a section saved
+        # under the other spelling is left to its admin.
+        if "virtualServers" in mcp:
+            raise VirtualBundleConflictError(
+                "mcp.virtualServers is saved under another spelling; save it as "
+                "mcp.virtual_servers before saving a bundle.",
+                code=MCP_CONFIG_SPELLING,
+            )
         raw_servers = mcp.get("servers")
         servers: dict[str, Any] = raw_servers if isinstance(raw_servers, dict) else {}
         raw_vservers = mcp.get("virtual_servers")
@@ -649,86 +679,85 @@ def save_virtual_bundle(
                 f"{clean_slug!r} is already used by a connected server; pick a distinct bundle slug.",
                 code=BUNDLE_SLUG_CONFLICT,
             )
-        missing = [m for m in members if m not in servers]
+        existing_vs = vservers.get(clean_slug)
+        had = existing_vs.get("members") if isinstance(existing_vs, Mapping) else []
+        if not isinstance(had, list):
+            had = []
+        # A member the bundle has already may be written in another way there,
+        # with the label of an account. One whose connectors are all gone has none.
+        if is_new_bundle(existing_vs, servers):
+            had = []
+        missing = [m for m in members if m not in servers and m not in had]
         if missing:
             raise VirtualBundleConflictError(
                 f"Connect {', '.join(missing)} before adding them to a Virtual MCP bundle.",
                 code=BUNDLE_CONNECTOR_NOT_CONNECTED,
             )
 
-        merged_excludes, merged_approval_tools, merged_deny_tools = (
-            _collect_member_policies(members, vservers)
-        )
-        existing_vs = vservers.get(clean_slug)
-        existing_id = (
-            existing_vs.get("id")
-            if isinstance(existing_vs, Mapping)
-            and isinstance(existing_vs.get("id"), str)
-            and _VIRTUAL_SERVER_ID_RE.fullmatch(existing_vs["id"])
-            else None
-        )
-        vs_id = existing_id or _new_virtual_server_id()
-
-        bundle_vs: dict[str, Any] = {
-            "id": vs_id,
-            "title": clean_title,
-            "description": clean_desc,
-            "members": members,
-            "mode": clean_mode,
-            "naming": "prefixed",
-        }
-        if merged_excludes:
-            bundle_vs["tools"] = {"exclude": sorted(merged_excludes)}
-        if require_approval_for_write:
-            bundle_vs["approval"] = {
-                "require": "write",
-                "validity": "once",
-                **(
-                    {"tools": sorted(merged_approval_tools)}
-                    if merged_approval_tools
-                    else {}
+        try:
+            bundle_vs = bundle_after_save(
+                existing_vs,
+                BundleRequest(
+                    members=members,
+                    title=clean_title,
+                    description=clean_desc,
+                    mode=clean_mode,
+                    asked=require_approval_for_write,
+                    take_away=take_approval_away,
                 ),
-            }
-        elif merged_approval_tools:
-            bundle_vs["approval"] = {
-                "require": "listed",
-                "tools": sorted(merged_approval_tools),
-                "validity": "once",
-            }
-        else:
-            bundle_vs["approval"] = {"require": "none"}
-        raw_existing_access = (
-            existing_vs.get("access") if isinstance(existing_vs, Mapping) else None
-        )
-        existing_access: Mapping[str, Any] = (
-            raw_existing_access if isinstance(raw_existing_access, Mapping) else {}
-        )
-        access_cfg: dict[str, Any] = {}
-        if existing_access.get("keys"):
-            access_cfg["keys"] = list(existing_access["keys"])
-        if existing_access.get("agents"):
-            access_cfg["agents"] = list(existing_access["agents"])
-        if existing_access.get("default_for_org") is True:
-            access_cfg["default_for_org"] = True
-        direct_users = _extract_direct_users(existing_access)
+                vservers,
+                servers,
+            )
+        except RuleWouldGo as exc:
+            raise ApprovalRuleOnError(RULE_WOULD_GO_MESSAGE) from exc
+        except ConnectorTwice as exc:
+            raise VirtualBundleConflictError(
+                f"{exc.connector} is in this bundle with an account already "
+                f"({exc.with_account}). Take one of the two out.",
+                code=BUNDLE_CONNECTOR_TWICE,
+            ) from exc
+        other_ids = {
+            vs["id"]
+            for other_slug, vs in vservers.items()
+            if other_slug != clean_slug
+            and isinstance(vs, Mapping)
+            and isinstance(vs.get("id"), str)
+            and vs["id"]
+        }
+        vs_id = bundle_vs.get("id")
+        if (
+            not isinstance(vs_id, str)
+            or not _VIRTUAL_SERVER_ID_RE.fullmatch(vs_id)
+            or vs_id in other_ids
+        ):
+            vs_id = _new_virtual_server_id()
+            while vs_id in other_ids:
+                vs_id = _new_virtual_server_id()
+        bundle_vs["id"] = vs_id
+        bundle_vs["title"] = bundle_vs["title"] or clean_slug
         if allowed_groups is not None:
-            group_ids = normalize_allowed_groups(allowed_groups)
-        else:
-            group_ids = extract_allowed_groups(existing_vs)
-        combined_users = [
-            *direct_users,
-            *(f"{GROUP_PRINCIPAL_PREFIX}{gid}" for gid in group_ids),
-        ]
-        if combined_users:
-            access_cfg["users"] = combined_users
-        if merged_deny_tools:
-            access_cfg["rules"] = [{"match": {}, "deny": sorted(merged_deny_tools)}]
-        if access_cfg:
-            bundle_vs["access"] = access_cfg
+            access = dict(bundle_vs.get("access") or {})
+            access["users"] = [
+                *_extract_direct_users(access),
+                *(
+                    f"{GROUP_PRINCIPAL_PREFIX}{gid}"
+                    for gid in normalize_allowed_groups(allowed_groups)
+                ),
+            ]
+            if not access["users"]:
+                del access["users"]
+            bundle_vs["access"] = access
+        if not bundle_vs.get("access"):
+            bundle_vs.pop("access", None)
 
         mcp["enabled"] = True
         mcp["virtual_servers"] = {**vservers, clean_slug: bundle_vs}
         new_config.mcp = mcp
+        new_config.change_description = (
+            f"Save Virtual MCP bundle {clean_slug} "
+            f"({len(members)} connectors, mode={bundle_vs['mode']}, "
+            f"write_approval={asks_for_writes(bundle_vs['approval'])})"
+        )
 
         validate_org_config(new_config)
         new_config.save()
@@ -736,17 +765,20 @@ def save_virtual_bundle(
     synced = bool(push_org_config(str(org.id), new_config))
 
     saved_vs = (new_config.mcp or {}).get("virtual_servers", {}).get(clean_slug, {})
+    effect = effect_of_save(existing_vs, saved_vs, vservers)
     result: dict[str, Any] = {
         "slug": clean_slug,
         "virtual_server_id": saved_vs.get("id") or vs_id,
         "endpoint_path": f"/mcp/v/{clean_slug}",
-        "title": saved_vs.get("title", clean_title),
-        "description": saved_vs.get("description", clean_desc),
+        "title": saved_vs.get("title", clean_slug),
+        "description": saved_vs.get("description", ""),
         "members": list(saved_vs.get("members") or members),
-        "mode": saved_vs.get("mode", clean_mode),
-        "require_approval_for_write": bool(require_approval_for_write),
+        "mode": saved_vs.get("mode", "search"),
+        "require_approval_for_write": asks_for_writes(saved_vs.get("approval")),
         "approval": dict(saved_vs.get("approval") or {}),
         "allowed_groups": extract_allowed_groups(saved_vs),
+        "closed_tools": effect.closed,
+        "waiting_tools": effect.waiting,
         "version": new_config.version,
         "gateway_synced": synced,
     }

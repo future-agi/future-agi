@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { render, screen, userEvent, within } from "src/utils/test-utils";
 import SharedView from "../SharedView";
 
 const mocks = vi.hoisted(() => ({
@@ -597,6 +597,50 @@ describe("SharedView trace rendering", () => {
     expect(paneProps.annotationsUnavailable).toBe(true);
   });
 
+  const resolvedTraceWithSummary = (summary) => {
+    const resolved = resolvedTrace();
+    resolved.data.data.summary = summary;
+    return resolved;
+  };
+
+  it("shows the trace totals the summary sends", () => {
+    mocks.useResolveSharedLink.mockReturnValue(
+      resolvedTraceWithSummary({
+        total_spans: 2,
+        total_duration_ms: 1500,
+        total_tokens: 1234,
+        total_cost: 0.0015,
+      }),
+    );
+
+    render(<SharedView />);
+
+    const row = screen.getByText("2 spans").parentElement;
+    expect(within(row).getByText("1.5s")).toBeInTheDocument();
+    expect(within(row).getByText("1,234 tokens")).toBeInTheDocument();
+    expect(within(row).getByText("$0.0015")).toBeInTheDocument();
+    expect(within(row).queryByText("-")).not.toBeInTheDocument();
+  });
+
+  it("shows zero totals as zero, not as missing", () => {
+    mocks.useResolveSharedLink.mockReturnValue(
+      resolvedTraceWithSummary({
+        total_spans: 1,
+        total_duration_ms: 0,
+        total_tokens: 0,
+        total_cost: 0,
+      }),
+    );
+
+    render(<SharedView />);
+
+    const row = screen.getByText("1 spans").parentElement;
+    expect(within(row).getByText("0ms")).toBeInTheDocument();
+    expect(within(row).getByText("0 tokens")).toBeInTheDocument();
+    expect(within(row).getByText("$0.00")).toBeInTheDocument();
+    expect(within(row).queryByText("-")).not.toBeInTheDocument();
+  });
+
   it("holds the annotations while sign-in is still being checked", async () => {
     const user = userEvent.setup();
     mocks.auth = { authenticated: false, loading: true };
@@ -621,6 +665,8 @@ describe("SharedView error states", () => {
     [403, "Access denied"],
     [404, "Link not found"],
     [410, "Link expired"],
+    [413, "Trace too large"],
+    [503, "Something went wrong"],
   ])(
     "shows the %s screen from the interceptor's status",
     (statusCode, title) => {

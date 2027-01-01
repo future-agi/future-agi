@@ -2,7 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -510,7 +510,7 @@ describe("historical task composite mappings", () => {
     return drawer;
   }
 
-  it("keeps declared-key precedence and ignores code signatures without the task opt-in", () => {
+  it("keeps declared-key precedence and reads a user's code signature without the task opt-in", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity } },
     });
@@ -535,7 +535,7 @@ describe("historical task composite mappings", () => {
         <QueryClientProvider client={client}>{content}</QueryClientProvider>
       ),
     });
-    expect(result.current).toEqual(["top", "snake", "camel"]);
+    expect(result.current).toEqual(["vote", "top", "snake", "camel"]);
   });
 
   it("saves both weighted child inputs and restores them from task detail on edit", async () => {
@@ -620,12 +620,12 @@ describe("historical task composite mappings", () => {
     await waitFor(() => expect(update()).toBeEnabled());
     await user.click(update());
     await waitFor(() =>
-      expect(mocks.patch).toHaveBeenCalledWith(
-        `/configs/${bindingId}/`,
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
         expectedBinding,
       ),
     );
-    const [, updated] = mocks.patch.mock.calls[0];
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const updated = draftForm.getValues("evalsDetails")[0].pendingUpdate;
     expect(updated.mapping).toEqual(mapping);
     expect(updated.config.mapping).toEqual(mapping);
   });
@@ -679,8 +679,13 @@ describe("historical task composite mappings", () => {
     await waitFor(() => expect(update()).toBeEnabled());
     await selectPath(user, threshold, "output");
     await user.click(update());
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith(`/configs/${bindingId}/`, expect.any(Object)));
-    const [, edited] = mocks.patch.mock.calls[0];
+    await waitFor(() =>
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+        expect.any(Object),
+      ),
+    );
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const edited = draftForm.getValues("evalsDetails")[0].pendingUpdate;
     expect(edited.mapping).toEqual({ vote: "input", threshold: "output" });
     expect(edited.config.mapping).toEqual(edited.mapping);
   });
@@ -821,8 +826,13 @@ describe("historical task composite mappings", () => {
     expect(mappingInput(screen, "cutoff (optional)")).toHaveValue("retained.path");
     await waitFor(() => expect(update()).toBeEnabled());
     await user.click(update());
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith(`/configs/${bindingId}/`, expect.any(Object)));
-    const [, body] = mocks.patch.mock.calls[0];
+    await waitFor(() =>
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+        expect.any(Object),
+      ),
+    );
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const body = draftForm.getValues("evalsDetails")[0].pendingUpdate;
     expect(body.mapping).toEqual({ vote: "output", cutoff: "retained.path" });
     expect(body.config.mapping).toEqual(body.mapping);
   });
@@ -844,12 +854,26 @@ describe("historical task composite mappings", () => {
     // timer advance, or wait for the attribute-search debounce before Save.
     fireEvent.input(field, { inputType: "insertFromPaste", data: "fresh.path", target: { value: "fresh.path" } });
     fireEvent.click(save());
-    const send = editing ? mocks.patch : mocks.post;
-    const url = editing ? `/configs/${bindingId}/` : "/configs/";
-    await waitFor(() => expect(send).toHaveBeenCalledWith(url, expect.any(Object)));
-    const [, body] = send.mock.calls.find(([endpoint]) => endpoint === url);
-    expect(body.mapping).toEqual({ cutoff: "fresh.path" });
-    expect(body.config.mapping).toEqual(body.mapping);
+    if (editing) {
+      await waitFor(() =>
+        expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+          expect.any(Object),
+        ),
+      );
+      expect(mocks.patch).not.toHaveBeenCalled();
+      const body = draftForm.getValues("evalsDetails")[0].pendingUpdate;
+      expect(body.mapping).toEqual({ cutoff: "fresh.path" });
+      expect(body.config.mapping).toEqual(body.mapping);
+    } else {
+      await waitFor(() =>
+        expect(mocks.post).toHaveBeenCalledWith("/configs/", expect.any(Object)),
+      );
+      const [, body] = mocks.post.mock.calls.find(
+        ([endpoint]) => endpoint === "/configs/",
+      );
+      expect(body.mapping).toEqual({ cutoff: "fresh.path" });
+      expect(body.config.mapping).toEqual(body.mapping);
+    }
   });
 
   it("executes a task preview with static child inputs and no row paths", async () => {
@@ -886,5 +910,309 @@ describe("historical task composite mappings", () => {
         expect.objectContaining({ mapping: {} }),
       ),
     );
+  });
+});
+
+describe("the spend limit, run condition and result webhook", () => {
+  const savedTask = {
+    name: "Saved task",
+    project_id: projectId,
+    run_type: "continuous",
+    row_type: "spans",
+    sampling_rate: 100,
+    filters_applied: {},
+    evals_applied: [{ id: "cfg-1", name: "Groundedness", mapping: {} }],
+    weekly_spend_limit_usd: "12.5",
+    webhook_configured: true,
+    webhook_condition: {
+      eval_config_id: "cfg-1",
+      operator: "lt",
+      value: 0.5,
+    },
+  };
+  const mount = (task) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TaskForm savedTask={task} />
+      </QueryClientProvider>,
+    );
+
+  it("offers all three on a new task", () => {
+    mount();
+    expect(screen.getByLabelText("Weekly spend limit")).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: /Run condition/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Webhook URL")).toHaveValue("");
+  });
+
+  it("shows what a saved task has, without the webhook's address", () => {
+    mount(savedTask);
+    expect(screen.getByLabelText("Weekly spend limit")).toHaveValue("12.5");
+    expect(screen.getByTestId("task-webhook-saved")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Webhook URL")).toBeNull();
+    expect(screen.getByLabelText("Webhook evaluation")).toHaveValue("cfg-1");
+    expect(screen.getByLabelText("Webhook operator")).toHaveValue("lt");
+    expect(screen.getByLabelText("Webhook value")).toHaveValue("0.5");
+  });
+
+  it("keeps the decimals of an amount while it is typed", async () => {
+    const user = userEvent.setup();
+    mount();
+    const limit = screen.getByLabelText("Weekly spend limit");
+    await user.type(limit, "12.50");
+    expect(limit).toHaveValue("12.50");
+    await user.clear(limit);
+    await user.type(limit, "1,2x.5.");
+    expect(limit).toHaveValue("12.5");
+  });
+
+  it("says that session tasks take no condition and no webhook", () => {
+    mount({
+      ...savedTask,
+      row_type: "sessions",
+      webhook_configured: false,
+      webhook_condition: null,
+    });
+    expect(screen.getByLabelText("Weekly spend limit")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run condition/ })).toBeNull();
+    expect(screen.queryByLabelText("Webhook URL")).toBeNull();
+    expect(
+      screen.getByText("Results of session tasks are not sent to a webhook."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("the evaluator version a task runs", () => {
+  const configId = "00000000-0000-4000-8000-0000000009c1";
+  const version = (number, isDefault, model) => ({
+    id: `00000000-0000-4000-8000-0000000009a${number}`,
+    version_number: number,
+    is_default: isDefault,
+    criteria: `Prompt of version ${number}`,
+    model,
+    config_snapshot: { rule_prompt: `Prompt of version ${number}`, model },
+    created_by_name: "",
+    created_at: "2026-09-01T12:01:02Z",
+  });
+  const runConfig = {
+    model: "picked-model",
+    data_injection: { span_context: true },
+    version_pin: "v1",
+    pinned_version_id: version(1).id,
+  };
+  // One evals_applied row of EvalTaskDetailsEvalSerializer, saved by an earlier
+  // release: its settings name a version, and no run of the task reads that.
+  const pinnedEval = {
+    id: configId,
+    name: "Pinned earlier",
+    pinned_version: null,
+    pinned_version_number: null,
+    template_id: "template-r8",
+    templateId: "template-r8",
+    mapping: {},
+    model: "picked-model",
+    config: { version_pin: "v1", mapping: {}, run_config: runConfig },
+    error_localizer: false,
+    evalType: "agent",
+    templateType: "single",
+    outputType: "pass_fail",
+  };
+
+  afterEach(() => {
+    mocks.versions.data = { versions: [] };
+  });
+
+  async function openEvaluator(evaluator, { hasDefault = true } = {}) {
+    mocks.parentDetail = {
+      data: {
+        ...mocks.detail.data,
+        eval_type: "agent",
+        instructions: "Grade the span",
+      },
+    };
+    mocks.versions.data = {
+      versions: [
+        version(2, hasDefault, "template-model"),
+        version(1, false, "picked-model"),
+      ],
+    };
+    mocks.patch.mockResolvedValue({
+      data: { status: true, result: { id: configId } },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <TaskForm
+          savedTask={{
+            name: "Task with a pick",
+            project_id: projectId,
+            run_type: "historical",
+            row_type: "spans",
+            sampling_rate: 100,
+            filters_applied: {},
+            evals_applied: [evaluator],
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Edit evaluation" }));
+    await screen.findByTestId("eval-picker-pin-status");
+    return user;
+  }
+
+  const status = () => screen.getByTestId("eval-picker-pin-status");
+  const choose = async (option) => {
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "Saved eval version" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: option,
+      }),
+    );
+  };
+  // Stages the drawer edit on the form and returns the draft payload handed to
+  // TaskDetailPage (`eval_config_updates: [{ id, ...pendingUpdate }]`).
+  const save = async (user) => {
+    const update = () =>
+      screen.getByRole("button", { name: "Update Evaluation" });
+    await waitFor(() => expect(update()).toBeEnabled());
+    await user.click(update());
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("eval-picker-pin-status"),
+      ).not.toBeInTheDocument();
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+        expect.any(Object),
+      );
+    });
+    expect(mocks.patch).not.toHaveBeenCalled();
+    return draftForm.getValues("evalsDetails")[0].pendingUpdate;
+  };
+  const stagedUpdateEntry = () => {
+    const item = draftForm.getValues("evalsDetails")[0];
+    return { id: item.id, ...item.pendingUpdate };
+  };
+
+  // Older evaluators can have saved versions and none marked as the default.
+  it.each([true, false])(
+    "shows an earlier pick that never ran as the default version, and saves it so (default version marked: %s)",
+    async (hasDefault) => {
+      const user = await openEvaluator(pinnedEval, { hasDefault });
+      expect(status()).toHaveTextContent("Auto · Default (V2)");
+      expect(screen.queryByText(/V1 · pinned/)).not.toBeInTheDocument();
+
+      const body = await save(user);
+      expect(body).toHaveProperty("pinned_version", null);
+      expect(stagedUpdateEntry()).toMatchObject({
+        id: configId,
+        eval_template: "template-r8",
+        pinned_version: null,
+      });
+      expect(body.config).not.toHaveProperty("version_pin");
+      expect(body.config.run_config).not.toHaveProperty("version_pin");
+      expect(body.config.run_config).not.toHaveProperty("pinned_version_id");
+      // The model stays the one the card shows and the runs use.
+      expect(body.model).toBe("picked-model");
+    },
+  );
+
+  it("saves the chosen version with its own model, shows it on reopening, and clears it back to Default version", async () => {
+    const user = await openEvaluator({
+      ...pinnedEval,
+      model: "template-model",
+      config: {
+        mapping: {},
+        run_config: {
+          model: "template-model",
+          data_injection: { span_context: true },
+        },
+      },
+    });
+    await choose(/^V1\b/);
+    await waitFor(() => expect(status()).toHaveTextContent("Pinned · V1"));
+
+    const body = await save(user);
+    expect(body).toHaveProperty("pinned_version", version(1).id);
+    expect(stagedUpdateEntry()).toMatchObject({
+      id: configId,
+      eval_template: "template-r8",
+      model: "picked-model",
+      pinned_version: version(1).id,
+    });
+    expect(body.model).toBe("picked-model");
+    expect(body.config.run_config.model).toBe("picked-model");
+    expect(body.config.run_config).not.toHaveProperty("pinned_version_id");
+
+    expect(await screen.findByText("V1 · pinned")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit evaluation" }));
+    expect(
+      await screen.findByTestId("eval-picker-pin-status"),
+    ).toHaveTextContent("Pinned · V1");
+
+    await choose(/Default version/);
+    await waitFor(() =>
+      expect(status()).toHaveTextContent("Auto · Default (V2)"),
+    );
+    const cleared = await save(user);
+    expect(cleared).toHaveProperty("pinned_version", null);
+    expect(stagedUpdateEntry()).toMatchObject({
+      id: configId,
+      eval_template: "template-r8",
+      pinned_version: null,
+    });
+    expect(draftForm.getValues("evalsDetails")[0]).toMatchObject({
+      id: configId,
+      pinned_version: null,
+      pinned_version_number: null,
+    });
+    expect(screen.queryByText("V1 · pinned")).not.toBeInTheDocument();
+  });
+
+  it("reopens on the stored version, and choosing the default version removes it", async () => {
+    const user = await openEvaluator({
+      ...pinnedEval,
+      pinned_version: version(1).id,
+      pinned_version_number: 1,
+    });
+    expect(screen.getByText("V1 · pinned")).toBeInTheDocument();
+    await waitFor(() => expect(status()).toHaveTextContent("Pinned · V1"));
+
+    await choose(/Default version/);
+    await waitFor(() =>
+      expect(status()).toHaveTextContent("Auto · Default (V2)"),
+    );
+    const body = await save(user);
+    expect(body).toHaveProperty("pinned_version", null);
+    expect(stagedUpdateEntry()).toMatchObject({
+      id: configId,
+      eval_template: "template-r8",
+      pinned_version: null,
+    });
+    expect(body.config).not.toHaveProperty("version_pin");
+    expect(body.config.run_config).not.toHaveProperty("version_pin");
+    expect(body.config.run_config).not.toHaveProperty("pinned_version_id");
+    expect(screen.queryByText("V1 · pinned")).not.toBeInTheDocument();
+  });
+
+  it("says that another choice of version evaluates and bills the task's results again", async () => {
+    const note = /already has are evaluated again.*billed again/;
+    const user = await openEvaluator(pinnedEval);
+    expect(screen.queryByText(note)).toBeNull();
+
+    // The version that runs by default already: the results still carry the
+    // earlier choice.
+    await choose(/^V2\b/);
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    await choose(/Default version/);
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+
+    await choose(/^V1\b/);
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect((await save(user)).pinned_version).toBe(version(1).id);
   });
 });

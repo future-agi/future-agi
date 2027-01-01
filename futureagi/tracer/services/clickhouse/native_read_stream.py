@@ -25,10 +25,13 @@ class _ManagedNativeReadStream:
         timeout_ms: int | None,
         block_size: int,
         query_settings: dict[str, Any] | None = None,
+        external_tables: list[dict[str, Any]] | None = None,
     ):
         self._owner = owner
         self._query = query
         self._params = params
+        # Large id lists sent beside the statement (external_id_sets).
+        self._external_tables = list(external_tables or [])
         self._timeout_ms = timeout_ms
         self._block_size = block_size
         self._query_settings = query_settings
@@ -201,11 +204,13 @@ class _ManagedNativeReadStream:
             self._remaining_seconds()
             self._capture_transport()
             self._clamp_transport()
-            kwargs = (
+            kwargs: dict[str, Any] = (
                 {"settings": self._query_settings}
                 if self._query_settings is not None
                 else {}
             )
+            if self._external_tables:
+                kwargs["external_tables"] = self._external_tables
             rows = iter(self._client.execute_iter(self._query, self._params, **kwargs))
         except BaseException:
             self._cleanup(reusable=False)

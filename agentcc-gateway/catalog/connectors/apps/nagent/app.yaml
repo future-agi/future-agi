@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nagent
+version: 1.0.0
+name: Nagent
+description: Run your Nagent AI agents and check their runs, approvals, leads and knowledge. Sign in with Nagent.
+vendor:
+  name: Nagent
+  domains:
+  - nagent.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://nagent.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nagent.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

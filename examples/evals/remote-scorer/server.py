@@ -1,13 +1,14 @@
 """A Future AGI remote scorer, stdlib only.
 
 Future AGI POSTs each row as JSON to your URL and signs it:
-  X-FutureAGI-Signature: t=<unix>,v1=<hex>[,v1=<hex>]
-  v1 = HMAC-SHA256(secret, "<t>.<raw body>"); a second v1 while a secret rotates.
-This server checks the signature (either v1, any secret you pass), rejects a t
-older than 5 minutes, and answers {"score", "reason"} by its own rule: an order
-id like A-1234 in the output scores 0.7, anything else 0.2.
+  X-FutureAGI-Signature: sha256=<hex>[,sha256=<hex>]
+  sha256=<hex> is the hex HMAC-SHA256 of the raw request body with your
+  signing secret; a second signature is sent while a secret rotates.
+This server checks the signature (either signature, any secret you pass) and
+answers {"score", "reason"} by its own rule: an order id like A-1234 in the
+output scores 0.7, anything else 0.2.
 
-  python3 -I server.py --secret <hex> [--secret <old hex>] [--port 8787]
+  python3 -I server.py --secret <secret> [--secret <old secret>] [--port 8787]
   python3 -I server.py --self-test
 Flags for trying failures: --answer <n> (always answer that score, e.g. 1.4)
 and --fail-first <k> (503 for the first k requests).
@@ -20,35 +21,35 @@ import json
 import re
 import sys
 import threading
-import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MAX_AGE_S = 300  # receivers reject a t older than 5 minutes
+SIGNATURE_PREFIX = "sha256="
 ORDER_ID = re.compile(r"A-\d{4}")
 
 
-def sign(secret, t, body):
-    return hmac.new(
-        secret.encode(), f"{t}.".encode() + body, hashlib.sha256
-    ).hexdigest()
+def sign(secret, body):
+    digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return f"{SIGNATURE_PREFIX}{digest}"
 
 
-def verify(header, body, secrets, now=None):
+def verify(header, body, secrets):
     """None when the signature is good, else why not."""
-    parts = [p.split("=", 1) for p in (header or "").split(",") if "=" in p]
-    ts = [v for k, v in parts if k.strip() == "t"]
-    sigs = [v.strip() for k, v in parts if k.strip() == "v1"]
-    if not ts or not sigs:
-        return "no signature"
-    try:
-        t = int(ts[0])
-    except ValueError:
-        return "bad t"
-    if abs((now or time.time()) - t) > MAX_AGE_S:
-        return "t is older than 5 minutes"
-    good = [sign(s, t, body) for s in secrets]
-    if any(hmac.compare_digest(g, s) for g in good for s in sigs):
+    sigs = []
+    for part in (header or "").split(","):
+        candidate = part.strip()
+        if candidate.startswith(SIGNATURE_PREFIX) and candidate != SIGNATURE_PREFIX:
+            sigs.append(candidate)
+    if not sigs:
+        return "missing signature"
+    expected = [sign(secret, body).encode("utf-8") for secret in secrets]
+    matched = False
+    for good in expected:
+        for candidate in sigs:
+            if hmac.compare_digest(good, candidate.encode("utf-8")):
+                matched = True
+    if matched:
         return None
     return "signature does not match"
 
@@ -77,9 +78,7 @@ def make_handler(secrets, answer=None, fail_first=0):
             self.end_headers()
             self.wfile.write(data)
 
-        def do_OPTIONS(
-            self,
-        ):  # the browser's preflight (Test on one row from localhost)
+        def do_OPTIONS(self):  # CORS preflight
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -90,7 +89,13 @@ def make_handler(secrets, answer=None, fail_first=0):
             self.end_headers()
 
         def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._send(400, {"error": "invalid Content-Length"})
+            if length < 0:
+                return self._send(400, {"error": "invalid Content-Length"})
+            body = self.rfile.read(length)
             with lock:
                 state["seen"] += 1
                 n = state["seen"]
@@ -98,17 +103,18 @@ def make_handler(secrets, answer=None, fail_first=0):
                 return self._send(
                     503, {"error": f"failing the first {fail_first} requests"}
                 )
-            why = (
-                verify(self.headers.get("X-FutureAGI-Signature"), body, secrets)
-                if secrets
-                else None
+            signature_header = ",".join(
+                self.headers.get_all("X-FutureAGI-Signature") or ()
             )
+            why = verify(signature_header, body, secrets) if secrets else None
             if why:
                 return self._send(401, {"error": why})
             try:
                 payload = json.loads(body)
             except ValueError:
                 return self._send(400, {"error": "body is not JSON"})
+            if not isinstance(payload, dict):
+                return self._send(400, {"error": "body must be a JSON object"})
             self._send(200, score(payload, answer))
 
         def log_message(self, *a):
@@ -120,19 +126,15 @@ def make_handler(secrets, answer=None, fail_first=0):
 def self_test():
     secret, old = "a" * 64, "b" * 64
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler([secret, old]))
+    srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/score"
 
-    def post(body, header):
-        req = urllib.request.Request(
-            url,
-            data=body,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "X-FutureAGI-Signature": header,
-            },
-        )
+    def post(body, header=None):
+        headers = {"Content-Type": "application/json"}
+        if header is not None:
+            headers["X-FutureAGI-Signature"] = header
+        req = urllib.request.Request(url, data=body, method="POST", headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read())
@@ -140,30 +142,30 @@ def self_test():
             return e.code, json.loads(e.read())
 
     body = json.dumps(
-        {"row": {"id": "r12"}, "output": "Order A-1234 ships Monday"}
+        {
+            "inputs": {"question": "Where is my order A-1234?"},
+            "output": "Order A-1234 ships Monday",
+        },
+        separators=(",", ":"),
     ).encode()
-    t = int(time.time())
-    checks = [
-        (post(body, f"t={t},v1={sign(secret, t, body)}"), (200, 0.7)),
-        (
-            post(body, f"t={t},v1={sign('c' * 64, t, body)},v1={sign(old, t, body)}"),
-            (200, 0.7),
-        ),
-        (
-            post(
-                body.replace(b"A-1234", b"later"), f"t={t},v1={sign(secret, t, body)}"
-            ),
-            (401, None),
-        ),
-        (post(body, f"t={t - 301},v1={sign(secret, t - 301, body)}"), (401, None)),
-    ]
-    for (status, data), (want, want_score) in checks:
-        assert status == want, (status, data)
-        assert want_score is None or data["score"] == want_score, data
-    assert score({"output": "no id here"})["score"] == 0.2
-    srv.shutdown()
+    try:
+        checks = [
+            (post(body, sign(secret, body)), (200, 0.7)),
+            (post(body, f"{sign('c' * 64, body)},{sign(old, body)}"), (200, 0.7)),
+            (post(body.replace(b"A-1234", b"later"), sign(secret, body)), (401, None)),
+            (post(body, None), (401, None)),
+            (post(body, "t=1700000000,v1=" + "0" * 64), (401, None)),
+        ]
+        for (status, data), (want, want_score) in checks:
+            assert status == want, (status, data)
+            assert want_score is None or data["score"] == want_score, data
+        assert score({"output": "no id here"})["score"] == 0.2
+    finally:
+        srv.shutdown()
+        srv.server_close()
     print(
-        "self-test ok: good signature, rotation (either v1), tampered body and stale t"
+        "self-test ok: good signature, rotation (either sha256), tampered body, "
+        "missing signature, and legacy t/v1 format rejected"
     )
 
 

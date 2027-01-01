@@ -64,12 +64,14 @@ Bar.propTypes = {
   height: PropTypes.number,
 };
 
-export function TextLink({ children, onClick }) {
+export function TextLink({ children, onClick, expanded, label, sx }) {
   return (
     <Box
       component="button"
       type="button"
       onClick={onClick}
+      aria-expanded={expanded}
+      aria-label={label}
       sx={{
         border: 0,
         p: 0,
@@ -81,13 +83,20 @@ export function TextLink({ children, onClick }) {
         color: "text.primary",
         textDecoration: "underline",
         flexShrink: 0,
+        ...sx,
       }}
     >
       {children}
     </Box>
   );
 }
-TextLink.propTypes = { children: PropTypes.node, onClick: PropTypes.func };
+TextLink.propTypes = {
+  children: PropTypes.node,
+  onClick: PropTypes.func,
+  expanded: PropTypes.bool,
+  label: PropTypes.string,
+  sx: PropTypes.object,
+};
 
 const labelOf = (versions, id) =>
   (versions || []).find((version) => version.id === id)?.label;
@@ -104,20 +113,25 @@ export default function RlTrainingGuide({
   preview,
   loading,
   refreshing,
-  onGo,
+  onGo = null,
+  ready = false,
 }) {
   const { canEdit, canUnlockVersion } = useSimulationAccess();
-  const support = useRlSupport(env.id, { enabled: !loading });
+  const support = useRlSupport(env.id, { enabled: !loading && !ready });
   const lockVersion = useLockVersion(env.id);
   const unlockVersion = useUnlockVersion(env.id);
   const methods = useForm({ defaultValues: { scope: "workspace" } });
   const scope = methods.watch("scope");
+  const runWays = ready
+    ? RUN_WAYS.filter((one) => one.id !== "hosted")
+    : RUN_WAYS;
   const [way, setWay] = useState(RUN_WAYS[0].id);
   const [lockTarget, setLockTarget] = useState(null);
   const [unlockTarget, setUnlockTarget] = useState(null);
 
   const locked = Boolean(access?.locked);
   const lock = access?.lock ?? null;
+  const showsNewestLine = !ready && access?.locked !== false;
   // rl_available covers trainer sessions only (your agent outside); null is an older backend.
   // Unlocked, support/ already says why the outside agent can't train yet.
   const outsideOff = locked &&
@@ -149,8 +163,9 @@ export default function RlTrainingGuide({
       lock.rewardVersion,
     );
   const heldOut = support.data?.heldOut;
-  const heldOutOff =
-    support.isError || (heldOut && heldOut.available == null)
+  const heldOutOff = ready
+    ? !loading && (lock?.testTasks ?? 0) === 0 && RL_COPY.steps.heldOut.off
+    : support.isError || (heldOut && heldOut.available == null)
       ? RL_COPY.steps.heldOut.unknown
       : heldOut?.available === false &&
         (heldOut.reason || RL_COPY.steps.heldOut.off);
@@ -182,20 +197,21 @@ export default function RlTrainingGuide({
     },
     {
       title: RL_COPY.steps.key.title,
-      body: RL_COPY.steps.key.body(scope, env.name),
+      body: RL_COPY.steps.key.body,
       extra: (
         <FormProvider
           methods={methods}
           onSubmit={(event) => event.preventDefault()}
         >
           <RlKeyStep
-            envId={env.id}
+            envId={ready ? "" : env.id}
             envName={env.name}
             locked={locked}
             canEdit={canEdit}
             scope={scope}
             loading={loading}
             trainerKey={access?.trainerKey ?? null}
+            workspaceOnly={ready}
             onCreated={(key) =>
               setCreatedKeys((keys) => ({ ...keys, [scope]: key }))
             }
@@ -216,7 +232,7 @@ export default function RlTrainingGuide({
           aria-label={RL_COPY.steps.run.title}
           sx={{ mb: 1 }}
         >
-          {RUN_WAYS.map((one) => (
+          {runWays.map((one) => (
             <ToggleButton key={one.id} value={one.id}>
               {one.label}
             </ToggleButton>
@@ -242,12 +258,18 @@ export default function RlTrainingGuide({
               </Typography>
             ),
           }
-        : { cmd: SNIPPETS.heldOut(values), loading: support.isPending }),
+        : {
+            cmd: SNIPPETS.heldOut(values),
+            loading: ready ? loading : support.isPending,
+          }),
     },
   ];
 
+  const endpoint = locked
+    ? [RL_COPY.facts.endpoint, lock?.baseUrl || "—", true]
+    : [RL_COPY.facts.endpoint, RL_COPY.facts.endpointAfterLock];
   const facts = [
-    [RL_COPY.facts.endpoint, loading ? null : lock?.baseUrl || "—", true],
+    loading ? [RL_COPY.facts.endpoint, null] : endpoint,
     [RL_COPY.facts.toolFormat, RL_COPY.facts.toolFormatValue],
   ];
 
@@ -269,6 +291,8 @@ export default function RlTrainingGuide({
             <Stack spacing={0.75} sx={{ py: 0.25 }}>
               <Bar width="45%" />
               <Bar width="80%" height={12} />
+              {showsNewestLine && <Bar width="90%" height={11} />}
+              {showsNewestLine && <Bar width="35%" height={11} />}
             </Stack>
           ) : (
             <>
@@ -284,14 +308,23 @@ export default function RlTrainingGuide({
               </Typography>
               {locked ? (
                 // One line, as its skeleton holds, so big task counts don't push the steps down.
-                <OverflowTooltip title={lockedLine}>
-                  <Typography
-                    noWrap
-                    sx={{ typography: "s1", color: "text.tertiary" }}
-                  >
-                    {lockedLine}
-                  </Typography>
-                </OverflowTooltip>
+                <>
+                  <OverflowTooltip title={lockedLine}>
+                    <Typography
+                      noWrap
+                      sx={{ typography: "s1", color: "text.tertiary" }}
+                    >
+                      {lockedLine}
+                    </Typography>
+                  </OverflowTooltip>
+                  {showsNewestLine && (
+                    <Typography
+                      sx={{ typography: "s1", color: "text.tertiary" }}
+                    >
+                      {RL_COPY.lock.newestLine}
+                    </Typography>
+                  )}
+                </>
               ) : (
                 <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
                   {preview?.canLock
@@ -303,6 +336,7 @@ export default function RlTrainingGuide({
           )}
         </Box>
         {!loading &&
+          !ready &&
           (locked
             ? canUnlockVersion &&
               // A locked benchmark release refuses Unlock (409), so it isn't offered.
@@ -401,7 +435,7 @@ export default function RlTrainingGuide({
         ))}
       </Box>
 
-      <WaysToTrain support={support} outsideOff={outsideOff} />
+      {!ready && <WaysToTrain support={support} outsideOff={outsideOff} />}
 
       <LockConfirm
         target={lockTarget}
@@ -432,7 +466,9 @@ RlTrainingGuide.propTypes = {
   // rl-access is reading again (after a lock): Lock waits, so it can't send twice.
   refreshing: PropTypes.bool,
   // Leaves the drawer for a workspace tab (View checks goes to Overview).
-  onGo: PropTypes.func.isRequired,
+  onGo: PropTypes.func,
+  // Ready environment mode: workspace-only key, no hosted run way or workspace lock controls.
+  ready: PropTypes.bool,
 };
 
 const WAYS = RL_COPY.ways;

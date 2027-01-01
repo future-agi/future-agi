@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: realestate-analytics
+version: 1.0.0
+name: RealEstate-Analytics.ai
+description: Prospect, grade and analyze off- or on-market real estate deals with deterministic, auditable math.
+vendor:
+  name: RealEstate-Analytics.ai
+  domains:
+  - realestate-analytics.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.realestate-analytics.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.realestate-analytics.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -14,9 +14,16 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "check",
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
+        # Compares free amounts and price lists of negotiated plans; writes nothing.
+        "audit_custom_pricing_integrity",
+        # Temporal health sentinel: reads queues and schedules, reports to Slack.
+        "check_temporal_health",
         # Read-only deployment summary (mode, Stripe key mode, webhook signing
         # secret status); reads settings and the environment, writes nothing.
         "deployment_status",
+        # What the nightly retention jobs would delete, for each organization. Reads
+        # rows and counts them; changes no data.
+        "retention_report",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -32,7 +39,14 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Lists the staff accounts the admin code step would refuse, before
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
+        # Counts gateway connectors in a PostgreSQL read-only transaction.
+        "agentcc_check_catalog_refs",
         "omega_hub_maintainer",
+        # Lists Hub publishers whose handle is reserved today; writes nothing.
+        "omega_hub_reserved_handles",
+        # Lists Hub versions with scripts or settings files that an upload may
+        # not have today; reads the versions and their files, writes nothing.
+        "omega_hub_other_scripts",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -49,14 +63,6 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Dedicated single-slot worker for the opt-in Vapi recording backfill
         # queue; like start_temporal_worker it only polls Temporal.
         "start_vapi_backfill_worker",
-        # Trajectory store checks (tracer/management/commands). Neither writes
-        # Postgres, ClickHouse or Redis.
-        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
-        # writes only the --snapshot file the operator names.
-        "trajectory_store_preflight",
-        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
-        # writes no file.
-        "trajectory_audit",
     }
 )
 
@@ -69,6 +75,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
         "migrate_simulate_credit_caps",
         "sync_billing_config",
+        "expire_promotional_credits",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
@@ -79,6 +86,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "ch_trace_retention",
         # Starts/steers the resumable Vapi recording backfill workflow.
         "backfill_vapi_minimal",
+        # Seats every active member below Admin who is in no workspace, such as
+        # those who made no request before an upgrade; only counts without --apply.
+        "backfill_default_workspace_access",
         # Re-stamps the project of trace_session queue items left NULL when
         # ClickHouse was unreachable during 0117; safe to re-run.
         "rebackfill_queueitem_session_project",
@@ -87,6 +97,12 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "bootstrap_install",
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
+        # Stages content-addressed archive fixtures for production certification.
+        "certification_archive_fixture",
+        # Admits a manual production certification campaign for an organization.
+        "certification_campaign",
+        # Stores a production certification credential set in the vault.
+        "certification_credential_set",
         "createcachetable",
         # Explicit unreleased media cutover; command also requires the feature
         # disabled, quiescence acknowledgement and a fixed legacy cutoff.
@@ -95,12 +111,32 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
         "encrypt_provider_credentials",
+        # --fix repairs key metadata; the report form (without it) is admitted
+        # by _agentcc_check_key_org_report_only.
+        "agentcc_check_key_org",
+        # Registers (--add) or revokes the public keys that sign the Console's
+        # model calls; _console_run_signer_keys_read_only admits the list.
+        "agentcc_console_run_signer_keys",
         # Encrypts gateway org-config secrets stored in clear (dry run without
         # --apply). No upgrade step runs it: see the command.
         "agentcc_encrypt_org_config_secrets",
+        # Moves MCP secrets into the vault (--apply); the check, the dry run and
+        # the count of kept values pass _mcp_migrate_secrets_read_only.
+        "agentcc_mcp_migrate_secrets",
+        # Sends the SIEM exports that are due; no schedule runs it.
+        "agentcc_siem_deliver",
+        # Drops a registered upstream OAuth client so the next sign-in registers a new one.
+        "forget_upstream_client",
+        # The monitor credential part of the post-rollout backfill, alone.
+        "encrypt_monitor_webhooks",
+        # Prepares the full history of Error Feed escalation for one workspace.
+        "prepare_feed_escalation_evidence",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
+        # Removes an old key from the metadata of simulation calls, once more after
+        # the last process of the earlier release has ended.
+        "scrub_call_metadata_keys",
         "seal_org_api_keys",
         "retire_organization_keys",
         # Reversible retirement is a dedicated bootstrap/operator action.
@@ -118,6 +154,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "omega_hub_outbox",
         "omega_hub_retention",
         "omega_hub_rules_notify",
+        "omega_hub_start_lines",
         "omega_hub_storage",
         # Delivers (or with --status reports) the Omega host-events outbox.
         "drain_omega_host_events",
@@ -134,11 +171,28 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
         "backfill_usage_summary",
         "create_stripe_products",
+        # Bills new products beside a company's older plan; shows only, without --execute.
+        "enable_custom_v2_dimensions",
         "generate_invoices",
         "grandfather_autoreload_consent",
         "ledger_legacy_backfill_repair",
+        # Leaves our own companies out of the invoices; shows only, without --execute.
+        "mark_internal_billing_exempt",
+        # Move companies off the older plans. Without --execute they only list.
+        "migrate_payg_to_team",
+        "migrate_startup_program",
+        # Tells Sales of contracts that end soon; shows only, without --execute.
+        "notify_expiring_contracts",
+        # Lists payments in the older wallet; books one by name, with --book and --yes.
+        "older_wallet_payments",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        # Puts usage events back that were set aside; shows only, without --execute.
+        "requeue_set_aside_usage_events",
+        # Ties month rows to their own Stripe invoice (shows only, without --apply).
+        "retie_month_invoices",
+        # Only a list: rights that stayed after the Security Pack was removed.
+        "rights_without_security_pack",
         "run_contract_invoicing",
         "start_usage_consumer",
         "sync_v2_retention",
@@ -149,17 +203,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "purge_sql_results",
         "erase_metric_data",
         "topics_erase",
+        # Recounts the Topics hours at once instead of on their schedule, and
+        # checks them; resumable, a day of a lens per transaction.
+        "backfill_topic_hour_counts",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
-        # Trajectory store operations on the collectors' Redis: the gate sets or
-        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
-        # reset sets traj:epoch and unlinks every traj:seen:* key.
-        "trajectory_store_gate",
-        "trajectory_seen_reset",
-        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
-        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
-        # and it posts alerts to Slack.
-        "trajectory_canary_report",
         # Launch waitlist: deploy reconcile after migrate, and the operator switch.
         "waitlist",
         "waitlist_reconcile",
@@ -346,6 +394,22 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _agentcc_check_key_org_report_only(options: list[str]) -> bool:
+    """The read-only report: bare or ``--org <uuid>``, never ``--fix``."""
+    return not options or (
+        len(options) == 2 and options[0] == "--org" and _is_uuid(options[1])
+    )
+
+
+def _console_run_signer_keys_read_only(options: list[str]) -> bool:
+    """Permit listing the keys (no option) and the help text.
+
+    Closed forms only: ``--add``, ``--revoke``, their argparse abbreviations and
+    unknown future flags stay blocked unless authorized as an operator mutation.
+    """
+    return options in ([], ["-h"], ["--help"])
+
+
 def _seal_org_api_keys_read_only(options: list[str]) -> bool:
     """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` / ``--check`` inspections."""
     read_only_flags = {"--status", "--dry-run", "--check"}
@@ -386,6 +450,31 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
         elif token == "--job" and _is_uuid(following):
             index += 2
         elif token == "--output" and following and not following.startswith("-"):
+            index += 2
+        else:
+            return False
+    return True
+
+
+def _mcp_migrate_secrets_read_only(options: list[str]) -> bool:
+    """Permit ``agentcc_mcp_migrate_secrets`` without ``--apply``.
+
+    The dry run (no flag), ``--check`` and the count of ``--remove-kept`` write
+    nothing. Only exact tokens pass, so argparse abbreviations (such as ``--ap``
+    for ``--apply``) and unknown flags stay blocked unless authorized as an
+    operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--check", "--remove-kept"}:
+            index += 1
+        elif token == "--org" and _is_uuid(following):
+            index += 2
+        elif (
+            token == "--servers-before" and following and not following.startswith("-")
+        ):
             index += 2
         else:
             return False
@@ -469,6 +558,15 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
         return None
+    if command == "agentcc_check_key_org" and _agentcc_check_key_org_report_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "agentcc_console_run_signer_keys"
+        and _console_run_signer_keys_read_only(argv[argv.index(command) + 1 :])
+    ):
+        return None
     if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(
         argv[argv.index(command) + 1 :]
     ):
@@ -485,6 +583,14 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if command == "ch_trace_retention" and _ch_trace_retention_read_only(
         argv[argv.index(command) + 1 :]
     ):
+        return None
+    if command == "agentcc_mcp_migrate_secrets" and _mcp_migrate_secrets_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if command == "prepare_feed_escalation_evidence" and argv[
+        argv.index(command) + 1 :
+    ] in (["-h"], ["--help"]):
         return None
     if command == "retire_org_keys_733":
         retire_options = set(argv[argv.index(command) + 1 :])

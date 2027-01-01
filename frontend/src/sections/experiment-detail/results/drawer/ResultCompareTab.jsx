@@ -52,7 +52,7 @@ import { diffSource } from "../cells/OutputCell";
 import { outputTextOrNull } from "../outputText";
 // The reviewers' corrected answers on this row.
 import CorrectedOutputsBlock from "src/sections/develop-detail/Review/CorrectedOutputsBlock";
-// The pair's votes, turned off in this release; J / K move rows.
+// The pair's votes; J / K move rows.
 import PairVoteStrip from "src/sections/develop-detail/Review/PairVoteStrip";
 import { usePairVote } from "./usePairVote";
 // Input leads with the grid's preview field.
@@ -152,6 +152,7 @@ const ResultCompareTab = ({
   readOnly,
   rowIds,
   rowsFromOne,
+  pairwise,
 }) => {
   const navigate = useNavigate();
   // A3-14: `Show eval definitions` always there, collapsed, remembered.
@@ -206,6 +207,8 @@ const ResultCompareTab = ({
     runs,
     baselineId,
     focusedRunId,
+    pairwise,
+    readOnly,
   });
 
   const rerun = useRerunResultCells(datasetId, {
@@ -261,7 +264,13 @@ const ResultCompareTab = ({
   const filledInputs = inputs.filter(
     ([, v]) => v != null && !(Array.isArray(v) && !v.length) && v !== "",
   );
-  const preview = usePreviewField(datasetId, row, rowIds, inputNames);
+  const preview = usePreviewField(
+    datasetId,
+    row,
+    rowIds,
+    inputNames,
+    datasetColumns,
+  );
   const visibleInputs = showAllInputs
     ? inputs
     : preview.field
@@ -552,7 +561,7 @@ const ResultCompareTab = ({
               }
               onClick={() =>
                 navigate(
-                  `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}&edit=expected`,
+                  `/dashboard/develop/${datasetId}?tab=data&row=${row.legacy_row_id ?? row.example_id}&edit=expected`,
                 )
               }
               sx={{ typography: "s2", color: "text.secondary" }}
@@ -907,6 +916,8 @@ ResultCompareTab.propTypes = {
   readOnly: PropTypes.bool,
   rowIds: PropTypes.array,
   rowsFromOne: PropTypes.bool,
+  /** usePairwise's answer with the column's `runIds` (pairVoteState). */
+  pairwise: PropTypes.object,
 };
 
 export default ResultCompareTab;

@@ -30,7 +30,10 @@ x-peerdb-minio-env: &peerdb-minio-env
 x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
-  SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  # When SECRET_KEY is unset, bootstrap generates a persistent random key on
+  # the shared secrets-data volume and Django reads it via SECRET_KEY_FILE.
+  SECRET_KEY: ${SECRET_KEY:-}
+  SECRET_KEY_FILE: /run/futureagi-secrets/secret_key
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
   FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
@@ -85,6 +88,8 @@ x-backend-env: &backend-env
   ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://backend}
   OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
   OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+  OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+  OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
   ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
   ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
 
@@ -163,7 +168,6 @@ x-backend-env: &backend-env
   AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
   AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
-  AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
   RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
   RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
   MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -203,6 +207,11 @@ x-backend-env: &backend-env
   PG_DB: ${PG_DB:-futureagi}
   PGBOUNCER_HOST: postgres
   PGBOUNCER_PORT: 5432
+  # The connections and memory Topics pages may take of it, for the API and
+  # every worker (deploy/env-reference.toml). Omitted when unset, so settings
+  # derive the connections from GRANIAN_WORKERS.
+  TOPICS_READER_CONNECTIONS:
+  TOPICS_READ_WORK_MEM:
 
   # ClickHouse
   CH_HOST: clickhouse
@@ -233,6 +242,11 @@ x-backend-env: &backend-env
   REDIS_HOST: redis
   REDIS_PORT: 6379
   REDIS_URL: redis://redis:6379/0
+  # Dedicated billing/gateway Redis URL (e.g. redis://redis:6379/6 when
+  # agentcc-gateway runs with AGENTCC_REDIS_DB=6) so Temporal settlement drain
+  # and revocation checks read the gateway's Redis DB rather than DB 0.
+  AGENTCC_BILLING_REDIS_URL: ${AGENTCC_BILLING_REDIS_URL:-}
+  AGENTCC_BILLING_REDIS_REQUIRED: ${AGENTCC_BILLING_REDIS_REQUIRED:-}
   REDIS_CACHE_URL: redis://redis:6379/1
   REDIS_LOCK_URL: redis://redis:6379/2
   REDIS_STATE_URL: redis://redis:6379/2
@@ -276,6 +290,20 @@ x-backend-env: &backend-env
   AWS_REGION: ${AWS_REGION:-us-east-1}
 
 
+  # Insights hub switches and live Topics limits for the API and every worker,
+  # set in the env file Compose reads (deploy/.env.production under the
+  # production overlay, whose backend doesn't read the checkout .env). The web
+  # app's VITE_* switches go on the frontend service. deploy/env-reference.toml
+  # says what each one does. An empty TOPICS_MAP is passed as it is: the backend
+  # reads it as off.
+  TOPICS_LIVE: ${TOPICS_LIVE:-on}
+  TOPICS_MAX_UNITS_PER_DAY: ${TOPICS_MAX_UNITS_PER_DAY:-20000}
+  TOPICS_MAP: ${TOPICS_MAP-on}
+  TOPICS_EXPLORE: ${TOPICS_EXPLORE:-on}
+  INSIGHTS_HUB: ${INSIGHTS_HUB:-on}
+  WHY_EXPLAINER: ${WHY_EXPLAINER:-on}
+  ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-on}
+
 x-catalog-bootstrap-env: &catalog-bootstrap-env
   <<: *backend-env
   # Pass the actual collector destination into the shared validation, not just
@@ -293,13 +321,23 @@ x-fi-collector-image: &fi-collector-image
     context: ./fi-collector
     dockerfile: Dockerfile
 
+# Bound container stdout/stderr logs so idle and busy installs cannot fill the
+# host disk. Override driver/size/count via .env (json-file and local accept
+# max-size and max-file; for journald, syslog, or other drivers, clear
+# logging.options in a local Compose override file).
+x-logging: &default-logging
+  driver: ${DOCKER_LOG_DRIVER:-json-file}
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-50m}"
+    max-file: "${DOCKER_LOG_MAX_FILE:-3}"
+
 services:
   # One dependency graph for cold installs and restarts. Failed jobs retain
   # their state and block dependants; they are never automatically restarted.
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
       # x-release-please-end
       working_dir: /app/backend
       restart: "no"
@@ -315,6 +353,8 @@ services:
       # Preserve the existing application schedules; workers only start after
       # CDC readiness. This is not a catalog refresh/backfill scheduler.
       REGISTER_TEMPORAL_SCHEDULES: "true"
+    volumes:
+      - secrets-data:/run/futureagi-secrets
     depends_on:
       postgres:
         condition: service_healthy
@@ -322,6 +362,7 @@ services:
         condition: service_healthy
       temporal:
         condition: service_healthy
+    logging: *default-logging
 
   clickhouse-native-bootstrap:
     <<: *backend-bootstrap
@@ -334,6 +375,7 @@ services:
         condition: service_completed_successfully
       clickhouse:
         condition: service_healthy
+    logging: *default-logging
 
   clickhouse-cdc-bootstrap:
     <<: *backend-bootstrap
@@ -351,6 +393,7 @@ services:
         condition: service_started
       peerdb-flow-snapshot-worker:
         condition: service_started
+    logging: *default-logging
 
   # The Metrics ClickHouse schema (packaged files 009, 011 and 028-038), applied
   # only while METRICS_ENABLED is on in .env; with it off the job exits at once.
@@ -370,9 +413,12 @@ services:
       <<: *backend-env
       SERVICE_TYPE: bootstrap
       FI_MIGRATION_USER: metrics-schema-bootstrap
+    volumes:
+      - secrets-data:/run/futureagi-secrets
     depends_on:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
+    logging: *default-logging
 
   # The post-rollout step of upgrade data reconciliation, as the Helm chart's
   # post-upgrade Job runs it: once this release's backend, workers and
@@ -395,6 +441,8 @@ services:
       STARTUP_DB_MUTATION_MODE: operator
       NO_STARTUP_DB_MUTATIONS: "false"
       FI_UPGRADE_RECONCILE_PHASE: post-rollout
+    volumes:
+      - secrets-data:/run/futureagi-secrets:ro
     depends_on:
       backend:
         condition: service_started
@@ -428,6 +476,7 @@ services:
       worker-simulation-runner:
         condition: service_started
         required: false
+    logging: *default-logging
 
   # ==========================================================================
   # Application
@@ -435,11 +484,16 @@ services:
 
   frontend:
     # x-release-please-start-version
-    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.3}
     # x-release-please-end
+    # Every interface while the bind is unset; the installer and deploy/setup.sh
+    # write 127.0.0.1 for a new install.
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
+      - "${FI_UI_BIND-}:${FRONTEND_PORT:-3000}:8080"
     environment:
+      # The container port published above. UI images v1.60 to v1.68, which a
+      # FRONTEND_VERSION in .env can still select, listen on 80 without it.
+      FRONTEND_HTTP_PORT: "8080"
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
@@ -453,6 +507,8 @@ services:
       # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Set to 1 to show "Run in Omega Console" on Skills; off while empty.
+      VITE_OMEGA_CONSOLE_SKILLS: ${VITE_OMEGA_CONSOLE_SKILLS:-}
       # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
@@ -467,10 +523,11 @@ services:
         condition: service_completed_successfully
         required: false
     restart: unless-stopped
+    logging: *default-logging
 
   backend:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
@@ -523,11 +580,13 @@ services:
         condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
+      - secrets-data:/run/futureagi-secrets:ro
     restart: unless-stopped
+    logging: *default-logging
 
   worker:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
     # x-release-please-end
     env_file:
       - path: .env
@@ -535,6 +594,7 @@ services:
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       TEMPORAL_ALL_QUEUES: ${TEMPORAL_ALL_QUEUES:-true}
       TEMPORAL_EXCLUDED_QUEUES: ${TEMPORAL_EXCLUDED_QUEUES:-simulation_runner}
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-50}
@@ -558,12 +618,14 @@ services:
         condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
+      - secrets-data:/run/futureagi-secrets:ro
     restart: unless-stopped
+    logging: *default-logging
 
   worker-default:
     <<: &queue-worker
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
       # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
@@ -586,6 +648,8 @@ services:
           condition: service_healthy
         minio:
           condition: service_started
+      volumes:
+        - secrets-data:/run/futureagi-secrets:ro
       restart: unless-stopped
     environment:
       <<: *backend-env
@@ -593,6 +657,7 @@ services:
       TEMPORAL_TASK_QUEUE: default
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_DEFAULT_MAX_ACTIVITIES:-100}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_DEFAULT_MAX_WORKFLOWS:-100}
+    logging: *default-logging
 
   worker-tasks-s:
     <<: *queue-worker
@@ -602,6 +667,7 @@ services:
       TEMPORAL_TASK_QUEUE: tasks_s
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_TASKS_S_MAX_ACTIVITIES:-200}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_TASKS_S_MAX_WORKFLOWS:-200}
+    logging: *default-logging
 
   worker-tasks-l:
     <<: *queue-worker
@@ -611,6 +677,7 @@ services:
       TEMPORAL_TASK_QUEUE: tasks_l
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_TASKS_L_MAX_ACTIVITIES:-50}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_TASKS_L_MAX_WORKFLOWS:-50}
+    logging: *default-logging
 
   worker-tasks-xl:
     <<: *queue-worker
@@ -620,6 +687,7 @@ services:
       TEMPORAL_TASK_QUEUE: tasks_xl
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_TASKS_XL_MAX_ACTIVITIES:-10}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_TASKS_XL_MAX_WORKFLOWS:-20}
+    logging: *default-logging
 
   worker-sql-workbench:
     <<: *queue-worker
@@ -634,6 +702,7 @@ services:
       CH_DUAL_WRITE: "false"
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: 2
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: 2
+    logging: *default-logging
 
   worker-exact-aggregation:
     <<: *queue-worker
@@ -654,6 +723,7 @@ services:
       # This worker is the cluster admission boundary for expensive exact reads.
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: 1
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: 1
+    logging: *default-logging
 
   worker-trace-ingestion:
     <<: *queue-worker
@@ -663,6 +733,7 @@ services:
       TEMPORAL_TASK_QUEUE: trace_ingestion
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_TRACE_MAX_ACTIVITIES:-100}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_TRACE_MAX_WORKFLOWS:-100}
+    logging: *default-logging
 
   worker-agent-compass:
     <<: *queue-worker
@@ -672,6 +743,7 @@ services:
       TEMPORAL_TASK_QUEUE: agent_compass
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_COMPASS_MAX_ACTIVITIES:-50}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_COMPASS_MAX_WORKFLOWS:-50}
+    logging: *default-logging
 
   # Hosted simulation runner (plan §9). Polls only the simulation_runner queue
   # and spawns the released SDK as a child process (ALK_RUNNER_PYTHON). Uses the
@@ -682,7 +754,7 @@ services:
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
     # x-release-please-start-version
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.0}
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.3}
     # x-release-please-end
     environment:
       <<: *backend-env
@@ -739,17 +811,20 @@ services:
     volumes:
       # Runner image lacks the key (only the backend image has it); mount it.
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/backend/Vertex_AI_Creds.json:ro
+      - secrets-data:/run/futureagi-secrets:ro
       # The SDK child's key: its own file when set, else the worker's.
       - ${HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS:-${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}}:/app/backend/Hosted_Simulator_Creds.json:ro
+    logging: *default-logging
 
   # LLM gateway. Provider creds live in agentcc-gateway/config.yaml (override
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
     # x-release-please-start-version
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.0}
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.3}
     # x-release-please-end
+    # As FI_UI_BIND on the frontend above.
     ports:
-      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false
@@ -757,7 +832,6 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
-      AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
       # Serve admin endpoints (/-/*) on an internal-only port (not published to
       # the host) so only services on the Compose network can reach them. Set
       # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080
@@ -788,24 +862,81 @@ services:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
     restart: unless-stopped
+    # Open requests get server.shutdown_timeout (30 s) at a stop, and so do the
+    # running items of a batch when the gateway has Redis or a state folder; then
+    # it settles and sends what it has. Only a limit: it ends as soon as it is done.
+    stop_grace_period: 75s
+    logging: *default-logging
 
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
-    env_file:
-      - path: .env
-        required: false
+    # Explicit serving-only allowlist (app keys from futureagi/model_serving plus
+    # documented proxy, CA bundle, and offline-hub pass-throughs). Never inherit
+    # *backend-env or .env so unrelated backend credentials do not enter serving.
     environment:
-      <<: *backend-env
-      # Serving does not call code-executor; clear inherited token from
-      # *backend-env and .env so it is not exposed to the serving container.
-      CODE_EXECUTOR_API_TOKEN: ""
+      DEFAULT_EMBEDDING_MODEL:
+      TEXT_EMBEDDING_MODEL:
+      SYN_DATA_EMBEDDING_MODEL:
+      IMAGE_EMBEDDING_MODEL:
+      IMAGE_TEXT_EMBEDDING_MODEL:
+      AUDIO_EMBEDDING_MODEL:
+      MODEL_LOADING_TIMEOUT:
+      MODEL_LOADING_RETRIES:
+      MODEL_LOADING_RETRY_DELAY:
+      MAX_MODELS_IN_MEMORY:
+      MODEL_UNLOAD_AFTER_SECONDS:
+      ENABLE_MODEL_UNLOADING:
+      REQUEST_TIMEOUT:
+      MAX_BATCH_SIZE:
+      ENABLE_BATCHING:
+      AUDIO_INFER_CONCURRENCY:
+      MODEL_SERVING_HOST:
+      MODEL_SERVING_PORT:
+      MODEL_SERVING_MAX_REQUEST_MODELS:
+      MODEL_SERVING_MAX_MODEL_BYTES:
+      MODEL_SERVING_STAGING_MAX_AGE_HOURS:
+      ENABLE_DOCS:
+      CORS_ORIGINS:
+      LOG_LEVEL:
+      LOG_FORMAT:
+      ENABLE_PERFORMANCE_LOGGING:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_SERVICE_NAME:
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OTEL_EXPORTER_OTLP_PROTOCOL:
+      OTEL_TRACES_SAMPLER_ARG:
+      APP_VERSION:
+      ENVIRONMENT:
+      SENTRY_DSN:
+      SENTENCE_TRANSFORMERS_HOME:
+      HF_ENDPOINT:
+      HF_HUB_OFFLINE:
+      TRANSFORMERS_OFFLINE:
+      HTTP_PROXY:
+      HTTPS_PROXY:
+      NO_PROXY:
+      http_proxy:
+      https_proxy:
+      no_proxy:
+      MODEL_SERVING_API_TOKEN:
+      MODEL_SERVING_API_TOKEN_FILE:
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-minio}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ENDPOINT:
+      S3_SECURE:
+      MINIO_URL: ${MINIO_URL:-http://localhost:${MINIO_API_PORT:-9005}}
+      SSL_CERT_FILE:
+      SSL_CERT_DIR:
+      REQUESTS_CA_BUNDLE:
+      CURL_CA_BUNDLE:
     depends_on:
       - backend
     restart: unless-stopped
+    logging: *default-logging
 
   # Non-privileged nsjail executor (uid/gid 65534, read-only root, NET_ADMIN
   # cleared after egress init before serving, seccomp + AppArmor profiles).
@@ -818,7 +949,7 @@ services:
   # must list both networks: [default, executor].
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
@@ -843,6 +974,7 @@ services:
     environment:
       # The backends send it (x-backend-env); without it every run is refused.
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
+      CODE_EXECUTOR_ALLOW_NETWORK: ${CODE_EXECUTOR_ALLOW_NETWORK:-}
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}
@@ -852,6 +984,7 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
+    logging: *default-logging
 
   # ==========================================================================
   # Data stores — bound to 127.0.0.1 so only the host can reach them.
@@ -885,6 +1018,7 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging: *default-logging
 
   clickhouse:
     # CH 25.3 is the floor for the v2 spans schema (typed-JSON columns
@@ -929,6 +1063,7 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging: *default-logging
 
   # ------------------------------------------------------------------------
   # Observed attribute index
@@ -952,6 +1087,7 @@ services:
     depends_on:
       clickhouse:
         condition: service_healthy
+    logging: *default-logging
 
   property-catalog-kafka-volume-init:
     image: apache/kafka:4.1.0
@@ -962,6 +1098,7 @@ services:
       - chown -R 1000:1000 /var/lib/kafka/data && chmod 700 /var/lib/kafka/data
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
+    logging: *default-logging
 
   property-catalog-runtime-volume-init:
     image: alpine:3.21
@@ -975,6 +1112,7 @@ services:
         chmod 700 /runtime/observed-catalog
     volumes:
       - fi-collector-data:/runtime
+    logging: *default-logging
 
   property-catalog-kafka:
     image: apache/kafka:4.1.0
@@ -1036,6 +1174,7 @@ services:
         limits:
           cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
           memory: "${PROPERTY_CATALOG_KAFKA_MEMORY:-1G}"
+    logging: *default-logging
 
   property-catalog-topic-init:
     image: apache/kafka:4.1.0
@@ -1076,6 +1215,7 @@ services:
             --config retention.ms="$${PROPERTY_CATALOG_KAFKA_RETENTION_MS}" \
             --config max.message.bytes=1048576
         done
+    logging: *default-logging
 
   # ==========================================================================
   # fi-collector — OTLP gRPC receiver that writes spans directly to CH 25.3
@@ -1151,9 +1291,6 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: ":9464"
       FI_DEAD_LETTER_FILE: /var/lib/fi-collector/dead_letter.jsonl
-      # Trajectory store dedup (off, canary, on). Off in this release: the
-      # collector refuses to start otherwise.
-      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
     volumes:
       - fi-collector-data:/var/lib/fi-collector
     depends_on:
@@ -1177,6 +1314,7 @@ services:
           cpus: "${FI_COLLECTOR_CPUS:-1.0}"
           memory: "${FI_COLLECTOR_MEMORY:-1G}"
     restart: unless-stopped
+    logging: *default-logging
 
   fi-property-catalog-consumer:
     <<: *fi-collector-image
@@ -1207,6 +1345,7 @@ services:
           cpus: "${PROPERTY_CATALOG_CONSUMER_CPUS:-0.5}"
           memory: "${PROPERTY_CATALOG_CONSUMER_MEMORY:-512M}"
     restart: unless-stopped
+    logging: *default-logging
 
   redis:
     image: redis:7-alpine
@@ -1221,6 +1360,7 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging: *default-logging
 
   minio:
     # MinIO stopped publishing images (Docker Hub removed minio/minio, quay.io
@@ -1244,6 +1384,7 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging: *default-logging
 
   # ==========================================================================
   # Temporal — durable workflow engine. Shares the main Postgres.
@@ -1273,6 +1414,7 @@ services:
       retries: 15
       start_period: 90s
     restart: unless-stopped
+    logging: *default-logging
 
   temporal-ui:
     image: temporalio/ui:2.43.3
@@ -1289,6 +1431,7 @@ services:
       temporal:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   temporal-admin-tools:
     image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
@@ -1300,6 +1443,7 @@ services:
     depends_on:
       temporal:
         condition: service_healthy
+    logging: *default-logging
 
   # ==========================================================================
   # PeerDB — Postgres → ClickHouse change-data-capture. Syncs transactional
@@ -1324,6 +1468,7 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-temporal:
     image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
@@ -1346,6 +1491,7 @@ services:
       retries: 10
       start_period: 30s
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-minio:
     # Same frozen MinIO build as the minio service.
@@ -1380,6 +1526,7 @@ services:
       timeout: 5s
       retries: 30
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-flow-api:
     image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9@sha256:0dc5710227823ab04504f884be9e963bf04f7f267e7f577fc5e66fa9760414d7
@@ -1412,6 +1559,7 @@ services:
       peerdb-minio:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-flow-worker:
     image: ghcr.io/peerdb-io/flow-worker:stable-v0.36.9@sha256:385ab58efa204816535d7c2a16432ea7df0ea44ec259f9d83346f457a0a53301
@@ -1423,6 +1571,7 @@ services:
       peerdb-minio:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-flow-snapshot-worker:
     image: ghcr.io/peerdb-io/flow-snapshot-worker:stable-v0.36.9@sha256:1259f51c4fd1a6197bb0839f0acb4d4593d28338ea2122d4e4185dd4279c9f31
@@ -1434,6 +1583,7 @@ services:
       peerdb-minio:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-server:
     image: ghcr.io/peerdb-io/peerdb-server:stable-v0.36.9@sha256:df4c89d01b744971c71475fc359f1a627f686642691095481896a228ce9ac3b3
@@ -1449,6 +1599,7 @@ services:
       peerdb-catalog:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-ui:
     image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9@sha256:a4e8caae1c2d2bd50c4b998ce1669793f4099eb4ae84d272fcd2f28ecf521a96
@@ -1465,6 +1616,7 @@ services:
     depends_on:
       - peerdb-flow-api
     restart: unless-stopped
+    logging: *default-logging
 
   peerdb-temporal-init:
     <<: *backend-bootstrap
@@ -1478,6 +1630,7 @@ services:
     depends_on:
       peerdb-temporal:
         condition: service_healthy
+    logging: *default-logging
 
   peerdb-init:
     <<: *backend-bootstrap
@@ -1514,9 +1667,11 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+    logging: *default-logging
 
 
 volumes:
+  secrets-data:
   telemetry-data:
   postgres-data:
   clickhouse-data:

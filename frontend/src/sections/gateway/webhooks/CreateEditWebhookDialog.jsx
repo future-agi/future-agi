@@ -15,6 +15,7 @@ import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import SvgColor from "src/components/svg-color";
+import { replayBlockProps } from "src/utils/replay-block";
 import { Glyph } from "../settings/ui";
 
 import RecordedOnly from "../settings/ui/RecordedOnly";
@@ -25,6 +26,7 @@ import {
   offeredWebhookEvents,
   onlyUnproduced,
 } from "./webhookEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const HTTP_WARNING =
   "This URL uses HTTP, so payloads with your organization's event data travel unencrypted. Use an HTTPS URL.";
@@ -230,7 +232,7 @@ const CreateEditWebhookDialog = ({
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>{isEdit ? "Edit webhook" : "Create webhook"}</DialogTitle>
@@ -258,6 +260,7 @@ const CreateEditWebhookDialog = ({
             )}
           />
           <TextField
+            {...replayBlockProps()}
             label="URL"
             value={form.url}
             onChange={field("url")}
@@ -303,6 +306,9 @@ const CreateEditWebhookDialog = ({
           <Box>
             <Typography typography="s1" fontWeight={500} sx={{ mb: 0.5 }}>
               Events
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
             </Typography>
             <Stack>
               {offered.map((event) => (
@@ -405,6 +411,7 @@ const CreateEditWebhookDialog = ({
                   sx={{ flex: 1 }}
                 />
                 <TextField
+                  {...replayBlockProps()}
                   size="small"
                   placeholder="Value"
                   value={entry.value}

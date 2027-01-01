@@ -239,6 +239,25 @@ def test_optional_admin_token_documents_its_deployment_modes() -> None:
     assert set(row["setups"]) == {"S", "D", "H"}
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED",
+        "AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED",
+    ],
+)
+def test_the_call_log_switches_reach_a_production_backend(key: str) -> None:
+    # The production overlay gives the backend its own service env file in place
+    # of .env, so only a key of the overlay's backend environment reaches it.
+    overlay = (ROOT / "deploy" / "docker-compose.production.yml").read_text(
+        encoding="utf-8"
+    )
+    shared, services = overlay.split("\nservices:\n")
+    assert yaml.safe_load(shared)["x-production-backend-env"][key] == "${" + key + ":-}"
+    backend = services.split("\n  backend:\n")[1].split("\n  worker:\n")[0]
+    assert "<<: *production-backend-env" in backend
+
+
 def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
     [row] = [
         row
@@ -253,6 +272,18 @@ def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
     assert "sandbox_ephemeral_key_unavailable" in row["text"]
     assert "`false` turns it off on Cloud" in row["text"]
     assert "AGENTCC_HARNESS_API_KEY" in row["text"]
+
+
+def test_call_import_setting_is_documented() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "COLLECTOR_SERVICE_GRANTS_ENABLED" in row["keys"]
+    ]
+    assert row["default"].startswith("unset: call import cannot be turned on")
+    assert set(row["setups"]) == {"S", "D", "H"}
+    assert "`true`" in row["text"]
+    assert "`false` stops all call import" in row["text"]
 
 
 def test_admin_token_reference_covers_configuration_and_retirement() -> None:
@@ -405,6 +436,17 @@ def test_trace_retention_keys_are_documented_and_keep_everything() -> None:
     assert keys <= documented_keys() & read_keys()
     # Shipping a window would delete data on the first --apply.
     assert dict(env_example()[0]).get("TRACE_RETENTION_DAYS", "0") == "0"
+
+
+def test_plan_retention_windows_setting_is_documented_as_cloud_only() -> None:
+    key = "RETENTION_ENFORCE_PLAN_WINDOWS"
+    assert key in read_keys()
+    [row] = [row for row in env_reference.rows(reference()) if key in row["keys"]]
+    assert row["default"] == "`false`"
+    assert "Only has an effect on Future AGI Cloud" in row["text"]
+    assert "self-hosted install never applies a plan window" in row["text"]
+    # Off does not stop plan expiry on Cloud: another job does that.
+    assert "retention-soft-delete" in row["text"]
 
 
 def test_backend_ci_runs_when_a_file_read_here_changes() -> None:

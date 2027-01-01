@@ -1,5 +1,3 @@
-import hmac
-import os
 import re
 import uuid
 from typing import Any
@@ -17,12 +15,13 @@ from agentcc.serializers.contracts import (
     ShadowResultsWebhookRequestSerializer,
     WebhookIngestResponseSerializer,
 )
+from agentcc.services.gateway_webhook_secret import UNSET, webhook_secret_refusal
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-AGENTCC_WEBHOOK_SECRET = os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
+AGENTCC_WEBHOOK_SECRET: object = UNSET
 
 # Gateway key ids made from a per-process counter: config-file keys (key_N
 # today, cfg_N once config keys get their own namespace) and keys minted by
@@ -148,17 +147,16 @@ class ShadowResultWebhookView(APIView):
         responses={
             200: WebhookIngestResponseSerializer,
             400: AgentccErrorResponseSerializer,
+            401: AgentccErrorResponseSerializer,
+            500: AgentccErrorResponseSerializer,
+            503: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request):
-        expected_secret = AGENTCC_WEBHOOK_SECRET
-        if not expected_secret:
-            return self._gm.bad_request("Webhook secret not configured")
-        provided = request.headers.get("X-Webhook-Secret", "")
-        # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not hmac.compare_digest(provided.encode(), expected_secret.encode()):
-            return self._gm.bad_request("Invalid webhook secret")
+        refusal = webhook_secret_refusal(request, AGENTCC_WEBHOOK_SECRET)
+        if refusal is not None:
+            return refusal
 
         results = request.validated_data.get("results", [])
         if not results:
@@ -167,9 +165,18 @@ class ShadowResultWebhookView(APIView):
         try:
             count = self._ingest_shadow_results(results)
             return self._gm.success_response({"ingested": count})
+        except ValueError as e:
+            logger.warning(
+                "shadow_webhook_payload_rejected", error_type=type(e).__name__
+            )
+            return self._gm.bad_request("Invalid shadow webhook payload")
         except Exception as e:
-            logger.exception("shadow_webhook_ingestion_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.exception(
+                "shadow_webhook_ingestion_error", error_type=type(e).__name__
+            )
+            return self._gm.internal_server_error_response(
+                "Failed to ingest shadow results"
+            )
 
     def _ingest_shadow_results(self, results):
         entries = [r for r in results if isinstance(r, dict)]

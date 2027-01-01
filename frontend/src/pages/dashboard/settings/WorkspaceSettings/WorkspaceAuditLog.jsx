@@ -4,7 +4,11 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
-import { useParams, useSearchParams } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import {
   Alert,
   Box,
@@ -33,6 +37,7 @@ import {
   ORG_AUDIT_CATEGORIES,
   useOrganizationAuditLogPages,
 } from "src/api/accounts/organizationAuditLogs";
+import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 
 const isOrgAdminRole = (orgRole) => orgRole === "Owner" || orgRole === "Admin";
@@ -181,11 +186,17 @@ export function OrganizationAuditLogPanel({
     data,
     isLoading,
     isError,
+    error,
     refetch,
     hasNextPage,
     fetchNextPage,
     isFetchingNextPage,
+    isFetchNextPageError,
   } = useOrganizationAuditLogPages(queryParams);
+
+  // A plan check that could not run is also a 402 with upgrade_required; only
+  // this code means the plan has no audit logs, so only it drops the Retry.
+  const planLacksAuditLogs = isError && error?.code === "PLAN_FEATURE_MISSING";
 
   const loadedResults = useMemo(() => {
     const seen = new Set();
@@ -209,7 +220,20 @@ export function OrganizationAuditLogPanel({
   );
 
   const loadMore = hasNextPage ? (
-    <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
+    <Box
+      sx={{
+        mt: 2,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 1,
+      }}
+    >
+      {isFetchNextPageError && !isFetchingNextPage && (
+        <Alert severity="error" data-testid="org-audit-load-more-error">
+          Could not load more events.
+        </Alert>
+      )}
       <Button
         variant="outlined"
         size="small"
@@ -217,7 +241,11 @@ export function OrganizationAuditLogPanel({
         onClick={() => fetchNextPage()}
         data-testid="org-audit-load-more"
       >
-        {isFetchingNextPage ? "Loading…" : "Load more"}
+        {isFetchingNextPage
+          ? "Loading…"
+          : isFetchNextPageError
+            ? "Try again"
+            : "Load more"}
       </Button>
     </Box>
   ) : null;
@@ -268,7 +296,25 @@ export function OrganizationAuditLogPanel({
         <Typography variant="body2" color="text.secondary" sx={{ py: 3 }}>
           Loading organization audit log…
         </Typography>
-      ) : isError ? (
+      ) : planLacksAuditLogs ? (
+        <Alert
+          severity="info"
+          sx={{ my: 2 }}
+          data-testid="org-audit-plan-required"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              component={RouterLink}
+              to={paths.dashboard.settings.pricing}
+            >
+              Plans &amp; Pricing
+            </Button>
+          }
+        >
+          Audit logs are part of the Security Pack or Enterprise.
+        </Alert>
+      ) : isError && !isFetchNextPageError ? (
         <Alert
           severity="error"
           sx={{ my: 2 }}

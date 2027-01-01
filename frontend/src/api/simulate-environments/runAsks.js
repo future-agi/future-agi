@@ -1,5 +1,7 @@
+import { enqueueSnackbar } from "notistack";
 import {
   useInfiniteQuery,
+  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -59,7 +61,7 @@ const QUIET = { errorHandled: true };
 export function useRunAsks(executionId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = !!executionId && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
@@ -71,9 +73,10 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
 
   return useInfiniteQuery({
     queryKey: runAsksKey(executionId),
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       axios
         .get(endpoints.runResultsV3.asks(executionId), {
+          signal,
           params: { page: pageParam },
         })
         .then((response) => response.data),
@@ -84,11 +87,9 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: asksPollInterval(query.state.data) !== false,
-        baseMs: RUNNING_POLL_MS,
-      }),
+    // Polled with the socket up too: an answer that lands sends no event, only
+    // the ask's start, finish and stop do.
+    refetchInterval: (query) => asksPollInterval(query.state.data),
     meta: QUIET,
   });
 }
@@ -97,7 +98,7 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
 export function useRunAsk(executionId, askId) {
   const queryClient = useQueryClient();
   const isEnabled = !!executionId && !!askId;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
@@ -112,18 +113,15 @@ export function useRunAsk(executionId, askId) {
 
   return useQuery({
     queryKey: runAskKey(executionId, askId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.askDetail(executionId, askId))
+        .get(endpoints.runResultsV3.askDetail(executionId, askId), { signal })
         .then((response) => response.data),
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: askPollInterval(query.state.data) !== false,
-        baseMs: RUNNING_POLL_MS,
-      }),
+    // As the list: answers, also those that land after a stop, send no event.
+    refetchInterval: (query) => askPollInterval(query.state.data),
     meta: QUIET,
   });
 }
@@ -213,3 +211,22 @@ export const stopAsk = (executionId, askId) =>
   axios
     .post(endpoints.runResultsV3.askStop(executionId, askId))
     .then((response) => response.data);
+
+/** Stops one of the run's asks by id, and says so when it can't. */
+export function useStopAsk(executionId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (askId) => stopAsk(executionId, askId),
+    networkMode: "always",
+    onSuccess: (stopped, askId) => {
+      if (stopped?.id)
+        queryClient.setQueryData(runAskKey(executionId, askId), stopped);
+      queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
+    },
+    onError: (failure) =>
+      enqueueSnackbar(failure?.message || "Couldn't stop answering", {
+        variant: "error",
+      }),
+    meta: QUIET,
+  });
+}

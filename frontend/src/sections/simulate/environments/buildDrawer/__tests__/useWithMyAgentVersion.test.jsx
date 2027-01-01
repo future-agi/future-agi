@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "src/utils/test-utils";
+import * as epoch from "src/hooks/useEpochSocket";
 
 /* Which version of the agent Use with my agent adapts. */
 
@@ -37,6 +38,14 @@ vi.mock("src/api/harness/releases", () => ({
   useHarnessReleaseFit: (choice) => useHarnessReleaseFit(choice),
   createHarnessAdaptation: vi.fn(),
 }));
+
+vi.mock("src/api/simulate-environments/rlAccess", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    getReadyRlAccess: vi.fn().mockRejectedValue({ statusCode: 404 }),
+  };
+});
 
 const { default: axios } = await import("src/utils/axios");
 const { default: ReadyEnvironmentPanel } = await import(
@@ -211,36 +220,48 @@ describe("a version that hasn't passed its check", () => {
     actions().forEach((button) => expect(button).toBeDisabled());
   });
 
-  it("is not adapted while another environment is still reading it", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      onlyVersion(
-        {
-          preflight_status: "passed",
-          check_step: null,
-          reading_environment: { id: "env-1", name: "Checkout read" },
-        },
-        {
-          preflight_status: "passed",
-          check_step: null,
-          reading_environment: null,
-        },
-      );
-      render();
-      const text =
-        'v1 is still being read for the environment "Checkout read". This updates on its own.';
-      expect(await screen.findByText(text)).toBeInTheDocument();
-      expect(fitVersions()).toEqual([]);
-      actions().forEach((button) => expect(button).toBeDisabled());
+  // The update sent when that reading ends names the other environment, not this
+  // agent, so a connected live socket changes nothing here.
+  it.each([
+    ["down", false],
+    ["connected", true],
+  ])(
+    "is not adapted while another environment is still reading it, with the live socket %s",
+    async (_, connected) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const socket = vi
+        .spyOn(epoch, "useEpochSocket")
+        .mockReturnValue({ connected, workspaceConnected: connected });
+      try {
+        onlyVersion(
+          {
+            preflight_status: "passed",
+            check_step: null,
+            reading_environment: { id: "env-1", name: "Checkout read" },
+          },
+          {
+            preflight_status: "passed",
+            check_step: null,
+            reading_environment: null,
+          },
+        );
+        render();
+        const text =
+          'v1 is still being read for the environment "Checkout read". This updates on its own.';
+        expect(await screen.findByText(text)).toBeInTheDocument();
+        expect(fitVersions()).toEqual([]);
+        actions().forEach((button) => expect(button).toBeDisabled());
 
-      await vi.advanceTimersByTimeAsync(5000);
+        await vi.advanceTimersByTimeAsync(5000);
 
-      await waitFor(() => expect(fitVersions()).toEqual(["version-1"]));
-      expect(screen.queryByText(text)).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        await waitFor(() => expect(fitVersions()).toEqual(["version-1"]));
+        expect(screen.queryByText(text)).not.toBeInTheDocument();
+      } finally {
+        socket.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("is not adapted while an environment outside the workspace is still reading it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -1,18 +1,22 @@
 import structlog
 from django.db.models import Avg, Count, Sum
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.shadow import (
+    AgentccShadowExperimentListResponseSerializer,
     AgentccShadowExperimentSerializer,
     AgentccShadowResultSerializer,
 )
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
@@ -39,6 +43,14 @@ class AgentccShadowExperimentViewSet(
     queryset = AgentccShadowExperiment.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    def get_permissions(self):
+        # Support sessions may read experiments, not change them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     def get_queryset(self):
         qs = super().get_queryset().filter(deleted=False)
         status = self.request.query_params.get("status")
@@ -46,6 +58,7 @@ class AgentccShadowExperimentViewSet(
             qs = qs.filter(status=status)
         return qs
 
+    @validated_request(responses={200: AgentccShadowExperimentListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
@@ -74,7 +87,7 @@ class AgentccShadowExperimentViewSet(
         from agentcc.models.shadow_experiment import AgentccShadowExperiment
         from tfc.ee_gating import EEResource, check_ee_can_create
 
-        current_count = AgentccShadowExperiment.objects.filter(
+        current_count = AgentccShadowExperiment.no_workspace_objects.filter(
             organization=org, deleted=False
         ).count()
         check_ee_can_create(
@@ -111,6 +124,8 @@ class AgentccShadowExperimentViewSet(
             return self._gm.success_response(
                 AgentccShadowExperimentSerializer(experiment).data
             )
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -130,6 +145,8 @@ class AgentccShadowExperimentViewSet(
                 deleted=True
             )
             return self._gm.success_response({"deleted": True})
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_delete_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -150,6 +167,8 @@ class AgentccShadowExperimentViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_pause_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -170,6 +189,8 @@ class AgentccShadowExperimentViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_resume_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -190,6 +211,8 @@ class AgentccShadowExperimentViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_complete_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -282,6 +305,8 @@ class AgentccShadowExperimentViewSet(
                 stats["token_delta_pct"] = 0
 
             return self._gm.success_response(stats)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_stats_error", error=str(e))
             return self._gm.bad_request(str(e))

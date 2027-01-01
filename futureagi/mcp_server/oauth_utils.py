@@ -166,6 +166,22 @@ def generate_authorization_code() -> str:
     return secrets.token_urlsafe(32)
 
 
+# Written into every token of a new sign-in. A sign-in without it was approved
+# when "observability" still included the online evaluation writes, so it holds
+# both groups. A refresh passes on the version of its sign-in, and the names of
+# its groups as they were approved.
+SCOPE_VERSION = 2
+
+
+def widen_pre_split_scopes(scopes) -> list[str]:
+    """The groups a sign-in without a scope version holds: those it names, and
+    ``observability_eval_writes`` with ``observability``."""
+    widened = list(scopes)
+    if "observability" in widened and "observability_eval_writes" not in widened:
+        widened.append("observability_eval_writes")
+    return widened
+
+
 def generate_oauth_token(
     user_id,
     org_id,
@@ -176,13 +192,20 @@ def generate_oauth_token(
     *,
     session_hash: str | None = None,
     grant_id: str | None = None,
+    refresh_family_id: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
     cache_backed=False,
     db_backed=False,
+    scope_version: int | None = SCOPE_VERSION,
 ):
-    """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
+    """Generate encrypted OAuth access token. Returns (token_str, expires_at).
+
+    ``refresh_family_id`` names the DB-backed refresh-token family issued with
+    this token so revoking that family also ends this token. ``scope_version``
+    is None only when refreshing a sign-in that has none.
+    """
     now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=expires_in)
     payload = {
@@ -199,6 +222,8 @@ def generate_oauth_token(
         payload["session_hash"] = session_hash
     if grant_id:
         payload["grant_id"] = grant_id
+    if refresh_family_id is not None:
+        payload["refresh_family_id"] = str(refresh_family_id)
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:
@@ -209,6 +234,8 @@ def generate_oauth_token(
         payload["cache_backed"] = True
     if db_backed:
         payload["db_backed"] = True
+    if scope_version is not None:
+        payload["scope_version"] = scope_version
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
@@ -220,6 +247,26 @@ SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
 REFRESH_TOKEN_EXPIRY_SECONDS = 30 * 24 * 3600
 
 
+def refresh_token_ttl_seconds() -> int:
+    """Configured lifetime for MCP OAuth refresh tokens, in seconds."""
+    value = getattr(
+        settings,
+        "MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS",
+        REFRESH_TOKEN_EXPIRY_SECONDS,
+    )
+    return max(int(value), 1)
+
+
+def refresh_token_expiry(now: datetime | None = None) -> datetime:
+    """Expiry timestamp for a refresh token minted at ``now``."""
+    return (now or datetime.now(UTC)) + timedelta(seconds=refresh_token_ttl_seconds())
+
+
+def hash_refresh_token(token: str) -> str:
+    """SHA-256 hex digest of a refresh token for server-side lookup."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def generate_refresh_token(
     user_id,
     org_id,
@@ -227,13 +274,24 @@ def generate_refresh_token(
     scope,
     *,
     session_hash: str | None = None,
+    grant_id: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
-    expires_in: int = REFRESH_TOKEN_EXPIRY_SECONDS,
+    expires_in: int | None = None,
+    expires_at: datetime | None = None,
+    scope_version: int | None = SCOPE_VERSION,
 ):
-    """Generate an encrypted refresh token bound to the original grant."""
+    """Generate an encrypted refresh token bound to the original grant.
+
+    ``scope_version`` is None only when refreshing a sign-in that has none.
+    """
     now = datetime.now(UTC)
+    if expires_at is not None:
+        expiry = expires_at
+    else:
+        ttl = refresh_token_ttl_seconds() if expires_in is None else expires_in
+        expiry = now + timedelta(seconds=ttl)
     payload = {
         "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
@@ -241,16 +299,20 @@ def generate_refresh_token(
         "client_id": client_id,
         "scope": scope,
         "issued_at": now.isoformat(),
-        "expires_at": (now + timedelta(seconds=expires_in)).isoformat(),
+        "expires_at": expiry.isoformat(),
     }
     if session_hash:
         payload["session_hash"] = session_hash
+    if grant_id:
+        payload["grant_id"] = grant_id
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:
         payload["connection_generation"] = str(connection_generation)
     if api_key_id is not None:
         payload["api_key_id"] = str(api_key_id)
+    if scope_version is not None:
+        payload["scope_version"] = scope_version
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()
@@ -285,8 +347,12 @@ def is_canonical_oauth_token(token: object) -> bool:
     return base64.urlsafe_b64encode(decoded) == encoded
 
 
-def decrypt_oauth_token(token):
-    """Decrypt and validate an OAuth token. Returns payload dict or None."""
+def decrypt_oauth_token(token, *, allow_expired: bool = False):
+    """Decrypt and validate an OAuth token. Returns payload dict or None.
+
+    ``allow_expired`` also returns the payload of an expired token. It is for
+    reading what a token names (its grant, its expiry), never for signing in.
+    """
     if not is_canonical_oauth_token(token):
         return None
     try:
@@ -296,6 +362,8 @@ def decrypt_oauth_token(token):
 
         if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
+        if allow_expired:
+            return payload
 
         # Check expiry for access tokens and refresh tokens carrying expires_at
         if payload.get("type") == "mcp_oauth":

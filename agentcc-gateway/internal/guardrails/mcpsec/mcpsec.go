@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Common injection patterns to detect in MCP tool arguments.
@@ -44,6 +46,7 @@ type MCPSecGuardrail struct {
 	validateOutputs    bool
 	maxCallsPerRequest int
 	customPatterns     []*regexp.Regexp
+	invalidPatterns    bool           // custom_patterns has an entry that cannot be checked
 	toolRateLimits     map[string]int // tool name → max calls per minute
 	toolRateCounters   sync.Map       // tool name → *toolRateCounter
 }
@@ -86,14 +89,21 @@ func New(name string, cfg map[string]interface{}) *MCPSecGuardrail {
 		}
 	}
 
-	// Parse custom injection patterns.
-	for _, raw := range parseStringList(cfg, "custom_patterns") {
+	// Parse custom injection patterns. Tool calls that an invalid one applies to
+	// fail the check, which still names what the valid ones match.
+	patterns, readable := customPatternList(cfg)
+	for _, raw := range patterns {
 		re, err := regexp.Compile(raw)
 		if err != nil {
-			slog.Warn("mcpsec: invalid custom pattern, skipping", "pattern", raw, "error", err)
+			slog.Error("mcpsec: invalid custom pattern, tool calls fail the check while validation is on", "guardrail", name, "pattern", raw, "error", err)
+			g.invalidPatterns = true
 			continue
 		}
 		g.customPatterns = append(g.customPatterns, re)
+	}
+	if !readable {
+		slog.Error("mcpsec: custom_patterns must be strings, tool calls fail the check while validation is on", "guardrail", name)
+		g.invalidPatterns = true
 	}
 
 	// Parse per-tool rate limits (map of tool name → max calls/min).
@@ -117,6 +127,12 @@ func New(name string, cfg map[string]interface{}) *MCPSecGuardrail {
 func (g *MCPSecGuardrail) Name() string            { return g.name }
 func (g *MCPSecGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *MCPSecGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *MCPSecGuardrail) ComputesOnly() bool { return true }
+
 // IsMCPSecConfig returns true if the config specifies an MCP security guardrail.
 func IsMCPSecConfig(cfg map[string]interface{}) bool {
 	if cfg == nil {
@@ -137,29 +153,54 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	// Check request tools and tool calls.
 	if input.Request != nil {
 		// Check tool definitions in the request.
-		for _, tool := range input.Request.Tools {
-			name := tool.Function.Name
-			if g.isBlockedTool(name) {
-				violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
+		var reader models.ToolReader
+		offered, readable := reader.Offered(input.Request)
+		if !readable && len(g.blockedTools) > 0 {
+			violations = append(violations, fmt.Sprintf("the functions this request offers cannot be read: each needs a name, and all of them can have up to %d members", models.MaxToolsMembers))
+		}
+		for _, tool := range offered {
+			if len(g.blockedTools) == 0 {
+				break
+			}
+			readings, clear := reader.Read(tool)
+			if !clear {
+				violations = append(violations, fmt.Sprintf("a tool that this request offers cannot be read: it has a member twice, or more than %d, or all tools have more than %d", models.MaxToolMembers, models.MaxToolsMembers))
+				break
+			}
+			var names []string
+			for _, read := range readings {
+				for _, name := range []string{read.OwnName(), read.Function.Name} {
+					if !slices.Contains(names, name) {
+						names = append(names, name)
+					}
+				}
+			}
+			for _, name := range names {
+				if g.isBlockedTool(name) {
+					violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
+				}
 			}
 		}
 
 		// Check tool calls in messages (for multi-turn with tool results).
 		callCount := 0
 		for _, msg := range input.Request.Messages {
-			for _, tc := range msg.ToolCalls {
+			for _, call := range msg.FunctionCalls() {
 				callCount++
-				if g.isBlockedTool(tc.Function.Name) {
-					violations = append(violations, fmt.Sprintf("blocked tool call: %s", tc.Function.Name))
+				if g.isBlockedTool(call.Name) {
+					violations = append(violations, fmt.Sprintf("blocked tool call: %s", call.Name))
 				}
-				if g.validateInputs && containsInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("injection detected in tool args: %s", tc.Function.Name))
+				if g.validateInputs && containsInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("injection detected in tool args: %s", call.Name))
 				}
-				if g.validateInputs && g.containsCustomInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("custom injection pattern in tool args: %s", tc.Function.Name))
+				if g.validateInputs && g.containsCustomInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("custom injection pattern in tool args: %s", call.Name))
 				}
-				if !g.checkToolRateLimit(tc.Function.Name) {
-					violations = append(violations, fmt.Sprintf("rate limit exceeded for tool: %s", tc.Function.Name))
+				if g.validateInputs && g.invalidPatterns {
+					violations = append(violations, fmt.Sprintf("custom_patterns has an invalid entry, so tool args cannot be checked: %s", call.Name))
+				}
+				if !g.checkToolRateLimit(call.Name) {
+					violations = append(violations, fmt.Sprintf("rate limit exceeded for tool: %s", call.Name))
 				}
 			}
 		}
@@ -173,15 +214,21 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	// Check response tool calls.
 	if input.Response != nil {
 		for _, choice := range input.Response.Choices {
-			for _, tc := range choice.Message.ToolCalls {
-				if g.isBlockedTool(tc.Function.Name) {
-					violations = append(violations, fmt.Sprintf("blocked response tool call: %s", tc.Function.Name))
+			for _, call := range choice.Message.FunctionCalls() {
+				if strings.TrimSpace(call.Name) == "" && call.Arguments != "" && len(g.blockedTools) > 0 {
+					violations = append(violations, "the calls this answer makes cannot be read: each needs a name")
 				}
-				if g.validateOutputs && containsInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("injection in response tool args: %s", tc.Function.Name))
+				if g.isBlockedTool(call.Name) {
+					violations = append(violations, fmt.Sprintf("blocked response tool call: %s", call.Name))
 				}
-				if g.validateOutputs && g.containsCustomInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("custom injection in response tool args: %s", tc.Function.Name))
+				if g.validateOutputs && containsInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("injection in response tool args: %s", call.Name))
+				}
+				if g.validateOutputs && g.containsCustomInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("custom injection in response tool args: %s", call.Name))
+				}
+				if g.validateOutputs && g.invalidPatterns {
+					violations = append(violations, fmt.Sprintf("custom_patterns has an invalid entry, so response tool args cannot be checked: %s", call.Name))
 				}
 			}
 		}
@@ -256,6 +303,38 @@ func (g *MCPSecGuardrail) checkToolRateLimit(toolName string) bool {
 
 	newCount := counter.count.Add(1)
 	return newCount <= int64(limit)
+}
+
+// customPatternList returns the entries of custom_patterns without the empty
+// ones, and whether each entry could be read: the setting is not set, a
+// comma-separated string, or a list with only strings in it.
+func customPatternList(cfg map[string]interface{}) (patterns []string, readable bool) {
+	const key = "custom_patterns"
+	switch list := cfg[key].(type) {
+	case nil, string:
+		return parseStringList(cfg, key), true
+	case []string:
+		for _, s := range list {
+			if s != "" {
+				patterns = append(patterns, s)
+			}
+		}
+		return patterns, true
+	case []interface{}:
+		readable = true
+		for _, item := range list {
+			s, ok := item.(string)
+			if !ok {
+				readable = false
+			}
+			if s != "" {
+				patterns = append(patterns, s)
+			}
+		}
+		return patterns, readable
+	default:
+		return nil, false
+	}
 }
 
 // parseStringList extracts a string list from config (comma-separated string or string slice).

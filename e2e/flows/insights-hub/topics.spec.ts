@@ -23,8 +23,8 @@ test('INSIGHTSHUB-E2E-003: Insights opens Topics first and protects unlicensed r
       'The browser reads /api/capabilities/ and Insights is denied with LICENSE_MISSING.',
     ],
     browserChecks: [
-      'The picker opens at /dashboard/insights/topics and the selected project shows Upgrade to use Insights.',
-      'Topics, Ask and Reports remain visible and marked Enterprise.',
+      'The picker opens at /dashboard/insights/topics and the selected project shows Upgrade to use Topics.',
+      'The Topics, Ask and Insights tabs remain visible and marked Enterprise.',
       'No requests fetch reports, Topics data or change explanations.',
     ],
   }),
@@ -58,11 +58,13 @@ test('INSIGHTSHUB-E2E-003: Insights opens Topics first and protects unlicensed r
     await ui(page).toHaveURL(url => url.pathname === `${HUB}/topics`);
     await page.getByRole('list', { name: 'Projects', exact: true })
       .getByRole('link', { name: project.name, exact: true }).click();
-    await ui(page.getByRole('heading', { name: 'Upgrade to use Insights', exact: true })).toBeVisible();
+    // The Topics routes gate on Insights and show the Topics card
+    // (routes/sections/dashboard.jsx, CapabilityGate preview="topics").
+    await ui(page.getByRole('heading', { name: 'Upgrade to use Topics', exact: true })).toBeVisible();
     await ui(page).toHaveURL(url => url.pathname === topicsPath(project.id));
-    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Reports), Enterprise feature$/ });
+    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Insights), Enterprise feature$/ });
     await ui(buttons).toHaveCount(3);
-    for (const [index, label] of ['Topics', 'Ask', 'Reports'].entries()) {
+    for (const [index, label] of ['Topics', 'Ask', 'Insights'].entries()) {
       await ui(buttons.nth(index)).toHaveAccessibleName(`${label}, Enterprise feature`);
     }
     await ui(buttons.first()).toHaveAttribute('aria-pressed', 'true');

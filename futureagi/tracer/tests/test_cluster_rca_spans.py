@@ -17,9 +17,8 @@ Also pins the query-layer search contract for ``search_spans_in_traces``,
 And pins that every raw read other than the text searches resolves the
 ReplacingMergeTree like ``CHSpanReader._dedup_sql``: newest ``_version`` per
 span (``trace_id, id``) first, then ``is_deleted = 0`` and the
-status/session predicates on that version (the live proof is in
-``test_trajectory_surfaces_ch25``). The text searches keep the dev statement,
-with the text predicate in the scan.
+status/session predicates on that version. The text searches keep the direct
+scan, with the text predicate in the scan.
 """
 
 import re
@@ -51,12 +50,7 @@ from tracer.services.clickhouse.cluster_rca_spans import (
     trace_roots,
     traces_in_session,
 )
-from tracer.services.clickhouse.v2 import trajectory_sql
 from tracer.services.clickhouse.v2.span_reader import CHSpan
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 
 # The tail of every newest-version subquery (``_latest_spans``).
 _DEDUP_TAIL = " ORDER BY _version DESC LIMIT 1 BY trace_id, id)"
@@ -190,12 +184,9 @@ def test_search_spans_returns_uniq_exact_counts_over_same_predicate():
         seen.append((sql, dict(params), dict(kwargs)))
         return responses[len(seen) - 1]
 
-    with (
-        patch(
-            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-            side_effect=_fake_read,
-        ),
-        pinned_read_state(TrajectoryReadState.NOT_READY),
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+        side_effect=_fake_read,
     ):
         rows, counts = search_spans_in_traces(
             "proj-1", ["tr-1", "tr-2", "tr-3"], "429", limit=2
@@ -224,12 +215,9 @@ def test_search_spans_maps_empty_count_read_to_none_not_zero():
         [],
     ]
 
-    with (
-        patch(
-            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-            side_effect=responses,
-        ),
-        pinned_read_state(TrajectoryReadState.NOT_READY),
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+        side_effect=responses,
     ):
         rows, counts = search_spans_in_traces("proj-1", ["tr-1", "tr-2"], "429")
 
@@ -239,15 +227,12 @@ def test_search_spans_maps_empty_count_read_to_none_not_zero():
 
 
 def test_search_spans_preserves_legitimate_zero_match_row():
-    with (
-        patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
-            side_effect=[
-                _query_result(list(_AGENT_SPAN_KEYS), []),
-            ],
-        ) as mock_exec,
-        pinned_read_state(TrajectoryReadState.NOT_READY),
-    ):
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=[
+            _query_result(list(_AGENT_SPAN_KEYS), []),
+        ],
+    ) as mock_exec:
         rows, counts = search_spans_in_traces("proj-1", ["tr-1"], "absent")
 
     assert rows == []
@@ -355,15 +340,12 @@ def test_search_sessions_in_traces_counts_and_maps_failure_to_none():
 
 def test_failed_page_read_returns_none_even_when_count_would_succeed():
     """Each search distinguishes a failed page read from a real empty page."""
-    with (
-        patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
-            side_effect=[
-                RuntimeError("page read failed"),
-                _query_result(["s", "t"], [{"s": 10, "t": 5}]),
-            ],
-        ),
-        pinned_read_state(TrajectoryReadState.NOT_READY),
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=[
+            RuntimeError("page read failed"),
+            _query_result(["s", "t"], [{"s": 10, "t": 5}]),
+        ],
     ):
         assert search_spans_in_traces("proj-1", ["tr-1"], "429") == (None, None)
 
@@ -401,12 +383,9 @@ def test_search_count_queries_pin_project_id_scope():
             return [("tr-1",)]
         return [_raw_span_row("sp-1", "tr-1")]
 
-    with (
-        patch(
-            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-            side_effect=_fake_read,
-        ),
-        pinned_read_state(TrajectoryReadState.NOT_READY),
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+        side_effect=_fake_read,
     ):
         search_spans_in_traces("proj-1", ["tr-1"], "429")
         search_trace_ids("proj-1", ["tr-1"], "429")
@@ -454,12 +433,9 @@ def test_search_spans_traces_and_sessions_share_status_message_predicate():
             return [(span["trace_id"],)] if matched else []
         return [_raw_span_row("sp-1", "tr-1")] if matched else []
 
-    with (
-        patch(
-            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-            side_effect=_eval_sql,
-        ),
-        pinned_read_state(TrajectoryReadState.NOT_READY),
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+        side_effect=_eval_sql,
     ):
         _, span_counts = search_spans_in_traces("proj-1", ["tr-1"], "QuotaExceeded")
         _, trace_total = search_trace_ids("proj-1", ["tr-1"], "QuotaExceeded")
@@ -548,30 +524,21 @@ _SEARCH_READERS = {
     "search_spans_in_traces": lambda: search_spans_in_traces(_PID, _TIDS, "429"),
     "search_trace_ids": lambda: search_trace_ids(_PID, _TIDS, "429"),
 }
-# The scope of a dev search scan and of a logical one, each followed by the
-# text predicate: tombstones are dropped in the scan, before any predicate.
+# The scope of a direct search scan: tombstones are dropped in the scan,
+# before any predicate.
 _DEV_SEARCH_SCAN = (
     "FROM spans PREWHERE project_id = %(pid)s AND is_deleted = 0 "
     "AND trace_id IN %(tids)s WHERE "
 )
-_LOGICAL_SEARCH_SCAN = (
-    "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-    "AND trace_id IN (SELECT rca_trace_id FROM rca_traces) AND ("
-)
 # traces_in_session bounds its dedup by the spans any version stamps with
-# the session (the rows the dev read touched), never by whole traces.
+# the session, never by whole traces.
 _SESSION_DEDUP_SCOPE = (
     "WHERE project_id = %(pid)s AND id IN (SELECT id FROM spans "
     "WHERE project_id = %(pid)s AND toString(trace_session_id) = %(sid)s)"
 )
-_READ_STATES = [
-    pytest.param(TrajectoryReadState.NOT_READY, False, id="not_ready"),
-    pytest.param(TrajectoryReadState.READY, False, id="ready-inline-scope"),
-    pytest.param(TrajectoryReadState.READY, True, id="ready-compacted-scope"),
-]
 
 
-def _captured_reads(reader, state, compacted) -> list[str]:
+def _captured_reads(reader) -> list[str]:
     seen: list[str] = []
 
     def _capture(sql: str, _params: dict, **_kwargs) -> list:
@@ -581,8 +548,6 @@ def _captured_reads(reader, state, compacted) -> list[str]:
     with (
         patch.object(cluster_rca_spans, "_execute_read", side_effect=_capture),
         patch.object(cluster_rca_spans, "_execute_read_raising", side_effect=_capture),
-        pinned_read_state(state),
-        trajectory_sql.pinned_compacted_scope(compacted),
     ):
         reader()
     return seen
@@ -600,16 +565,13 @@ def _dedup_parts(sql: str) -> list[tuple[str, str]]:
     return parts
 
 
-@pytest.mark.parametrize(("state", "compacted"), _READ_STATES)
 @pytest.mark.parametrize("name", sorted(_RAW_READERS))
-def test_every_raw_read_takes_the_newest_version_before_any_filter(
-    name, state, compacted
-):
+def test_every_raw_read_takes_the_newest_version_before_any_filter(name):
     """Inside the dedup only what every version of a span shares (project,
     trace set, id) bounds the rows; ``is_deleted = 0`` is the first predicate
     on the newest version. Otherwise a span whose newest version is a
     tombstone or an update comes back as an older version."""
-    seen = _captured_reads(_RAW_READERS[name], state, compacted)
+    seen = _captured_reads(_RAW_READERS[name])
     assert seen, f"{name} sent no statement"
     for sql in seen:
         parts = _dedup_parts(sql)
@@ -624,12 +586,11 @@ def test_every_raw_read_takes_the_newest_version_before_any_filter(
             )
 
 
-@pytest.mark.parametrize(("state", "compacted"), _READ_STATES)
-def test_traces_in_session_bounds_its_dedup_by_the_session_spans_ids(state, compacted):
+def test_traces_in_session_bounds_its_dedup_by_the_session_spans_ids():
     """The dedup reads every version of the spans any version stamps with
     the session (not every span of their traces), and the session is matched
     on the newest version, after the dedup."""
-    (sql,) = _captured_reads(_RAW_READERS["traces_in_session"], state, compacted)
+    (sql,) = _captured_reads(_RAW_READERS["traces_in_session"])
     ((scope, rest),) = _dedup_parts(sql)
     assert scope == _SESSION_DEDUP_SCOPE
     assert "SELECT trace_id FROM spans" not in sql
@@ -648,39 +609,20 @@ def test_traces_in_session_bounds_its_dedup_by_the_session_spans_ids(state, comp
 def test_status_and_session_predicates_match_the_newest_version(name, predicate):
     """A span updated from ERROR to OK, or whose session changed, is matched
     on its newest version, never on an older one."""
-    sql = _captured_reads(_RAW_READERS[name], TrajectoryReadState.NOT_READY, False)[0]
+    sql = _captured_reads(_RAW_READERS[name])[0]
     assert sql.rindex(predicate) > sql.index(_DEDUP_TAIL)
 
 
-@pytest.mark.parametrize(("state", "compacted"), _READ_STATES)
 @pytest.mark.parametrize("name", sorted(_SEARCH_READERS))
-def test_text_searches_keep_the_dev_scan(name, state, compacted):
-    """The text predicate runs in the scan, as on dev: no newest-version
-    subquery sorts every version's input and output before it filters."""
-    seen = _captured_reads(_SEARCH_READERS[name], state, compacted)
+def test_text_searches_keep_the_dev_scan(name):
+    """The text predicate runs in the scan: no newest-version subquery sorts
+    every version's input and output before it filters."""
+    seen = _captured_reads(_SEARCH_READERS[name])
     assert seen, f"{name} sent no statement"
     for sql in seen:
-        assert _DEV_SEARCH_SCAN in sql or _LOGICAL_SEARCH_SCAN in sql, sql
+        assert _DEV_SEARCH_SCAN in sql, sql
         assert "ORDER BY _version" not in sql
         assert _DEDUP_FROM not in sql
-
-
-@pytest.mark.parametrize("name", sorted(_SEARCH_READERS))
-def test_guarded_search_drops_tombstones_before_the_inline_scope_guard(name):
-    """In a scope the item gate found without items the guard's markers sit
-    in WHERE, with ``is_deleted = 0`` in the explicit PREWHERE before them
-    (dev's ordering): a tombstone row is dropped before the markers run, not
-    left to the order ClickHouse evaluates WHERE conjuncts in."""
-    seen = _captured_reads(_SEARCH_READERS[name], TrajectoryReadState.READY, False)
-    assert seen, f"{name} sent no statement"
-    for sql in seen:
-        assert "throwIf(" in sql
-        prewheres = [m.start() for m in re.finditer(r"\bPREWHERE ", sql)]
-        assert prewheres, sql
-        for start in prewheres:
-            clause = sql[start : sql.index(" WHERE ", start)]
-            assert "AND is_deleted = 0" in clause, clause
-            assert "throwIf" not in clause, clause
 
 
 def test_latest_spans_keeps_the_newest_version_per_span_and_carries_is_deleted():

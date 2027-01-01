@@ -9,16 +9,25 @@ import { render, screen, within } from "@testing-library/react";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
+import { grid } from "../../logs/__tests__/fakeAgGrid";
 import RunDetailSection from "../RunDetailSection";
 import RunCards from "../RunCards";
+import { runsApi } from "../testing/runsApi";
 
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -94,7 +103,7 @@ describe("Run reference in the detail header", () => {
     ["desktop", false],
   ])("uses a readable heading and a copy action on %s", async (_, narrow) => {
     setNarrow(narrow);
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     renderDetail();
     await screen.findByRole("list", { name: "Run timeline" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
@@ -106,7 +115,7 @@ describe("Run reference in the detail header", () => {
   });
 
   it("names the missing run state and offers a way back", async () => {
-    mockGet.mockResolvedValue({ data: { count: 0, results: [] } });
+    mockGet.mockImplementation(runsApi([]));
     renderDetail();
     expect(
       await screen.findByRole("button", { name: "All runs" }),
@@ -119,7 +128,7 @@ describe("Run reference in the detail header", () => {
 
 describe("Run detail on a phone (g24d)", () => {
   it("Steps and Models are cards with every column, not grids", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     renderDetail();
     const steps = await screen.findByRole("list", { name: "Steps" });
     const step = within(within(steps).getAllByRole("listitem")[0]);
@@ -136,10 +145,31 @@ describe("Run detail on a phone (g24d)", () => {
 
   it("keeps the grids on a desktop", async () => {
     setNarrow(false);
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     renderDetail();
     await screen.findByRole("heading", { name: "Steps" }).catch(() => null);
     expect((await screen.findAllByTestId("ag-grid")).length).toBe(2);
+  });
+
+  // At 1680 px the page is 1460 px wide: two tables of 720 px each cut off
+  // their Cost column.
+  it("puts Steps and Models side by side only where both show every column", async () => {
+    setNarrow(false);
+    mockGet.mockImplementation(runsApi(ROWS));
+    renderDetail();
+    const heading = await screen.findByRole("heading", { name: "Steps" });
+    const layout = heading.parentElement.parentElement;
+    expect(
+      within(layout).getByRole("heading", { name: "Models" }),
+    ).toBeInTheDocument();
+    const needed = grid.props.columnDefs.reduce(
+      (sum, { minWidth }) => sum + minWidth,
+      0,
+    );
+    expect(needed).toBeGreaterThan(720);
+    expect(getComputedStyle(layout).gridTemplateColumns).toBe(
+      `repeat(auto-fit, minmax(min(100%, ${needed}px), 1fr))`,
+    );
   });
 
   it("run cards read the duration the way the table does", () => {

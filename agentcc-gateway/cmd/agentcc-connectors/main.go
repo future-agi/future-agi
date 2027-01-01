@@ -15,6 +15,10 @@
 // x-origin): one log record names each refused app, provider and tool, and
 // nothing is served.
 //
+// An app that the catalog marks as sunset is served at its path too, for the
+// connections that it has. /healthz does not list it, and one that the runtime
+// cannot serve as declared is left out.
+//
 // The bearer on each MCP request is the end user's vendor access token (an
 // api_key provider's parts arrive where its manifest places them); the
 // runtime keeps no credential and logs none. Every vendor call goes through
@@ -45,6 +49,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -169,7 +174,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Error("agentcc-connectors: the catalog cannot be served", "error", err.Error())
 		return exitFail
 	}
-	srv, err := restmcp.New(apps, restmcp.Options{Replay: o.replay, VendorTimeout: o.vendorTimeout,
+	sunset := restmcp.CompileSunset(cat.Records, apps)
+	srv, err := restmcp.New(slices.Concat(apps, sunset), restmcp.Options{Replay: o.replay, VendorTimeout: o.vendorTimeout,
 		MaxVendorBytes: o.maxVendorBytes, PageSize: o.pageSize, Version: buildVersion(), Logger: logger})
 	if err != nil {
 		logger.Error("agentcc-connectors: bad options", "error", err.Error())
@@ -201,7 +207,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 	}
 	logger.Info("agentcc-connectors serving", "addr", bound, "catalog", source, "apps", appIDs(apps),
-		"replayed_origins", replayFlag(o.replay).String(), "version", buildVersion())
+		"sunset_apps", len(sunset), "replayed_origins", replayFlag(o.replay).String(), "version", buildVersion())
 	select {
 	case err := <-served:
 		logger.Error("agentcc-connectors: the server stopped", "error", err.Error())
@@ -232,7 +238,7 @@ func loadApps(dir string) ([]*restmcp.App, string, error) {
 // Keep the actual catalog used to compile these handlers. A second catalog
 // read could attest bytes different from the ones this process serves.
 func loadRuntimeApps(dir string) ([]*restmcp.App, *connectors.Catalog, error) {
-	cat, err := connectors.Load(dir)
+	cat, err := connectors.LoadSealed(dir)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -1,10 +1,12 @@
 """Per-run model credentials for the agent reading and scenario-writer sandboxes.
 
-These sandboxes run next to a customer's source, so they never hold a platform gateway
-key. Each run gets its own token for the platform's model endpoint
-(``simulate.views.reading_model``) instead. The endpoint keeps the platform key on the
-server and checks every call against the token: its organization, its model allow-list,
-its spend cap and its expiry. The token is revoked when the run ends.
+These sandboxes run next to a customer's source, so they never hold the shared
+platform gateway key. Each run gets its own token for the platform's model endpoint
+(``simulate.views.reading_model``), which keeps the shared gateway key on the server
+and checks every call against the token: its organization, its model allow-list, its
+spend cap and its expiry. A reading's launch may also place a temporary, scoped
+gateway key in ``simulator-secrets.json``; both credentials are revoked when the run
+ends.
 
 The token, what it has spent and its calls in flight live in the shared cache. Spend is
 held per call in integer micro-USD with ``cache.incr``, so concurrent calls on several
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import threading
@@ -44,6 +47,11 @@ GATEWAY_KEY_NAMES = ("ALK_CLAUDE_GATEWAY_API_KEY", "AGENTCC_API_KEY")
 EXPIRY_GRACE_SECONDS = 15 * 60
 MAX_LIFETIME_SECONDS = 2 * 60 * 60
 _MICRO = Decimal(1_000_000)
+# A stop for a runaway sandbox, not a price for a run: a large repository or suite
+# finishes well below it.
+_DEFAULT_SPEND_CAP_USD = "1000.00"
+# A run that passes this is logged once, and goes on.
+_HIGH_SPEND_MICRO = 5_000_000
 _IN_FLIGHT = 8
 _CACHE_SLACK_SECONDS = 60
 _RUN_TOKEN_CACHE_PREFIX = "simulate:reading_model_run_token:"
@@ -77,7 +85,9 @@ def _configured_micro(name: str, default: str) -> int:
 
 
 def spend_cap_micro() -> int:
-    return _configured_micro("AGENT_READING_SANDBOX_SPEND_CAP_USD", "5.00")
+    return _configured_micro(
+        "AGENT_READING_SANDBOX_SPEND_CAP_USD", _DEFAULT_SPEND_CAP_USD
+    )
 
 
 def call_hold_micro() -> int:
@@ -131,6 +141,18 @@ def _spent_key(digest: str) -> str:
 
 def _in_flight_key(digest: str) -> str:
     return f"agent-reading-model:{digest}:in-flight"
+
+
+def _high_spend_logged_key(digest: str) -> str:
+    return f"agent-reading-model:{digest}:high-spend-logged"
+
+
+def _direct_route_key(digest: str) -> str:
+    return f"agent-reading-model:{digest}:direct-route"
+
+
+def _direct_route_fallback_logged_key(digest: str) -> str:
+    return f"agent-reading-model:{digest}:direct-route-logged"
 
 
 @dataclass(frozen=True)
@@ -207,12 +229,61 @@ def mint(
     return token, expires_at
 
 
+def mark_direct_route(token: str, *, expires_at: float | None = None) -> bool:
+    """Record beside ``token`` that its launch started with a temporary gateway key.
+
+    TTL matches the token's remaining lifetime so the mark expires with the token.
+    """
+    if not token or not token.startswith(TOKEN_PREFIX):
+        return False
+    digest = _digest(token)
+    try:
+        resolved_expiry = expires_at
+        if resolved_expiry is None:
+            record = cache.get(_record_key(digest))
+            if not isinstance(record, dict) or "expires_at" not in record:
+                return False
+            resolved_expiry = float(record["expires_at"])
+        remaining = resolved_expiry - time.time()
+        if remaining <= 0:
+            return False
+        timeout = max(1, int(math.ceil(remaining)))
+        cache.set(_direct_route_key(digest), 1, timeout)
+    except Exception:  # noqa: BLE001 - best-effort observability mark
+        logger.warning("reading_model_direct_route_mark_failed", exc_info=True)
+        return False
+    return True
+
+
+def claim_direct_route_backend_log(grant: Grant) -> bool:
+    """Atomically claim the one-shot backend-route log for a direct-marked token."""
+    try:
+        if not cache.get(_direct_route_key(grant.digest)):
+            return False
+        remaining = grant.expires_at - time.time()
+        if remaining <= 0:
+            return False
+        timeout = max(1, int(math.ceil(remaining)))
+        return bool(
+            cache.add(_direct_route_fallback_logged_key(grant.digest), 1, timeout)
+        )
+    except Exception:  # noqa: BLE001 - observability never blocks a model call
+        logger.warning("reading_model_direct_route_log_claim_failed", exc_info=True)
+        return False
+
+
 def revoke(token: str) -> None:
     """End the token now; calls on it are refused from here on."""
     digest = _digest(token)
     try:
         cache.delete_many(
-            [_record_key(digest), _spent_key(digest), _in_flight_key(digest)]
+            [
+                _record_key(digest),
+                _spent_key(digest),
+                _in_flight_key(digest),
+                _direct_route_key(digest),
+                _direct_route_fallback_logged_key(digest),
+            ]
         )
     except Exception:  # noqa: BLE001 - it still expires on its own
         logger.warning("reading_model_credential_revoke_failed", exc_info=True)
@@ -330,7 +401,28 @@ def reserve(grant: Grant) -> Reservation:
             "this run has used its model spend",
             status_code=402,
         )
+    if spent > _HIGH_SPEND_MICRO:
+        _log_high_spend(grant)
     return Reservation(grant=grant, hold_micro=hold)
+
+
+def _log_high_spend(grant: Grant) -> None:
+    """Log once per run that its model spend is high. Never raises."""
+    try:
+        first = cache.add(
+            _high_spend_logged_key(grant.digest),
+            True,
+            MAX_LIFETIME_SECONDS + _CACHE_SLACK_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - a notice never stops a call
+        return
+    if first:
+        logger.warning(
+            "reading_model_spend_high",
+            label=grant.label,
+            organization_id=grant.organization_id,
+            cap_micro=grant.cap_micro,
+        )
 
 
 def charge_for(status_code: int, cost_micro: int | None, hold_micro: int) -> int:

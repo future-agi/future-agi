@@ -263,23 +263,11 @@ _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # the same reason as ``_MAX_IDLE_FINALIZE_WAITS``.
 _HISTORICAL_CLAIM_OUTCOME_UNKNOWN_PATCH = "historical-eval-claim-outcome-unknown-v1"
 _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
-# Row selection that could not read span content for now (replica lag, the
-# read kill switch, a failed items query or schema probe) ends the reconcile
-# activity with this retryable type (``activities.SELECTION_DEFERRED_TYPE``)
-# once its own retries are spent. A continuous task defers it to its next poll
-# like exhausted read pressure, behind its own marker
-# (``_CONTINUOUS_SELECTION_DEFERRAL_PATCH``): a history that recorded the
-# read-budget marker before this type existed failed the task on it, and
-# replays that way. A historical task waits and selects again, for as long as
-# the task stays active, instead of failing: the first wait is
-# ``_SELECTION_DEFER_INITIAL_SECONDS``, each later one twice the last, up to
-# ``_SELECTION_DEFER_MAX_SECONDS``. Histories without the marker keep failing.
-#
-# A selection that can never be read exactly pauses the task with its reason
-# and returns an ``inactive_status`` from an unchecked reconcile, which no
-# reconcile did before. Each workflow then stops without claiming, behind its
-# own marker, so a history recorded by a worker that went on to claim replays
-# unchanged. The historical marker covers both the wait and the stop.
+# Retained solely for deterministic replay of previously recorded workflow
+# histories. Current reconcile activities no longer raise
+# ``_SELECTION_DEFERRED_TYPE`` or pause tasks for unreadable selections; the
+# error type, patch markers, and backoff bounds stay so recorded histories
+# continue to replay unchanged.
 _SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
 _HISTORICAL_UNREADABLE_SELECTION_PATCH = "historical-eval-unreadable-selection-v1"
 _CONTINUOUS_SELECTION_DEFERRAL_PATCH = "continuous-eval-selection-deferral-v1"
@@ -596,6 +584,7 @@ async def _drain_batch(
     *,
     heartbeat: timedelta | None = None,
     lost: set | None = None,
+    run_entry_timeout: timedelta | None = None,
 ) -> list[str]:
     """Run a claimed batch, capping concurrent eval activities at the per-task
     bound. run_entry self-converges to a terminal state, so retries
@@ -610,6 +599,12 @@ async def _drain_batch(
     in-flight evals finish but starts no new ones; the unstarted entries are
     returned for the caller to requeue. Lost-worker recovery persists its retry
     before returning an entry here; ``lost`` also caches IDs for legacy hops.
+
+    ``run_entry_timeout`` bounds one attempt (the run's own ceiling, default
+    ``_RUN_ENTRY_TIMEOUT``): an attempt that outlives it is retried, and an
+    entry whose last attempt does is marked errored like any other exhausted
+    one, so a batch whose last rows keep failing or wedging still ends.
+    Only the activity's options change, which replays unchanged.
     """
     semaphore = asyncio.Semaphore(max_concurrent)
     skipped: list[str] = []
@@ -628,7 +623,7 @@ async def _drain_batch(
                 await workflow.execute_activity(
                     "run_eval_entry_activity",
                     RunEntryInput(entry_id=entry_id),
-                    start_to_close_timeout=_RUN_ENTRY_TIMEOUT,
+                    start_to_close_timeout=run_entry_timeout or _RUN_ENTRY_TIMEOUT,
                     heartbeat_timeout=heartbeat or _HEARTBEAT,
                     retry_policy=RUN_ENTRY_RETRY_POLICY,
                 )
@@ -806,6 +801,7 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                         processed=input.processed,
                         continue_as_new_after_batches=input.continue_as_new_after_batches,
                         lost_entry_ids=_carried_lost(self._lost),
+                        run_entry_timeout_s=input.run_entry_timeout_s,
                     )
                 )
 
@@ -944,6 +940,11 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                     timedelta(seconds=input.heartbeat_s) if input.heartbeat_s else None
                 ),
                 lost=self._lost,
+                run_entry_timeout=(
+                    timedelta(seconds=input.run_entry_timeout_s)
+                    if input.run_entry_timeout_s
+                    else None
+                ),
             )
             if skipped:
                 # Pause landed mid-batch: return the unstarted entries to pending
@@ -967,6 +968,7 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                         processed=processed,
                         continue_as_new_after_batches=input.continue_as_new_after_batches,
                         lost_entry_ids=_carried_lost(self._lost),
+                        run_entry_timeout_s=input.run_entry_timeout_s,
                     )
                 )
 

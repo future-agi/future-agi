@@ -26,7 +26,7 @@
       "route": "POST /v1beta/models/{model}:generateContent",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "The system instruction, every content's text, function responses and code execution results, function calls and tools"
     },
@@ -34,7 +34,7 @@
       "route": "POST /v1beta/models/{model}:streamGenerateContent",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "As generateContent"
     },
@@ -42,7 +42,7 @@
       "route": "POST /v1beta/models/{model}:countTokens",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "The request whose tokens are counted, as generateContent"
     },
@@ -50,7 +50,7 @@
       "route": "POST /v1beta/models/{model}:embedContent",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "The content's text parts and the title"
     },
@@ -274,6 +274,10 @@
       "why": "Admin-authenticated listing of connector trigger delivery receipts"
     },
     {
+      "pattern": "POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive",
+      "why": "Admin-authenticated request to deliver a kept connector event to the configured agent receiver again; no model request is sent by this handler"
+    },
+    {
       "pattern": "POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test",
       "why": "Admin-authenticated test queues a synthetic connector event for the configured agent receiver; no model request is sent by this handler"
     },
@@ -312,6 +316,14 @@
     {
       "pattern": "POST /v1/account-pools/{id}/oauth/refresh",
       "why": "Account pool OAuth token refresh; no model request is sent"
+    },
+    {
+      "pattern": "POST /v1/account-pools/{id}/usage/refresh",
+      "why": "Account pool usage refresh; no model request is sent"
+    },
+    {
+      "pattern": "POST /v1/account-pools/{id}/refresh",
+      "why": "Refresh of one connected account's token, models and usage; no model request is sent"
     },
     {
       "pattern": "POST /v1/tools/search",

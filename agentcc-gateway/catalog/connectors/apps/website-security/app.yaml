@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: website-security
+version: 1.0.0
+name: ME217 · Website Security Evidence
+description: 'Website security evidence for ISO 27001 suppliers: read reports, open risks and fixes, re-check.'
+vendor:
+  name: ME217 · Website Security Evidence
+  domains:
+  - me217.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://me217.com/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://me217.com/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

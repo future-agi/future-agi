@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: foliyo
+version: 1.0.0
+name: Foliyo
+description: Create, brand, publish and track client-ready pages from your AI tools.
+vendor:
+  name: Foliyo
+  domains:
+  - foliyo.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://foliyo.io/integrations
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://foliyo.io/integrations
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

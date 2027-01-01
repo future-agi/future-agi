@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
@@ -12,14 +12,21 @@ const reads = vi.hoisted(() => ({
   body: null,
   access: null,
   locks: null,
+  accessOptions: null,
+  runsOptions: null,
 }));
 vi.mock("src/api/rl-training/rlAccess", () => ({
-  useRlAccess: () => reads.access,
+  useRlAccess: (_, options) => {
+    if (options?.refetchInterval) reads.accessOptions = options;
+    return reads.access;
+  },
 }));
 vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
   ...(await importOriginal()),
-  useTrainingRuns: (_, { page, pageSize }) =>
-    reads.runs ?? runsPage(reads.body, page, pageSize),
+  useTrainingRuns: (_, options) => {
+    reads.runsOptions = options;
+    return reads.runs ?? runsPage(reads.body, options.page, options.pageSize);
+  },
 }));
 vi.mock("src/api/rl-training/support", () => ({
   useEarlierLocks: () => reads.locks,
@@ -62,9 +69,9 @@ const Search = () => (
   <output data-nav={useNavigationType()}>{useLocation().search}</output>
 );
 const theme = createTheme({ palette: palette("light") });
-const view = (props = {}) => (
+const view = ({ search = "", ...props } = {}) => (
   <ThemeProvider theme={theme}>
-    <MemoryRouter initialEntries={["/env?tab=rl-training"]}>
+    <MemoryRouter initialEntries={[`/env?tab=rl-training${search}`]}>
       <RlTrainingView env={{ id: "env-1" }} {...props} />
       <Search />
     </MemoryRouter>
@@ -72,7 +79,11 @@ const view = (props = {}) => (
 );
 const renderView = (props = {}) => render(view(props));
 
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   reads.access = ok({
     locked: true,
     trainerKey: { maskedApiKey: "a1b2****c3d4" },
@@ -97,12 +108,17 @@ beforeEach(() => {
   ]);
 });
 
+afterEach(() => vi.useRealTimers());
+
 describe("RlTrainingView", () => {
   it("renders every held-out state and status the runs send, with no button to start one", () => {
     renderView();
     ["Testing", "75%", "Not enough test tasks graded", "Not scored"].forEach(
       (text) => expect(screen.getAllByText(text).length).toBeGreaterThan(0),
     );
+    expect(
+      screen.getByText("rebook-ppo-7").closest("tr"),
+    ).not.toHaveTextContent("Not scored");
     expect(screen.queryByText("+25 pts")).toBeNull();
     expect(screen.queryByText("42s")).toBeNull();
     expect(
@@ -118,6 +134,30 @@ describe("RlTrainingView", () => {
     const live = screen.getByText("rebook-ppo-1").closest("tr");
     expect(live).toHaveTextContent("partial");
     expect(live).toHaveTextContent("Running");
+  });
+
+  it("shows a run's small charge, never as 0, and what the figure counts", async () => {
+    const [untagged, first] = runsFixture.full.results;
+    reads.body = {
+      ...runsFixture.full,
+      // The server's decimal text of 3,456 tokens at $2 a million.
+      results: [untagged, { ...first, credits: "0.0069120000" }],
+    };
+    renderView();
+    expect(
+      screen.getByText("rebook-ppo-1").closest("tr").cells[8],
+    ).toHaveTextContent("partial0.0069");
+    await userEvent.hover(screen.getByText("Credits"));
+    expect(
+      await screen.findByText(/Sandbox time isn't included/),
+    ).toBeInTheDocument();
+  });
+
+  it("names the reward versions a run was scored with, when it has any", () => {
+    renderView();
+    const line = (name) => screen.getByText(name).nextElementSibling;
+    expect(line("run 2a4c")).toHaveTextContent(/^Your model · reward v1, v2$/);
+    expect(line("rebook-ppo-3")).toHaveTextContent(/^Your agent$/);
   });
 
   it("lists runs as the read orders them, ten a page", async () => {
@@ -166,18 +206,41 @@ describe("RlTrainingView", () => {
   });
 
   it.each([
-    ["listening with no runs", { count: 0 }, true, false, 3000],
-    ["listening with a run", { count: 1, results: [{}] }, true, false, false],
+    ["listening with no runs", [], { listening: true }, 3000],
+    ["a run is training", [{ state: "running" }], {}, 30000],
     [
-      "a held-out test running",
-      { count: 1, results: [{ held_out: { state: "running" } }] },
-      false,
-      false,
+      "a held-out test is running",
+      [{ held_out: { state: "running" } }],
+      {},
       30000,
     ],
-    ["a run or comparison open", { count: 0 }, true, true, false],
-  ])("polls runs/ while %s", (_, body, listening, inPlace, ms) => {
-    expect(runsPollMs(body, { listening, inPlace })).toBe(ms);
+    [
+      "nothing is live but a run can start",
+      [{ state: "finished" }],
+      { runsCanStart: true },
+      60000,
+    ],
+    [
+      "nothing is live and none can start",
+      [{ state: "finished" }, { state: "cancelled" }],
+      {},
+      false,
+    ],
+    ["the unlocked list is empty", [], {}, false],
+  ])("polls runs/ while %s", (_, results, flags, ms) => {
+    expect(runsPollMs({ count: results.length, results }, flags)).toBe(ms);
+  });
+
+  it.each([
+    ["the locked list", "", { locked: true }, true, 60000],
+    ["the unlocked list", "", { locked: false }, true, false],
+    ["an open run", "&rlRun=run-1", { locked: true }, false, false],
+  ])("reads for %s", (_, search, access, listRead, accessMs) => {
+    renderView({ search });
+    expect(reads.runsOptions.enabled).toBe(listRead);
+    expect(
+      reads.accessOptions.refetchInterval({ state: { data: access } }),
+    ).toBe(accessMs);
   });
 
   it("holds the compare line hidden with one named run, so nothing moves", () => {
@@ -197,7 +260,8 @@ describe("RlTrainingView", () => {
     renderView();
     const box = (name) =>
       screen.getByRole("checkbox", { name: `Select ${name}` });
-    // rebook-ppo-3 trains a model; rebook-ppo-4 an agent.
+    expect(box("rebook-ppo-3").closest("tr")).toHaveTextContent("Your agent");
+    expect(box("rebook-ppo-4").closest("tr")).toHaveTextContent("Your model");
     await userEvent.click(box("rebook-ppo-3"));
     expect(box("rebook-ppo-4")).toBeDisabled();
     expect(box("rebook-ppo-6")).toBeEnabled();
@@ -272,6 +336,41 @@ describe("RlTrainingView", () => {
     renderView();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says why the runs didn't load when the server gives a reason", () => {
+    const failedRead = (error) => ({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error,
+      refetch: vi.fn(),
+    });
+    reads.runs = failedRead({
+      statusCode: 409,
+      error: "not_locked",
+      message: "This environment has no active lock.",
+    });
+    const { unmount } = renderView();
+    expect(screen.getByText("Couldn't load training runs")).toBeInTheDocument();
+    expect(
+      screen.getByText("This environment has no active lock."),
+    ).toBeInTheDocument();
+    unmount();
+    // The runs wait on rl-access, so its own reason stands in for theirs.
+    reads.runs = { data: undefined, isLoading: true, isError: false };
+    reads.access = failedRead({
+      statusCode: 404,
+      detail: "Environment not found",
+    });
+    const access = renderView();
+    expect(screen.getByText("Environment not found")).toBeInTheDocument();
+    access.unmount();
+    reads.access = ok({ locked: true, trainerKey: null, sessions: [] });
+    reads.runs = failedRead({ statusCode: 500, message: "KeyError: 'lock'" });
+    renderView();
+    expect(screen.getByText("Couldn't load training runs")).toBeInTheDocument();
+    expect(screen.queryByText(/KeyError/)).toBeNull();
   });
 
   it("shows the long values without breaking", () => {

@@ -92,6 +92,28 @@ function formatUnfinishedSubline(summary) {
   return parts.join(" · ");
 }
 
+/**
+ * @typedef {object} RunResultsHeaderProps
+ * @property {string | null} [executionId]
+ * @property {import("src/generated/api-contracts/api.schemas").LiveRunSummaryApi | null} [run]
+ * @property {readonly import("src/generated/api-contracts/api.schemas").LiveTrialRowApi[]} [trials]
+ * @property {string | null} [envName]
+ * @property {string | null} [runLabel]
+ * @property {import("src/generated/api-contracts/api.schemas").RunCostSummaryApi | null} [cost]
+ * @property {boolean} [costLoading]
+ * @property {boolean} [costError]
+ * @property {(() => void) | null} [onBack]
+ * @property {(() => void) | null} [onOpenCost]
+ * @property {import("react").ReactNode} [shareSlot]
+ * @property {(() => void) | null} [onShare]
+ * @property {object | null} [reliability]
+ * @property {boolean} [reliabilityPending]
+ * @property {import("react").ReactNode} [reliabilitySlot]
+ * @property {import("react").ReactNode} [actions]
+ * @property {boolean} [renderCostDrawer]
+ */
+
+/** @param {RunResultsHeaderProps} props */
 export default function RunResultsHeader({
   executionId = null,
   run,
@@ -214,7 +236,10 @@ export default function RunResultsHeader({
       <Stack
         direction="row"
         alignItems="center"
-        spacing={1}
+        flexWrap="wrap"
+        useFlexGap
+        columnGap={2}
+        rowGap={1}
         sx={{
           px: 2,
           py: 1.5,
@@ -224,63 +249,89 @@ export default function RunResultsHeader({
         }}
         data-testid="run-results-header"
       >
-        {onBack && (
-          <IconButton
-            size="small"
-            onClick={onBack}
-            aria-label={RUN_COST_COPY.header.backAriaLabel}
-            sx={{ flexShrink: 0 }}
-          >
-            <Iconify
-              icon="solar:alt-arrow-left-linear"
-              width={18}
-              sx={{ color: "text.subtitle" }}
-            />
-          </IconButton>
-        )}
+        {/* As wide as its first line, so the buttons drop to a row of their own
+            before they would cover or cut the run's details. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          data-testid="run-results-header-identity"
+          sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: "100%" }}
+        >
+          {onBack && (
+            <IconButton
+              size="small"
+              onClick={onBack}
+              aria-label={RUN_COST_COPY.header.backAriaLabel}
+              sx={{ flexShrink: 0 }}
+            >
+              <Iconify
+                icon="solar:alt-arrow-left-linear"
+                width={18}
+                sx={{ color: "text.subtitle" }}
+              />
+            </IconButton>
+          )}
 
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.75}
-            data-testid="run-results-primary-line"
-            sx={{ minWidth: 0, flexWrap: "nowrap" }}
-          >
-            {ordinal != null && (
-              <Label
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              columnGap={0.75}
+              rowGap={0.5}
+              data-testid="run-results-primary-line"
+              sx={{ minWidth: 0 }}
+            >
+              {ordinal != null && (
+                <Label
+                  sx={{
+                    flexShrink: 0,
+                    color: (theme) =>
+                      dataColor(theme, Math.max(0, ordinal - 1)),
+                    bgcolor: (theme) =>
+                      alpha(dataColor(theme, Math.max(0, ordinal - 1)), 0.12),
+                  }}
+                >
+                  {ordinal}
+                </Label>
+              )}
+
+              <Typography
+                noWrap
+                title={resolvedRunLabel}
+                data-testid="run-results-run-label"
                 sx={{
-                  flexShrink: 0,
-                  color: (theme) => dataColor(theme, Math.max(0, ordinal - 1)),
-                  bgcolor: (theme) =>
-                    alpha(dataColor(theme, Math.max(0, ordinal - 1)), 0.12),
+                  typography: "m1",
+                  fontWeight: 600,
+                  color: "text.primary",
+                  minWidth: 0,
                 }}
               >
-                {ordinal}
-              </Label>
-            )}
+                {resolvedRunLabel}
+              </Typography>
 
-            <Typography
-              noWrap
-              title={resolvedRunLabel}
-              data-testid="run-results-run-label"
-              sx={{
-                typography: "m1",
-                fontWeight: 600,
-                color: "text.primary",
-                minWidth: 0,
-              }}
-            >
-              {resolvedRunLabel}
-            </Typography>
-
-            {statusMeta &&
-              (statusTooltip ? (
-                <Tooltip
-                  arrow
-                  title={statusTooltip}
-                  slotProps={{ tooltip: { sx: { whiteSpace: "pre-line" } } }}
-                >
+              {statusMeta &&
+                (statusTooltip ? (
+                  <Tooltip
+                    arrow
+                    title={statusTooltip}
+                    slotProps={{ tooltip: { sx: { whiteSpace: "pre-line" } } }}
+                  >
+                    <Box
+                      component="span"
+                      sx={{ display: "inline-flex", flexShrink: 0 }}
+                    >
+                      <StatusBadge
+                        status={statusMeta.status}
+                        role={statusMeta.role}
+                        label={statusMeta.label}
+                        data-testid="run-results-status-chip"
+                      />
+                    </Box>
+                  </Tooltip>
+                ) : (
                   <Box
                     component="span"
                     sx={{ display: "inline-flex", flexShrink: 0 }}
@@ -292,193 +343,158 @@ export default function RunResultsHeader({
                       data-testid="run-results-status-chip"
                     />
                   </Box>
-                </Tooltip>
-              ) : (
-                <Box
-                  component="span"
-                  sx={{ display: "inline-flex", flexShrink: 0 }}
-                >
-                  <StatusBadge
-                    status={statusMeta.status}
-                    role={statusMeta.role}
-                    label={statusMeta.label}
-                    data-testid="run-results-status-chip"
-                  />
-                </Box>
-              ))}
+                ))}
 
-            {(summary.passRatePct != null ||
-              (!summary.passRatePending &&
-                (summary.scored > 0 || summary.evaluated > 0)) ||
-              reliabilitySlot) && (
-              <Stack
-                direction="row"
-                alignItems="center"
-                spacing={0.5}
-                sx={{ flexShrink: 0 }}
-              >
-                {summary.passRatePct != null ? (
-                  <Tooltip arrow title={passRateTooltip}>
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={`${summary.passRatePct}% ${RUN_COST_COPY.header.passRateSuffix}`}
-                      data-testid="run-results-pass-rate"
-                      sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
-                    />
-                  </Tooltip>
-                ) : (
-                  !summary.passRatePending &&
-                  summary.evaluated > 0 && (
-                    <Tooltip arrow title={breakdownTooltip}>
+              {(summary.passRatePct != null ||
+                (!summary.passRatePending &&
+                  (summary.scored > 0 || summary.evaluated > 0)) ||
+                reliabilitySlot) && (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={0.5}
+                  sx={{ flexShrink: 0 }}
+                >
+                  {summary.passRatePct != null ? (
+                    <Tooltip arrow title={passRateTooltip}>
                       <Chip
                         size="small"
                         variant="outlined"
-                        label={RUN_COST_COPY.header.noScoredLabel}
+                        label={`${summary.passRatePct}% ${RUN_COST_COPY.header.passRateSuffix}`}
                         data-testid="run-results-pass-rate"
-                        sx={{ flexShrink: 0 }}
+                        sx={{
+                          fontVariantNumeric: "tabular-nums",
+                          flexShrink: 0,
+                        }}
                       />
                     </Tooltip>
-                  )
-                )}
-                {reliabilitySlot}
-              </Stack>
-            )}
+                  ) : (
+                    !summary.passRatePending &&
+                    summary.evaluated > 0 && (
+                      <Tooltip arrow title={breakdownTooltip}>
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={RUN_COST_COPY.header.noScoredLabel}
+                          data-testid="run-results-pass-rate"
+                          sx={{ flexShrink: 0 }}
+                        />
+                      </Tooltip>
+                    )
+                  )}
+                  {reliabilitySlot}
+                </Stack>
+              )}
 
-            {summary.requested > 0 && (
-              <Tooltip
-                arrow
-                title={`${evaluatedLabel} · ${breakdownTooltip}`}
-              >
-                <Typography
-                  component="span"
-                  noWrap
-                  data-testid="run-results-evaluated-requested"
-                  sx={{
-                    typography: "s1",
-                    color: "text.secondary",
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                    cursor: "default",
-                  }}
+              {summary.requested > 0 && (
+                <Tooltip
+                  arrow
+                  title={`${evaluatedLabel} · ${breakdownTooltip}`}
                 >
-                  {evaluatedLabel}
-                </Typography>
-              </Tooltip>
-            )}
-
-            {costButtonLabel && (
-              <Tooltip arrow title={costTooltip}>
-                <Box
-                  component="button"
-                  type="button"
-                  onClick={handleOpenCost}
-                  data-testid="run-results-cost-button"
-                  sx={{
-                    border: 0,
-                    p: 0,
-                    m: 0,
-                    bgcolor: "transparent",
-                    fontFamily: "inherit",
-                    typography: "s1",
-                    color: "text.secondary",
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                    cursor: "pointer",
-                    borderRadius: 0.5,
-                    "&:hover": {
-                      color: "text.primary",
-                      textDecoration: "underline",
-                    },
-                    "&:focus-visible": {
-                      outline: "2px solid",
-                      outlineColor: "border.focus",
-                      outlineOffset: 2,
-                    },
-                  }}
-                >
-                  {costButtonLabel}
-                </Box>
-              </Tooltip>
-            )}
-
-            {isTerminal && !costButtonLabel && !costLoading && costError && (
-              <Tooltip
-                arrow
-                title={RUN_COST_COPY.header.costUnavailableTooltip}
-              >
-                <Typography
-                  component="span"
-                  noWrap
-                  data-testid="run-results-cost-unavailable"
-                  sx={{
-                    typography: "s2",
-                    color: "text.subtitle",
-                    flexShrink: 0,
-                  }}
-                >
-                  {RUN_COST_COPY.header.costUnavailable}
-                </Typography>
-              </Tooltip>
-            )}
-          </Stack>
-
-          {sublineText && (
-            <Tooltip arrow placement="bottom-start" title={sublineText}>
-              <Stack
-                direction="row"
-                alignItems="center"
-                data-testid="run-results-subline"
-                sx={{
-                  minWidth: 0,
-                  mt: 0.375,
-                  overflow: "hidden",
-                }}
-              >
-                {sublineSegments.prefixText && (
                   <Typography
                     component="span"
                     noWrap
+                    data-testid="run-results-evaluated-requested"
                     sx={{
-                      typography: "s3",
+                      typography: "s1",
+                      color: "text.secondary",
+                      fontVariantNumeric: "tabular-nums",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                      cursor: "default",
+                    }}
+                  >
+                    {evaluatedLabel}
+                  </Typography>
+                </Tooltip>
+              )}
+
+              {costButtonLabel && (
+                <Tooltip arrow title={costTooltip}>
+                  <Box
+                    component="button"
+                    type="button"
+                    onClick={handleOpenCost}
+                    data-testid="run-results-cost-button"
+                    sx={{
+                      border: 0,
+                      p: 0,
+                      m: 0,
+                      bgcolor: "transparent",
+                      fontFamily: "inherit",
+                      typography: "s1",
+                      color: "text.secondary",
+                      fontVariantNumeric: "tabular-nums",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                      cursor: "pointer",
+                      borderRadius: 0.5,
+                      "&:hover": {
+                        color: "text.primary",
+                        textDecoration: "underline",
+                      },
+                      "&:focus-visible": {
+                        outline: "2px solid",
+                        outlineColor: "border.focus",
+                        outlineOffset: 2,
+                      },
+                    }}
+                  >
+                    {costButtonLabel}
+                  </Box>
+                </Tooltip>
+              )}
+
+              {isTerminal && !costButtonLabel && !costLoading && costError && (
+                <Tooltip
+                  arrow
+                  title={RUN_COST_COPY.header.costUnavailableTooltip}
+                >
+                  <Typography
+                    component="span"
+                    noWrap
+                    data-testid="run-results-cost-unavailable"
+                    sx={{
+                      typography: "s2",
                       color: "text.subtitle",
                       flexShrink: 0,
                     }}
                   >
-                    {sublineSegments.prefixText}
+                    {RUN_COST_COPY.header.costUnavailable}
                   </Typography>
-                )}
-                {sublineSegments.prefixText && sublineSegments.envLabel && (
-                  <Typography
-                    component="span"
-                    sx={{
-                      typography: "s3",
-                      color: "text.subtitle",
-                      flexShrink: 0,
-                      whiteSpace: "pre",
-                    }}
-                  >
-                    {" · "}
-                  </Typography>
-                )}
-                {sublineSegments.envLabel && (
-                  <Typography
-                    component="span"
-                    noWrap
-                    data-testid="run-results-subline-env"
-                    sx={{
-                      typography: "s3",
-                      color: "text.subtitle",
-                      minWidth: 0,
-                    }}
-                  >
-                    {sublineSegments.envLabel}
-                  </Typography>
-                )}
-                {(sublineSegments.prefixText || sublineSegments.envLabel) &&
-                  sublineSegments.suffixText && (
+                </Tooltip>
+              )}
+            </Stack>
+
+            {sublineText && (
+              <Tooltip arrow placement="bottom-start" title={sublineText}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  data-testid="run-results-subline"
+                  sx={{
+                    // Takes the first line's width and adds none of its own: a
+                    // long environment name is cut, not what moves the buttons.
+                    width: 0,
+                    minWidth: "100%",
+                    mt: 0.375,
+                    overflow: "hidden",
+                  }}
+                >
+                  {sublineSegments.prefixText && (
+                    <Typography
+                      component="span"
+                      noWrap
+                      sx={{
+                        typography: "s3",
+                        color: "text.subtitle",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {sublineSegments.prefixText}
+                    </Typography>
+                  )}
+                  {sublineSegments.prefixText && sublineSegments.envLabel && (
                     <Typography
                       component="span"
                       sx={{
@@ -491,32 +507,64 @@ export default function RunResultsHeader({
                       {" · "}
                     </Typography>
                   )}
-                {sublineSegments.suffixText && (
-                  <Typography
-                    component="span"
-                    noWrap
-                    data-testid="run-results-subline-trailing"
-                    sx={{
-                      typography: "s3",
-                      color: "text.subtitle",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {sublineSegments.suffixText}
-                  </Typography>
-                )}
-              </Stack>
-            </Tooltip>
-          )}
-        </Box>
+                  {sublineSegments.envLabel && (
+                    <Typography
+                      component="span"
+                      noWrap
+                      data-testid="run-results-subline-env"
+                      sx={{
+                        typography: "s3",
+                        color: "text.subtitle",
+                        minWidth: 0,
+                      }}
+                    >
+                      {sublineSegments.envLabel}
+                    </Typography>
+                  )}
+                  {(sublineSegments.prefixText || sublineSegments.envLabel) &&
+                    sublineSegments.suffixText && (
+                      <Typography
+                        component="span"
+                        sx={{
+                          typography: "s3",
+                          color: "text.subtitle",
+                          flexShrink: 0,
+                          whiteSpace: "pre",
+                        }}
+                      >
+                        {" · "}
+                      </Typography>
+                    )}
+                  {sublineSegments.suffixText && (
+                    <Typography
+                      component="span"
+                      noWrap
+                      data-testid="run-results-subline-trailing"
+                      sx={{
+                        typography: "s3",
+                        color: "text.subtitle",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {sublineSegments.suffixText}
+                    </Typography>
+                  )}
+                </Stack>
+              </Tooltip>
+            )}
+          </Box>
+        </Stack>
 
         {(shareSlot || onShare || actions) && (
           <Stack
             direction="row"
             alignItems="center"
-            spacing={0.5}
+            flexWrap="wrap"
+            useFlexGap
+            gap={0.5}
+            data-testid="run-results-header-actions"
             sx={{
-              flexShrink: 0,
+              minWidth: 0,
               "& .MuiButton-root": { whiteSpace: "nowrap" },
             }}
           >

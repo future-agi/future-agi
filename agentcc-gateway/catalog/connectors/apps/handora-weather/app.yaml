@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: handora-weather
+version: 1.0.0
+name: December1st Weather
+description: Weather by December1st. Weather now, the next 24 hours and daily highs, lows and rain for up to...
+vendor:
+  name: December1st Weather
+  domains:
+  - gethandora.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.gethandora.com/status
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gethandora.com/status
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

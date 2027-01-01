@@ -35,8 +35,10 @@ func (h *Handlers) enforceAccessGroups(w http.ResponseWriter, r *http.Request, r
 		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
 		if !allowed {
 			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
-			models.WriteError(w, models.ErrForbidden(
-				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc)))
+			apiErr := models.ErrForbidden(
+				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc))
+			models.WriteError(w, apiErr)
+			h.observeRejection(rc, rejectReasonAccessGroup, apiErr)
 			return false
 		}
 		if matchedGroup != "" {
@@ -56,13 +58,17 @@ func (h *Handlers) enforceQualifiedModelAccess(w http.ResponseWriter, ctx contex
 		return true
 	}
 	if isScheduledReplay(ctx) {
-		models.WriteError(w, models.ErrForbidden(scheduled.ErrNotAuthorized.Error()))
+		apiErr := models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+		models.WriteError(w, apiErr)
+		h.observeRejection(rc, rejectReasonAccessGroup, apiErr)
 		return false
 	}
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	models.WriteError(w, models.ErrForbidden(fmt.Sprintf(
+	apiErr := models.ErrForbidden(fmt.Sprintf(
 		"Model %q is not available for this API key. %s",
-		providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups))))
+		providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups)))
+	models.WriteError(w, apiErr)
+	h.observeRejection(rc, rejectReasonAccessGroup, apiErr)
 	return false
 }
 
@@ -76,7 +82,9 @@ func (h *Handlers) enforceQualifiedModelAccess(w http.ResponseWriter, ctx contex
 //
 // Configured means the gateway's or organization's own configuration as loaded:
 // a global provider's model list or model_map, the organization's model_map or
-// enabled provider model lists, or a routing target. Nothing the caller sends,
+// enabled provider model lists, a routing target, or the model list of the
+// connected account that was selected for the request (an OpenRouter account
+// lists "openai/<model>", which it is sent whole). Nothing the caller sends,
 // metadata included, counts. Names renamed by configuration (an alias or
 // complexity routing) are not the caller's and are not checked again.
 func (h *Handlers) qualifiedModelNameAllowed(rc *models.RequestContext, orgCfg *tenant.OrgConfig, callerModel string) bool {
@@ -98,6 +106,9 @@ func (h *Handlers) qualifiedModelNameAllowed(rc *models.RequestContext, orgCfg *
 		return true
 	}
 	if orgProviderListsModelFor(orgCfg, rc.Provider, rc.Model) {
+		return true
+	}
+	if h.accountPoolMgr != nil && h.accountPoolMgr.AccountServes(rc.Metadata["account_pool_id"], rc.Provider, rc.Model) {
 		return true
 	}
 	if router := h.registry.Router(); router != nil && containsFold(router.PickableTargets(rc.Model, false, func(string) bool { return true }), rc.Provider) {

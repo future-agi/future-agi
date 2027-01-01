@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { useMemo, useEffect, useReducer, useCallback } from "react";
+import { useMemo, useEffect, useReducer, useCallback, useRef } from "react";
 
 import axios, { endpoints } from "src/utils/axios";
 import axiosPackage from "axios";
@@ -39,7 +39,15 @@ import {
 import {
   bootstrapCurrentUser,
   isSessionReplaced,
+  SELECTION_UNAVAILABLE_CODE,
 } from "src/auth/bootstrap-current-user";
+import {
+  askAgainLater,
+  isStartupUnavailable,
+  isTooManyRequests,
+  startupUnavailableWaitMs,
+  startupWaitMs,
+} from "src/auth/startup-wait";
 import { recordWsUidCapability } from "src/components/websocket/open-authenticated-socket";
 
 // Helper to decode JWT and extract user ID (without verification)
@@ -89,17 +97,89 @@ export function pinResolvedOrganization(user) {
 const initialState = {
   user: null,
   loading: true,
+  // Set while the start-up read waits after a 429 (src/auth/startup-wait.js):
+  // how long this wait is, in ms. The state is still loading then, never
+  // signed out.
+  startupWait: null,
+  // Set while the start-up read waits or retries after a 5xx or network error:
+  // `{ waitMs, retrying }`. The state stays loading so the session is kept.
+  startupUnavailable: null,
+};
+
+// The start-up read: `run` counts its calls, so an older one starts no wait;
+// `stop` drops the wait that is on; `unavailableAttempts` tracks consecutive
+// transient failures for bounded exponential backoff.
+const newStartup = () => ({
+  run: 0,
+  stop: () => {},
+  unavailableAttempts: 0,
+  inFlight: false,
+});
+const endStartupWait = (startup, { resetAttempts = true } = {}) => {
+  startup.current.run += 1;
+  startup.current.stop();
+  startup.current.stop = () => {};
+  startup.current.inFlight = false;
+  if (resetAttempts) startup.current.unavailableAttempts = 0;
 };
 
 const reducer = (state, action) => {
   switch (action.type) {
     case "INITIAL":
-      return { ...state, loading: false, user: action.payload.user };
+      return {
+        ...state,
+        loading: false,
+        startupWait: null,
+        startupUnavailable: null,
+        user: action.payload.user,
+      };
+    case "WAIT":
+      return {
+        ...state,
+        loading: true,
+        startupWait: action.payload.waitMs,
+        startupUnavailable: null,
+        user: null,
+      };
+    case "UNAVAILABLE":
+      return {
+        ...state,
+        loading: true,
+        startupWait: null,
+        startupUnavailable: {
+          waitMs: action.payload.waitMs,
+          retrying: false,
+        },
+        user: null,
+      };
+    case "UNAVAILABLE_RETRYING":
+      return {
+        ...state,
+        loading: true,
+        startupWait: null,
+        startupUnavailable: state.startupUnavailable
+          ? { ...state.startupUnavailable, retrying: true }
+          : null,
+        user: null,
+      };
+    // Signed in or out: the start-up read has nothing left to say.
     case "LOGIN":
     case "REGISTER":
-      return { ...state, user: action.payload.user };
+      return {
+        ...state,
+        loading: false,
+        startupWait: null,
+        startupUnavailable: null,
+        user: action.payload.user,
+      };
     case "LOGOUT":
-      return { ...state, user: null };
+      return {
+        ...state,
+        loading: false,
+        startupWait: null,
+        startupUnavailable: null,
+        user: null,
+      };
     case "UPDATE":
       return { ...state, user: { ...state.user, ...action.payload.user } };
     default:
@@ -111,6 +191,31 @@ const reducer = (state, action) => {
 
 const STORAGE_KEY = "accessToken";
 export const AUTH_ACCOUNT_ID_KEY = "fai_auth_account_id";
+
+// 403 codes from GET /accounts/user-info/ that keep the stored session intact
+// so the app can show its recovery screen (parity with src/utils/axios.js).
+const SESSION_PRESERVING_403_CODES = new Set([
+  "waitlisted",
+  SELECTION_UNAVAILABLE_CODE,
+  "no_workspace_access",
+  "workspace_unavailable",
+]);
+
+function shouldClearSessionOnBootstrapError(error, { fromBootstrapRead }) {
+  const status = error?.statusCode ?? error?.response?.status;
+  const code = error?.code ?? error?.response?.data?.code;
+  if (code === "user_not_found" || status === 401) {
+    return true;
+  }
+  // The shared axios client converts response failures into custom error
+  // objects with `statusCode` and omits `config`, so identify
+  // /accounts/user-info/ refusals from the bootstrap read scope directly.
+  return (
+    fromBootstrapRead &&
+    status === 403 &&
+    !SESSION_PRESERVING_403_CODES.has(code)
+  );
+}
 
 // Read the signed-in user for the stored session. The read asks for the tab's
 // pinned organization, so the backend does not answer for whichever org was
@@ -137,108 +242,163 @@ export function AuthProvider({ children }) {
     if (state.user) confirmPendingAuthMethod();
   }, [state.user]);
 
-  const initialize = useCallback(async () => {
-    try {
-      if (hasPendingSsoHandoff()) {
-        await awaitPendingSsoHandoff();
+  const startup = useRef(newStartup());
+
+  const runInitialize = useCallback(
+    async ({ preserveUnavailable = false, resetAttempts = true } = {}) => {
+      endStartupWait(startup, { resetAttempts });
+      const { run } = startup.current;
+      startup.current.inFlight = true;
+      if (preserveUnavailable) {
+        dispatch({ type: "UNAVAILABLE_RETRYING" });
       }
-      dropSosRefreshToken();
-      const storedToken = localStorage.getItem(STORAGE_KEY);
-      const current = storedToken ? await readStoredSession(storedToken) : null;
-
-      if (current) {
-        // The token the answer belongs to: after a renewed token it is the
-        // renewed one, never the expired one read at the start.
-        const { user, accessToken } = current;
-
-        // The tab's account, read by the cross-tab user check and named in
-        // every socket offer. Written for an org-less user too: an id left
-        // from an earlier account in this tab would make the server refuse
-        // every socket as another account's (4001).
-        if (user?.id) {
-          sessionStorage.setItem(SS_KEY_USER_ID, user.id);
-          localStorage.setItem(AUTH_ACCOUNT_ID_KEY, String(user.id));
-        } else {
-          sessionStorage.removeItem(SS_KEY_USER_ID);
+      let fromBootstrapRead = false;
+      try {
+        if (hasPendingSsoHandoff()) {
+          await awaitPendingSsoHandoff();
+        }
+        dropSosRefreshToken();
+        const storedToken = localStorage.getItem(STORAGE_KEY);
+        let current = null;
+        if (storedToken) {
+          fromBootstrapRead = true;
+          current = await readStoredSession(storedToken);
+          fromBootstrapRead = false;
         }
 
-        // Org-less user (removed from org) — still authenticated but flagged
-        if (user?.requires_org_setup) {
-          setSession(accessToken, null);
+        if (run !== startup.current.run) return;
+        startup.current.unavailableAttempts = 0;
+
+        if (current) {
+          // The token the answer belongs to: after a renewed token it is the
+          // renewed one, never the expired one read at the start.
+          const { user, accessToken } = current;
+
+          // The tab's account, read by the cross-tab user check and named in
+          // every socket offer. Written for an org-less user too: an id left
+          // from an earlier account in this tab would make the server refuse
+          // every socket as another account's (4001).
+          if (user?.id) {
+            sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+            localStorage.setItem(AUTH_ACCOUNT_ID_KEY, String(user.id));
+          } else {
+            sessionStorage.removeItem(SS_KEY_USER_ID);
+          }
+
+          // Org-less user (removed from org) — still authenticated but flagged
+          if (user?.requires_org_setup) {
+            setSession(accessToken, null);
+            dispatch({
+              type: "INITIAL",
+              payload: {
+                user: { ...user, requires_org_setup: true, accessToken },
+              },
+            });
+            return;
+          }
+
+          setSession(accessToken, pinResolvedOrganization(user));
+          if (user?.remember_me) {
+            setRememberMe(user.remember_me);
+          }
+          identifyPostHogUser(user);
+          setUser({
+            id: user?.id,
+            email: user?.email,
+          });
+
           dispatch({
             type: "INITIAL",
             payload: {
-              user: { ...user, requires_org_setup: true, accessToken },
+              user: {
+                ...user,
+                accessToken,
+              },
+            },
+          });
+        } else {
+          dispatch({
+            type: "INITIAL",
+            payload: {
+              user: null,
+            },
+          });
+        }
+      } catch (error) {
+        if (run !== startup.current.run) return;
+
+        if (isSessionReplaced(error)) {
+          // The stored session changed again during the second read. The
+          // session stored now is kept as it is (no sign-out); this tab shows as
+          // signed out and does not adopt an answer read for an earlier session.
+          startup.current.unavailableAttempts = 0;
+          dispatch({
+            type: "INITIAL",
+            payload: {
+              user: null,
             },
           });
           return;
         }
 
-        setSession(accessToken, pinResolvedOrganization(user));
-        if (user?.remember_me) {
-          setRememberMe(user.remember_me);
+        // Too many requests: the person is still signed in. Wait and read again.
+        if (isTooManyRequests(error)) {
+          startup.current.unavailableAttempts = 0;
+          const waitMs = startupWaitMs(error.retryAfterSeconds);
+          startup.current.stop = askAgainLater(waitMs, () => runInitialize());
+          dispatch({ type: "WAIT", payload: { waitMs } });
+          return;
         }
-        identifyPostHogUser(user);
-        setUser({
-          id: user?.id,
-          email: user?.email,
-        });
 
-        dispatch({
-          type: "INITIAL",
-          payload: {
-            user: {
-              ...user,
-              accessToken,
-            },
-          },
-        });
-      } else {
+        // Transient server outage (5xx/408) or network error: keep the session,
+        // show a retryable notice, and back off until the server recovers.
+        if (isStartupUnavailable(error)) {
+          startup.current.unavailableAttempts += 1;
+          const waitMs = startupUnavailableWaitMs(
+            startup.current.unavailableAttempts,
+          );
+          startup.current.stop = askAgainLater(waitMs, () =>
+            runInitialize({ preserveUnavailable: true, resetAttempts: false }),
+          );
+          dispatch({ type: "UNAVAILABLE", payload: { waitMs } });
+          return;
+        }
+
+        startup.current.unavailableAttempts = 0;
+
+        // Only clear session for authentication errors (401, /accounts/user-info/
+        // 403 except session-preserving codes) or specific user_not_found error.
+        if (shouldClearSessionOnBootstrapError(error, { fromBootstrapRead })) {
+          setSession(null);
+          // The tab has no signed-in account now.
+          sessionStorage.removeItem(SS_KEY_USER_ID);
+        }
+
         dispatch({
           type: "INITIAL",
           payload: {
             user: null,
           },
         });
+      } finally {
+        if (run === startup.current.run) {
+          startup.current.inFlight = false;
+        }
       }
-    } catch (error) {
-      if (isSessionReplaced(error)) {
-        // The stored session changed again during the second read. The
-        // session stored now is kept as it is (no sign-out); this tab shows as
-        // signed out and does not adopt an answer read for an earlier session.
-        dispatch({
-          type: "INITIAL",
-          payload: {
-            user: null,
-          },
-        });
-        return;
-      }
+    },
+    [],
+  );
 
-      // Only clear session for authentication errors (401, 403) or specific user_not_found error
-      // Don't clear session for network errors (no response) or server errors (5xx)
-      if (
-        error?.code === "user_not_found" ||
-        error?.statusCode === 401 ||
-        (error?.statusCode === 403 &&
-          error?.config?.url?.includes("/accounts/user-info/"))
-      ) {
-        setSession(null);
-        // The tab has no signed-in account now.
-        sessionStorage.removeItem(SS_KEY_USER_ID);
-      }
+  const initialize = useCallback(() => runInitialize(), [runInitialize]);
 
-      dispatch({
-        type: "INITIAL",
-        payload: {
-          user: null,
-        },
-      });
-    }
-  }, []);
+  const retryStartup = useCallback(() => {
+    if (startup.current.inFlight) return undefined;
+    return runInitialize({ preserveUnavailable: true, resetAttempts: true });
+  }, [runInitialize]);
 
   useEffect(() => {
     initialize();
+    return () => endStartupWait(startup);
   }, [initialize]);
 
   // Cross-tab user change detection
@@ -248,6 +408,7 @@ export function AuthProvider({ children }) {
       if (event.key === SAML_AUTH_GENERATION_KEY) {
         queryClient.clear();
         SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
+        endStartupWait(startup);
         dispatch({ type: "LOGOUT" });
         window.location.replace("/dashboard/develop");
         return;
@@ -268,6 +429,7 @@ export function AuthProvider({ children }) {
             "auth_error",
             "Another user logged in from a different tab. Please log in again.",
           );
+          endStartupWait(startup);
           dispatch({ type: "LOGOUT" });
           window.location.href = "/auth/jwt/login";
         }
@@ -285,6 +447,7 @@ export function AuthProvider({ children }) {
         logger.info("Token cleared in another tab, logging out this tab");
         queryClient.clear();
         sessionStorage.removeItem(SS_KEY_USER_ID);
+        endStartupWait(startup);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
         return;
@@ -305,6 +468,7 @@ export function AuthProvider({ children }) {
           "auth_error",
           "Another user logged in from a different tab. Please log in again.",
         );
+        endStartupWait(startup);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
       }
@@ -330,6 +494,7 @@ export function AuthProvider({ children }) {
       },
     );
 
+    endStartupWait(startup);
     const user = userResponse.data;
     recordWsUidCapability(userResponse?.headers);
 
@@ -408,6 +573,7 @@ export function AuthProvider({ children }) {
 
   // LOGOUT
   const logout = useCallback(async () => {
+    endStartupWait(startup);
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
       // A refresh token an older version of the app stored is sent with the
@@ -473,7 +639,7 @@ export function AuthProvider({ children }) {
 
   // ----------------------------------------------------------------------
 
-  const { user, loading } = state;
+  const { user, loading, startupWait, startupUnavailable } = state;
 
   const checkAuthenticated = user ? "authenticated" : "unauthenticated";
 
@@ -484,6 +650,8 @@ export function AuthProvider({ children }) {
       user: user,
       method: "jwt",
       loading: status === "loading",
+      startupWait,
+      startupUnavailable,
       authenticated: status === "authenticated",
       unauthenticated: status === "unauthenticated",
       role: user?.default_workspace_role || user?.organization_role,
@@ -495,6 +663,7 @@ export function AuthProvider({ children }) {
       register,
       logout,
       initialize,
+      retryStartup,
       updateUserData,
       refreshUser,
       marketplaceRegister,
@@ -502,10 +671,13 @@ export function AuthProvider({ children }) {
     [
       user,
       status,
+      startupWait,
+      startupUnavailable,
       login,
       register,
       logout,
       initialize,
+      retryStartup,
       updateUserData,
       refreshUser,
       marketplaceRegister,

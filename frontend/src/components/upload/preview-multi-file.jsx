@@ -55,6 +55,7 @@ export default function MultiFilePreview({ thumbnail, files, onRemove, sx }) {
               {onRemove && (
                 <IconButton
                   size="small"
+                  aria-label={`Remove ${name || "file"}`}
                   onClick={() => onRemove(file)}
                   sx={{
                     top: 4,
@@ -113,7 +114,11 @@ export default function MultiFilePreview({ thumbnail, files, onRemove, sx }) {
             />
 
             {onRemove && (
-              <IconButton size="small" onClick={() => onRemove(file)}>
+              <IconButton
+                size="small"
+                aria-label={`Remove ${name || "file"}`}
+                onClick={() => onRemove(file)}
+              >
                 <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             )}

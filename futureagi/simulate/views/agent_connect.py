@@ -3,12 +3,17 @@ the one picked, and confirm what its first reading found."""
 
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from simulate.credential_validation import user_agent_env_names, user_env_choices
+from accounts.permissions import RefusesSupportSession
+from simulate.credential_validation import (
+    filter_user_environment_names,
+    user_agent_env_names,
+    user_env_choices,
+)
 from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.requests.agent_connect import (
@@ -54,6 +59,12 @@ from tfc.utils.base_viewset import reads_every_workspace, withholds_workspace_ro
 
 class _ConnectView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
@@ -363,7 +374,9 @@ class ConnectedAgentView(_ConnectView):
             "secret_refs": (
                 {
                     name: agent_version_secret_ref(name)
-                    for name in version_credential_names(runtime)
+                    for name in filter_user_environment_names(
+                        version_credential_names(runtime)
+                    )
                 }
                 if definition is not None and runtime is not None
                 else {}

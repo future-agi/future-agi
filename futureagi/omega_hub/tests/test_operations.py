@@ -195,7 +195,9 @@ def test_no_page_is_deduped_when_no_maintainer_can_receive_it(world, monkeypatch
     Permission.objects.filter(codename="hub_maintainer").delete()
     result = ops.check_and_page(now=now + timedelta(minutes=30))
     assert result["paged"] == 0
-    assert EmailOutbox.objects.count() == 0
+    retained = EmailOutbox.objects.get(template="ops_alert")
+    assert retained.status == EmailOutboxStatus.DEAD
+    assert retained.recipients == []
 
 
 def test_filesystem_store_can_restore_a_previous_version(tmp_path):

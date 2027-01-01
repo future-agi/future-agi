@@ -20,18 +20,18 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
+import { visuallyHidden } from "@mui/utils";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
 import {
   answerCounts,
+  compactCount,
   formatCount,
   formatShare,
   isYesNo,
-  problemAnswer,
+  problemAnswer as namedProblemAnswer,
   questionLabels,
   resolveFocus,
 } from "./askAnswers";
@@ -43,6 +43,7 @@ import {
   binText,
   buildTimeline,
   columnBudget,
+  columnsForTimeRange,
   dayText,
   densityColumns,
   rangeText,
@@ -105,12 +106,6 @@ const timeOf = (iso) =>
     hour: "numeric",
     minute: "2-digit",
   });
-
-const COMPACT = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-const compact = (n) => (n >= 1000 ? COMPACT.format(n) : String(n));
 
 // "21 sessions · 14 No · 7 Yes", for a column of squares cut short.
 function columnSummary(column, unit) {
@@ -326,10 +321,19 @@ AxisLayer.propTypes = {
 // Dragging across columns, clicking one, and the keyboard cursor, shared by
 // both kinds of plot. `locate(event)` gives {x, col, ...}; `onClick(at)` runs
 // for a click that did not drag.
-function useColumnSelection({ columns, onSelect, onClick }) {
+function useColumnSelection({ columns, selection, onSelect, onClick }) {
   const [drag, setDrag] = useState(null); // {from, to, x, moved}
-  const [picked, setPicked] = useState(null); // {from, to}
+  const [pickedRange, setPickedRange] = useState(null); // {time_from, time_to}
   const [cursor, setCursor] = useState(null); // keyboard column
+  const controlled = selection !== undefined;
+  const activeFilter = controlled ? selection?.filter : pickedRange;
+  const hasTimeSelection = Boolean(
+    activeFilter?.time_from && activeFilter?.time_to,
+  );
+  const picked = useMemo(
+    () => columnsForTimeRange(columns, activeFilter),
+    [columns, activeFilter],
+  );
   useEffect(() => {
     if (!drag) return undefined;
     // Finish a drag that ends outside the chart.
@@ -340,8 +344,12 @@ function useColumnSelection({ columns, onSelect, onClick }) {
   const select = (from, to) => {
     const { count, filter, label } = selectColumns(columns, from, to);
     if (!count) return;
-    setPicked({ from: Math.min(from, to), to: Math.max(from, to) });
+    if (!controlled) setPickedRange(filter);
     onSelect?.(filter, label);
+  };
+  const clearSelection = () => {
+    if (!controlled) setPickedRange(null);
+    if (hasTimeSelection) onSelect?.(null);
   };
   const handlers = (locate, setHover) => ({
     onMouseMove: (event) => {
@@ -375,7 +383,7 @@ function useColumnSelection({ columns, onSelect, onClick }) {
       setDrag(null);
       if (!at || !current) return;
       if (current.moved) select(current.from, at.col);
-      else if (!onClick(at)) setPicked(null);
+      else if (!onClick(at)) clearSelection();
     },
     onKeyDown: (event) => {
       const last = columns.length - 1;
@@ -395,7 +403,7 @@ function useColumnSelection({ columns, onSelect, onClick }) {
         event.preventDefault();
         select(cursor, cursor);
       } else if (event.key === "Escape") {
-        setPicked(null);
+        clearSelection();
         setCursor(null);
       }
     },
@@ -465,6 +473,7 @@ function SquaresPlot({
   width,
   focusAnswer,
   explicit,
+  selection,
   onSelect,
   onOpen,
   unit,
@@ -597,10 +606,16 @@ function SquaresPlot({
       return { x, col, column: true, hover: { col, column: true } };
     const idx = Math.floor((baseY - y) / pitch);
     const item = idx >= 0 && y <= baseY ? stacks[col]?.items[idx] : null;
-    return { x, col, item, hover: item ? { col, idx } : null };
+    if (item) return { x, col, item, hover: { col, idx } };
+    // Above a column's squares the column answers as a whole: its counts
+    // ("Dec 15 · 3–6 AM · 12 Yes · 4 No"), and a click selects it.
+    if (columns[col]?.items.length && y <= baseY && y >= TOP - 4)
+      return { x, col, column: true, hover: { col, column: true } };
+    return { x, col, item: null, hover: null };
   };
   const { drag, band, cursor, select, handlers } = useColumnSelection({
     columns,
+    selection,
     onSelect,
     onClick: (at) => {
       if (at.column) {
@@ -678,6 +693,7 @@ function SquaresPlot({
         >
           {band && (
             <rect
+              data-timeline-band="true"
               x={band.from * colW}
               y={TOP - 4}
               width={(band.to - band.from + 1) * colW}
@@ -819,7 +835,6 @@ function SquaresPlot({
             item={hoverItem}
             question={question}
             colorOf={colorOf}
-            unit={unit}
           />
         )}
         {hoverColumn && (
@@ -841,6 +856,12 @@ function SquaresPlot({
           </TipCard>
         )}
       </Popper>
+      {/* The keyboard cursor's column, read out as hovering it shows it. */}
+      <Box component="span" aria-live="polite" sx={visuallyHidden}>
+        {cursor !== null && columns[cursor]
+          ? `${rangeText(columns[cursor].start, columns[cursor].end)}: ${columnSummary(columns[cursor], unit)}`
+          : ""}
+      </Box>
     </Box>
   );
 }
@@ -853,6 +874,7 @@ SquaresPlot.propTypes = {
   width: PropTypes.number.isRequired,
   focusAnswer: PropTypes.string,
   explicit: PropTypes.bool,
+  selection: PropTypes.object,
   onSelect: PropTypes.func,
   onOpen: PropTypes.func,
   unit: PropTypes.string,
@@ -899,6 +921,7 @@ function DensityPlot({
   width,
   focusAnswer,
   explicit,
+  selection,
   onSelect,
   unit,
   sample,
@@ -1047,6 +1070,7 @@ function DensityPlot({
   };
   const { drag, band, cursor, select, handlers } = useColumnSelection({
     columns,
+    selection,
     onSelect,
     onClick: (at) => {
       if (!columns[at.col]?.n) return false;
@@ -1081,7 +1105,7 @@ function DensityPlot({
   const errors = columns.reduce((sum, column) => sum + column.errors, 0);
   const noun = rowsNoun(unit, sample, 2);
   const ticks = share ? [0.5, 1] : countTicks(yTop);
-  const tickText = (tick) => (share ? `${tick * 100}%` : compact(tick));
+  const tickText = (tick) => (share ? `${tick * 100}%` : compactCount(tick));
   const colorFor = (key) => colorOf(question, key);
 
   return (
@@ -1136,7 +1160,7 @@ function DensityPlot({
               fontSize={theme.typography.s3.fontSize}
               fontFamily={theme.typography.fontFamily}
             >
-              {compact(maxN)}
+              {compactCount(maxN)}
             </text>
           )}
           {ticks.map((tick) => (
@@ -1175,6 +1199,7 @@ function DensityPlot({
           </text>
           {band && (
             <rect
+              data-timeline-band="true"
               x={GUTTER + band.from * colW}
               y={TOP - 4}
               width={(band.to - band.from + 1) * colW}
@@ -1303,6 +1328,7 @@ DensityPlot.propTypes = {
   width: PropTypes.number.isRequired,
   focusAnswer: PropTypes.string,
   explicit: PropTypes.bool,
+  selection: PropTypes.object,
   onSelect: PropTypes.func,
   unit: PropTypes.string,
   sample: PropTypes.object,
@@ -1443,8 +1469,9 @@ const dayRange = (start, end) => {
 };
 
 // `problem` rings the swatch of the answer you want less of; what the ring
-// means is in the tooltip, not a chip.
-function LegendItem({ item, active, faded, onClick, quiet, problem }) {
+// means is in the tooltip (`tip`), not a chip. Inside the hub how to use the
+// legend is each answer's tooltip, not a line beside it.
+function LegendItem({ item, active, faded, onClick, quiet, problem, tip }) {
   const theme = useTheme();
   const content = (
     <>
@@ -1519,14 +1546,10 @@ function LegendItem({ item, active, faded, onClick, quiet, problem }) {
       {content}
     </Stack>
   );
-  if (!problem) return button;
+  if (!tip) return button;
   // describeChild keeps the button's name its label and counts.
   return (
-    <Tooltip
-      arrow
-      describeChild
-      title={`Problem answer: the one you want less of. ${active ? "Click again to show all." : "Click to focus it."}`}
-    >
+    <Tooltip arrow describeChild title={tip}>
       {button}
     </Tooltip>
   );
@@ -1539,6 +1562,7 @@ LegendItem.propTypes = {
   onClick: PropTypes.func,
   quiet: PropTypes.bool,
   problem: PropTypes.bool,
+  tip: PropTypes.string,
 };
 
 /**
@@ -1556,11 +1580,13 @@ export default function AskTimeline({
   questions: questionList,
   focus,
   onFocus,
+  selection,
   onSelect,
   onOpen,
   running,
   window: viewWindow,
   unit: unitProp,
+  problemAnswer: runProblem,
 }) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
@@ -1602,8 +1628,11 @@ export default function AskTimeline({
   const noun = UNITS[unit]?.noun || "row";
   const legend = legendAnswers(summary, question);
   const run = runTally(summary, question);
-  // In the hub the legend rings the answer you want less of.
-  const problem = inHub ? problemAnswer(question) : null;
+  // In the hub the legend rings the answer you want less of: the one the run
+  // names (`problemAnswer`), else the one the question names, else none.
+  const named = runProblem || namedProblemAnswer(question);
+  const problem =
+    inHub && questionLabels(question).includes(named) ? named : null;
 
   const answers = legend.map((entry) => ({
     key: entry.answer,
@@ -1614,6 +1643,14 @@ export default function AskTimeline({
     shareText: entry.shareText,
     color: colorOf(question, entry.answer),
   }));
+  // Inside the hub each answer's tooltip says what a click does; the problem
+  // answer's also says what its ring means.
+  const legendTip = (item, active) =>
+    item.answer === problem
+      ? `Problem answer: the one you want less of. ${active ? "Click again to show all" : "Click to focus it"}`
+      : active
+        ? "Click again to show all"
+        : `Click to focus ${quoted(item.label)}`;
   const errors = model?.errors || 0;
   const unsure = legend.reduce((sum, entry) => sum + entry.unsure, 0);
   // Every legend count comes from the summary the page's header and
@@ -1747,6 +1784,7 @@ export default function AskTimeline({
               width={width}
               focusAnswer={focusAnswer}
               explicit={explicit}
+              selection={selection}
               onSelect={onSelect}
               onOpen={onOpen}
               unit={unit}
@@ -1761,6 +1799,7 @@ export default function AskTimeline({
               width={width}
               focusAnswer={focusAnswer}
               explicit={explicit}
+              selection={selection}
               onSelect={onSelect}
               unit={unit}
               sample={sample}
@@ -1787,21 +1826,24 @@ export default function AskTimeline({
               active={active}
               faded={explicit && !active}
               problem={Boolean(problem) && item.answer === problem}
+              tip={inHub ? legendTip(item, active) : undefined}
               onClick={() =>
                 onFocus?.({ configId, answer: active ? null : item.answer })
               }
             />
           );
         })}
-        <Typography
-          variant="caption"
-          color="text.disabled"
-          sx={{ ml: "auto", typography: "s1" }}
-        >
-          {explicit
-            ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
-            : "Click an answer to focus it."}
-        </Typography>
+        {!inHub && (
+          <Typography
+            variant="caption"
+            color="text.disabled"
+            sx={{ ml: "auto", typography: "s1" }}
+          >
+            {explicit
+              ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
+              : "Click an answer to focus it."}
+          </Typography>
+        )}
       </Stack>
       {status.length > 0 && (
         <Stack
@@ -1823,12 +1865,8 @@ export default function AskTimeline({
   );
 }
 
-function SquareCard({ item, question, colorOf, unit }) {
+function SquareCard({ item, question, colorOf }) {
   const record = item.record;
-  // The row's input could not be read: its excerpt is empty, so the label
-  // shows, marked. A user's marker is their latest session's.
-  const unreadable =
-    knownUnavailableSides(record.content_unavailable).length > 0;
   const entry = record.answers?.[question?.configId] || {};
   const explanation = String(entry.explanation || "").split(/\n|(?<=\.)\s/)[0];
   const status =
@@ -1851,32 +1889,19 @@ function SquareCard({ item, question, colorOf, unit }) {
       >
         {[timeOf(record.time), record.user_id].filter(Boolean).join(" · ")}
       </Typography>
-      {(record.label || record.excerpt || unreadable) && (
-        <Stack
-          direction="row"
-          alignItems="flex-start"
-          spacing={0.5}
-          sx={{ mt: 0.5 }}
+      {(record.label || record.excerpt) && (
+        <Typography
+          variant="body1"
+          sx={{
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+            mt: 0.5,
+          }}
         >
-          <Typography
-            variant="body1"
-            sx={{
-              display: "-webkit-box",
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: "vertical",
-              overflow: "hidden",
-              minWidth: 0,
-            }}
-          >
-            {record.excerpt || record.label}
-          </Typography>
-          <ContentUnavailableChip
-            sides={record.content_unavailable}
-            subject={unit === "users" ? "session" : UNITS[unit]?.noun}
-            compact
-            previewShown={false}
-          />
-        </Stack>
+          {record.excerpt || record.label}
+        </Typography>
       )}
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1 }}>
         {status ? (
@@ -1946,9 +1971,13 @@ AskTimeline.propTypes = {
     answer: PropTypes.string,
   }),
   onFocus: PropTypes.func,
+  selection: PropTypes.object,
   onSelect: PropTypes.func,
   onOpen: PropTypes.func,
   running: PropTypes.bool,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]),
   window: PropTypes.array,
+  // The answer you want less of, as the run names it; without one, the
+  // question's own, else none.
+  problemAnswer: PropTypes.string,
 };

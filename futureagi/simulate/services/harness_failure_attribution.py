@@ -162,6 +162,7 @@ class Attribution(models.TextChoices):
 # C2: Must stay identical to tests/fixtures/alk_failure_buckets.v1.json (D8).
 REASON_ATTRIBUTION: Mapping[str, Attribution] = {
     "agent_crashed_on_start": Attribution.USER_ACTIONABLE,
+    "agent_postgres_role_missing": Attribution.USER_ACTIONABLE,
     "build_cache_unavailable": Attribution.PLATFORM_INTERNAL,
     "callback_entrypoint_ambiguous": Attribution.USER_ACTIONABLE,
     "compose_dependency_exited": Attribution.USER_ACTIONABLE,
@@ -182,6 +183,7 @@ REASON_ATTRIBUTION: Mapping[str, Attribution] = {
 # C2 reason code -> C4 PublicFailureCode.
 PUBLIC_CODE_FOR_REASON: Mapping[str, str] = {
     "agent_crashed_on_start": "agent_crashed_on_start",
+    "agent_postgres_role_missing": "agent_postgres_role_missing",
     "build_cache_unavailable": "internal_error",
     "callback_entrypoint_ambiguous": "entrypoint_ambiguous",
     "compose_dependency_exited": "dependency_exited",
@@ -213,6 +215,10 @@ COPY: Mapping[str, str] = {
     "python_extra_missing": "Your agent needs optional dependencies that weren't installed.",
     "dependency_exited": "A service in your docker-compose file stopped while starting.",
     "agent_crashed_on_start": "Your agent stopped while starting up.",
+    "agent_postgres_role_missing": (
+        "Your agent switches to a Postgres role your project never creates. "
+        "Add a roles file that creates it, then rebuild."
+    ),
     "credentials_missing": "{name} is required and wasn't provided.",
     "credentials_rejected": "{name} was rejected by the provider.",
     "secret_in_repo": "A secret-looking value is committed at {path}:{line}. Remove it and rotate the key.",
@@ -254,6 +260,11 @@ COPY: Mapping[str, str] = {
     "cua_endpoint_protocol_error": (
         "Your CUA endpoint's reply didn't follow the alk.cua-turn.v1 protocol."
     ),
+    "endpoint_key_refused": (
+        "Your chat endpoint's saved key is sent only over https:// or wss://, and "
+        "only to the endpoint it was saved for. Check the endpoint URL and enter "
+        "the key again on the agent's page, then try again."
+    ),
     "surface_mismatch": (
         "Your agent needs a different surface than this build provides. "
         "Rebuild it with the Browser or Desktop surface that matches how your "
@@ -273,7 +284,11 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "actor_missing": "Inconclusive: an actor required by this scenario couldn't participate.",
     "worker_limits_not_enforced": "Inconclusive: this scenario's worker limits couldn't be enforced.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
+    "target_agent_failed": (
+        "The agent returned an error or couldn't be reached during the trial."
+    ),
     "agent_stalled": "The agent stopped responding during the trial.",
+    "evidence_missing": "This trial couldn't be scored because required tool evidence wasn't captured.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
     "vapi_target_id_unavailable": (
         "This voice environment has no Vapi assistant to call. Build a new environment"
@@ -300,6 +315,7 @@ _CODE_TITLES: Mapping[str, str] = {
     "cua_endpoint_auth_failed": "Your CUA endpoint needs a change",
     "cua_endpoint_timeout": "Your CUA endpoint needs a change",
     "cua_endpoint_protocol_error": "Your CUA endpoint needs a change",
+    "endpoint_key_refused": "Your chat endpoint needs a change",
     "surface_mismatch": "Choose a different surface",
     "world_seed_failed": "The world's starting data couldn't be loaded",
 }
@@ -426,6 +442,7 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "agent_crashed_on_start",
     ),
     "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
+    "endpoint_key_refused": (Attribution.USER_ACTIONABLE, "endpoint_key_refused"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
@@ -2162,7 +2179,7 @@ def _format_public_failure(
         else "We've logged this issue."
     ]
     if charge_waived:
-        parts.append("This build won't count toward your usage.")
+        parts.append("This won't count toward your usage.")
     if can_retry:
         parts.append("Retrying usually works.")
     actions = ["retry", "contact_support"] if can_retry else ["contact_support"]

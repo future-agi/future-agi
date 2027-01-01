@@ -28,9 +28,7 @@ def _sample_entry(request_id: str, **overrides) -> dict:
 
 @pytest.mark.django_db
 class TestGatewayLogStorageRetentionAndIngest:
-    def test_plan_entitlement_off_skips_storage_and_webhooks_then_reenable_stores_row(
-        self,
-    ):
+    def test_plan_entitlement_off_skips_storage_only_then_reenable_stores_row(self):
         from ee.usage.models.usage import PlanEntitlement
 
         org = Organization.objects.create(name="ZDR Toggle Org")
@@ -55,8 +53,8 @@ class TestGatewayLogStorageRetentionAndIngest:
                 AgentccRequestLog.no_workspace_objects.filter(organization=org).count()
                 == 0
             )
-            mock_webhooks.assert_not_called()
-            mock_alerts.assert_not_called()
+            mock_webhooks.assert_called_once()
+            mock_alerts.assert_called_once()
 
             # Re-enable gateway log storage via PlanEntitlement override
             ent.value_bool = True
@@ -74,7 +72,7 @@ class TestGatewayLogStorageRetentionAndIngest:
                 ).count()
                 == 1
             )
-            mock_webhooks.assert_called_once()
+            assert mock_webhooks.call_count == 2
 
     def test_gateway_log_storage_mode_fails_closed_on_lookup_error(self):
         org = Organization.objects.create(name="Fail Closed Org")

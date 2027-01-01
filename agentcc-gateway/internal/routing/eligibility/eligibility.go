@@ -74,6 +74,10 @@ type Input struct {
 	// provider object: on a managed attempt the pinned one, carrying the
 	// effective data policy; on a BYOK attempt the caller's own.
 	Aggregator bool
+	// SupportsThoughtSignatureFallback marks a native Gemini/Vertex adapter
+	// that synthesizes Google's skip_thought_signature_validator sentinel when
+	// an explicit request replays unsigned earlier assistant tool calls.
+	SupportsThoughtSignatureFallback bool
 	// Entry is the provider's catalog entry for the model, nil when none.
 	Entry *catalog.Model
 	// ZDRAttested and DataRegion are the org's attestations for its own
@@ -94,9 +98,10 @@ type Input struct {
 	// means Gemini generation ThoughtSignatureFromGeneration and later.
 	ThoughtSignatureModels []string
 	// Shutdowns is the model shutdown calendar (catalog/deprecations.json),
-	// nil for none; Host is the serving provider's type
-	// (modeldb.DeprecationHost), never its gateway ID. Rule 4 refuses a model
-	// past its calendar shutdown date with model_expired.
+	// nil for none; Host is the serving provider's host in it
+	// (providers.DeprecationHost), never its gateway ID. Rule 4 refuses a model
+	// past its calendar shutdown date with model_expired, unless the calendar
+	// leaves the refusal to the vendor.
 	Shutdowns *modeldb.Deprecations
 	Host      string
 	// Now is the clock the expiration date is judged on; zero is time.Now.

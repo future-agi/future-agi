@@ -94,6 +94,16 @@ class PolicyInstallTests(unittest.TestCase):
         self.assertFalse(Path(seen["path"]).exists())
         self.assertEqual(os.listdir(self.directory.name), [])
 
+    def test_a_policy_of_an_earlier_start_is_removed_and_none_is_no_failure(self):
+        ran = SimpleNamespace(returncode=1, stderr="No such file or directory")
+        with mock.patch.object(self.init.subprocess, "run", return_value=ran) as run:
+            self.init.remove_policy("/usr/sbin/nft")
+        self.assertEqual(
+            run.call_args.args[0],
+            ["/usr/sbin/nft", "delete", "table", "inet", "fa_code_eval"],
+        )
+        self.assertFalse(run.call_args.kwargs["check"])
+
 
 class InitSupervisionTests(unittest.TestCase):
     """Init forks gunicorn and stays the container's first process. It passes
@@ -254,6 +264,66 @@ def load_server():
     return server
 
 
+class OldFilesTests(unittest.TestCase):
+    """The Compose files up to v1.68 follow the image tag "latest" and start the container
+    privileged. The launcher gives those rights up and tells init, which says it at each
+    start: the files are older than the images."""
+
+    def said(self, value):
+        init = load_init()
+        monitor = mock.Mock()
+        monitor.fileno.return_value = monitor.detach.return_value = 5
+        rights = dict.fromkeys(
+            ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd"), "1000"
+        )
+        ran = SimpleNamespace(stdout='{"nftables": []}', returncode=0)
+        self.steps = []
+
+        def step(name, result):
+            return lambda *args: self.steps.append(name) or result
+
+        with (
+            mock.patch.dict(os.environ, {"CODE_EXECUTOR_OLD_FILES": value}),
+            mock.patch.multiple(
+                init.os,
+                getuid=lambda: 65534,
+                geteuid=lambda: 65534,
+                getgid=lambda: 65534,
+                getgroups=lambda: [],
+                close=lambda fd: None,
+            ),
+            mock.patch.multiple(
+                init,
+                require_sandbox=lambda: None,
+                process_status=lambda: rights,
+                remove_policy=step("remove", None),
+                open_monitor=step("monitor", monitor),
+                install_policy=step("install", ran),
+                verify_readback=lambda *args: None,
+                start_server=lambda: 7,
+            ),
+            mock.patch.object(init.shutil, "which", return_value="/usr/sbin/nft"),
+            mock.patch.object(init.subprocess, "run", return_value=ran),
+            mock.patch.object(init.logging, "warning") as warning,
+        ):
+            self.assertEqual(init.initialize(), 7)
+        return [call.args[0] for call in warning.call_args_list]
+
+    def test_the_start_says_that_the_files_are_older_than_the_images(self):
+        (said,) = self.said("1")
+        self.assertIn("The files are older than the images", said)
+        self.assertIn("`git pull`, then `./bin/install`", said)
+        self.assertIn("on Kubernetes, upgrade the chart", said)
+
+    def test_nothing_is_said_under_the_files_of_this_release(self):
+        self.assertEqual(self.said(""), [])
+
+    def test_an_earlier_policy_goes_before_the_monitor_listens(self):
+        """The monitor takes any change after the install for a fault."""
+        self.said("")
+        self.assertEqual(self.steps, ["remove", "monitor", "install"])
+
+
 class SandboxFailureMessageTests(unittest.TestCase):
     NSJAIL_STDERR = (
         "[F][2026-11-11T08:40:36+0000][1] runChild():486 Launching child process failed"
@@ -273,6 +343,67 @@ class SandboxFailureMessageTests(unittest.TestCase):
         self.assertEqual(result["data"], "No output. Exit code: 1. Traceback: boom")
 
 
+class RunThatCouldNotStartTests(unittest.TestCase):
+    """nsjail ends with 255 and, for some causes, without a word. A run may end with 255
+    too, but it has said that it began."""
+
+    def ends_with_255(self, server, began, stderr=""):
+        def bounded(argv, timeout, *, cwd=None, max_output_bytes=None, pass_fds=()):
+            if began:
+                os.write(pass_fds[0], b"\n")
+            return "", stderr, 255, False
+
+        with (
+            mock.patch.object(server, "NSJAIL_AVAILABLE", True),
+            mock.patch.object(server, "NSJAIL_PATH", "/synthetic/nsjail"),
+            mock.patch.object(server, "NODE_PATH", "/synthetic/node"),
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "_write_run_script", return_value="/x/eval"),
+            mock.patch.object(server.os, "remove"),
+            mock.patch.object(server, "_run_nsjail_bounded", bounded),
+        ):
+            return [
+                execute("the code", {}, 5)
+                for execute in (
+                    server._execute_python_nsjail,
+                    server._execute_javascript,
+                )
+            ]
+
+    def test_it_says_so_and_the_log_says_it_once_a_minute(self):
+        server = load_server()
+        with self.assertLogs("gunicorn.error", "ERROR") as logged:
+            answers = self.ends_with_255(server, began=False)
+            answers += self.ends_with_255(
+                server, False, SandboxFailureMessageTests.NSJAIL_STDERR
+            )
+            self.assertEqual(len(logged.output), 1, logged.output)
+            server._no_start_logged_at -= 60
+            answers += self.ends_with_255(server, began=False)
+        self.assertEqual(len(logged.output), 2, logged.output)
+        self.assertIn("could not be started", logged.output[0])
+        for answer in answers:
+            self.assertIn("could not start a run on this host", answer["data"])
+            self.assertEqual(answer.fault_category, "setup")
+
+    def test_a_run_that_ends_with_the_same_number_is_the_runs_own(self):
+        server = load_server()
+        with self.assertNoLogs("gunicorn.error", "ERROR"):
+            answers = self.ends_with_255(server, began=True)
+        for answer in answers:
+            self.assertEqual(answer["data"], "No output. Exit: 255.")
+
+    def test_both_scripts_say_that_the_run_began(self):
+        server = load_server()
+        python = server._build_python_script("x = 1", {}, status_fd=7)
+        compile(python, "run.py", "exec")
+        self.assertIn('os.write(fd, b"\\n")', python)
+        self.assertIn(
+            '_fs.writeSync(_statusFd, "\\n")',
+            server._build_js_script("let x = 1", {}, status_fd=7),
+        )
+
+
 class SandboxFailureCauseTests(unittest.TestCase):
     """A jail that cannot start names the host setting that stops it, when the executor can see one:
     Docker's userns-remap (the container's uid map is not the host's) or the user-namespace
@@ -285,8 +416,9 @@ class SandboxFailureCauseTests(unittest.TestCase):
         "create the run's isolated environment (its Linux namespaces)."
     )
 
-    def message(self, uid_map=None, restrict=None, label=None):
-        server = load_server()
+    def message(self, uid_map=None, restrict=None, label=None, old_files=""):
+        with mock.patch.dict(os.environ, {"CODE_EXECUTOR_OLD_FILES": old_files}):
+            server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
             paths = {}
             for name, value in (
@@ -327,6 +459,12 @@ class SandboxFailureCauseTests(unittest.TestCase):
         self.assertIn("CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor", data)
         self.assertNotIn("userns-remap", data)
 
+    def test_the_advice_about_old_files_is_not_in_the_answer_to_an_evaluation(self):
+        """It is for the operator, and the log has it. A sentence that the backend does not
+        know would also count as a fault of the evaluation."""
+        data = self.message(restrict="1\n", label="unconfined\n", old_files="1")
+        self.assertEqual(data, load_server().SANDBOX_UNAVAILABLE_MESSAGE)
+
     def test_does_not_blame_the_restriction_under_the_profile(self):
         # The enforcing default, the relaxed opt-out, and the unconfined profile an
         # earlier release loaded under the default's name: each carries the userns rule.
@@ -362,8 +500,33 @@ class JailCommandTests(unittest.TestCase):
     kernel refuses a fresh procfs over Docker's masked /proc. Both were measured on a stock
     Ubuntu 24.04 host with Docker 29."""
 
+    def install_files(self, server):
+        """Points the server at a folder with the files of the image, all compiled, so
+        that the mounts do not depend on what this checkout has compiled. Returns the
+        mounts that hide them from a run."""
+        folder = tempfile.TemporaryDirectory(prefix="executor-files-")
+        self.addCleanup(folder.cleanup)
+        executor_dir = Path(folder.name)
+        (executor_dir / "__pycache__").mkdir()
+        (executor_dir / "config").mkdir()
+        hidden = []
+        for name in ("server.py", "executor_init.py", "executor_health.py"):
+            source = executor_dir / name
+            source.touch()
+            cache = Path(importlib.util.cache_from_source(str(source)))
+            cache.touch()
+            hidden += [
+                ("-R", f"/dev/null:/sandbox/{name}"),
+                ("-R", f"/dev/null:/sandbox/{cache.relative_to(executor_dir)}"),
+            ]
+        hidden.append(("-m", "none:/sandbox/config:tmpfs:size=4096,mode=0555"))
+        server.__file__ = str(executor_dir / "server.py")
+        server.CONFIG_DIR = str(executor_dir / "config")
+        return hidden
+
     def jail_flags(self, run):
         server = load_server()
+        self.hidden = self.install_files(server)
         server.NSJAIL_AVAILABLE = True
         server.NSJAIL_PATH = "/synthetic/nsjail"
         server.NODE_PATH = "/synthetic/node"
@@ -407,11 +570,14 @@ class JailCommandTests(unittest.TestCase):
             mounts,
             [
                 ("-R", "/"),
+                *self.hidden,
                 ("-m", "none:/tmp:tmpfs:size=16777216"),
                 ("-m", "none:/dev/shm:tmpfs:size=16777216"),
                 ("-m", "none:/sandbox/scripts:tmpfs:size=65536"),
                 ("-R", f"{self.seen.get('host_script')}:{jail_script}"),
                 ("-m", "none:/proc:tmpfs:size=4096"),
+                ("-R", "/proc/cpuinfo"),
+                ("-R", "/proc/meminfo"),
             ],
         )
         self.assertIn("--disable_proc", flags)
@@ -437,6 +603,55 @@ class JailCommandTests(unittest.TestCase):
             )
         )
         self.check(flags, command, "/sandbox/scripts/run.js")
+
+    def test_under_the_old_files_a_run_gets_a_dev_and_empty_folders_of_its_own(self):
+        """It holds the plain devices only, and the folder is not open to everybody's
+        writes: the kernel would then refuse to open /dev/null for writing."""
+
+        def with_old_files(server):
+            server.OLD_FILES = True
+            here = mock.patch.object(
+                server.os.path, "isdir", lambda p: p != "/sys/firmware"
+            )
+            here.start()
+            self.addCleanup(here.stop)
+            return server._execute_python_nsjail("def evaluate():\n    return 1", {}, 5)
+
+        flags, _ = self.jail_flags(with_old_files)
+        mounts = self.pairs(flags)
+        end = len(self.hidden) + 9
+        self.assertEqual(
+            mounts[:end],
+            [
+                ("-R", "/"),
+                *self.hidden,
+                ("-m", "none:/dev:tmpfs:size=65536,mode=0755"),
+                ("-R", "/dev/null"),
+                ("-R", "/dev/zero"),
+                ("-R", "/dev/full"),
+                ("-R", "/dev/random"),
+                ("-R", "/dev/urandom"),
+                # /sys/firmware is not there, and a missing folder would stop every run.
+                ("-m", "none:/sys/fs/cgroup:tmpfs:size=4096,mode=0555"),
+                ("-m", "none:/tmp:tmpfs:size=16777216"),
+            ],
+        )
+        self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[end:])
+
+    def test_a_run_does_not_see_the_file_that_kubernetes_puts_into_dev(self):
+        with tempfile.NamedTemporaryFile() as there:
+
+            def with_the_file(server):
+                server.TERMINATION_LOG = there.name
+                return server._execute_python_nsjail(
+                    "def evaluate():\n    return 1", {}, 5
+                )
+
+            flags, _ = self.jail_flags(with_the_file)
+            self.assertEqual(
+                self.pairs(flags)[: len(self.hidden) + 2],
+                [("-R", "/"), *self.hidden, ("-R", f"/dev/null:{there.name}")],
+            )
 
     def test_the_javascript_jail_gives_node_the_address_space_it_needs_to_start(self):
         """node 22 maps about 730 MB of address space before it runs anything and

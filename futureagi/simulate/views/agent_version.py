@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
@@ -41,21 +42,29 @@ from simulate.services.agent_definition import (
     validate_agent_knowledge_base,
 )
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent, environment_owned
+from simulate.services.harness_agent_versions import (
+    connected_agent,
+    environment_owned,
+    withhold_recorded_source_keys,
+)
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import CallersCreditUnitMixin
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
+    clear_superseded_keys,
+    keys_typed_in,
     lock_request_agent,
     merge_definition_identity,
     plan_write,
+    provider_change_clears,
     writer_source,
 )
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
     _get_completed_call_executions_for_agent_version,
-    _get_eval_config_for_agent_version,
+    _get_readable_eval_configs_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
@@ -81,9 +90,11 @@ from tracer.services.observability_switch import (
 )
 
 
-def _error_response(message, status_code, *, code=None):
+def _error_response(message, status_code, *, code=None, details=None):
     return Response(
-        build_error_envelope(message, status_code=status_code, code=code),
+        build_error_envelope(
+            message, status_code=status_code, code=code, details=details
+        ),
         status=status_code,
     )
 
@@ -170,7 +181,7 @@ class AgentVersionListView(APIView):
             return unexpected_error_response(AgentOperation.LIST_VERSIONS, e)
 
 
-class CreateAgentVersionView(APIView):
+class CreateAgentVersionView(RefusesSupportWritesMixin, APIView):
     """
     API View to create a new version of an agent definition.
     """
@@ -236,6 +247,13 @@ class CreateAgentVersionView(APIView):
                     validated, request.data, source.provider or agent.provider or ""
                 )
                 plan = plan_write(source, data, copying=True)
+                # A version a build recorded lends the copy no key, whether it is
+                # the one selected or the owner of the row the copy reads: a copy
+                # not typing afresh every key that row holds is refused, naming
+                # the keys to type, as on the Agents page.
+                withhold_recorded_source_keys(plan, source, data)
+                typed_keys = keys_typed_in(validated)
+                provider_before = agent.provider
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -282,6 +300,18 @@ class CreateAgentVersionView(APIView):
 
                 copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
+                if plan.leaving_voice or provider_change_clears(
+                    provider_before, agent.provider
+                ):
+                    # No version keeps a key saved for another provider, drafts
+                    # included; only a key typed here stays.
+                    clear_superseded_keys(
+                        agent,
+                        plan,
+                        validated,
+                        typed_keys,
+                        providers=(provider_before, agent.provider),
+                    )
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
                 )
@@ -321,7 +351,10 @@ class CreateAgentVersionView(APIView):
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
             return _error_response(
-                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+                error.message,
+                status.HTTP_400_BAD_REQUEST,
+                code=error.code,
+                details=error.details,
             )
         except ObservabilityProjectError:
             # The switch logs the reason itself; the client gets fixed text.
@@ -377,7 +410,7 @@ class AgentVersionDetailView(APIView):
             return unexpected_error_response(AgentOperation.GET_VERSION, e)
 
 
-class ActivateAgentVersionView(APIView):
+class ActivateAgentVersionView(RefusesSupportWritesMixin, APIView):
     """
     API View to activate a specific agent version.
     """
@@ -429,7 +462,9 @@ class ActivateAgentVersionView(APIView):
             return unexpected_error_response(AgentOperation.ACTIVATE_VERSION, e)
 
 
-class RestoreAgentVersionView(APIView):
+class RestoreAgentVersionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to restore an agent definition from a specific version.
     """
@@ -487,6 +522,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response(e.message, e.status_code, code=e.code)
         except AgentVersionRestoreError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
+        except CredentialsNeedReentry as error:
+            return _error_response(
+                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+            )
         except Exception as e:
             return unexpected_error_response(AgentOperation.RESTORE_VERSION, e)
 
@@ -519,7 +558,11 @@ class AgentVersionEvalSummaryView(APIView):
                 deleted=False,
             )
 
-            eval_configs = _get_eval_config_for_agent_version(version)
+            eval_configs = _get_readable_eval_configs_for_agent_version(
+                version,
+                workspace=getattr(request, "workspace", None),
+                user=request.user,
+            )
 
             if not eval_configs:
                 return self._gm.success_response([])

@@ -31,7 +31,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.services.connected_agent_config import is_http_url
+from simulate.services.connected_agent_config import chat_transport_of, is_chat_url
 from simulate.services.harness_environment import _TERMINAL_FAILED
 from simulate.services.harness_releases import (
     _chain,
@@ -353,13 +353,18 @@ def _missing_fields(required: set[str], available: list[str]) -> list[str]:
 
 def _reached_chat_endpoint(agent_version) -> dict[str, Any] | None:
     config = chat_endpoint_config(agent_version)
-    return config if config is not None and is_http_url(config["url"]) else None
+    return (
+        config
+        if config is not None and is_chat_url(config["url"], chat_transport_of(config))
+        else None
+    )
 
 
 def is_chat_endpoint_agent(agent_version) -> bool:
-    """A self-hosted HTTP chat endpoint: a version that pins an HTTP chat connector, or an
-    "others" text agent that pins none, reached at an http(s) URL. It has no tools of its own,
-    so the world's tools stay unpaired and the agent is reached by its URL."""
+    """A self-hosted chat endpoint: a version that pins an HTTP chat connector, or an
+    "others" text agent that pins none, reached at a URL that fits its transport (http(s)
+    for HTTP and SSE, ws(s) for a WebSocket). It has no tools of its own, so the world's
+    tools stay unpaired and the agent is reached by its URL."""
     return _reached_chat_endpoint(agent_version) is not None
 
 
@@ -914,16 +919,25 @@ def adaptation_failure(
         public_failure,
         public_failure_for_dict,
     )
+    from simulate.services.hosted_harness_read_scrub import (
+        resolve_latest_attempt_read_scrub_context,
+        scrub_value_for_read,
+    )
 
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
     raw = job.failure or result.get("compose")
     if attribution_enabled() and audience != "staff" and raw:
-        return (
+        raw = (
             public_failure(job)
             if job.failure
             else public_failure_for_dict(raw, can_retry=False)
         )
-    return raw
+    if not raw:
+        return raw
+    shown: dict[str, Any] = scrub_value_for_read(
+        raw, resolve_latest_attempt_read_scrub_context(job)
+    )
+    return shown
 
 
 # Endings the person chose in the chat (cancel, or change the mapping or agent): not retried.

@@ -114,7 +114,11 @@ def guarded_completion(payload):
             is_gateway_policy_refusal,
         )
 
-        plain_key = extract_plain_provider_key(raw_api_key)
+        # A key for a custom base URL stays on that URL: sent in the header, the
+        # gateway would use it at the vendor's own address.
+        plain_key = (
+            None if payload.get("api_base") else extract_plain_provider_key(raw_api_key)
+        )
         client_pair = get_org_gateway_client(org_id, async_client=False)
         if client_pair is not None and plain_key is not None:
             gw_client, _ = client_pair
@@ -182,12 +186,11 @@ def _takes_own_key(provider):
 
 
 def prompt_response(run_prompt, experiment, row_id, column_id):
-    from model_hub.services.experiment_row_budget import budget_for_prompt
-
     from agentic_eval.core_evals.run_prompt.litellm_response import (
         USE_NEW_RUNPROMPT_HANDLERS,
     )
     from model_hub.services import credit_ledger_port as credit_ledger
+    from model_hub.services.experiment_row_budget import budget_for_prompt
 
     budget = budget_for_prompt(experiment, row_id, column_id)
     if budget is not None and not USE_NEW_RUNPROMPT_HANDLERS:
@@ -259,15 +262,14 @@ def prompt_response(run_prompt, experiment, row_id, column_id):
 
 
 def run_graph_node(runner, config, inputs, execution_context, graph_execution_id):
-    from model_hub.services.experiment_row_budget import (
-        budget_for_graph,
-        check_deadline,
-    )
-
     from agentic_eval.core_evals.run_prompt.litellm_response import (
         USE_NEW_RUNPROMPT_HANDLERS,
     )
     from model_hub.services import credit_ledger_port as credit_ledger
+    from model_hub.services.experiment_row_budget import (
+        budget_for_graph,
+        check_deadline,
+    )
 
     budget = budget_for_graph(graph_execution_id)
     if budget is not None and not USE_NEW_RUNPROMPT_HANDLERS:

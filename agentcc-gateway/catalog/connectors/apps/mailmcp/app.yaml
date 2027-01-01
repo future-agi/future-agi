@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mailmcp
+version: 1.0.0
+name: mailmcp
+description: 'Your mailboxes in ChatGPT and Claude: Gmail, iCloud, Fastmail, any IMAP. Passwords stay yours.'
+vendor:
+  name: mailmcp
+  domains:
+  - mailmcp.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mailmcp.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mailmcp.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

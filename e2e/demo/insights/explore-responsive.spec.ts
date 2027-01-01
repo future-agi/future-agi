@@ -75,7 +75,7 @@ test('Explore report windows, measures and exports across screen sizes', async (
     await expect(page).toHaveURL(/\/dashboard\//);
     await openProjectTopics(page, seed.projectId, seed.projectName);
     await expect(sample).toBeVisible();
-    await choose('Group by', /^Where it falls short/);
+    await choose('Group by', /^Where AI falls short/);
     await expect(page).toHaveURL(/[?&]lens=short(?:&|$)/);
     await expect(page.getByText('No report yet', { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Run report' })).toBeVisible();

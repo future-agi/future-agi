@@ -1,29 +1,48 @@
+import _string
 import ast
 import base64
 import json
+import math
+import os
 import re
+import string
 import time
 import traceback
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import Any
+from functools import wraps
+from typing import Any, NamedTuple
 
 import chevron
 import chevron.tokenizer
 import litellm
+import openai
 import structlog
 import yaml
+from chevron.tokenizer import tokenize as chevron_tokenize
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    close_old_connections,
+    transaction,
+)
 from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+from jinja2 import meta as jinja2_meta
+from jinja2 import nodes as jinja2_nodes
+from jinja2.idtracking import VAR_LOAD_RESOLVE
+from jinja2.runtime import Context
+from jinja2.sandbox import SandboxedEnvironment
 from redis.exceptions import RedisError
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -31,6 +50,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentic_eval.core.utils.jinja_utils import (
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
@@ -39,7 +59,10 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -49,10 +72,13 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_pricing,
-    scheduled_rates,
+    price_changes,
 )
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
+)
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.factory import (
+    repeats_refused_calls,
 )
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import (
@@ -83,6 +109,7 @@ from model_hub.serializers.contracts import (
     RunPromptForRowsRequestSerializer,
     RunPromptOptionsResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
     ModelListQuerySerializer,
@@ -107,6 +134,8 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.dataset_row_state import shown_rows
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
 from model_hub.services.run_prompt_ownership import (
     OwnershipLostError,
@@ -271,7 +300,7 @@ def _request_run_prompter_queryset(request):
 
 _CATALOGUE_BY_NAME = {
     model["model_name"]: model
-    for model in AVAILABLE_MODELS
+    for model in (*RETIRED_MODELS, *AVAILABLE_MODELS)
     if isinstance(model, dict) and isinstance(model.get("model_name"), str)
 }
 
@@ -290,9 +319,9 @@ def _display_pricing(model: dict) -> Any:
     entry = _CATALOGUE_BY_NAME.get(name)
     if entry is None or not pricing or pricing != entry.get("pricing"):
         return pricing
-    # Only a scheduled name's price changes with the date; for the rest the
+    # Few names have a price that changes with the date; for the rest the
     # catalogue's pricing is already in force, so the list skips the lookup.
-    if scheduled_rates(name) is None:
+    if not price_changes(name):
         return pricing
     return get_model_pricing(name)
 
@@ -352,7 +381,7 @@ class _DisallowedProviderKeyFields(Exception):
 # Re-export for backward compatibility - prefer importing from column_utils directly
 
 
-class ApiKeyViewSet(viewsets.ModelViewSet):
+class ApiKeyViewSet(RefusesSupportWritesMixin, viewsets.ModelViewSet):
     serializer_class = ApiKeySerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -939,12 +968,46 @@ class PromptPreparationError(ValueError):
 
 
 _MUSTACHE_NOT_FOUND = object()
+# A list index has at most 9 digits; a name is followed by at most 32 of them.
+_MUSTACHE_MAX_INDEX_DIGITS = 9
+_MUSTACHE_MAX_INDEXES = 32
+
+
+def _mustache_indexed_value(value: dict, name: str) -> Any:
+    """``lines[0]`` or ``grid[0][1]`` of a dict: its list there, else not found.
+
+    The indexes are taken off the end one by one, so the time a name takes
+    does not grow faster than its length.
+    """
+    indexes: list[int] = []
+    while name.endswith("]"):
+        head, _, index = name[:-1].rpartition("[")
+        if not (
+            head
+            and len(index) <= _MUSTACHE_MAX_INDEX_DIGITS
+            and index.isascii()
+            and index.isdigit()
+        ):
+            break
+        if len(indexes) == _MUSTACHE_MAX_INDEXES:
+            return _MUSTACHE_NOT_FOUND
+        indexes.append(int(index))
+        name = head
+    if not indexes or name not in value:
+        return _MUSTACHE_NOT_FOUND
+    found = value[name]
+    for position in reversed(indexes):
+        if not isinstance(found, list) or position >= len(found):
+            return _MUSTACHE_NOT_FOUND
+        found = found[position]
+    return found
 
 
 def _mustache_lookup(key: str, scopes: list[Any]) -> Any:
     """The value of a Mustache key over data only, or ``_MUSTACHE_NOT_FOUND``.
 
-    Dict keys and list indexes only; attributes of a value are never read.
+    Dict keys and list indexes only, an index written as ``lines.0`` or
+    ``lines[0]``; attributes of a value are never read.
     "." is the current scope. Each scope is tried in turn, as in chevron.
     """
     if key == ".":
@@ -958,6 +1021,10 @@ def _mustache_lookup(key: str, scopes: list[Any]) -> Any:
                 isinstance(value, list) and child.isdigit() and int(child) < len(value)
             ):
                 value = value[int(child)]
+            elif isinstance(value, dict):
+                value = _mustache_indexed_value(value, child)
+                if value is _MUSTACHE_NOT_FOUND:
+                    break
             else:
                 break
         else:
@@ -977,6 +1044,7 @@ def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
     value = _mustache_lookup(key, scopes)
     if value is _MUSTACHE_NOT_FOUND:
         return ""
+    _reject_media_value(value)
     if key == ".":
         return value
     if callable(value):
@@ -1019,6 +1087,34 @@ def _missing_mustache_names(template_str: str, context: dict) -> list[str]:
 chevron.renderer._get_key = _mustache_get_key
 
 
+# A {{ ... }} tag, for variables whose names contain spaces.
+_JINJA2_VARIABLE_TAG = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+
+def _inline_spaced_jinja2_variables(template_str: str, context: dict):
+    """
+    Inline variables whose names contain spaces, which Jinja2 cannot parse.
+
+    Returns the Jinja2 source to compile, the render context without the
+    inlined names, and the inlined names.
+    """
+    processed = template_str
+    safe_ctx = dict(context)
+    inlined = []
+    raw_vars = _JINJA2_VARIABLE_TAG.findall(processed)
+    for var_name in raw_vars:
+        stripped = var_name.strip()
+        if " " in stripped and stripped in safe_ctx:
+            inlined.append(stripped)
+            processed = processed.replace(
+                "{{" + var_name + "}}", str(safe_ctx.pop(stripped))
+            )
+            processed = processed.replace(
+                "{{ " + stripped + " }}", str(context.get(stripped, ""))
+            )
+    return processed, safe_ctx, inlined
+
+
 def render_template(
     template_str: str,
     context: dict,
@@ -1026,6 +1122,7 @@ def render_template(
     *,
     strict: bool = False,
     escape_mustache: bool = True,
+    literal_speech: bool = False,
 ) -> str:
     """
     Render a template string with the given context.
@@ -1098,6 +1195,8 @@ def render_template(
                 "own, as {{Variable Name}}."
             ) from exc
         except SpacedPlaceholderUnclassifiableError:
+            if literal_speech:
+                raise
             # A template Jinja cannot read is sent as plain text with the
             # values filled in, never compiled. It is held to the same size
             # as a rendered template.
@@ -1107,6 +1206,14 @@ def render_template(
             rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
             if len(rendered) > _MAX_JINJA_RENDER_CHARS:
                 raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
+            return rendered
+        if literal_speech:
+            vars_dict = render_variables(safe_ctx, bindings, _literal_speech_jinja2_env)
+            rendered = _literal_speech_jinja2_env.from_string(processed).render(
+                **vars_dict
+            )
+            if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+                raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
             return rendered
         vars_dict = render_variables(safe_ctx, bindings, _jinja2_env)
         timeout_override = (
@@ -1168,6 +1275,502 @@ def _placeholder_display_names(names, dataset_id) -> list[str]:
     return [by_id.get(name, name) for name in names]
 
 
+# Column types whose values are media files rather than text.
+MEDIA_COLUMN_TYPES = ("audio", "image", "images", "document")
+
+
+class LiteralSpeechMediaError(ValueError):
+    """A literal text-to-speech prompt uses a media column, or cannot be checked."""
+
+
+class LiteralSpeechMediaColumn(NamedTuple):
+    """A media column that a literal text-to-speech prompt must not use."""
+
+    name: str
+    data_type: str
+    # Render-context paths of the value: the dotted name's parts, and the
+    # sanitized column id.
+    paths: tuple
+
+
+def is_literal_speech_run(model_name, output_format, organization_id) -> bool:
+    """
+    Whether a run sends the prompt's text to a speech API that reads it aloud.
+
+    Follows RunPrompt's routing: ModelHandlerFactory's choice of TTSHandler,
+    the provider resolved the way RunPrompt resolves it, then TTSHandler's
+    sub-handler. A completion-audio model (gpt-4o-audio-preview, Vertex Gemini
+    TTS) is not literal speech: it receives the whole prompt, media included.
+    """
+    from agentic_eval.core_evals.run_prompt.runprompt_handlers.factory import (
+        uses_tts_handler,
+    )
+    from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.tts_handler import (
+        speaks_text_literally,
+    )
+
+    if not model_name or not uses_tts_handler(model_name, output_format):
+        return False
+    try:
+        provider = LiteLLMModelManager(
+            model_name, organization_id=organization_id
+        ).get_provider(model_name=model_name, organization_id=organization_id)
+    except Exception as e:  # noqa: BLE001 - provider resolution errors are handled by RunPrompt
+        # RunPrompt resolves the provider the same way and fails the run
+        # before any provider call, so there is no speech to guard.
+        logger.warning(
+            "literal_speech_provider_resolution_failed",
+            model=model_name,
+            error=str(e),
+        )
+        return False
+    return speaks_text_literally(model_name, provider)
+
+
+def _literal_speech_media_columns(media_columns, column_paths) -> list:
+    """
+    Render-context paths at which each media column would be read.
+
+    A column is read by its dotted name and by its sanitized id. A JSON text
+    column whose name is a prefix of a media column's name also carries that
+    media value under its own id, e.g. <id of clip>.audio for clip.audio.
+    """
+    result = []
+    for column in media_columns:
+        parts = column.name.split(".")
+        paths = {tuple(parts), (sanitize_uuid_for_jinja(str(column.id)),)}
+        for parent_parts, parent_id in column_paths:
+            size = len(parent_parts)
+            if size < len(parts) and parts[:size] == parent_parts:
+                paths.add((parent_id, *parts[size:]))
+        result.append(
+            LiteralSpeechMediaColumn(
+                name=column.name, data_type=column.data_type, paths=tuple(paths)
+            )
+        )
+    return result
+
+
+class _Attribute(str):
+    """A lookup key that the renderer resolves as an attribute first."""
+
+
+def _context_path(root, keys, context) -> tuple:
+    """
+    Render-context path that a variable lookup reads.
+
+    Dotted column names are grouped in plain dicts. A dict attribute that is
+    not one of the group's columns (e.g. .get or .items) reads the group
+    itself, so the path stops at the group.
+    """
+    path = [root]
+    value = context.get(root)
+    for key in keys:
+        if type(value) in (dict, JsonStr):
+            attribute_first = isinstance(key, _Attribute)
+            if hasattr(dict, key) and (attribute_first or key not in value):
+                break
+            value = value.get(key)
+        else:
+            value = None
+        path.append(key)
+    return tuple(path)
+
+
+def _jinja2_lookup_key(node):
+    """The constant key of a Jinja2 attribute or item lookup, else None."""
+    if isinstance(node, jinja2_nodes.Getattr):
+        # Jinja reads an attribute (e.g. a dict method) before an item.
+        return _Attribute(node.attr)
+    if (
+        isinstance(node.arg, jinja2_nodes.Const)
+        and isinstance(node.arg.value, (str, int))
+        and not isinstance(node.arg.value, bool)
+    ):
+        return str(node.arg.value)
+    return None
+
+
+class _Jinja2ContextReads(jinja2_meta.TrackingCodeGenerator):
+    """
+    The Name nodes a Jinja2 template resolves from its render context.
+
+    Jinja's own scoping decides (set, with, for and macro parameters shadow a
+    column). Unlike jinja2.meta.find_undeclared_variables, names of
+    environment globals (range, dict, ...) count, since a column shadows them.
+    """
+
+    def __init__(self, environment):
+        super().__init__(environment)
+        self.context_reads = set()
+
+    def visit_Name(self, node, frame):
+        super().visit_Name(node, frame)
+        # A name also assigned in this frame may hold the assigned value when
+        # read; leave it to the render-time check.
+        if node.ctx == "load" and node.name not in frame.symbols.stores:
+            load = frame.symbols.find_load(frame.symbols.ref(node.name))
+            if load is not None and load[0] == VAR_LOAD_RESOLVE:
+                self.context_reads.add(id(node))
+
+
+def _jinja2_variable_paths(source, context) -> list:
+    """Context paths read by a Jinja2 template, from its parsed syntax tree."""
+    tree = _jinja2_env.parse(source)
+    tracker = _Jinja2ContextReads(tree.environment)
+    tracker.visit(tree)
+    lookups = (jinja2_nodes.Getattr, jinja2_nodes.Getitem)
+    inner = {
+        id(lookup.node)
+        for lookup in tree.find_all(lookups)
+        if isinstance(lookup, lookups) and _jinja2_lookup_key(lookup) is not None
+    }
+    paths = []
+    for raw_node in tree.find_all(lookups + (jinja2_nodes.Name,)):
+        node: Any = raw_node
+        if id(node) in inner:
+            continue
+        keys = []
+        while isinstance(node, lookups) and _jinja2_lookup_key(node) is not None:
+            keys.append(_jinja2_lookup_key(node))
+            node = node.node
+        if isinstance(node, jinja2_nodes.Name) and id(node) in tracker.context_reads:
+            paths.append(_context_path(node.name, keys[::-1], context))
+    return paths
+
+
+def _mustache_variable_paths(text, context) -> list:
+    """
+    Context paths read by a Mustache template, from chevron's tokens.
+
+    Inside an open section chevron looks keys up in the section's value first,
+    so those lookups are left to the render-time check.
+    """
+    paths = []
+    sections = 0
+    for tag, key in chevron_tokenize(text):
+        if tag == "end":
+            sections -= 1
+        elif tag in (
+            "variable",
+            "no escape",
+            "no escape?",
+            "section",
+            "inverted section",
+        ):
+            if not sections and key != ".":
+                root, *keys = key.split(".")
+                paths.append(_context_path(root, keys, context))
+            if tag == "section":
+                sections += 1
+            elif tag == "inverted section":
+                # Opens no scope, but its end tag closes one.
+                sections += 1
+    return paths
+
+
+def _fstring_variable_paths(text, context) -> list:
+    """Context paths read by a str.format template, nested fields included."""
+    paths = []
+    for _, field_name, format_spec, _ in string.Formatter().parse(text):
+        if field_name is not None:
+            root, keys = _string.formatter_field_name_split(field_name)
+            # Positional fields have no value in the render context.
+            if isinstance(root, str) and root:
+                keys = [
+                    _Attribute(key) if is_attribute else str(key)
+                    for is_attribute, key in keys
+                ]
+                paths.append(_context_path(root, keys, context))
+        if format_spec:
+            paths.extend(_fstring_variable_paths(format_spec, context))
+    return paths
+
+
+def _media_columns_used(text, template_format, context, media_columns) -> list:
+    """Media columns whose values a template reads, by the renderer's parser."""
+    if template_format == TEMPLATE_FORMAT_FSTRING:
+        paths = _fstring_variable_paths(text, context)
+    elif template_format == TEMPLATE_FORMAT_MUSTACHE:
+        paths = _mustache_variable_paths(text, context)
+    elif template_format in (None, TEMPLATE_FORMAT_JINJA2):
+        source, _, inlined = _inline_spaced_jinja2_variables(text, context)
+        # A media column whose name has a space is not in the context, so it
+        # is not inlined; its {{ name }} tag would not parse.
+        spaced = {
+            name.strip()
+            for name in _JINJA2_VARIABLE_TAG.findall(source)
+            if " " in name.strip()
+        }
+        paths = [(name,) for name in (*inlined, *sorted(spaced))]
+        if not _media_columns_at(paths, media_columns):
+            paths += _jinja2_variable_paths(source, context)
+    else:
+        # render_template rejects an unknown format.
+        return []
+    return _media_columns_at(paths, media_columns)
+
+
+def _media_columns_at(paths, media_columns) -> list:
+    """Media columns read by any of the paths (at or below the media value)."""
+
+    def reads(path, media_path):
+        return path[: len(media_path)] == media_path
+
+    return [
+        column
+        for column in media_columns
+        if any(reads(path, media_path) for path in paths for media_path in column.paths)
+    ]
+
+
+def _literal_speech_media_message(model_name, columns) -> str:
+    columns = [column for column in columns if column is not None]
+    if not columns:
+        return (
+            f'Text-to-speech model "{model_name}" reads the prompt aloud as text, '
+            "so it cannot use media columns. Remove media column variables from "
+            "the prompt."
+        )
+    if len(columns) == 1:
+        return (
+            f'Text-to-speech model "{model_name}" reads the prompt aloud as text, '
+            f'so it cannot use the {columns[0].data_type} column "{columns[0].name}". '
+            "Remove this variable from the prompt."
+        )
+    names = ", ".join(f'"{column.name}" ({column.data_type})' for column in columns)
+    return (
+        f'Text-to-speech model "{model_name}" reads the prompt aloud as text, '
+        f"so it cannot use the media columns {names}. "
+        "Remove these variables from the prompt."
+    )
+
+
+def _literal_speech_unreadable_message(model_name, error) -> str:
+    return (
+        f'Text-to-speech model "{model_name}" cannot read this prompt: its '
+        f"template is invalid ({type(error).__name__}: {error}). Fix the template."
+    )
+
+
+class _LiteralSpeechMediaRead(BaseException):
+    """
+    A template read a media value on the literal speech lane.
+
+    A BaseException, so no renderer can swallow it: chevron and Jinja filters
+    catch ValueError, KeyError, AttributeError and Exception. It is converted
+    to LiteralSpeechMediaError where the template is rendered.
+    """
+
+    def __init__(self, column=None):
+        super().__init__(getattr(column, "name", ""))
+        self.column = column
+
+
+def _refuse_class_read(*args, **kwargs):
+    raise _LiteralSpeechMediaRead()
+
+
+class _LiteralSpeechMediaValueType(type):
+    """
+    Metaclass that refuses to show or expose the class.
+
+    str.format and chevron can walk attributes (`{x.__class__.__init__...}`);
+    the class's functions would reach this module's globals.
+    """
+
+    __getattribute__ = __str__ = __repr__ = __format__ = _refuse_class_read
+
+
+class _LiteralSpeechMediaValue(metaclass=_LiteralSpeechMediaValueType):
+    """
+    Stands for a media column's value while a literal speech prompt renders.
+
+    Reading any attribute (including __class__, so isinstance-based template
+    tests too), turning it into text, or looking anything up in it raises
+    _LiteralSpeechMediaRead. A template expression the parser check did not
+    resolve still cannot speak a media value, drop it silently, or walk to
+    Python internals.
+    """
+
+    __slots__ = ("_column",)
+
+    def __init__(self, column):
+        object.__setattr__(self, "_column", column)
+
+    def _read(self, *args, **kwargs):
+        raise _LiteralSpeechMediaRead(object.__getattribute__(self, "_column"))
+
+    __getattribute__ = __setattr__ = __delattr__ = _read
+    __str__ = __repr__ = __format__ = __bytes__ = _read
+    __iter__ = __reversed__ = __len__ = __contains__ = __getitem__ = _read
+    __bool__ = __int__ = __float__ = __index__ = __call__ = _read
+    __add__ = __radd__ = __mul__ = __rmul__ = __mod__ = __rmod__ = _read
+    __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = __hash__ = _read
+
+
+def _reject_media_value(value):
+    """Reject at lookup boundaries, before identity tests can discard provenance."""
+    if type(value) is _LiteralSpeechMediaValue:
+        raise _LiteralSpeechMediaRead(object.__getattribute__(value, "_column"))
+    return value
+
+
+def _reject_contained_media(value, seen=None, *, allow_json_text=False):
+    _reject_media_value(value)
+    if allow_json_text and type(value) is JsonStr:
+        return
+    if type(value) not in (
+        dict,
+        JsonStr,
+        list,
+        tuple,
+        type({}.values()),
+        type({}.items()),
+    ):
+        return
+    if seen is None:
+        seen = set()
+    if id(value) in seen:
+        return
+    seen.add(id(value))
+    children = value.values() if type(value) in (dict, JsonStr) else value
+    for child in children:
+        _reject_contained_media(child, seen)
+
+
+def _guard_media_result(value, *, allow_json_text=False):
+    _reject_contained_media(value, allow_json_text=allow_json_text)
+    if isinstance(value, Iterator):
+        # Jinja assigns loop targets without getitem/getattr. Check lazy
+        # results before handing an item (including a tuple) to the template.
+        return (_guard_media_result(item) for item in value)
+    return value
+
+
+# These filters stringify a JsonStr's original text, never its mapping values.
+# default/d can also return it unchanged; a subsequent structural operation
+# must still inspect it. Do not exempt the type for all filters or for tests:
+# items/dictsort expose the media children inserted into its mapping.
+_JSON_TEXT_FILTERS = frozenset(
+    {
+        "string",
+        "upper",
+        "lower",
+        "capitalize",
+        "center",
+        "title",
+        "trim",
+        "replace",
+        "escape",
+        "e",
+        "forceescape",
+        "safe",
+        "striptags",
+        "format",
+        "wordcount",
+        "urlize",
+        "default",
+        "d",
+    }
+)
+
+
+def _guard_template_operation(operation, *, allow_json_text=False):
+    # Keep Jinja's pass_context/pass_environment metadata via wraps. A filter
+    # or identity test must not silently reduce a media-containing value to a
+    # boolean, count, or default without ever coercing the media value.
+    @wraps(operation)
+    def guarded(*args, **kwargs):
+        for value in (*args, *kwargs.values()):
+            _reject_contained_media(value, allow_json_text=allow_json_text)
+        return _guard_media_result(
+            operation(*args, **kwargs), allow_json_text=allow_json_text
+        )
+
+    return guarded
+
+
+class _MediaGuardedContext(Context):
+    def resolve_or_missing(self, key):
+        return _reject_media_value(super().resolve_or_missing(key))
+
+
+class _MediaGuardedEnvironment(SandboxedEnvironment):
+    context_class = _MediaGuardedContext
+
+    def __init__(self):
+        super().__init__()
+        self.filters = {
+            name: _guard_template_operation(
+                operation, allow_json_text=name in _JSON_TEXT_FILTERS
+            )
+            for name, operation in self.filters.items()
+        }
+        self.tests = {
+            name: _guard_template_operation(operation)
+            for name, operation in self.tests.items()
+        }
+
+    def getattr(self, obj, attribute):
+        return _reject_media_value(super().getattr(obj, attribute))
+
+    def getitem(self, obj, argument):
+        return _reject_media_value(super().getitem(obj, argument))
+
+    def call(self, context, obj, *args, **kwargs):
+        return _guard_media_result(super().call(context, obj, *args, **kwargs))
+
+
+_literal_speech_jinja2_env = _MediaGuardedEnvironment()
+
+
+def check_literal_speech_prompt(
+    text, template_format, context, media_columns, model_name
+):
+    """
+    Reject a literal text-to-speech prompt that uses a media column.
+
+    The speech API reads the rendered text aloud, so a media column could only
+    reach it as a generated label or as its URL. Variables the template reads,
+    through filters, tests, lookups or formats, are found with the renderer's
+    own parser; a template the parser cannot read is rejected rather than
+    spoken as written. Reads this check does not resolve are caught while
+    rendering (_LiteralSpeechMediaValue).
+    """
+    try:
+        used = _media_columns_used(text, template_format, context, media_columns)
+    except _LiteralSpeechMediaRead as read:
+        used = [read.column]
+    except Exception as e:
+        raise LiteralSpeechMediaError(
+            _literal_speech_unreadable_message(model_name, e)
+        ) from e
+    if used:
+        raise LiteralSpeechMediaError(_literal_speech_media_message(model_name, used))
+
+
+def check_literal_speech_messages(
+    messages, context, media_columns, model_name, template_format
+):
+    """
+    Check each message's text the way process_text_with_media renders it.
+
+    On the literal speech lane no media column is in column_info, so the
+    rendered text is the template after quote fixing and UUID sanitizing.
+    """
+    if template_format == "jinja":
+        template_format = TEMPLATE_FORMAT_JINJA2
+    for text in _message_texts(messages):
+        check_literal_speech_prompt(
+            sanitize_uuids_in_template(fix_double_quotes(text)),
+            template_format,
+            context,
+            media_columns,
+            model_name,
+        )
+
+
 def populate_placeholders(
     messages: list[dict],
     dataset_id,
@@ -1175,24 +1778,38 @@ def populate_placeholders(
     col_id,
     model_name,
     template_format=None,
+    output_format=None,
     *,
     strict: bool = True,
     escape_mustache: bool = True,
 ):
     """Fill a prompt's placeholders with this row's values.
 
-    With ``strict`` (the default), a placeholder the template prints that has
-    no value in this row (a missing or deleted column, a column whose value
-    could not be read, a missing key) raises
-    ``UnresolvedPromptPlaceholdersError`` and the prompt is not sent. Only
-    the template is checked, so text inside a value that looks like a
-    placeholder stays literal. A column the template does not use never
-    blocks the row. ``strict=False`` keeps the best-effort rendering for
-    callers that only display the prompt.
+    A placeholder that has no value in this row (a missing or deleted column,
+    a missing key, an index past the end of a list) renders as empty text in
+    Mustache. Jinja and f-string templates refuse it; in Jinja, ``| default``
+    or a condition makes a value optional.
+
+    With ``strict`` (the default), a prompt that could not be prepared, or
+    whose column values could not be read from the database, raises instead of
+    being returned with its placeholders in it, and text inside a value that
+    looks like a placeholder is kept as written. ``strict=False`` keeps the
+    best-effort rendering for callers that only display the prompt.
     """
+    literal_speech_media = []
     try:
         dataset = Dataset.objects.get(id=dataset_id)
         column_ids = dataset.column_order
+
+        # Literal text-to-speech reads the prompt's text aloud, and today it
+        # reads every message. A media column could only reach it as a
+        # generated label or a URL, so on that lane media columns are left out
+        # of the render context (never fetched) and a prompt that uses one is
+        # rejected.
+        literal_speech = is_literal_speech_run(
+            model_name, output_format, dataset.organization_id
+        )
+        column_paths = []  # (name parts, sanitized id) of every column
 
         # Create context for Handlebars with proper nesting
         context: dict[str, Any] = {}
@@ -1203,30 +1820,58 @@ def populate_placeholders(
             try:
                 if column_id != str(col_id):
                     column = Column.objects.get(id=column_id)
-                    cell = Cell.objects.filter(
-                        dataset=dataset, column=column, row__id=row_id
-                    ).first()
+                    if literal_speech:
+                        column_paths.append(
+                            (column.name.split("."), sanitize_uuid_for_jinja(column_id))
+                        )
+                    media_value = None
+                    if literal_speech and column.data_type in MEDIA_COLUMN_TYPES:
+                        # Never fetched (no column_info). Its place in the
+                        # context holds a value that refuses to become text, so
+                        # any template read is rejected. An empty or missing
+                        # cell is still a media column.
+                        literal_speech_media.append(column)
+                        media_value = _LiteralSpeechMediaValue(column)
+                    cell = (
+                        None
+                        if media_value is not None
+                        else Cell.objects.filter(
+                            dataset=dataset, column=column, row__id=row_id
+                        ).first()
+                    )
 
-                    if not cell:
-                        continue
-
-                    # Store column info for image handling
-                    column_info[column_id] = {
-                        "value": cell.value if cell.value is not None else "",
-                        "data_type": column.data_type,
-                        "name": column.name,
-                    }
+                    if media_value is None:
+                        if cell is None:
+                            continue
+                        # Store column info for image handling
+                        column_info[column_id] = {
+                            "value": cell.value if cell.value is not None else "",
+                            "data_type": column.data_type,
+                            "name": column.name,
+                        }
 
                     # Build nested structure based on column name (e.g., account.name)
                     parts = column.name.split(".")
-                    current = context
+                    current: Any = context
 
                     # Determine the value to store - parse JSON for dot notation access.
                     # For any column with a JSON string value, parse it into a
                     # JsonStr dict so {{col.key}} works via Jinja attribute access
                     # while {{col}} still renders as the original JSON string.
-                    cell_value = cell.value if cell.value is not None else ""
-                    if cell_value and isinstance(cell_value, str):
+                    cell_value: Any
+                    if media_value is not None:
+                        cell_value = media_value
+                    else:
+                        cell_value = (
+                            cell.value
+                            if cell is not None and cell.value is not None
+                            else ""
+                        )
+                    if (
+                        media_value is None
+                        and cell_value
+                        and isinstance(cell_value, str)
+                    ):
                         from model_hub.utils.json_path_resolver import parse_json_safely
 
                         parsed_json, is_valid = parse_json_safely(cell_value)
@@ -1251,6 +1896,11 @@ def populate_placeholders(
                             # Set the leaf value (parsed dict for JSON, string otherwise)
                             current[part] = cell_value
                         else:
+                            if type(current) is _LiteralSpeechMediaValue:
+                                # As for any non-dict value: skip the column.
+                                raise TypeError(
+                                    f"{column.name}: {part} is under a media column"
+                                )
                             # Create intermediate objects if they don't exist
                             if part not in current:
                                 current[part] = {}
@@ -1260,6 +1910,10 @@ def populate_placeholders(
                     sanitized_col_id = sanitize_uuid_for_jinja(column_id)
                     context[sanitized_col_id] = cell_value
             except Exception as e:
+                if strict and isinstance(e, (DatabaseError, InterfaceError)):
+                    # The row may have a value: do not send a blank in its place.
+                    logger.exception("prompt_column_read_failed")
+                    raise PromptPreparationError() from None
                 logger.exception(
                     f"Error processing column {column_id} ({column.name if 'column' in locals() else 'unknown'}): {e}"
                 )
@@ -1268,12 +1922,44 @@ def populate_placeholders(
         # All named-field paths must exist before the first part is formatted.
         image_counter = 0
         prepared_texts = None
+        prepared_text = None
+        if literal_speech_media:
+            # Check and render every message's text before any content
+            # (inline media included) is processed.
+            check_literal_speech_messages(
+                messages,
+                context,
+                _literal_speech_media_columns(literal_speech_media, column_paths),
+                model_name,
+                template_format,
+            )
         if template_format == TEMPLATE_FORMAT_FSTRING:
             prepared_texts = _prepare_named_texts(
                 messages,
                 column_info,
                 context,
                 image_counter,
+            )
+        if literal_speech_media:
+            # Materialize every text result before processing any inline
+            # media. Reuse those segments: a second render could mutate the
+            # context and either speak different text or reject too late.
+            prepared_text = iter(
+                [
+                    process_text_with_media(
+                        text,
+                        column_info,
+                        context,
+                        0,
+                        model_name,
+                        template_format=template_format,
+                        prepared_texts=prepared_texts,
+                        strict=strict,
+                        escape_mustache=escape_mustache,
+                        literal_speech=True,
+                    )
+                    for text in _message_texts(messages)
+                ]
             )
         processed_messages = []
         for message in messages:
@@ -1291,6 +1977,8 @@ def populate_placeholders(
                     prepared_texts=prepared_texts,
                     strict=strict,
                     escape_mustache=escape_mustache,
+                    literal_speech=bool(literal_speech_media),
+                    prepared_text=prepared_text,
                 )
             elif isinstance(content, str):
                 processed_content = process_string_content(
@@ -1303,6 +1991,8 @@ def populate_placeholders(
                     prepared_texts=prepared_texts,
                     strict=strict,
                     escape_mustache=escape_mustache,
+                    literal_speech=bool(literal_speech_media),
+                    prepared_text=prepared_text,
                 )
 
             if not processed_content and template_format != TEMPLATE_FORMAT_FSTRING:
@@ -1316,6 +2006,10 @@ def populate_placeholders(
 
         return processed_messages
 
+    except _LiteralSpeechMediaRead as read:
+        raise LiteralSpeechMediaError(
+            _literal_speech_media_message(model_name, [read.column])
+        ) from None
     except UnresolvedPromptPlaceholdersError as error:
         logger.error(
             "template_placeholders_unresolved",
@@ -1328,6 +2022,10 @@ def populate_placeholders(
             _placeholder_display_names(error.placeholders, dataset_id)
         ) from None
     except TemplateRenderError as error:
+        if literal_speech_media:
+            raise LiteralSpeechMediaError(
+                _literal_speech_unreadable_message(model_name, error)
+            ) from error
         logger.error(
             "template_render_failed",
             category=error.category,
@@ -1339,6 +2037,12 @@ def populate_placeholders(
     except ValueError:
         raise
     except Exception as error:  # noqa: BLE001 - retain non-format message recovery
+        if literal_speech_media:
+            # Never fall back to the original (unrendered) messages on the
+            # literal speech lane: they would be read aloud as written.
+            raise LiteralSpeechMediaError(
+                _literal_speech_unreadable_message(model_name, error)
+            ) from error
         if template_format == TEMPLATE_FORMAT_FSTRING:
             raise
         logger.error("message_processing_failed", category=type(error).__name__)
@@ -1359,6 +2063,8 @@ def process_list_content(
     prepared_texts=None,
     strict=False,
     escape_mustache=True,
+    literal_speech=False,
+    prepared_text=None,
 ):
     """Process list-type content with proper media handling"""
     processed_content = []
@@ -1366,16 +2072,21 @@ def process_list_content(
     for item in content:
         if "text" in item:
             # Process text content with templates and media
-            text_segments = process_text_with_media(
-                item["text"],
-                column_info,
-                context,
-                image_counter,
-                model_name,
-                template_format=template_format,
-                prepared_texts=prepared_texts,
-                strict=strict,
-                escape_mustache=escape_mustache,
+            text_segments = (
+                next(prepared_text)
+                if prepared_text is not None
+                else process_text_with_media(
+                    item["text"],
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
+                    strict=strict,
+                    escape_mustache=escape_mustache,
+                    literal_speech=literal_speech,
+                )
             )
             processed_content.extend(text_segments)
         else:
@@ -1404,8 +2115,12 @@ def process_string_content(
     prepared_texts=None,
     strict=False,
     escape_mustache=True,
+    literal_speech=False,
+    prepared_text=None,
 ):
     """Process string-type content with proper media handling."""
+    if prepared_text is not None:
+        return next(prepared_text)
     return process_text_with_media(
         content,
         column_info,
@@ -1416,6 +2131,7 @@ def process_string_content(
         prepared_texts=prepared_texts,
         strict=strict,
         escape_mustache=escape_mustache,
+        literal_speech=literal_speech,
     )
 
 
@@ -1554,6 +2270,7 @@ def process_text_with_media(
     prepared_texts=None,
     strict=False,
     escape_mustache=True,
+    literal_speech=False,
 ):
     """Process text content, handling both templates and media placeholders."""
     part = _PreparedText(text) if prepared_texts is None else prepared_texts[text]
@@ -1566,24 +2283,42 @@ def process_text_with_media(
         if effective_format == "jinja":
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
+            # In Mustache, a placeholder without a value renders as empty text.
             processed_text = render_template(
                 part.text,
                 context,
                 template_format=effective_format,
-                strict=strict,
                 escape_mustache=escape_mustache,
+                literal_speech=literal_speech,
             )
+        except _LiteralSpeechMediaRead as read:
+            raise LiteralSpeechMediaError(
+                _literal_speech_media_message(model_name, [read.column])
+            ) from None
         except PromptRenderLimitError:
+            if strict and effective_format in (None, "", TEMPLATE_FORMAT_JINJA2):
+                # The bounded Jinja render reports a missing value as a size
+                # limit. Name the value instead.
+                render_template(
+                    part.text,
+                    context,
+                    template_format=effective_format,
+                    strict=True,
+                )
             raise
         except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
+            if literal_speech:
+                raise LiteralSpeechMediaError(
+                    _literal_speech_unreadable_message(model_name, error)
+                ) from error
             if template_format != TEMPLATE_FORMAT_FSTRING:
                 # Jinja2 and Mustache text that does not parse is sent as written.
                 raise
             raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         # The template's own {{<column id>}} placeholders were sanitized before
-        # rendering, and a strict render already refused any without a value,
-        # so in strict mode such text came from a value and is kept as written.
+        # rendering, so such text came from a value. Strict mode keeps it as
+        # written.
         if not strict and re.search(uuid_pattern, processed_text, re.IGNORECASE):
             logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
@@ -1621,6 +2356,10 @@ def process_text_with_media(
     except ValueError:
         raise
     except Exception as error:  # noqa: BLE001 - retain non-format media recovery
+        if literal_speech:
+            raise LiteralSpeechMediaError(
+                _literal_speech_unreadable_message(model_name, error)
+            ) from error
         if template_format == TEMPLATE_FORMAT_FSTRING:
             raise
         logger.error("text_media_processing_failed", category=type(error).__name__)
@@ -1760,6 +2499,7 @@ class LitellmAPIView(CreateAPIView):
                 row_id=row.id,
                 col_id=column.id,
                 model_name=validated_data.get("model"),
+                output_format=validated_data.get("output_format"),
             )
             messages = remove_empty_text_from_messages(messages)
 
@@ -2427,6 +3167,7 @@ class RunPrompts:
                     template_format=resolve_prompt_template_format(
                         self.run_prompt_model.run_prompt_config
                     ),
+                    output_format=getattr(self.run_prompt_model, "output_format", None),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 logger.info(
@@ -2459,7 +3200,8 @@ class RunPrompts:
                     run_prompt_config=self.run_prompt_model.run_prompt_config,
                     workspace_id=(
                         self.run_prompt_model.dataset.workspace.id
-                        if self.run_prompt_model.dataset
+                        if self.run_prompt_model
+                        and self.run_prompt_model.dataset
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
@@ -2597,6 +3339,14 @@ class RunPrompts:
             )
             usage_event_id = str(event_key or uuid.uuid4())
 
+            # Read here: the callback runs after the commit and should not query.
+            usage_workspace_id = getattr(self.run_prompt_model, "workspace_id", None)
+            if not usage_workspace_id:
+                try:
+                    usage_workspace_id = self.run_prompt_model.dataset.workspace_id
+                except Exception:  # noqa: BLE001 - a saved row must not fail on this
+                    usage_workspace_id = None
+
             def emit_usage():
                 try:
                     try:
@@ -2613,6 +3363,7 @@ class RunPrompts:
                             properties={
                                 "source": "dataset_run_prompt",
                                 "source_id": str(self.run_prompt_id),
+                                "workspace_id": str(usage_workspace_id or ""),
                             },
                         )
                     )
@@ -2632,7 +3383,10 @@ class RunPrompts:
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
-            dataset=self.run_prompt_model.dataset, column=column, deleted=False
+            dataset=self.run_prompt_model.dataset,
+            column=column,
+            deleted=False,
+            row__deleted=False,
         ).all()
 
         for cell in cells:
@@ -2809,17 +3563,64 @@ class AddRunPromptColumnView(APIView):
             return self._gm.internal_server_error_response(error_message)
 
 
-PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = 50.0
-PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS = 25.0
+PREVIEW_RUN_PROMPT_DEFAULT_TIMEOUT_SECONDS = 280.0
+
+
+def _preview_total_timeout(value: str | None) -> float:
+    """Seconds one preview request may take: a positive number, else the default."""
+    try:
+        seconds = float(value or 0)
+    except ValueError:
+        return PREVIEW_RUN_PROMPT_DEFAULT_TIMEOUT_SECONDS
+    if math.isfinite(seconds) and seconds > 0:
+        return seconds
+    return PREVIEW_RUN_PROMPT_DEFAULT_TIMEOUT_SECONDS
+
+
+# All rows of one preview share this time, and one row of a chat model may use
+# all of it. Image and speech models keep the time and the repeats of their own
+# handler; no further row starts once the time is used. Behind a proxy with a
+# shorter request limit, set the variable just under that limit.
+PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = _preview_total_timeout(
+    os.getenv("PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS")
+)
 PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS = 1.0
+# Waits before a chat row the provider turned away at once is sent again.
+PREVIEW_RUN_PROMPT_RETRY_WAITS_SECONDS = (1.0, 2.0)
 PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
     "Error: Preview timed out before this row could complete. "
-    "Try testing fewer rows or a faster model."
+    "Try testing fewer rows or a faster model. Running the column waits longer."
 )
 
 
 def _preview_monotonic() -> float:
     return time.monotonic()
+
+
+def _preview_sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _is_short_provider_refusal(error: BaseException) -> bool:
+    """Whether the provider answered with a rate limit or a server error.
+
+    A call that used up its time is never one.
+    """
+    refused = False
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, (openai.APITimeoutError, TimeoutError)):
+            return False
+        if isinstance(current, openai.APIStatusError) and current.status_code in (
+            429,
+            500,
+            502,
+            503,
+            504,
+        ):
+            refused = True
+        current = current.__cause__
+    return refused
 
 
 class PreviewRunPromptColumnView(APIView):
@@ -2895,10 +3696,14 @@ class PreviewRunPromptColumnView(APIView):
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
             model_manager = LiteLLMModelManager(
-                config.get("model", ""), organization_id=organization_id
+                config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=config.get("model", ""), organization_id=organization_id
+                model_name=config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             model_manager.get_api_key(
                 organization_id=organization_id,
@@ -2908,6 +3713,9 @@ class PreviewRunPromptColumnView(APIView):
 
             responses: list[Any] = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
+            handler_repeats = repeats_refused_calls(
+                config.get("model", ""), config.get("output_format", "string")
+            )
             preview_deadline = (
                 _preview_monotonic() + PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
             )
@@ -2924,9 +3732,8 @@ class PreviewRunPromptColumnView(APIView):
                         [PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE] * remaining_rows
                     )
                     break
-                row_timeout = min(
-                    PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS, remaining_seconds
-                )
+                row_timeout = remaining_seconds
+                failed_at: float | None = None
                 try:
                     output_format = config.get("output_format", "string")
                     messages = populate_placeholders(
@@ -2938,29 +3745,52 @@ class PreviewRunPromptColumnView(APIView):
                         template_format=(config.get("run_prompt_config") or {}).get(
                             "template_format"
                         ),
+                        output_format=output_format,
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)
 
-                    run_prompt = RunPrompt(
-                        model=config.get("model", ""),
-                        organization_id=organization_id,
-                        messages=messages,
-                        temperature=config.get("temperature"),
-                        frequency_penalty=config.get("frequency_penalty"),
-                        presence_penalty=config.get("presence_penalty"),
-                        max_tokens=config.get("max_tokens"),
-                        top_p=config.get("top_p"),
-                        response_format=rf,
-                        tool_choice=config.get("tool_choice"),
-                        tools=tools_config,
-                        output_format=config.get("output_format", "string"),
-                        run_prompt_config=config.get("run_prompt_config"),
-                        workspace_id=workspace_id,
-                        timeout=row_timeout,
-                        num_retries=0,
-                    )
-                    response, value_infos = run_prompt.litellm_response()
+                    for retry_wait in (*PREVIEW_RUN_PROMPT_RETRY_WAITS_SECONDS, None):
+                        failed_at = None
+                        run_prompt = RunPrompt(
+                            model=config.get("model", ""),
+                            organization_id=organization_id,
+                            messages=messages,
+                            temperature=config.get("temperature"),
+                            frequency_penalty=config.get("frequency_penalty"),
+                            presence_penalty=config.get("presence_penalty"),
+                            max_tokens=config.get("max_tokens"),
+                            top_p=config.get("top_p"),
+                            response_format=rf,
+                            tool_choice=config.get("tool_choice"),
+                            tools=tools_config,
+                            output_format=config.get("output_format", "string"),
+                            run_prompt_config=config.get("run_prompt_config"),
+                            workspace_id=workspace_id,
+                            timeout=row_timeout,
+                            num_retries=0,
+                        )
+                        try:
+                            response, value_infos = run_prompt.litellm_response()
+                            break
+                        except Exception as refusal:
+                            # Retried here, not by the client: the client would
+                            # give every try the full time again.
+                            if (
+                                retry_wait is None
+                                or handler_repeats
+                                or not _is_short_provider_refusal(refusal)
+                            ):
+                                raise
+                            failed_at = _preview_monotonic()
+                            next_timeout = preview_deadline - failed_at - retry_wait
+                            if (
+                                next_timeout
+                                < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS
+                            ):
+                                raise
+                            row_timeout = next_timeout
+                            _preview_sleep(retry_wait)
 
                     # Check if showReasoningProcess is enabled to include thinking content
                     run_prompt_config = config.get("run_prompt_config", {})
@@ -2993,7 +3823,16 @@ class PreviewRunPromptColumnView(APIView):
                     )
                     break
                 except Exception as e:
-                    responses.append(str(e))
+                    # The handlers reword a provider's timeout, so go by the clock.
+                    ended_at = (
+                        failed_at if failed_at is not None else _preview_monotonic()
+                    )
+                    row_seconds = remaining_seconds - (preview_deadline - ended_at)
+                    responses.append(
+                        PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE
+                        if row_seconds >= row_timeout
+                        else str(e)
+                    )
                     value_infos = {"metadata": {"usage": {}, "cost": {}}}
             return self._gm.success_response(
                 {
@@ -3097,7 +3936,7 @@ class EditRunPromptColumnView(APIView):
                     unfinished_rows(column, run_prompter) if scope != "all" else []
                 )
                 if scope == "all":
-                    Cell.objects.filter(column=column).update(
+                    Cell.objects.filter(column=column, row__deleted=False).update(
                         value="",
                         value_infos=json.dumps({}),
                         status=CellStatus.RUNNING.value,
@@ -3194,43 +4033,46 @@ class EditRunPromptColumnView(APIView):
                         ),
                     )
 
-                # Store run_prompter id for triggering workflow after transaction
                 run_prompter_id = str(run_prompter.id)
 
-            if row_ids is not None and not row_ids:
-                return self._gm.success_response("No rows need rerunning")
+                if row_ids is not None and not row_ids:
+                    return self._gm.success_response("No rows need rerunning")
 
-            # Directly trigger the Temporal workflow after transaction commits
-            from model_hub.tasks.run_prompt import process_prompts_single
+                # Start the job before the commit: its worker waits for this
+                # transaction (process_editing_prompt), and a job that cannot be
+                # started leaves the prompt and its answers as they were.
+                from model_hub.tasks.run_prompt import process_prompts_single
 
-            try:
-                result = process_prompts_single.apply_async(
-                    args=(
-                        {
-                            "type": "editing",
-                            "prompt_id": run_prompter_id,
-                            "revision": run_prompter.updated_at.isoformat(),
-                            # The selected rows are persisted on the prompt.
-                            **({"scope": scope} if row_ids is not None else {}),
-                        },
+                try:
+                    result = process_prompts_single.apply_async(
+                        args=(
+                            {
+                                "type": "editing",
+                                "prompt_id": run_prompter_id,
+                                "revision": run_prompter.updated_at.isoformat(),
+                                # The selected rows are persisted on the prompt.
+                                **({"scope": scope} if row_ids is not None else {}),
+                            },
+                        ),
+                        dispatch_timeout_seconds=10,
                     )
-                )
-                logger.info(
-                    "run_prompt_edit_workflow_started",
-                    run_prompt_id=run_prompter_id,
-                    workflow_id=str(result.id) if result else "None",
-                )
-            except Exception as e:
-                logger.exception(
-                    "run_prompt_edit_workflow_start_failed",
-                    run_prompt_id=run_prompter_id,
-                    error=str(e),
-                )
-                # Dispatch may have succeeded before the response failed. Leave
-                # this revision visible to its worker or the recovery sweep.
-                return self._gm.internal_server_error_response(
-                    "Failed to start run prompt workflow"
-                )
+                    logger.info(
+                        "run_prompt_edit_workflow_started",
+                        run_prompt_id=run_prompter_id,
+                        workflow_id=str(result.id) if result else "None",
+                    )
+                except Exception as e:
+                    logger.exception(
+                        "run_prompt_edit_workflow_start_failed",
+                        run_prompt_id=run_prompter_id,
+                        error=str(e),
+                    )
+                    # If it did start before the error, its revision never
+                    # exists and the worker skips it.
+                    transaction.set_rollback(True)
+                    return self._gm.internal_server_error_response(
+                        "Failed to start run prompt workflow"
+                    )
 
             return self._gm.success_response("Run prompt column updated successfully")
 
@@ -3457,11 +4299,12 @@ class DatasetRunPromptStatsView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
         responses={
             200: DatasetRunPromptStatsResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -3474,6 +4317,10 @@ class DatasetRunPromptStatsView(APIView):
                 or dataset.organization_id != organization.id
             ):
                 return self._gm.not_found("Dataset not found")
+
+            # None covers every row; a list (possibly empty) is the union of
+            # the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all run prompt columns for this dataset
             prompt_ids = request.query_params.get("prompt_ids", "")
@@ -3498,10 +4345,14 @@ class DatasetRunPromptStatsView(APIView):
                     dataset_id=dataset_id, deleted=False
                 )
 
-            response = get_prompt_stats(run_prompters, dataset_id)
+            response = get_prompt_stats(run_prompters, dataset_id, row_ids=row_ids)
 
             return self._gm.success_response(response)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             error_message = get_specific_error_message(e)
             logger.warning("invalid_run_prompt_stats_request", error=error_message)
@@ -3580,13 +4431,21 @@ class LiteLLMModelListView(APIView):
             workspace_id=getattr(workspace, "id", None),
         )
 
+        # The rows the model manager lists and runs in this workspace: its own
+        # and the organization's rows saved without a workspace.
+        custom_models = (
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
         valid_providers.update(
-            CustomAIModel.objects.filter(organization=organization).values_list(
+            custom_models.filter(organization=organization).values_list(
                 "provider", flat=True
             )
         )
 
-        workspace = getattr(request, "workspace", None)
         workspace_id = getattr(workspace, "id", None)
 
         from model_hub.services.gateway_provider_keys import (
@@ -3698,6 +4557,10 @@ class LiteLLMModelListView(APIView):
         # Pre-compute provider checks
         json_provider_set = set(PROVIDERS_WITH_JSON)
 
+        from agentic_eval.core.utils.reasoning_capabilities import (
+            get_model_reasoning_capabilities,
+        )
+
         for model in available_models:
             if model is None:
                 continue
@@ -3715,6 +4578,11 @@ class LiteLLMModelListView(APIView):
             # Simplified key_type determination
             key_type = model.get("mode") if model.get("mode") else "text"
 
+            supports_reasoning, reasoning_levels = get_model_reasoning_capabilities(
+                model["model_name"],
+                provider=provider,
+                mode=model.get("mode"),
+            )
             # Use dict comprehension for model data
             model_data = {
                 "model_name": model["model_name"],
@@ -3728,6 +4596,8 @@ class LiteLLMModelListView(APIView):
                 "latency": model.get("latency"),
                 "pricing": _display_pricing(model),
                 "type": key_type,
+                "supports_reasoning": supports_reasoning,
+                "reasoning_levels": reasoning_levels,
             }
             response_data.append(model_data)
 
@@ -3766,14 +4636,18 @@ class LiteLLMModelVoicesView(APIView):
                     "Model name is required. Use ?model=<model_name>"
                 )
 
-            # Get the organization from the request
+            # Get the organization and workspace from the request
             organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
-                model_name=model_name, organization_id=organization.id
+                model_name=model_name,
+                organization_id=organization.id,
+                workspace_id=workspace_id,
             )
 
             # Find the specific model
@@ -3785,7 +4659,12 @@ class LiteLLMModelVoicesView(APIView):
                 ),
                 None,
             )
+            if model_info is None:
+                model_info = model_manager.find_hidden_model(model_name)
 
+            if not model_info:
+                # A saved speech prompt may name a model the picker hides.
+                model_info = model_manager.find_hidden_model(model_name)
             if not model_info:
                 return self._gm.not_found(f"Model '{model_name}' not found")
 
@@ -3800,7 +4679,7 @@ class LiteLLMModelVoicesView(APIView):
             custom_voices = get_custom_voices(
                 organization=organization,
                 provider=model_info.get("providers", ""),
-                workspace=getattr(request, "workspace", None),
+                workspace=workspace,
             )
 
             # Add custom voices
@@ -3940,22 +4819,24 @@ class RunPromptForRowsView(APIView):
             run_prompt = None
             if selected_all_rows:
                 run_prompt = RunPrompter.objects.get(id=run_prompt_ids[0])
-                if row_ids and len(row_ids) > 0:
-                    row_ids = list(
+                # The rows the unfiltered grid shows, minus the unticked ones.
+                row_ids = list(
+                    shown_rows(
                         Row.objects.filter(dataset=run_prompt.dataset, deleted=False)
-                        .exclude(id__in=row_ids)
-                        .values_list("id", flat=True)
                     )
-                else:
-                    row_ids = list(
-                        Row.objects.filter(
-                            dataset=run_prompt.dataset, deleted=False
-                        ).values_list("id", flat=True)
-                    )
-            revisions = queue_prompt_rows(run_prompt_ids, row_ids)
-            run_all_prompts_task.apply_async(
-                args=(run_prompt_ids, row_ids), kwargs={"revisions": revisions}
-            )
+                    .exclude(id__in=row_ids or [])
+                    .values_list("id", flat=True)
+                )
+            # One unit: a job that cannot be started leaves the answers in place.
+            with transaction.atomic():
+                revisions = queue_prompt_rows(run_prompt_ids, row_ids)
+                # The prompts hold the rows (queued_row_ids). Sent along as well,
+                # a large selection would not fit in one job.
+                run_all_prompts_task.apply_async(
+                    args=(run_prompt_ids, []),
+                    kwargs={"revisions": revisions},
+                    dispatch_timeout_seconds=10,
+                )
             return self._gm.success_response(
                 {"success": "Run prompts queued for processing."}
             )
@@ -3968,8 +4849,6 @@ class RunPromptForRowsView(APIView):
 @temporal_activity(time_limit=4 * 3600, queue="tasks_l", max_retries=5, retry_delay=60)
 def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
     """Run selected rows through the same lease/ownership path as full runs."""
-    from django.utils.dateparse import parse_datetime
-
     from model_hub.tasks.run_prompt import process_editing_prompt
 
     # Compatibility for activities queued before revisions were included.
@@ -3988,15 +4867,9 @@ def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
             }
         revisions = queue_prompt_rows(run_prompt_ids, row_ids, **legacy_request)
     for run_prompt_id in run_prompt_ids:
+        # This job can start before the request that queued it commits. The
+        # revision is compared under the prompt's lock, which waits for that; a
+        # prompt that was changed since, or never committed, is skipped there.
         revision = revisions.get(str(run_prompt_id))
-        revision_at = parse_datetime(revision) if revision else None
-        if (
-            revision_at is None
-            or not RunPrompter.objects.filter(
-                id=run_prompt_id,
-                status=StatusType.RUNNING.value,
-                updated_at=revision_at,
-            ).exists()
-        ):
-            continue
-        process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)
+        if revision:
+            process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)

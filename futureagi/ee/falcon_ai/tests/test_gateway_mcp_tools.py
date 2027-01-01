@@ -79,12 +79,31 @@ def test_gateway_client_mcp_call_tool_enforces_org_id_and_posts_payload():
             "vs": "vs-1",
         },
         timeout=30.0,
+        repeatable=False,
     )
 
     with pytest.raises(ValueError, match="org_id"):
         client.mcp_call_tool(org_id="", name="github__list_issues")
     with pytest.raises(ValueError, match="tool name"):
         client.mcp_call_tool(org_id="org-1", name="   ")
+
+
+def test_a_tool_call_is_not_marked_as_a_test_run():
+    """A test run is not counted by the virtual server's tool call limits."""
+    client = GatewayClient("http://gw.internal:8080", admin_token="unit-fixture")
+    wrapper = _fake_gateway_wrapper()
+    with (
+        patch.object(client, "_request", return_value={"content": []}) as req,
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client", return_value=client
+        ),
+    ):
+        for virtual_server in ("", "vs-1"):
+            wrapper._virtual_server = virtual_server
+            wrapper._call_gateway_sync({"repo": "future-agi"})
+    bodies = [call.kwargs["json_body"] for call in req.call_args_list]
+    assert [body.get("vs") for body in bodies] == [None, "vs-1"]
+    assert not any("test_run" in body for body in bodies)
 
 
 def test_load_gateway_mcp_tools_filters_org_servers_and_quarantined_tools():
@@ -209,6 +228,7 @@ def test_load_gateway_mcp_tools_handles_gateway_error_without_leaking_message(ca
     assert "sensitive-fixture-value" not in caplog.text
 
 
+@pytest.mark.django_db
 @pytest.mark.asyncio
 async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_scope(
     caplog,
@@ -389,12 +409,16 @@ def test_evaluator_offers_gateway_only_and_saved_falcon_connectors_with_write_fi
         organization_id=org_id,
         tools={"connectors": ["github", "saved-falcon-uuid"]},
     )
+    fake_ws = SimpleNamespace(id="00000000-0000-4000-8000-000000000020")
+    fake_user = SimpleNamespace(id="00000000-0000-4000-8000-000000000030")
     with (
         patch.object(FalconLLMClient, "stream_completion", model_pass),
         patch.object(
             evaluator,
             "_build_tool_context",
-            return_value=ToolContext(user=None, organization=fake_org, workspace=None),
+            return_value=ToolContext(
+                user=fake_user, organization=fake_org, workspace=fake_ws
+            ),
         ),
         patch.object(
             evaluator,
@@ -403,21 +427,23 @@ def test_evaluator_offers_gateway_only_and_saved_falcon_connectors_with_write_fi
         ),
         patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch(
-            "accounts.models.organization.Organization.objects.get",
-            return_value=fake_org,
-        ),
-        patch(
             "ee.falcon_ai.mcp_tools.load_mcp_tools",
             return_value=[saved_falcon],
-        ),
+        ) as mock_load_mcp,
         patch(
             "ee.falcon_ai.mcp_tools.load_gateway_mcp_tools",
             return_value=[gw_read, gw_write, gw_unselected],
-        ),
+        ) as mock_load_gw,
     ):
         result = evaluator.run()
 
     assert result.eval_results[0]["data"]["result"] == "Pass"
+    mock_load_mcp.assert_called_once_with(
+        organization=fake_org, workspace=fake_ws, user=fake_user
+    )
+    mock_load_gw.assert_called_once_with(
+        organization=fake_org, workspace=fake_ws, user=fake_user, shared_run=True
+    )
     offered = {tool["function"]["name"] for tool in turns[0] or []}
     assert offered == {"mcp_github_list_issues", "mcp_legacy_jira_get_ticket"}
 

@@ -379,6 +379,144 @@ def test_observed_files_page_past_one_replay_batch(skill_query_client, runtime_s
     )
 
 
+def test_loaded_version_ids_page_past_one_replay_batch(picker, runtime_session):
+    # 1026 loads: the one-batch SQL overflows and the session pages.
+    rows = read_runtime_statement(
+        runtime_session, picker.build_loaded_version_ids(limit=10), max_rows=10
+    )
+    assert sorted(row["skill_version_id"] for row in rows) == sorted(
+        [evidence.VERSION, evidence.OTHER_VERSION]
+    )
+    assert any("skill_replay_keys" in call for call in runtime_session.service.calls)
+    # Two distinct ids are the sentinel for limit=1.
+    assert (
+        len(
+            read_runtime_statement(
+                runtime_session, picker.build_loaded_version_ids(limit=1), max_rows=2
+            )
+        )
+        == 2
+    )
+
+
+def test_loaded_version_ids_busy_version_stops_early(
+    skill_query_client, runtime_session, monkeypatch
+):
+    from tracer.services.clickhouse.query_builders import filters
+    from tracer.tests.test_skill_runtime_limits import _small_key_pages
+
+    _small_key_pages(monkeypatch, size=1)
+    monkeypatch.setattr(filters, "_SKILL_PAGED_KEY_BUDGET", 2, raising=False)
+    project = str(uuid4())
+    evidence.insert_rows(
+        skill_query_client, [evidence.span_row(project, f"busy-{i}") for i in range(5)]
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    rows = read_runtime_statement(
+        runtime_session, builder.build_loaded_version_ids(limit=10), max_rows=10
+    )
+    assert [row["skill_version_id"] for row in rows] == [evidence.VERSION]
+    # Later key pages skip the version already found, so five loads stay
+    # within a key budget of two.
+    found = [
+        call["loaded_version_found"]
+        for call in runtime_session.service.calls
+        if "skill_page_size" in call
+    ]
+    assert found[0] == [] and found[-1] == [evidence.VERSION]
+
+
+def test_loaded_version_ids_skip_non_canonical(skill_query_client, runtime_session):
+    project = str(uuid4())
+    upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+    evidence.insert_rows(
+        skill_query_client,
+        [
+            evidence.span_row(project, "upper", version=upper),
+            evidence.span_row(project, "not-a-uuid", version="version-two"),
+            evidence.span_row(project, "canonical"),
+        ],
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    rows = read_runtime_statement(
+        runtime_session, builder.build_loaded_version_ids(limit=10), max_rows=10
+    )
+    assert [row["skill_version_id"] for row in rows] == [evidence.VERSION]
+
+
+def _latest_skill_load(project):
+    return SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    ).build_latest_load(
+        resource_id=evidence.SKILL, kind="skill", version_ids=[evidence.VERSION]
+    )
+
+
+def test_latest_load_ignores_1025_loads_of_other_skills(
+    skill_query_client, runtime_session
+):
+    project = str(uuid4())
+    other = evidence.span_row(project, "other")
+    other["span_attributes"]["fi.skill.id"] = str(uuid4())
+    selected = evidence.span_row(project, "selected")
+    evidence.insert_rows(
+        skill_query_client,
+        [*({**other, "id": f"{i:016x}"} for i in range(1025)), selected],
+    )
+    statement = _latest_skill_load(project)
+    rows = read_runtime_statement(runtime_session, statement, max_rows=1)
+    assert [row["span_id"] for row in rows] == [selected["id"]]
+    # The one-batch statement answered; no key page was read.
+    assert len(runtime_session.service.calls) == 1
+
+    # The old revision still nominates this key, but the load now belongs to
+    # the other skill, so it is no load of this one.
+    evidence.insert_rows(
+        skill_query_client,
+        [
+            {
+                **selected,
+                "span_attributes": other["span_attributes"],
+                "observation_type": "corrected",
+                "created_at": evidence.END,
+            }
+        ],
+    )
+    assert read_runtime_statement(runtime_session, statement, max_rows=1) == []
+
+
+@pytest.mark.parametrize("newest", [0, 1024], ids=["first-key-page", "last-key-page"])
+def test_latest_load_pages_past_one_replay_batch(
+    skill_query_client, runtime_session, newest
+):
+    project = str(uuid4())
+    # One trace, so the key pages follow the span ids, not the load times.
+    rows = [
+        evidence.span_row(
+            project,
+            "busy",
+            id=f"{i:016x}",
+            start_time=evidence.START + timedelta(minutes=1 if i == newest else 0),
+        )
+        for i in range(1025)
+    ]
+    evidence.insert_rows(skill_query_client, rows)
+    latest = read_runtime_statement(
+        runtime_session, _latest_skill_load(project), max_rows=1
+    )
+    assert [row["span_id"] for row in latest] == [rows[newest]["id"]]
+    replayed = [
+        len(call["skill_replay_keys"])
+        for call in runtime_session.service.calls
+        if "skill_replay_keys" in call
+    ]
+    assert sum(replayed) == 1025
+
+
 @pytest.mark.parametrize("mode", ["verified", "mismatch", "failed"])
 def test_usage_charges_only_requested_loads_before_replay(
     skill_query_client, runtime_session, monkeypatch, mode

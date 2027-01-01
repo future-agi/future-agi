@@ -13,7 +13,12 @@ from tracer.views.annotation import (
     GetAnnotationLabelsView,
     TraceAnnotationView,
 )
-from tracer.views.bulk_export import BulkExportCreateView, BulkExportDetailView
+from tracer.views.bulk_export import (
+    BulkExportCancelView,
+    BulkExportCreateView,
+    BulkExportDetailView,
+    BulkExportRetryView,
+)
 from tracer.views.charts import ChartsView
 from tracer.views.custom_eval_config import CustomEvalConfigView
 from tracer.views.dashboard import DashboardViewSet, DashboardWidgetViewSet
@@ -161,7 +166,12 @@ from tracer.views.run_summary import (
     ProjectRunSummaryView,
 )
 from tracer.views.saved_view import SavedViewViewSet
-from tracer.views.score_analytics import ScoreAnalyticsView
+from tracer.views.score_analytics import (
+    ScoreAnalyticsView,
+    ScoreOverviewView,
+    ScoreWhereView,
+    ScoreWrittenView,
+)
 from tracer.views.shared_link import (
     SharedIssueSidebarView,
     SharedLinkViewSet,
@@ -216,8 +226,10 @@ from tracer.views.why import (
     WhySeriesView,
 )
 from tracer.views.why_actions import WhyGuardView, WhyRevertEvalView
+from tracer.views.why_check import WhyCheckView
 from tracer.views.why_entry import WhyChangesSummaryView, WhyLookupView
 from tracer.views.why_replay import WhyReplayView
+from tracer.views.why_rescore import WhyRescoreView
 
 router = DefaultRouter()
 
@@ -260,7 +272,9 @@ urlpatterns = [
         WhyChangesSummaryView.as_view(),
         name="why-changes-summary",
     ),
+    path("why/check/", WhyCheckView.as_view(), name="why-check"),
     path("why/replay/", WhyReplayView.as_view(), name="why-replay"),
+    path("why/rescore/", WhyRescoreView.as_view(), name="why-rescore"),
     path(
         "why/actions/revert-eval/",
         WhyRevertEvalView.as_view(),
@@ -280,6 +294,21 @@ urlpatterns = [
         name="omega-deployment-run-events",
     ),
     path("score-analytics/", ScoreAnalyticsView.as_view(), name="score-analytics"),
+    path(
+        "score-analytics/overview/",
+        ScoreOverviewView.as_view(),
+        name="score-analytics-overview",
+    ),
+    path(
+        "score-analytics/where/",
+        ScoreWhereView.as_view(),
+        name="score-analytics-where",
+    ),
+    path(
+        "score-analytics/written/",
+        ScoreWrittenView.as_view(),
+        name="score-analytics-written",
+    ),
     path(
         "observe-comments/",
         ObserveCommentListView.as_view(),
@@ -350,6 +379,16 @@ urlpatterns = [
         "bulk-exports/<uuid:job_id>/",
         BulkExportDetailView.as_view(),
         name="bulk-export-detail",
+    ),
+    path(
+        "bulk-exports/<uuid:job_id>/retry/",
+        BulkExportRetryView.as_view(),
+        name="bulk-export-retry",
+    ),
+    path(
+        "bulk-exports/<uuid:job_id>/cancel/",
+        BulkExportCancelView.as_view(),
+        name="bulk-export-cancel",
     ),
     path(
         "embedding-projection/",

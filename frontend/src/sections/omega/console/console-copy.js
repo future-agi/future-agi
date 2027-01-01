@@ -1,6 +1,11 @@
 // The words the Console frame shows while it is not usable. They are passed to
 // EmbeddedSurface's `copy` prop, so the gate panel itself stays the shared one.
 import { DIAGNOSIS } from "src/sections/omega/embed";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 
 import { DEFAULT_CONSOLE_SRC, consoleAddress } from "./console-config";
 import { MINT_STATE } from "./session-assertion";
@@ -13,6 +18,10 @@ const MINT_FAILURE_COPY = {
     title: "Your Future AGI session has ended",
     body: "Sign in again, then open Omega Console.",
   },
+  [MINT_STATE.SUPPORT]: {
+    title: "A support session can't open Omega Console",
+    body: "Future AGI support started this session. Omega Console opens only for a person who signed in themselves.",
+  },
   [MINT_STATE.REFUSED]: {
     title: "Omega Console isn't available for your role",
     body: "Your role in this workspace doesn't include Omega Console. Ask a workspace admin for access, or switch to another workspace.",
@@ -21,6 +30,10 @@ const MINT_FAILURE_COPY = {
   // viewer panel (VIEWER_COPY).
   [MINT_STATE.VIEWER]: {
     title: "Viewers can't use Omega Console",
+    body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
+  },
+  [MINT_STATE.OPERATOR]: {
+    title: "Operators can't use Omega Console",
     body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
   },
   [MINT_STATE.NO_WORKSPACE]: {
@@ -32,6 +45,12 @@ const MINT_FAILURE_COPY = {
     body: "Future AGI couldn't start an Omega Console session. Try again in a moment.",
   },
 };
+
+// The button under the two refusals that only another sign-in gets past.
+export const SIGN_IN_LABELS = Object.freeze({
+  [MINT_STATE.SIGNED_OUT]: "Sign in",
+  [MINT_STATE.SUPPORT]: "Sign in as yourself",
+});
 
 // The frame asked for a key and none came, without a known reason.
 const NEEDS_KEY_COPY = {
@@ -54,10 +73,11 @@ const BROWSER_CAUSES = new Set([
   DIAGNOSIS.brave,
 ]);
 
-// Every other cause: nothing at the frame's address said hello in time. A
+// Every other cause: nothing at the frame's address said hello in time, and
+// the address did not answer like a Console either (console-answer.js). A
 // deployment that does not route that address to the Console (a 404, often
 // one that refuses to be framed) looks the same from here as a Console that
-// is down or slow, so the words claim neither. An admin gets the address and
+// is down, so the words claim neither. An admin gets the address and
 // what to check there; anyone else is asked to tell their admin.
 const UNREACHABLE_TITLE = "Omega Console isn't reachable from this deployment";
 
@@ -74,8 +94,25 @@ const unreachableCopy = (where, admin) => ({
   body: admin ? unreachableAdminBody(where) : UNREACHABLE_MEMBER_BODY,
 });
 
-const diagnosisCopy = (where, admin) => (cause) =>
-  BROWSER_CAUSES.has(cause) ? undefined : unreachableCopy(where, admin);
+// The Console is there, and still did not load in all that time.
+const TOO_SLOW_COPY = {
+  title: "Omega Console is taking too long to load",
+  body: "Your connection may be slow, or part of the Console didn't arrive. Try again.",
+};
+
+const OPENING_CONSOLE = "Opening Omega Console…";
+
+// The opening panel once it takes long: nothing is wrong yet.
+const SLOW_COPY = {
+  note: "This is taking longer than usual.",
+  retry: "Try again",
+};
+
+const diagnosisCopy = (where, admin) => (cause) => {
+  if (BROWSER_CAUSES.has(cause)) return undefined;
+  if (cause === DIAGNOSIS.tooSlow) return TOO_SLOW_COPY;
+  return unreachableCopy(where, admin);
+};
 
 /**
  * @param {string | null} mintFailure  a MINT_STATE value, or null
@@ -89,10 +126,47 @@ export function consoleGateCopy(
   { src = DEFAULT_CONSOLE_SRC, admin = false } = {},
 ) {
   return {
-    connecting: "Opening Omega Console…",
+    connecting: OPENING_CONSOLE,
+    slow: SLOW_COPY,
     needsKey: MINT_FAILURE_COPY[mintFailure] || NEEDS_KEY_COPY,
     refused: REFUSED_COPY,
     diagnosis: diagnosisCopy(consoleAddress(src), admin === true),
+  };
+}
+
+// The words shown on the gate panel while a sign-in proxy session for this
+// site has expired. Built strictly from the shared sign-in constants so every
+// Omega surface uses the same wording.
+export const CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID =
+  "omega-console-sign-in-expired-reload";
+
+const SIGN_IN_EXPIRED_PANEL = Object.freeze({
+  title: SIGN_IN_EXPIRED_TITLE,
+  body: SIGN_IN_EXPIRED_DESCRIPTION,
+});
+
+/**
+ * Gate panel copy while a sign-in proxy session has expired: replaces every
+ * gate message (including browser causes) and button with the shared sign-in
+ * wording and a reload action, keeps the opening spinner label, and omits
+ * `slow` so the waiting note stays in place.
+ *
+ * @param {{ onReload?: () => void }} [options]
+ */
+export function consoleExpiredSignInCopy({ onReload } = {}) {
+  const reloadAction = {
+    label: SIGN_IN_EXPIRED_ACTION,
+    onClick: onReload,
+    testId: CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID,
+  };
+  return {
+    connecting: OPENING_CONSOLE,
+    checking: OPENING_CONSOLE,
+    waitingNote: SIGN_IN_EXPIRED_TITLE,
+    needsKey: SIGN_IN_EXPIRED_PANEL,
+    refused: SIGN_IN_EXPIRED_PANEL,
+    diagnosis: () => SIGN_IN_EXPIRED_PANEL,
+    action: () => reloadAction,
   };
 }
 
@@ -103,6 +177,17 @@ export const VIEWER_COPY = Object.freeze({
   check: "Check again",
   checking: "Checking…",
   still: "You're still a viewer in this workspace.",
+  failed:
+    "Future AGI couldn't check your access just now. Try again in a moment.",
+});
+
+// An operator, by the organization or the workspace role.
+export const OPERATOR_COPY = Object.freeze({
+  title: "Operators can't use Omega Console",
+  body: "Your role in this workspace is Operator. Ask a workspace owner or admin for member access, or switch to another workspace.",
+  check: "Check again",
+  checking: "Checking…",
+  still: "Your role in this workspace is still Operator.",
   failed:
     "Future AGI couldn't check your access just now. Try again in a moment.",
 });

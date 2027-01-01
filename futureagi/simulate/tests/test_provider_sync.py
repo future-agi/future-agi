@@ -387,7 +387,9 @@ class TestSyncWithoutSideRow:
             profile_document("vapi", "asst-1", _safe(VAPI), modality="voice"),
             at_connect=True,
         )
-        assert agent_versions.build_preflight(classic_agent, None)["ok"] is False
+        before = agent_versions.build_preflight(classic_agent, None)
+        # Not yet checked: v1 is checked when a build names it.
+        assert before["checks"][0]["status"] == "warning", before
 
         version = _sync(classic_agent, VAPI)
         with patch(NUDGE):

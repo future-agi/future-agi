@@ -402,42 +402,6 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
-def _redis_url_db(url: str) -> str:
-    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
-    no_query = re.sub(r"[?#].*$", "", url or "")
-    match = re.search(r"/([0-9]+)$", no_query)
-    return match.group(1) if match else "0"
-
-
-def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
-    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
-    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
-    consumer in every chart mode."""
-    failed = []
-    backend_redis_url = next(
-        (
-            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
-            for d in docs
-            if d["kind"] == "Deployment" and component(d) == "backend"
-        ),
-        None,
-    )
-    if not backend_redis_url:
-        return failed
-    expected_db = _redis_url_db(backend_redis_url)
-    for doc in docs:
-        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
-            continue
-        values = env_values(pod_spec(doc)["containers"][0])
-        actual_db = values.get("FI_AUTH_REDIS_DB")
-        if actual_db != expected_db:
-            failed.append(
-                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
-                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
-            )
-    return failed
-
-
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
@@ -494,6 +458,28 @@ def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[s
     return failed
 
 
+def gateway_grace_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """After shutdown_timeout the gateway still ends its open requests (up to
+    7 s), then settles credits and sends its logs and traces (up to 28 s).
+    With 10 s of room, the kubelet must not kill it before that."""
+    config_map = next(
+        (d for d in docs if d["kind"] == "ConfigMap" and component(d) == component(doc)),
+        None,
+    )
+    if config_map is None:
+        return []  # existingConfigMap: not ours to check
+    server = yaml.safe_load(config_map["data"]["config.yaml"]).get("server") or {}
+    timeout = re.fullmatch(r"(\d+)s", str(server.get("shutdown_timeout", "30s")))
+    if not timeout:
+        return [f"{where}: server.shutdown_timeout is not whole seconds"]
+    spec = pod_spec(doc)
+    grace = spec.get("terminationGracePeriodSeconds", 30)
+    needed = prestop_seconds(spec["containers"][0]) + int(timeout.group(1)) + 45
+    if grace < needed:
+        return [f"{where}: grace {grace} is less than preStop + shutdown_timeout + 45"]
+    return []
+
+
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
     """Spread constraints select their own component; worker grace periods
     cover the preStop sleep and the graceful shutdown; the exact-aggregation
@@ -535,6 +521,8 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
                     "sleep and the shutdown drain deadline"
                 )
             failed.extend(collector_volume_failures(where, doc, docs))
+        if own == "agentcc-gateway":
+            failed.extend(gateway_grace_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)
@@ -920,6 +908,15 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
                 failed.append(
                     f"{where}/{container['name']}: STARTUP_SCHEMA_GUARD_ENABLED must be true on the API Deployment only"
                 )
+            # The application shares what a pod may hold between its web
+            # processes, which it only knows from GRANIAN_WORKERS.
+            args = container.get("args") or []
+            if "--workers" in args:
+                processes = args[args.index("--workers") + 1]
+                if values.get("GRANIAN_WORKERS") != processes:
+                    failed.append(
+                        f"{where}/{container['name']}: GRANIAN_WORKERS is not its --workers {processes}"
+                    )
             if "NO_STARTUP_DB_MUTATIONS" not in values:
                 continue
             # Only the bootstrap job may change the databases.
@@ -1075,6 +1072,17 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
     executors = [
         d["metadata"]["name"] for d in workloads if component(d) == "code-executor"
     ]
+    # Ready only when an evaluation can run; and alive also with a module missing, which
+    # a new start does not bring.
+    for doc in workloads:
+        if component(doc) != "code-executor":
+            continue
+        for probe, path in (("readinessProbe", "/readyz"), ("livenessProbe", "/healthz")):
+            asks = containers(doc)[0].get(probe, {}).get("httpGet", {}).get("path")
+            if asks != path:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} {probe} must ask {path} (got {asks!r})"
+                )
     for executor in executors:
         expected = token_refs.get(executor)
         if not expected or None in expected:
@@ -1502,7 +1510,12 @@ def check_proxy_ca(docs: list[dict]) -> list[str]:
     """ci/proxy-ca.yaml: every Future AGI pod gets the proxy, and all but the
     frontend the CA bundle; the code sandbox gets neither."""
     failed = []
-    services = {d["metadata"]["name"] for d in docs if d["kind"] == "Service"}
+    # The post-upgrade job only resolves its own Services; nothing connects.
+    services = {
+        d["metadata"]["name"]
+        for d in docs
+        if d["kind"] == "Service" and component(d) != "post-upgrade"
+    }
     for doc in app_workloads(docs):
         comp = component(doc)
         where = f"proxy-ca: {doc['kind']} {doc['metadata']['name']}"
@@ -2061,6 +2074,42 @@ def check_all_components(docs: list[dict]) -> list[str]:
     return failed
 
 
+def check_postgres_idle_limit(name: str, docs: list[dict], bundled: bool) -> list[str]:
+    """The bootstrap job limits idle transactions on the bundled PostgreSQL's
+    database, and never on an external server. The bundled server's arguments
+    stay the released ones: a new default there restarts the database of every
+    install on upgrade."""
+    failed = []
+    for doc in docs:
+        if doc["kind"] == "StatefulSet" and component(doc) == "postgres":
+            args = containers(doc)[0]["args"]
+            if args != [
+                "postgres",
+                *("-c", "max_connections=300", "-c", "shared_buffers=256MB"),
+            ]:
+                failed.append(f"{name}: the bundled PostgreSQL's arguments are {args}")
+        if doc["kind"] != "Job":
+            continue
+        values = env_values(containers(doc)[0])
+        limited = bundled and component(doc) == "bootstrap"
+        for variable, expected in (
+            ("FI_BUNDLED_POSTGRES_IDLE_LIMIT", "database" if limited else None),
+            (
+                "PGOPTIONS",
+                "-c idle_in_transaction_session_timeout="
+                f"{doc['spec']['activeDeadlineSeconds']}s"
+                if bundled
+                else None,
+            ),
+        ):
+            if values.get(variable) != expected:
+                failed.append(
+                    f"{name}: Job {doc['metadata']['name']} sets {variable}="
+                    f"{values.get(variable)!r}, expected {expected!r}"
+                )
+    return failed
+
+
 def check_storage_bundled(name: str, docs: list[dict], bundled: bool) -> list[str]:
     """STORAGE_BUNDLED follows objectStorage.mode, never the backend: the app
     owns the bucket policy of the bundled MinIO only, not of an external one."""
@@ -2277,122 +2326,6 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
-# The trajectory store's variables: every default renders none of them.
-TRAJECTORY_VARS = (
-    "FI_TRAJECTORY_DEDUP_MODE",
-    "FI_TRAJECTORY_DEDUP_PROJECTS",
-    "FI_TRAJECTORY_MAX_REUSE_AGE",
-    "FI_BILL_DEDUPED_BYTES",
-    "FI_REDIS_TLS",
-    "FI_TRAJECTORY_STORE_READ_ENABLED",
-    "FI_TRAJECTORY_READ_PROBE_CLUSTER",
-    "FI_TRAJECTORY_CANARY_PROJECTS",
-    "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
-    "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
-)
-TRAJECTORY_PODS_SERVICE = "futureagi-fi-collector-pods"
-
-
-def check_trajectory_dormant(name: str, docs: list[dict]) -> list[str]:
-    """With the trajectory values unset, no container gets a trajectory
-    variable, the collector gets no Redis over TLS, and no Service is added."""
-    failed = []
-    for doc in (d for d in docs if d["kind"] in WORKLOADS):
-        for container in containers(doc):
-            extra = sorted(set(env_values(container)) & set(TRAJECTORY_VARS))
-            if extra:
-                failed.append(
-                    f"{name}: {doc['metadata']['name']}/{container['name']} sets {extra} by default"
-                )
-    if TRAJECTORY_PODS_SERVICE in by_name(docs, "Service"):
-        failed.append(f"{name}: renders {TRAJECTORY_PODS_SERVICE} with dedup off")
-    return failed
-
-
-def check_trajectory_redis_tls_dormant(name: str, docs: list[dict]) -> list[str]:
-    """Redis over TLS with dedup off: the collector stays without Redis, as
-    before (no quota or metering change)."""
-    collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
-    if collector is None:
-        return [f"{name}: no collector Deployment"]
-    (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
-    # env_values lists secret-backed variables too (value None).
-    present = sorted(
-        {"FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_PASSWORD", "FI_REDIS_TLS"}
-        & set(env_values(container))
-    )
-    if present:
-        return [f"{name}: collector gets {present} with Redis over TLS and dedup off"]
-    return []
-
-
-def check_trajectory(docs: list[dict]) -> list[str]:
-    """ci/trajectory.yaml: the dormant store this release ships, over external
-    Redis with TLS. What exists with dedup off renders (readMode auto, the probe
-    cluster, the billing kill switch); the dedup-only settings it also sets
-    render nothing."""
-    failed = []
-    collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
-    if collector is None:
-        return ["trajectory: no collector Deployment"]
-    (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
-    values = env_values(container)
-    # false is the billing kill switch, which the collector accepts with
-    # dedup off: a dropped false would bill dedup once it is turned on.
-    if values.get("FI_BILL_DEDUPED_BYTES") != "false":
-        failed.append(
-            f"trajectory: collector FI_BILL_DEDUPED_BYTES={values.get('FI_BILL_DEDUPED_BYTES')!r}, want 'false'"
-        )
-    # With dedup off the chart renders none of these (the collector refuses
-    # any FI_TRAJECTORY_DEDUP_MODE other than off, and any
-    # FI_TRAJECTORY_DEDUP_PROJECTS, at startup).
-    for key in (
-        "FI_TRAJECTORY_DEDUP_MODE",
-        "FI_TRAJECTORY_DEDUP_PROJECTS",
-        "FI_TRAJECTORY_MAX_REUSE_AGE",
-    ):
-        if key in values:
-            failed.append(
-                f"trajectory: collector sets {key}={values[key]!r} with dedup off"
-            )
-    # acceptCollectorRedisMetering alone gives the collector no Redis.
-    failed += check_trajectory_redis_tls_dormant("trajectory", docs)
-    python_want = {
-        # auto renders as auto: unset means readers off.
-        "FI_TRAJECTORY_STORE_READ_ENABLED": "auto",
-        "FI_TRAJECTORY_READ_PROBE_CLUSTER": "prod",
-    }
-    # The canary report reads the collectors' /healthz: off with dedup off.
-    python_absent = (
-        "FI_TRAJECTORY_CANARY_PROJECTS",
-        "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
-        "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
-    )
-    checked = 0
-    for doc in (d for d in app_workloads(docs) if is_python(d)):
-        for container in containers(doc):
-            values = env_values(container)
-            if "DJANGO_SETTINGS_MODULE" not in values:
-                continue
-            checked += 1
-            where = f"{doc['metadata']['name']}/{container['name']}"
-            for key, expected in python_want.items():
-                if values.get(key) != expected:
-                    failed.append(
-                        f"trajectory: {where} {key}={values.get(key)!r}, want {expected!r}"
-                    )
-            for key in python_absent:
-                if key in values:
-                    failed.append(
-                        f"trajectory: {where} sets {key}={values[key]!r} with dedup off"
-                    )
-    if not checked:
-        failed.append("trajectory: no Python container")
-    if TRAJECTORY_PODS_SERVICE in by_name(docs, "Service"):
-        failed.append(f"trajectory: renders {TRAJECTORY_PODS_SERVICE} with dedup off")
-    return failed
-
-
 def main() -> int:
     out = Path(sys.argv[1])
     compose = Path(sys.argv[3]) if sys.argv[2:3] == ["--compose"] else None
@@ -2446,6 +2379,13 @@ def main() -> int:
         failed += check_all_components(renders["all-components"])
     if "dockerhub-mirror" in renders:
         failed += check_dockerhub_mirror(renders["dockerhub-mirror"])
+    for render, bundled in (
+        ("bundled", True),
+        ("overrides", True),
+        ("external", False),
+    ):
+        if render in renders:
+            failed += check_postgres_idle_limit(render, renders[render], bundled)
     # ci/all-components.yaml is an external MinIO (backend minio, mode external).
     for render, bundled in (("bundled", True), ("all-components", False)):
         if render in renders:
@@ -2462,15 +2402,6 @@ def main() -> int:
     for render in ("bundled", "external", "local"):
         if render in renders:
             failed += check_defaults_opt_in(render, renders[render])
-    for render in ("bundled", "external", "local", "all-components", "cloud-aks"):
-        if render in renders:
-            failed += check_trajectory_dormant(render, renders[render])
-    # Redis over TLS (ci/all-components.yaml, examples/cloud/aks.yaml).
-    for render in ("all-components", "cloud-aks"):
-        if render in renders:
-            failed += check_trajectory_redis_tls_dormant(render, renders[render])
-    if "trajectory" in renders:
-        failed += check_trajectory(renders["trajectory"])
     for render, check in (
         ("enterprise", check_enterprise),
         ("license-legacy", check_license_legacy),

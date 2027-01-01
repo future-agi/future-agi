@@ -92,6 +92,56 @@ describe("sourceRows", () => {
     expect(rows["Lives in"].value).toBe("Phone");
   });
 
+  it.each([
+    ["http", "HTTP"],
+    ["sse", "SSE"],
+    ["websocket", "WebSocket"],
+  ])("names how a chat endpoint on %s is talked to", (served, label) => {
+    const chat = mapVersionDetail({
+      ...HOSTED_VERSION_DETAIL,
+      chat_transport: served,
+    });
+    const rows = byLabel(
+      sourceRows(factsOf({ source: "chat_endpoint" }, chat), { isCode: false }),
+    );
+    expect(rows.Transport.value).toBe(label);
+  });
+
+  it("has no transport for an agent that isn't a chat endpoint", () => {
+    const rows = byLabel(
+      sourceRows(factsOf(agent, version), { isCode: false }),
+    );
+    expect(rows.Transport).toBeUndefined();
+  });
+
+  it("shows a chat endpoint agent saved as others as living in Chat endpoint", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          { source: "chat_endpoint" },
+          {
+            config: {
+              provider: "others",
+              websocket_url: "https://agent.acme.test/v1/chat/completions",
+            },
+          },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("Chat endpoint");
+  });
+
+  it("shows a build-made http agent as living in Chat endpoint", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf({ source: "chat_endpoint" }, { config: { provider: "http" } }),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("Chat endpoint");
+  });
+
   it("reads where a hosted agent lives and what we read it with", () => {
     const rows = byLabel(
       sourceRows(factsOf(agent, version), { isCode: false }),
@@ -379,7 +429,7 @@ describe("storedAgentRows", () => {
     const rows = byLabel(
       storedAgentRows({
         ...details,
-        agent: { ...details.agent, behaviour },
+        agent: { ...details.agent, behaviour, flow_entry: "main" },
       }),
     );
     expect(rows.Prompt).toBeUndefined();
@@ -387,6 +437,7 @@ describe("storedAgentRows", () => {
     expect(rows["Agents · 2"].flow).toEqual({
       behaviour,
       gaps: ["flow_not_described"],
+      flowEntry: "main",
     });
     expect(rows.Gaps.value).toBe("None");
   });
@@ -671,7 +722,9 @@ describe("storedAgentRows", () => {
     );
     expect(allBound["Tools · 2"].flags).toBeUndefined();
     expect(nullBinding["Tools · 2"].flags).toBeUndefined();
-    expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
+    expect(
+      byLabel(storedAgentRows(details))["Tools · 2"].flags,
+    ).toBeUndefined();
   });
 });
 

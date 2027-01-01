@@ -70,10 +70,9 @@ func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 // org/static guardrails. They are immutable projections, never wire remediation.
 func selectedCheckInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 	input := checkInput(rc, withResponse)
-	input.InspectionOnly = rc.GuardrailInspectionOnly || rc.GuardrailRequest != nil || rc.Request == nil || (withResponse && rc.GuardrailResponse != nil)
-	if rc.SelectedGuardrailRequest != nil {
-		input.Request = rc.SelectedGuardrailRequest
-		input.InspectionOnly = true
+	input.InspectionOnly = readsProjection(rc, withResponse)
+	if rc.SelectedGuardrailRequest() != nil {
+		input.Request = rc.SelectedGuardrailRequest()
 	} else if rc.GuardrailRequest != nil {
 		// Match inspectionPayload's projection precedence, not the legacy
 		// carrier-first working view inherited from checkInput.
@@ -81,28 +80,44 @@ func selectedCheckInput(rc *models.RequestContext, withResponse bool) *CheckInpu
 	}
 	if withResponse && rc.SelectedGuardrailResponse != nil {
 		input.Response = rc.SelectedGuardrailResponse
-		input.InspectionOnly = true
 	}
 	return input
+}
+
+// readsProjection says whether key policies read something other than the request, and
+// the answer, that the handler holds. It asks for the selected view last: a request that
+// goes out as it was written does not need the view for this.
+func readsProjection(rc *models.RequestContext, withResponse bool) bool {
+	return rc.GuardrailInspectionOnly || rc.GuardrailRequest != nil || rc.Request == nil ||
+		withResponse && (rc.GuardrailResponse != nil || rc.SelectedGuardrailResponse != nil) ||
+		rc.SelectedGuardrailRequest() != nil
 }
 
 // Capture native inspection content before legacy org/static remediators update
 // their working projection. Those rewrites never change the native wire body.
 // Copy even an explicit selected view: its parameters may alias the legacy view.
 // Rebind existing completeness evidence to the owned copy, but never create it
-// for an incomplete, stale or unsupported payload.
+// for an incomplete, stale or unsupported payload, nor for a key without a policy.
+// A request's view that nothing has read yet is copied when it is made.
 func preserveSelectedProjection(rc *models.RequestContext, stage Stage) {
-	input := selectedCheckInput(rc, stage == StagePost)
-	if !input.InspectionOnly {
+	if stage == StagePost {
+		copySelectedProjection(rc, stage)
+		return
+	}
+	rc.AfterSelectedGuardrailRequest(func() { copySelectedProjection(rc, stage) })
+}
+
+func copySelectedProjection(rc *models.RequestContext, stage Stage) {
+	if !readsProjection(rc, stage == StagePost) {
 		return
 	}
 	payload := inspectionPayload(rc, stage)
-	complete := rc.Inspection.IsComplete(inspectionStage(stage), payload)
+	complete := !rc.KeyHasNoPolicy() && rc.Inspection.IsComplete(inspectionStage(stage), payload)
 	snapshot := &CheckInput{}
 	if stage == StagePost {
-		snapshot.Response = input.Response
+		snapshot.Response, _ = payload.(*models.ChatCompletionResponse)
 	} else {
-		snapshot.Request = input.Request
+		snapshot.Request, _ = payload.(*models.ChatCompletionRequest)
 	}
 	owned, err := cloneCheckInput(snapshot)
 	if err != nil {
@@ -116,7 +131,7 @@ func preserveSelectedProjection(rc *models.RequestContext, stage Stage) {
 	if stage == StagePost {
 		rc.SelectedGuardrailResponse = owned.Response
 	} else {
-		rc.SelectedGuardrailRequest = owned.Request
+		rc.SetSelectedGuardrailRequest(owned.Request)
 	}
 	if complete {
 		rc.Inspection.Complete(inspectionStage(stage), inspectionPayload(rc, stage))
@@ -124,6 +139,12 @@ func preserveSelectedProjection(rc *models.RequestContext, stage Stage) {
 }
 
 type selectedTextCheck struct{ Guardrail }
+
+// ComputesOnly is true when the check inside only computes: the view is computed too.
+func (g selectedTextCheck) ComputesOnly() bool {
+	c, ok := g.Guardrail.(ComputingChecker)
+	return ok && c.ComputesOnly()
+}
 
 func (g selectedTextCheck) Check(ctx context.Context, input *CheckInput) *CheckResult {
 	view, err := selectedTextView(input, g.Stage(), selectedTextJoinFor(g.Guardrail))

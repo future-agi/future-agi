@@ -7,6 +7,7 @@ import os
 
 import pytest
 from django.core.cache import cache
+from rest_framework.test import APIClient
 
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -15,6 +16,20 @@ from tfc.middleware.workspace_context import (
 from tfc.temporal.testing import temporal_test_server_options  # noqa: F401
 
 TEST_INTEGRATION_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+
+@pytest.fixture
+def dollar_credit_client(monkeypatch):
+    """Every API client of the test counts credits in $1.00, as the web app does; a
+    request that names another unit keeps it."""
+    base_environ = APIClient._base_environ
+    monkeypatch.setattr(
+        APIClient,
+        "_base_environ",
+        lambda self, **request: base_environ(
+            self, **{"HTTP_X_FI_CREDIT_UNIT": "usd_1", **request}
+        ),
+    )
 
 
 @pytest.fixture(autouse=True)

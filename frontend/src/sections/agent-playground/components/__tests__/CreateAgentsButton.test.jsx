@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import CreateAgentsButton from "../CreateAgentsButton";
 import { BUILD_ENVIRONMENT_PATH, CONNECT_AGENT_PATH } from "../../agentsTabs";
 
@@ -40,6 +41,11 @@ const openMenu = () =>
 
 describe("CreateAgentsButton", () => {
   beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockNavigate.mockReset();
     mockCreateGraph.mockReset();
     mockAvailability.current = { data: { readingEnabled: true } };
@@ -110,5 +116,40 @@ describe("CreateAgentsButton", () => {
     expect(
       screen.getByText("Connect agents").closest("li"),
     ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("disables only Connect agents when the user can't connect agents", async () => {
+    renderButton({ canCreatePlayground: true, canConnect: false });
+    openMenu();
+    expect(screen.getByText("Playground").closest("li")).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    const connectItem = screen.getByText("Connect agents").closest("li");
+    expect(connectItem).toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseOver(connectItem.parentElement);
+    expect(
+      await screen.findByText("You don't have permission to connect agents."),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("locks the top-level New agent button with ViewerLock when neither option is permitted", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    renderButton({ canCreatePlayground: false, canConnect: false });
+    const button = screen.getByRole("button", { name: /new agent/i });
+    expect(button).toBeDisabled();
+    fireEvent.mouseOver(button.parentElement);
+    expect(
+      await screen.findByText(
+        "You don't have permission to create or connect agents.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(screen.queryByText("Connect agents")).toBeNull();
   });
 });

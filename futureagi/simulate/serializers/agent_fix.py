@@ -86,6 +86,7 @@ from simulate.serializers.agent_epoch_constraints import (
 )
 from simulate.serializers.harness_environment import HarnessVersionPersonSerializer
 from simulate.services.harness_environment import environment_name
+from simulate.services.run_limit_unit import CREDIT_UNIT_HELP, shown_credit_places
 
 
 class CreditsField(serializers.FloatField):
@@ -94,7 +95,7 @@ class CreditsField(serializers.FloatField):
     def to_representation(self, value):
         if value is None:
             return None
-        return round(float(value), 2)
+        return round(float(value), shown_credit_places())
 
 
 class AgentFixLaunchSerializer(serializers.Serializer):
@@ -119,7 +120,7 @@ class AgentFixLaunchSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=512), required=False, default=list
     )
     # The fix's limit in credits; it covers the engine's model calls and the check runs.
-    budget_credits = BudgetCreditsField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    budget_credits = BudgetCreditsField()
     # Left out, the fix gets the run's launch-options defaults.max_minutes.
     max_minutes = serializers.IntegerField(
         min_value=1, max_value=MAX_MINUTES_MAX, required=False
@@ -579,7 +580,7 @@ class AgentFixCandidateSerializer(serializers.ModelSerializer):
         ]
         if not values:
             return None
-        return round(sum(values), 2)
+        return round(sum(values), shown_credit_places())
 
     @swagger_serializer_method(serializer_or_field=AgentFixOverrideSerializer)
     def get_override(self, candidate: AgentFixCandidate) -> dict:
@@ -1309,9 +1310,7 @@ class AgentFixNotifyResponseSerializer(serializers.Serializer):
 
 
 class AgentFixContinueSerializer(serializers.Serializer):
-    budget_credits = BudgetCreditsField(
-        min_value=1, max_value=BUDGET_CREDITS_MAX, required=False, allow_null=True
-    )
+    budget_credits = BudgetCreditsField(required=False, allow_null=True)
     extra_minutes = serializers.IntegerField(
         min_value=1, max_value=MAX_MINUTES_MAX, required=False, allow_null=True
     )
@@ -1704,12 +1703,10 @@ class _OutsideAttemptFields(serializers.Serializer):
         child=serializers.CharField(max_length=512), required=False
     )
     budget_credits = BudgetCreditsField(
-        min_value=1,
-        max_value=BUDGET_CREDITS_MAX,
         required=False,
         help_text=f"The attempt's limit in credits. Left out, the attempt's hold × "
-        f"{BUDGET_HEADROOM}, capped at {BUDGET_CREDITS_MAX:,} credits. Its hold is the "
-        "most its check runs can hold at once.",
+        f"{BUDGET_HEADROOM}, capped at ${BUDGET_CREDITS_MAX:,}. Its hold is the "
+        f"most its check runs can hold at once. {CREDIT_UNIT_HELP}",
     )
 
 

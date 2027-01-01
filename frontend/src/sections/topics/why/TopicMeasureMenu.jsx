@@ -16,7 +16,11 @@ import {
 } from "src/sections/projects/runPermission";
 import { SelectText } from "./CompareMenu";
 import { MEASURE_MENU_TITLE } from "./MeasureMenu";
+import MenuSearch from "./MenuSearch";
+import { askMeasureRequest, useAskMeasures } from "./askMeasures";
 import {
+  ASK_ANSWER,
+  menuMatch,
   metricLabel,
   topicExplanationRequest,
   topicMeasureName,
@@ -32,10 +36,16 @@ import { useStartAndOpen, useTopicMeasureCatalog } from "./whyTopics";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
+// The catalog's group of built-in numbers, headed as the design's menu
+// heads them.
+const BUILT_IN = "builtin";
+const MEASURES_GROUP = "Measures";
+
 /**
  * The number a topic's explanation explains, as its Measure names it: the
  * measure by its own name ("Escalation rate"), the topic being Scope's.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function topicMeasureValue(explanation) {
   return (
     topicMeasureName(explanation?.request) ||
@@ -51,21 +61,37 @@ function TopicMeasureList({
   onClose,
   onPick,
 }) {
+  const [query, setQuery] = useState("");
   const metric = explanation.request?.metric ?? {};
   const catalog = useTopicMeasureCatalog(projectId, metric.lens);
+  const ask = useAskMeasures(projectId);
+  const questions = ask.measures.filter((option) =>
+    menuMatch(option.label, query),
+  );
   const options = topicMeasureOptions(catalog.data, {
     report: isText(metric.run_id),
   });
+  // The search filters the measures; a group with none left shows no
+  // subheader.
+  const matched = options.filter((option) => menuMatch(option.label, query));
   // One subheader per catalog group, as Topics' own Measure menu has.
   const items = [];
   let group = null;
-  options.forEach((option) => {
+  matched.forEach((option) => {
     if (option.group !== group) {
       group = option.group;
       if (group) {
         items.push(
-          <ListSubheader key={`group-${option.groupId || group}`}>
-            {group}
+          <ListSubheader
+            key={`group-${option.groupId || group}`}
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            {/* The design heads the built-in numbers "Measures". */}
+            {option.groupId === BUILT_IN ? MEASURES_GROUP : group}
           </ListSubheader>,
         );
       }
@@ -87,10 +113,13 @@ function TopicMeasureList({
       open
       anchorEl={anchorEl}
       onClose={onClose}
+      // The search box takes the focus; the arrow keys reach the items.
+      autoFocus={false}
       anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
       transformOrigin={{ vertical: "top", horizontal: "left" }}
       MenuListProps={{ "aria-label": MEASURE_MENU_TITLE }}
     >
+      <MenuSearch value={query} onChange={setQuery} label="Search numbers..." />
       {catalog.isPending && <MenuItem disabled>Loading measures</MenuItem>}
       {catalog.isError && (
         <MenuItem disabled>Couldn&apos;t load measures</MenuItem>
@@ -98,7 +127,52 @@ function TopicMeasureList({
       {catalog.isSuccess && options.length === 0 && (
         <MenuItem disabled>No measures to explain</MenuItem>
       )}
+      {query && options.length > 0 && matched.length === 0 && (
+        <MenuItem disabled>No measures match</MenuItem>
+      )}
       {items}
+      {/* Evals, even with none: why there is nothing to pick. */}
+      {catalog.isSuccess &&
+        !query &&
+        !isText(metric.run_id) &&
+        !options.some((option) => option.groupId === "evals") && [
+          <ListSubheader
+            key="evals-group"
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            Evals
+          </ListSubheader>,
+          <MenuItem
+            key="evals-none"
+            disabled
+            data-testid="why-measure-no-evals"
+          >
+            <Typography variant="s1">No evals score this topic yet</Typography>
+          </MenuItem>,
+        ]}
+      {/* The project's recent Ask questions, explained over these days. */}
+      {questions.length > 0 && (
+        <ListSubheader
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+        >
+          Ask questions
+        </ListSubheader>
+      )}
+      {questions.map((option) => (
+        <MenuItem
+          key={option.id}
+          data-testid="why-measure-ask"
+          onClick={() => onPick(option)}
+        >
+          <Typography variant="s1" noWrap>
+            {option.label}
+          </Typography>
+        </MenuItem>
+      ))}
     </Menu>
   );
 }
@@ -127,6 +201,16 @@ export default function TopicMeasureMenu({
     close();
     // One start at a time, Scope's and Compare's included.
     if (busy || option.id === metric.id) return;
+    if (option.type === ASK_ANSWER) {
+      // An Ask question's answer, over the same days: a number of the
+      // project, not of this topic.
+      start(askMeasureRequest(explanation, option), {
+        topic: false,
+        name: option.label,
+        lens: null,
+      });
+      return;
+    }
     start(
       topicExplanationRequest(explanation, { measureId: option.id }),
       subjectHint(explanation),

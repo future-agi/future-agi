@@ -1,14 +1,14 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://docs.together.ai/reference/complete",
-    "sha256": "1f8e369f2acf5893db455ef59a3f71bcfba72fc971406d7f5452e7738d7d5081"
+    "url": "https://docs.together.ai/openapi.yaml",
+    "sha256": "77613d5006fa1606c17c10a01a536cdbde263e799fda4a48d204dbc030be2a02"
   },
   "tools": [
     {
       "name": "list_models",
       "title": "List Together AI models",
-      "description": "List serverless and dedicated open-weight models hosted on Together AI.",
+      "description": "List available Together AI serverless and dedicated models.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -22,9 +22,34 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "x-origin": "https://api.together.ai",
         "additionalProperties": false,
-        "x-origin": "https://api.together.xyz"
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_files",
+      "title": "List Together AI files",
+      "description": "List uploaded files in your Together AI workspace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.together.ai",
+        "additionalProperties": false,
+        "properties": {}
       },
       "response": {
         "maxBytes": 65536
@@ -32,8 +57,8 @@
     },
     {
       "name": "create_chat_completion",
-      "title": "Run Together AI chat completion",
-      "description": "Run open-weight LLM chat completions on Together AI.",
+      "title": "Create Together AI chat completion",
+      "description": "Generate a chat completion via Together AI POST /v1/chat/completions.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -47,25 +72,41 @@
       },
       "inputSchema": {
         "type": "object",
+        "x-origin": "https://api.together.ai",
+        "additionalProperties": false,
         "properties": {
-          "model": {
-            "type": "string",
-            "description": "Together model slug"
-          },
-          "messages": {
-            "type": "array",
-            "description": "Message turns",
-            "items": {
-              "type": "object"
+          "body": {
+            "type": "object",
+            "description": "Chat completion payload with model and messages array.",
+            "additionalProperties": false,
+            "required": [
+              "model",
+              "messages"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "description": "Together model ID."
+              },
+              "messages": {
+                "type": "array",
+                "description": "Chat messages.",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "max_tokens": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768,
+                "description": "Maximum tokens to generate."
+              }
             }
           }
         },
-        "additionalProperties": false,
         "required": [
-          "model",
-          "messages"
-        ],
-        "x-origin": "https://api.together.xyz"
+          "body"
+        ]
       },
       "response": {
         "maxBytes": 65536
@@ -74,7 +115,7 @@
     {
       "name": "rerank_documents",
       "title": "Rerank documents via Together AI",
-      "description": "Rerank RAG candidate passages via Together AI POST /v1/rerank.",
+      "description": "Rerank candidate documents against a search query via Together AI POST /v1/rerank.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -88,61 +129,46 @@
       },
       "inputSchema": {
         "type": "object",
+        "x-origin": "https://api.together.ai",
+        "additionalProperties": false,
         "properties": {
-          "model": {
-            "type": "string",
-            "description": "Reranker model slug"
-          },
-          "query": {
-            "type": "string",
-            "description": "Query text"
-          },
-          "documents": {
-            "type": "array",
-            "description": "Candidate documents",
-            "items": {
-              "type": "string"
+          "body": {
+            "type": "object",
+            "description": "Rerank payload with model, query, and documents.",
+            "additionalProperties": false,
+            "required": [
+              "model",
+              "query",
+              "documents"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "description": "Rerank model ID."
+              },
+              "query": {
+                "type": "string",
+                "description": "Query string."
+              },
+              "documents": {
+                "type": "array",
+                "description": "Documents to rerank.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "top_n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "description": "Top results to return."
+              }
             }
-          },
-          "top_n": {
-            "type": "integer",
-            "description": "Top N",
-            "minimum": 1,
-            "maximum": 100
           }
         },
-        "additionalProperties": false,
         "required": [
-          "model",
-          "query",
-          "documents"
-        ],
-        "x-origin": "https://api.together.xyz"
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "list_fine_tunes",
-      "title": "List Together AI fine-tuning jobs",
-      "description": "List LoRA and full fine-tuning jobs in Together AI.",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "posture": "auto",
-      "operation": {
-        "method": "GET",
-        "path": "/v1/fine-tunes"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false,
-        "x-origin": "https://api.together.xyz"
+          "body"
+        ]
       },
       "response": {
         "maxBytes": 65536

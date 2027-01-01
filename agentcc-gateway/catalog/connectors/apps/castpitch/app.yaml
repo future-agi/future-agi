@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: castpitch
+version: 1.0.0
+name: CastPitch MCP Server
+description: Search spoken podcast transcripts, discover beat journalists, and verify booking emails.
+vendor:
+  name: CastPitch MCP Server
+  domains:
+  - castpitch.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://castpitch.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://castpitch.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

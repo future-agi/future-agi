@@ -99,15 +99,18 @@ type requestState struct {
 	requestHold               *requestHold
 	providerHold              *ProviderHold
 	providerRejectionRecorded bool
+	chargesKey                bool // the key's own token limit counts what the call uses
+	keyLeft                   int  // what was left of it before
+	showsKey                  bool // and is in the headers: no other token limit holds
 }
 
 type requestHold struct {
 	plugin          *Plugin
 	tpmKeys         []string
 	estimate        int64
-	window          int64
-	tpmLocal        bool
-	remaining       int64
+	byEstimate      bool // the call had to fit first (tenant.RateLimitConfig.AdmitsByEstimate)
+	decision        redisstate.LimitDecision
+	remaining       int64 // after estimate: below 0 when that is more than was left
 	setKeyTokenMeta bool
 
 	leaseKeys     []string
@@ -176,13 +179,15 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 			return
 		}
 		delta := int64(0)
-		if used, known := usedTokens(rc); known {
+		if !h.byEstimate && unmeasuredCompletion(rc) {
+			delta = 0
+		} else if used, known := usedTokens(rc); known {
 			delta = used - h.estimate
 		} else if shouldRefundEstimate(rc, fromPostPlugin) {
 			delta = -h.estimate
 		}
 		if delta != 0 {
-			h.plugin.multi.Settle(h.tpmKeys, h.window, delta, h.tpmLocal)
+			h.plugin.multi.Settle(h.tpmKeys, h.decision, delta)
 		}
 		if rc != nil {
 			remaining := h.remaining - delta
@@ -198,23 +203,32 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 	})
 }
 
+// unmeasuredCompletion reports whether a stream of /v1/completions ended without any usage of
+// its provider, as one of OpenAI does when its client leaves: its count is an estimate of
+// what came until then. v1.68 had none there. What such a stream held stays counted, unless
+// each call has to fit first. One whose provider reported a part settles on its usage:
+// Anthropic reports the prompt at the start.
+func unmeasuredCompletion(rc *models.RequestContext) bool {
+	return rc != nil && rc.EndpointType == "completion" && rc.IsStream && rc.Flags.NoUsageReported
+}
+
 // shouldRefundEstimate reports whether a pre-request TPM reservation with no
 // recorded actual usage should be refunded. Any counted request without an
-// upstream response refunds unless it completed cleanly on a non-response
-// native pass-through endpoint (genai_embed, anthropic_count_tokens,
-// genai_count_tokens) with no errors or timeout.
+// upstream response refunds unless it completed cleanly on the non-response
+// native pass-through endpoint that uses tokens (genai_embed) with no errors
+// or timeout. A token count reserves nothing (estimateTokens).
 func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
 	if rc == nil {
 		return true
 	}
-	if rc.Response != nil || rc.EmbeddingResponse != nil {
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ProviderUsage != nil || rc.WithheldUsage != nil {
 		return false
 	}
 	if !fromPostPlugin || len(rc.Errors) > 0 || rc.Flags.Timeout {
 		return true
 	}
 	switch rc.EndpointType {
-	case "genai_embed", "anthropic_count_tokens", "genai_count_tokens":
+	case "genai_embed":
 		if rc.Metadata != nil {
 			if code, err := strconv.Atoi(rc.Metadata[models.ResponseStatusMetadataKey]); err == nil && code >= 400 {
 				return true
@@ -296,9 +310,11 @@ func isCountedEndpoint(rc *models.RequestContext) bool {
 	}
 }
 
-// resolveOrgConfig returns the active RateLimitConfig for orgID on counted
-// endpoints, reading live from tenantStore when wired and falling back to
-// legacy handler-stamped metadata for isolated unit tests.
+// resolveOrgConfig returns the active RateLimitConfig for orgID, reading live from
+// tenantStore when wired and falling back to legacy handler-stamped metadata for
+// isolated unit tests. On an endpoint that the section does not count, or not with
+// all of its limits, it is the config without them and not nil: the limits of a key
+// itself then count there where they do on the others.
 func (p *Plugin) resolveOrgConfig(rc *models.RequestContext, orgID string) *tenant.RateLimitConfig {
 	if orgID == "" {
 		return nil
@@ -308,19 +324,22 @@ func (p *Plugin) resolveOrgConfig(rc *models.RequestContext, orgID string) *tena
 	p.mu.RUnlock()
 
 	if store != nil {
-		if !isCountedEndpoint(rc) {
-			return nil
-		}
 		if orgCfg := store.Get(orgID); orgCfg != nil && orgCfg.RateLimiting != nil && orgCfg.RateLimiting.Enabled {
-			if orgCfg.RateLimiting.HasAnyLimits() {
-				return orgCfg.RateLimiting
+			rl := orgCfg.RateLimiting
+			switch {
+			case !rl.HasAnyLimits():
+				return nil
+			case !isCountedEndpoint(rc):
+				return rl.ForRoutesNotCounted()
+			case rc.EndpointType == "embedding":
+				return rl.ForEmbeddings()
 			}
-			return nil
+			return rl
 		}
 		// When tenantStore is present and has an explicit entry without enabled
 		// limits, still honor handler-stamped metadata only if no tenant entry
 		// existed (e.g. mixed unit tests).
-		if store.Get(orgID) != nil {
+		if store.Get(orgID) != nil || !isCountedEndpoint(rc) {
 			return nil
 		}
 	}
@@ -427,22 +446,26 @@ func keyLookupKeys(rc *models.RequestContext) []string {
 }
 
 // requestUserID resolves the explicit user ID for rate limiting (explicit-user):
-// agent context UserID (x-agentcc-user-id / metadata.agent.user_id), else
-// explicit x-agentcc-user-id / x-agentcc-user request header (so Anthropic
-// Messages, Gemini /v1beta, Completions, and Responses support it uniformly),
-// else the body's user (rc.UserID). Never falls back to implicit auth_key_owner
-// unless the body explicitly named it.
-func requestUserID(rc *models.RequestContext) string {
+// agent context UserID (x-agentcc-user-id / metadata.agent.user_id), which chat
+// completions have, else the body's user (rc.UserID). byHeader also reads the
+// x-agentcc-user-id / x-agentcc-user request header, before the body's user, so
+// that Anthropic Messages, Gemini /v1beta, Completions, and Responses support it
+// uniformly; per_user_rpm alone never did. Never falls back to implicit
+// auth_key_owner unless the body explicitly named it.
+func requestUserID(rc *models.RequestContext, byHeader bool) string {
 	if rc.Agent.UserID != "" {
 		return rc.Agent.UserID
 	}
-	if rc.RequestHeaders != nil {
+	if byHeader && rc.RequestHeaders != nil {
 		if v := strings.TrimSpace(rc.RequestHeaders.Get("x-agentcc-user-id")); v != "" {
 			return v
 		}
 		if v := strings.TrimSpace(rc.RequestHeaders.Get("x-agentcc-user")); v != "" {
 			return v
 		}
+	}
+	if rc.EmbeddingRequest != nil {
+		return rc.EmbeddingRequest.User // rc.UserID is the key's owner there
 	}
 	u := rc.UserID
 	if u != "" && u == rc.Metadata["auth_key_owner"] && !bodyNamesUser(rc, u) {
@@ -453,13 +476,7 @@ func requestUserID(rc *models.RequestContext) string {
 
 // bodyNamesUser reports whether the request body's own user field is u.
 func bodyNamesUser(rc *models.RequestContext, u string) bool {
-	switch {
-	case rc.Request != nil:
-		return rc.Request.User == u
-	case rc.EmbeddingRequest != nil:
-		return rc.EmbeddingRequest.User == u
-	}
-	return false
+	return rc.Request != nil && rc.Request.User == u
 }
 
 // requestModels returns the model names counted for this request: the requested
@@ -490,9 +507,184 @@ func requestModels(rc *models.RequestContext) ([2]string, int) {
 	return out, n
 }
 
-// processKeyOnlyLimits enforces config-file key limits (rate_limit_rpm and
-// rate_limit_tpm) through MultiLimiter so key-level TPM is shared in Redis
-// across replicas and emits x-ratelimit-*-tokens headers.
+// modelsNamed are the names that per_model_rpm alone counts, each with a count of its own:
+// the one that the request sent, which the handler stamped before an alias of the
+// organization changed it, and the one that a routing override put in its place.
+func modelsNamed(rc *models.RequestContext) []string {
+	sent := rc.Model
+	if v := rc.Metadata[metaPerModelRPM]; v != "" && !callerSupplied(rc, metaPerModelRPM) {
+		var stamped map[string]int64
+		if json.Unmarshal([]byte(v), &stamped) == nil && len(stamped) == 1 && stamped[sent] == 0 {
+			for name := range stamped {
+				sent = name
+			}
+		}
+	}
+	if sent == "" {
+		return nil
+	}
+	if routed := rc.RoutedModel; routed != "" && routed != rc.Model && routed != sent {
+		return []string{sent, routed}
+	}
+	return []string{sent}
+}
+
+// scopeProviderModel is the scope of the counts of a provider and a model
+// together. They are apart from those of the names that requests send: the name
+// "openai/gpt-4o" can also be a model of OpenRouter.
+const scopeProviderModel = "provider_model"
+
+// modelCount is one count that a request takes a place in, and its limits.
+type modelCount struct {
+	scope, name string
+	limits      tenant.RateLimitBucket
+}
+
+// limitKinds are the limits of a bucket. Each is looked up by itself: an entry that
+// sets one of them does not hide the others from the next entry.
+var limitKinds = []func(*tenant.RateLimitBucket) *int{
+	func(b *tenant.RateLimitBucket) *int { return &b.RPM },
+	func(b *tenant.RateLimitBucket) *int { return &b.TPM },
+	func(b *tenant.RateLimitBucket) *int { return &b.RPS },
+	func(b *tenant.RateLimitBucket) *int { return &b.MaxConcurrent },
+}
+
+// modelCounts are the counts of a request for the model sent. variant is the
+// ending that routing cut off the name (gpt-4o:floor), "" for a name it kept
+// whole. The name without it counts, but a limit that is set for the name with
+// the ending holds instead, with a count of its own. listed gives the providers
+// that list a model under the very name given.
+func modelCounts(rl *tenant.RateLimitConfig, sent, providerID, variant string, listed func(model string) []string) []modelCount {
+	defaults := rl.EffectiveDefaultBucket(tenant.RateLimitScopeModel)
+	whole, cut := strings.CutSuffix(sent, ":"+variant)
+	if variant == "" || !cut {
+		return countsOfName(rl, sent, providerID, defaults, listed)
+	}
+	out := countsOfName(rl, sent, providerID, tenant.RateLimitBucket{}, listed)
+	withEnding := len(out)
+	for _, c := range countsOfName(rl, whole, providerID, defaults, listed) {
+		for _, kind := range limitKinds {
+			if slices.ContainsFunc(out[:withEnding], func(o modelCount) bool { return *kind(&o.limits) > 0 }) {
+				*kind(&c.limits) = 0
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// countsOfName are the counts of a request that names its model sent. The provider
+// and the model together have one, however the request names the model: gpt-4o and
+// openai/gpt-4o, sent to providerID "openai", share it, and azure/gpt-4o has its
+// own. A name sent without the provider also has the count of that name, whichever
+// provider serves it. Only providerID, the provider the request is routed to, is
+// read as a prefix: deepseek/deepseek-r1 on OpenRouter is a name without its
+// provider.
+//
+// The limit of the shared count is the one set for the full name, else the one of
+// the plain name, else the default. A name that has a limit of its own keeps it:
+// where both have one, requests with the plain name have theirs and a count apart.
+func countsOfName(rl *tenant.RateLimitConfig, sent, providerID string, defaults tenant.RateLimitBucket, listed func(model string) []string) []modelCount {
+	plain := sent
+	if id, rest, ok := strings.Cut(sent, "/"); ok && rest != "" && strings.EqualFold(id, providerID) {
+		plain = rest
+	}
+	bare := plain == sent
+	ofPlain := bucketOr(rl.Models[plain], tenant.RateLimitBucket{})
+	if providerID == "" {
+		return []modelCount{{tenant.RateLimitScopeModel, plain, bucketOr(&ofPlain, defaults)}}
+	}
+	full := providerModelName(providerID, plain)
+	ofFull := fullNameLimits(rl.Models, providerID, plain)
+	shared := modelCount{scopeProviderModel, full, ofFull}
+	byName := modelCount{scope: tenant.RateLimitScopeModel, name: plain, limits: ofPlain}
+	if !bare {
+		byName = modelCount{scope: tenant.RateLimitScopeModel, name: full}
+	}
+	if !ofFull.IsZero() && ofAnotherProvider(listed, providerID, plain) {
+		// The limit is that of the other provider's model. It holds for the
+		// requests that send this very name.
+		shared.limits = tenant.RateLimitBucket{}
+		if !bare {
+			byName.limits = ofFull
+		}
+	}
+	for _, kind := range limitKinds {
+		s, n, general := kind(&shared.limits), kind(&byName.limits), *kind(&defaults)
+		switch {
+		case *n > 0 && (*s > 0 || !bare): // the name has its own limit
+			*s = 0
+		case *s > 0: // the full name's holds for both
+		case *kind(&ofPlain) > 0:
+			*s = *kind(&ofPlain)
+		default:
+			*s = general
+			if bare {
+				*n = general
+			}
+		}
+	}
+	return []modelCount{shared, byName}
+}
+
+// providerModelName is the name that a provider and a model count under together.
+// The letter case of the provider does not matter in a request, nor here.
+func providerModelName(providerID, model string) string {
+	return strings.ToLower(providerID) + "/" + model
+}
+
+// fullNameLimits are the limits set for a model of providerID by its full name, in
+// any letter case of the provider: one count has one limit. Where several
+// spellings have a limit, the largest of each kind holds.
+func fullNameLimits(set map[string]*tenant.RateLimitBucket, providerID, model string) tenant.RateLimitBucket {
+	var out tenant.RateLimitBucket
+	for name, b := range set {
+		if len(name) != len(providerID)+1+len(model) {
+			continue // the walk is over every saved name, for each request
+		}
+		if id, ok := strings.CutSuffix(name, "/"+model); b == nil || !ok || !strings.EqualFold(id, providerID) {
+			continue
+		}
+		for _, kind := range limitKinds {
+			*kind(&out) = max(*kind(&out), *kind(b))
+		}
+	}
+	return out
+}
+
+// ofAnotherProvider reports whether the full name of a model of providerID is also
+// a model that another provider lists. The organization can have saved providerID
+// with capitals, and the other one lists the name with small letters.
+func ofAnotherProvider(listed func(model string) []string, providerID, model string) bool {
+	for _, name := range []string{providerID + "/" + model, providerModelName(providerID, model)} {
+		if slices.ContainsFunc(listed(name), func(id string) bool { return !strings.EqualFold(id, providerID) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// bucketOr is b with each limit that it does not set taken from other.
+func bucketOr(b *tenant.RateLimitBucket, other tenant.RateLimitBucket) tenant.RateLimitBucket {
+	if b == nil {
+		return other
+	}
+	or := func(n, m int) int {
+		if n > 0 {
+			return n
+		}
+		return max(m, 0)
+	}
+	return tenant.RateLimitBucket{
+		RPM: or(b.RPM, other.RPM), TPM: or(b.TPM, other.TPM), RPS: or(b.RPS, other.RPS),
+		MaxConcurrent: or(b.MaxConcurrent, other.MaxConcurrent),
+	}
+}
+
+// processKeyOnlyLimits enforces a key's own limits (rate_limit_rpm and
+// rate_limit_tpm) for an organization that has no limits, but default_output_tokens,
+// through MultiLimiter so key-level TPM is shared in Redis across replicas and emits
+// x-ratelimit-*-tokens headers.
 func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestContext, orgID, keyID string, keyOwnRPM, keyOwnTPM int64) pipeline.PluginResult {
 	var checks []redisstate.LimitCheck
 	var metas []checkMeta
@@ -508,12 +700,8 @@ func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestCon
 		rpm, rpmName = int64(p.cfg.GlobalRPM), limitNodeRPM
 	}
 	scopeHeader := "key:" + keyID
-	rpmKey := requestWindowKey(keyID)
-	tpmKey := tokenWindowKey(keyID)
-	if orgID != "" {
-		rpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "rpm")
-		tpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "tpm")
-	}
+	rpmKey := redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "rpm")
+	tpmKey := redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "tpm")
 
 	if rpm > 0 {
 		checks = append(checks, redisstate.LimitCheck{
@@ -594,6 +782,7 @@ func (p *Plugin) processMultiScope(
 	var leaseChecks []redisstate.LeaseCheck
 	var leaseMetas []leaseMeta
 
+	byEstimate := orgRL.AdmitsByEstimate()
 	addCounter := func(key string, limit, cost, windowSec int64, meta checkMeta) {
 		if limit <= 0 {
 			return
@@ -603,7 +792,7 @@ func (p *Plugin) processMultiScope(
 			Limit:         limit,
 			Cost:          cost,
 			WindowSeconds: windowSec,
-			Strict:        meta.dimension == dimTPM,
+			Strict:        byEstimate && meta.dimension == dimTPM,
 		})
 		metas = append(metas, meta)
 	}
@@ -643,19 +832,42 @@ func (p *Plugin) processMultiScope(
 		effKeyTPM, effKeyTPMName = int64(keyBucket.TPM), limitPerKeyTPM
 	}
 
-	userID := requestUserID(rc)
+	userID := requestUserID(rc, orgRL.LimitsUsersByName())
 	var userBucket tenant.RateLimitBucket
 	if userID != "" {
 		userBucket = orgRL.ResolveBucket(tenant.RateLimitScopeUser, userID)
 	}
 
 	modelNames, nModels := requestModels(rc)
-	var modelBuckets [2]tenant.RateLimitBucket
+	type modelLimit struct {
+		modelCount
+		visible string
+	}
+	var modelLimits []modelLimit
+	listed := func(model string) []string { return p.providersListing(orgID, model) }
 	hasModelTPM := false
-	for i := 0; i < nModels; i++ {
-		modelBuckets[i] = orgRL.ResolveBucket(tenant.RateLimitScopeModel, modelNames[i])
-		if modelBuckets[i].TPM > 0 {
-			hasModelTPM = true
+	if !orgRL.LimitsModelsByName() {
+		nModels = 0
+		if names := modelsNamed(rc); orgRL.PerModelRPM > 0 {
+			for _, name := range names {
+				modelLimits = append(modelLimits, modelLimit{modelCount{tenant.RateLimitScopeModel, name, tenant.RateLimitBucket{RPM: orgRL.PerModelRPM}}, names[0]})
+			}
+		}
+	}
+	for i, sent := range modelNames[:nModels] {
+		// A routing override renamed rc.Model to rc.RoutedModel: a refusal names
+		// rc.Model, so hidden routing targets are never disclosed to callers.
+		visible := sent
+		if i > 0 && rc.Model != "" {
+			visible = rc.Model
+		}
+		for _, c := range modelCounts(orgRL, sent, rc.Provider, rc.Metadata["routing_variant"], listed) {
+			hasModelTPM = hasModelTPM || c.limits.TPM > 0
+			if at := slices.IndexFunc(modelLimits, func(l modelLimit) bool { return l.scope == c.scope && l.name == c.name }); at >= 0 {
+				modelLimits[at].limits = bucketOr(&modelLimits[at].limits, c.limits)
+				continue
+			}
+			modelLimits = append(modelLimits, modelLimit{c, visible})
 		}
 	}
 
@@ -663,7 +875,7 @@ func (p *Plugin) processMultiScope(
 	needsTPM := orgBucket.TPM > 0 || teamBucket.TPM > 0 || effKeyTPM > 0 || userBucket.TPM > 0 || hasModelTPM
 	var estimate int64
 	if needsTPM {
-		estimate = p.estimateTokens(ctx, rc, orgRL)
+		estimate = p.heldTokens(ctx, rc, orgRL, byEstimate)
 	}
 
 	// 1. Org scope.
@@ -695,13 +907,8 @@ func (p *Plugin) processMultiScope(
 	if counterKeyID == "" {
 		counterKeyID = keyID
 	}
-	if realKeyID != "" && len(orgRL.Keys) > 0 {
-		for _, candidate := range keyLookupKeys(rc) {
-			if _, ok := orgRL.Keys[candidate]; ok {
-				counterKeyID = candidate
-				break
-			}
-		}
+	if realKeyID != "" {
+		counterKeyID = keyCountName(orgRL, counterKeyID, keyLookupKeys(rc)...)
 	}
 	addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "rpm"), effKeyRPM, 1, redisstate.RPMWindowSeconds,
 		checkMeta{name: effKeyRPMName, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader, dimension: dimRPM})
@@ -737,24 +944,15 @@ func (p *Plugin) processMultiScope(
 	}
 
 	// 5. Model scope (requested model + routed override model).
-	// When a routing override renamed rc.Model -> rc.RoutedModel, keep the
-	// external refusal scope on rc.Model so hidden routing targets are never
-	// disclosed to callers.
-	for i := 0; i < nModels; i++ {
-		mName := modelNames[i]
-		mb := modelBuckets[i]
-		visibleModel := mName
-		if i > 0 && rc.Model != "" {
-			visibleModel = rc.Model
-		}
-		sh := "model:" + visibleModel
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "rpm"), int64(mb.RPM), 1, redisstate.RPMWindowSeconds,
+	for _, l := range modelLimits {
+		sh := "model:" + l.visible
+		addCounter(redisstate.OrgEntityKey(orgID, l.scope, l.name, "rpm"), int64(l.limits.RPM), 1, redisstate.RPMWindowSeconds,
 			checkMeta{name: limitPerModel, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimRPM})
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "rps"), int64(mb.RPS), 1, redisstate.RPSWindowSeconds,
+		addCounter(redisstate.OrgEntityKey(orgID, l.scope, l.name, "rps"), int64(l.limits.RPS), 1, redisstate.RPSWindowSeconds,
 			checkMeta{name: limitModelRPS, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimRPS})
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "tpm"), int64(mb.TPM), estimate, redisstate.RPMWindowSeconds,
+		addCounter(redisstate.OrgEntityKey(orgID, l.scope, l.name, "tpm"), int64(l.limits.TPM), estimate, redisstate.RPMWindowSeconds,
 			checkMeta{name: limitModelTPM, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimTPM})
-		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "conc"), int64(mb.MaxConcurrent),
+		addLease(redisstate.OrgEntityKey(orgID, l.scope, l.name, "conc"), int64(l.limits.MaxConcurrent),
 			leaseMeta{name: limitModelConc, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh})
 	}
 
@@ -838,7 +1036,7 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 			if metas[i].keyTokenMeta {
 				setKeyTokenMeta = true
 			}
-			if tpmIdx < 0 || checks[i].Remaining < checks[tpmIdx].Remaining {
+			if tpmIdx < 0 || checks[i].Limit-checks[i].Used < checks[tpmIdx].Limit-checks[tpmIdx].Used {
 				tpmIdx = i
 			}
 		case dimRPS:
@@ -859,6 +1057,9 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 		rc.SetResponseHeader("x-ratelimit-reset-rps", strconv.Itoa(checks[rpsIdx].ResetSeconds))
 	}
 	if tpmIdx >= 0 {
+		if st, ok := rc.RateLimitState.(*requestState); ok && st != nil {
+			st.showsKey = false
+		}
 		limitStr := strconv.FormatInt(checks[tpmIdx].Limit, 10)
 		remStr := strconv.FormatInt(checks[tpmIdx].Remaining, 10)
 		rc.SetResponseHeader("x-ratelimit-limit-tokens", limitStr)
@@ -902,14 +1103,14 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 
 	var tpmRemaining int64
 	if tpmIdx >= 0 {
-		tpmRemaining = checks[tpmIdx].Remaining
+		tpmRemaining = checks[tpmIdx].Limit - checks[tpmIdx].Used
 	}
 	hold := &requestHold{
 		plugin:          p,
 		tpmKeys:         tpmKeys,
 		estimate:        estimate,
-		window:          d.Window,
-		tpmLocal:        d.Local,
+		byEstimate:      p.admitsByEstimate(requestOrgID(rc)),
+		decision:        d,
 		remaining:       tpmRemaining,
 		setKeyTokenMeta: setKeyTokenMeta,
 		leaseKeys:       leaseKeys,
@@ -933,6 +1134,29 @@ func (p *Plugin) getModelDB() *modeldb.ModelDB {
 	return fn()
 }
 
+// heldTokens is what a call holds against the limits of tokens while it runs: the estimate
+// that has to fit under them, when the organization has chosen that, else what the call
+// asks for at most, so that the calls which come meanwhile see it. Then a call that goes to
+// the provider as it came holds nothing, and counts its usage when it is done.
+func (p *Plugin) heldTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig, byEstimate bool) int64 {
+	if byEstimate {
+		return p.estimateTokens(ctx, rc, orgRL)
+	}
+	switch {
+	case rc.Request != nil:
+		held := int64(tokenizer.EstimateTokens(rc.Request.RequiredMessages()))
+		for _, asked := range []*int{rc.Request.MaxCompletionTokens, rc.Request.MaxTokens} {
+			if asked != nil && *asked > 0 {
+				return held + int64(*asked)
+			}
+		}
+		return held
+	case rc.EmbeddingRequest != nil:
+		return estimateEmbeddingTokens(rc.EmbeddingRequest)
+	}
+	return 0
+}
+
 // estimateTokens computes the pre-request token reservation for TPM limits
 // across Chat, Completions, Embeddings, Anthropic Messages, OpenAI Responses,
 // and Gemini /v1beta (using rc.PassThrough.ChatRequest on native pass-through
@@ -941,20 +1165,36 @@ func (p *Plugin) getModelDB() *modeldb.ModelDB {
 // and fallback min(1024, cap) for unknown models. With default_output_tokens
 // unset (or no org config, as for a key's own rate_limit_tpm) nothing is
 // reserved for output, so a request without max_tokens holds its prompt only.
+// The call has to fit under the limit first, so its text counts as
+// tokenizer.EstimateDenseTokens counts it.
 func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig) int64 {
 	if rc == nil {
 		return 0
 	}
+	// Counting tokens uses none, whatever the prompt's size. A count is still a
+	// request, and is refused once the minute's tokens are spent.
+	switch rc.EndpointType {
+	case "anthropic_count_tokens", "genai_count_tokens":
+		return 0
+	}
 	switch {
 	case rc.Request != nil:
-		input := int64(tokenizer.EstimateTokens(rc.Request.Messages))
+		input := int64(tokenizer.EstimateDenseTokens(rc.Request.RequiredMessages()))
 		return input + p.estimateOutputTokens(rc, rc.Request.MaxCompletionTokens, rc.Request.MaxTokens, orgRL)
 	case rc.EmbeddingRequest != nil:
 		return estimateEmbeddingTokens(rc.EmbeddingRequest)
 	case rc.PassThrough != nil:
+		if texts, ok := rc.PassThrough.(interface {
+			EachText(func(role, text string)) bool
+		}); ok {
+			input := int64(tokenizer.EstimateTokens(nil))
+			if texts.EachText(func(role, text string) { input += int64(tokenizer.EstimateText(role, text)) }) {
+				return input + p.estimateOutputTokens(rc, nil, nil, orgRL)
+			}
+		}
 		chatReq, _ := rc.PassThrough.ChatRequest(ctx)
 		if chatReq != nil {
-			input := int64(tokenizer.EstimateTokens(chatReq.Messages))
+			input := int64(tokenizer.EstimateDenseTokens(chatReq.Messages))
 			return input + p.estimateOutputTokens(rc, chatReq.MaxCompletionTokens, chatReq.MaxTokens, orgRL)
 		}
 	}

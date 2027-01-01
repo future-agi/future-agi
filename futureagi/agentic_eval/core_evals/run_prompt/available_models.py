@@ -869,7 +869,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
         "notes": "OpenAI GPT-6.2 Astra flagship model; 1.05M context window.",
     },
     {
@@ -2723,7 +2723,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["High-stakes reasoning", "Software architecture", "Research"],
         "cutoff": "11-2026",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 15.0, "output_per_1M_tokens": 75.0},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
         "notes": "Anthropic Claude Mythos 5.2; 1M context window.",
     },
     {
@@ -2879,7 +2879,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 80,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 1.5},
+        "pricing": {"input_per_1M_tokens": 0.7, "output_per_1M_tokens": 2.1},
     },
     {
         "model_name": "mistral/mistral-large-2407",
@@ -4164,8 +4164,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 90,
         "pricing": {
-            "input_per_1k_characters": 0.000125,
-            "output_per_1k_characters": 0.001,
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.15,
+            "output_per_1M_tokens": 7.5,
         },
         "notes": "Highest performance and price among Gemini models; excels at reasoning and code. "
         "Latest update: June 2025.",
@@ -4189,8 +4190,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 40,
         "pricing": {
-            "input_per_1k_characters": 3.5e-05,
-            "output_per_1k_characters": 0.00014,
+            "input_per_1M_tokens": 0.3,
+            "cached_input_per_1M_tokens": 0.03,
+            "output_per_1M_tokens": 2.5,
         },
         "notes": "Best price and performance for production chat and agentic use. Latest update: June "
         "2025.",
@@ -4210,8 +4212,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 30,
         "pricing": {
-            "input_per_1k_characters": 1e-05,
-            "output_per_1k_characters": 4e-05,
+            "input_per_1M_tokens": 0.1,
+            "cached_input_per_1M_tokens": 0.01,
+            "output_per_1M_tokens": 0.4,
         },
         "notes": "Cheapest Gemini model; ideal for massive scale and quick responses. Latest update: "
         "July 2025.",
@@ -4231,8 +4234,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 30,
         "pricing": {
-            "input_per_1k_characters": 1e-05,
-            "output_per_1k_characters": 4e-05,
+            "input_per_1M_tokens": 0.1,
+            "cached_input_per_1M_tokens": 0.025,
+            "output_per_1M_tokens": 0.4,
         },
         "notes": "Low latency and lowest cost for Gemini 2.0; ideal for speed. Latest update: Feb "
         "2025.",
@@ -4252,8 +4256,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 20,
         "pricing": {
-            "input_per_1k_characters": 1e-05,
-            "output_per_1k_characters": 4e-05,
+            "input_per_1M_tokens": 0.075,
+            "cached_input_per_1M_tokens": 0.01875,
+            "output_per_1M_tokens": 0.3,
         },
         "notes": "Lite version for cost-effective, speedy processing at scale. Latest update: Feb "
         "2025.",
@@ -8483,6 +8488,163 @@ OSS_AVAILABLE_MODELS = [
         "scores on MTEB and LoCo benchmarks for its size. Ideal for RAG and search "
         "applications on Databricks. Provided under Apache 2.0 license. Embeddings are not "
         "normalized by default[1][3][4][6][7].",
+    },
+]
+
+
+# Models that an earlier release offered and this one does not: the provider no
+# longer serves them to everybody. A saved prompt, experiment or evaluation may
+# name one, and a customer's own deployment may still serve it, so it goes on
+# resolving with its provider and mode (``LiteLLMModelManager.find_hidden_model``).
+# These rows are in no list of choices. Do not take one out: move a model here when
+# it leaves ``OSS_AVAILABLE_MODELS``. ``tests/test_saved_models_still_resolve.py``
+# holds every name that a release has offered.
+RETIRED_MODELS: list[dict] = [
+    {
+        "model_name": "groq/llama3-8b-8192",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/llama3-70b-8192",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/gemma2-9b-it",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.2},
+    },
+    {
+        "model_name": "groq/distil-whisper-large-v3-en",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "speech-to-text",
+        "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
+    },
+    {
+        "model_name": "groq/meta-llama/llama-4-maverick-17b-128e-instruct",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
+    },
+    {
+        "model_name": "groq/compound-beta",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 1.0},
+    },
+    {
+        "model_name": "groq/playai-tts-arabic",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "tts",
+        "supported_voices": [
+            "Ahmad-PlayAI",
+            "Amira-PlayAI",
+            "Khalid-PlayAI",
+            "Nasser-PlayAI",
+        ],
+        "pricing": {"input_per_1M_tokens": 0.6, "output_per_1M_tokens": 0.6},
+    },
+    {
+        "model_name": "groq/compound-beta-mini",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
+    },
+    {
+        "model_name": "groq/playai-tts",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "tts",
+        "supported_voices": [
+            "Arista-PlayAI",
+            "Atlas-PlayAI",
+            "Basil-PlayAI",
+            "Briggs-PlayAI",
+            "Calum-PlayAI",
+            "Celeste-PlayAI",
+            "Cheyenne-PlayAI",
+            "Chip-PlayAI",
+            "Cillian-PlayAI",
+            "Deedee-PlayAI",
+            "Fritz-PlayAI",
+            "Gail-PlayAI",
+            "Indigo-PlayAI",
+            "Mamaw-PlayAI",
+            "Mason-PlayAI",
+            "Mikail-PlayAI",
+            "Mitch-PlayAI",
+            "Quinn-PlayAI",
+            "Thunder-PlayAI",
+        ],
+        "supported_formats": ["wav"],
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/deepseek-r1-distill-llama-70b",
+        "providers": "groq",
+        "api_key_name": "GROQ_API_KEY",
+        "mode": "chat",
+        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 1.5},
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/llama-v3p2-1b-instruct",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/llama-v3p2-3b-instruct",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/llama-v3p2-11b-vision-instruct",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/firefunction-v2",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/mixtral-8x22b-instruct-hf",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/qwen2-72b-instruct",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/yi-large",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
+    },
+    {
+        "model_name": "fireworks_ai/accounts/fireworks/models/deepseek-coder-v2-instruct",
+        "providers": "fireworks_ai",
+        "api_key_name": "FIREWORKS_AI_API_KEY",
+        "mode": "chat",
     },
 ]
 

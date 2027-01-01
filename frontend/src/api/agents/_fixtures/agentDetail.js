@@ -174,6 +174,7 @@ export const STORED_AGENT = {
         transitions: [],
       },
     ],
+    flow_entry: "main",
     tools: [
       {
         name: "create_guest_rider",

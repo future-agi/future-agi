@@ -5,7 +5,13 @@ vi.mock(
   () => ({ MAX_HANDOVER: 2 }),
 );
 
-import { checkEverySeed, checkQuestion, newReportSeed } from "../topicHandoffs";
+import {
+  checkEverySeed,
+  checkQuestion,
+  newReportSeed,
+  reportTopicPath,
+  topicBack,
+} from "../topicHandoffs";
 
 const ROWS = [
   { unit_id: "u1", time: "t1", user_id: "a" },
@@ -50,6 +56,10 @@ describe("the topic hand-off seeds", () => {
     expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
     expect(seed).not.toHaveProperty("filters");
     expect(seed).not.toHaveProperty("window");
+    // The composer's ⓘ says the question came from the root cause.
+    expect(seed.writtenFrom).toBe("root_cause");
+    expect(seed.problem).toBe("Yes");
+    expect(checkEverySeed(TOPIC, ROWS)).not.toHaveProperty("writtenFrom");
   });
 
   it("asks whether a session is about the topic when it has no root cause", () => {
@@ -70,5 +80,22 @@ describe("the topic hand-off seeds", () => {
     });
     expect(question.length).toBeLessThan(2000);
     expect(question.endsWith("…")).toBe(true);
+  });
+});
+
+describe("a report topic's address", () => {
+  it("asks for the report's page when live Topics is on in this app", () => {
+    expect(reportTopicPath("p1", "want", "c1", true)).toBe(
+      "/dashboard/insights/p1/topics/want/c1?source=report",
+    );
+    expect(reportTopicPath("p1", "want", "c1", false)).toBe(
+      "/dashboard/insights/p1/topics/want/c1",
+    );
+    const back = topicBack("p1", { id: "short" }, { id: "c2" }, "From", true);
+    expect(back).toEqual({
+      label: "Back to topic",
+      href: "/dashboard/insights/p1/topics/short/c2?source=report",
+      from: "From",
+    });
   });
 });

@@ -1,0 +1,69 @@
+schema: connector-manifest/v1#provider
+app: stream
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.getstream.io/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Stream account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://getstream.io/cli/docs/mcp/
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://mcp.getstream.io/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "message.new"
+      description: "A new message is added on a channel."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/message/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://getstream.io/chat/docs/node/webhook_events/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://getstream.io/chat/docs/node/webhook_events/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://getstream.io/chat/docs/node/webhooks_overview/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://getstream.io/chat/docs/node/webhooks_overview/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://getstream.io/chat/docs/node/webhooks_overview/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://getstream.io/chat/docs/node/webhooks_overview/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://getstream.io/chat/docs/node/webhooks_overview/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://getstream.io/chat/docs/node/webhook_events/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://getstream.io/chat/docs/node/webhook_events/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://getstream.io/chat/docs/node/webhook_events/", fetchedAt: 2026-12-31 }

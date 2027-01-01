@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
+import { getApiErrorStatus } from "src/utils/apiError";
 import { selectableRowIds } from "./scenarios.constants";
 import { ageGroupLabel } from "./personaLabels";
 
@@ -53,14 +54,17 @@ export default function useScenarioPage({
       lastPage.current = { jobId, page, data: query.data };
     }
   }, [jobId, page, query.data, query.isPlaceholderData]);
+  const isNotFound = getApiErrorStatus(query.error) === 404;
+  const pageGone = page > 0 && query.isError && isNotFound;
   const previous =
     query.isError &&
     !query.data &&
-    query.error?.response?.status !== 404 &&
+    !isNotFound &&
     lastPage.current?.jobId === jobId
       ? lastPage.current
       : null;
-  const data = previous?.data ?? query.data;
+  // A failed refetch keeps its old rows, so a page that is gone drops them here.
+  const data = pageGone ? undefined : previous?.data ?? query.data;
   // keepPreviousData keeps a page change on screen; a new search, filter,
   // suite or grouping has no rows yet, so the views show the loading spinner instead.
   const listKey = JSON.stringify([search, filters, groupBy, ordering]);

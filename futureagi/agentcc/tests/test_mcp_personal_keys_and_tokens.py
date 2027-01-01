@@ -7,10 +7,14 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.test import Client
+from django.test import Client, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from accounts.models import Organization
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.services.token_service import issue_tokens
+from accounts.tests.waitlist_fixtures import waitlist_on  # noqa: F401
 from agentcc.key_permissions import explicit_scope_matches
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.mcp_connect_generation import (
@@ -59,6 +63,8 @@ PERSONAL_KEY_URL = "/agentcc/mcp/keys/{}/personal/"
 def _settings(settings, monkeypatch):
     settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = CALLBACK
     settings.AGENTCC_MCP_CONNECT_CONSOLE_URL = CONSOLE
+    # On by default only when self-hosted; while off, these servers answer 404.
+    monkeypatch.setenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", "true")
     monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
     monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN)
 
@@ -100,6 +106,68 @@ def _complete_user_connect(client, vendor, server_id=SERVER_ID):
     code, state = vendor.authorize(url)
     page = browser.get(CALLBACK_PATH, {"code": code, "state": state, "iss": ISSUER})
     assert page.status_code == 200, page.content
+
+
+def _signed_in(user):
+    """A client with a real sign-in, so the routes' own authentication runs."""
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {issue_tokens(user)['access']}")
+    return client
+
+
+def _own_account_replies(client):
+    return [
+        client.post(START.format(SERVER_ID), {}, format="json"),
+        client.delete(f"/agentcc/mcp/connect/{SERVER_ID}/"),
+    ]
+
+
+def _per_user_server(organization):
+    entry = {
+        "url": SERVER_URL,
+        "transport": "http",
+        "credential": {"mode": "per_user"},
+    }
+    seed_config(organization, {SERVER_ID: entry})
+
+
+def test_own_account_routes_follow_the_required_second_factor(
+    organization, user, workspace, vendor, purges
+):
+    _per_user_server(organization)
+    client = _signed_in(user)
+    Organization.objects.filter(pk=organization.pk).update(
+        require_2fa=True,
+        require_2fa_grace_period_days=0,
+        require_2fa_enforced_at=timezone.now() - timedelta(days=30),
+    )
+    for reply in _own_account_replies(client):
+        assert reply.status_code == 403, reply.content
+        assert "2fa_required" in reply.content.decode()
+
+    # Within the grace period, and with a second factor, the routes answer.
+    Organization.objects.filter(pk=organization.pk).update(
+        require_2fa_grace_period_days=60
+    )
+    _complete_user_connect(client, vendor)
+    Organization.objects.filter(pk=organization.pk).update(
+        require_2fa_grace_period_days=0
+    )
+    UserTOTPDevice.objects.create(
+        user=user, secret_encrypted="synthetic-secret", confirmed=True
+    )
+    assert [r.status_code for r in _own_account_replies(client)] == [200, 200]
+
+
+@pytest.mark.usefixtures("waitlist_on")
+def test_own_account_routes_follow_the_launch_waitlist(organization, user, workspace):
+    client = _signed_in(user)
+    for reply in _own_account_replies(client):
+        assert reply.status_code != 403, reply.content
+    Organization.objects.filter(pk=organization.pk).update(waitlist_gated=True)
+    for reply in _own_account_replies(client):
+        assert reply.status_code == 403, reply.content
+        assert "waitlisted" in reply.content.decode()
 
 
 def test_personal_key_toggle_enforces_owner_only_and_org_isolation(
@@ -220,6 +288,36 @@ def test_internal_upstream_token_auth_delivery_refresh_and_audit(
     assert row.encrypted_secret != old_secret
 
 
+def test_token_of_a_catalogue_app_is_delivered_when_the_switch_is_not_set(
+    auth_client, organization, user, vendor, purges, monkeypatch
+):
+    entry = {
+        "url": SERVER_URL,
+        "transport": "http",
+        "credential": {"mode": "per_user"},
+        "catalog_ref": "cal/mcp@1.0.0",
+    }
+    seed_config(organization, {SERVER_ID: entry})
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    # Connect with the switch on: only the delivery is under test.
+    with override_settings(AGENTCC_MCP_CATALOG_ENABLED=True):
+        _complete_user_connect(auth_client, vendor)
+
+    response = Client().post(
+        INTERNAL_TOKEN_URL,
+        {
+            "org_id": str(organization.pk),
+            "user_id": str(user.pk),
+            "server_id": SERVER_ID,
+        },
+        content_type="application/json",
+        HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET,
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["access_token"]
+
+
 def test_shared_oauth_requires_admin_and_delivers_shared_token(
     auth_client, organization, user, workspace, vendor, purges, monkeypatch
 ):
@@ -313,7 +411,9 @@ def test_oauth_cancellation_fences_in_flight_start(
     assert mcp_oauth_cancellation.current(organization.pk, user.pk, SERVER_ID) == 1
 
 
-def test_key_rotation_mcp_and_key_permissions_and_microsoft_gate(organization):
+def test_key_rotation_mcp_and_key_permissions_and_microsoft_gate(
+    organization, monkeypatch
+):
     mcp = {
         "virtual_servers": {
             "vs1": {
@@ -359,11 +459,16 @@ def test_key_rotation_mcp_and_key_permissions_and_microsoft_gate(organization):
         is False
     )
 
-    # Microsoft gate blocks Microsoft URL hosts by default and denies unproven grants.
+    # Microsoft gate stays fail-closed by default (MICROSOFT_CONNECT_ENABLED off),
+    # allows platform clients once opted in (MICROSOFT_PLATFORM_CLIENT_LIFTED=True),
+    # and still denies unproven grants when platform lift is explicitly disabled.
     ms_entry = {
         "url": "https://graph.microsoft.com/mcp",
         "credential": {"mode": "per_user"},
     }
+    monkeypatch.delenv(ms_gate.MICROSOFT_CONNECT_ENABLED, raising=False)
     assert ms_gate.blocked(ms_entry, server_id="custom") is True
+    assert ms_gate.platform_allowed(ms_entry, server_id="custom") is True
+    monkeypatch.setattr(ms_gate, "MICROSOFT_PLATFORM_CLIENT_LIFTED", False)
     with pytest.raises(OrgClientRequired):
         ms_identity.deny_if_excluded("", origins=("https://login.microsoftonline.com",))

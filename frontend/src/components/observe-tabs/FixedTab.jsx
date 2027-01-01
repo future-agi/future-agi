@@ -4,6 +4,7 @@ import { ButtonBase, Typography } from "@mui/material";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import { hideInNarrowBar } from "./tabBarStyles";
 
 // The hover text: the tab's own `tooltip` (shown on the open tab too), with
 // the lock before it and the shortcut after, which only the other tabs carry.
@@ -39,6 +40,9 @@ const FixedTab = ({
     type="black"
   >
     <ButtonBase
+      role="tab"
+      aria-selected={isActive}
+      tabIndex={isActive ? 0 : -1}
       onClick={() => onClick(tabKey)}
       // The tooltip would otherwise become the tab's name ("Press 3").
       aria-label={locked ? `${label}, Enterprise feature` : label}
@@ -60,7 +64,14 @@ const FixedTab = ({
       }}
     >
       {icon && (
-        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
+        <Iconify
+          icon={icon}
+          width={14}
+          sx={{
+            color: "text.primary",
+            ...hideInNarrowBar,
+          }}
+        />
       )}
       <Typography
         sx={{

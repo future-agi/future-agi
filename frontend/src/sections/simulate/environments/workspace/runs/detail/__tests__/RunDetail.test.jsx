@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { useEffect } from "react";
 import {
   act,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -219,7 +220,6 @@ const RERUN_EVAL = { id: "c1", name: "no_misselling", mapping: { a: "b" } };
 function AllEvaluationsDrawerStub({
   open,
   runTestId,
-  executionId,
   canRun,
   grading,
   rerunPending,
@@ -228,7 +228,7 @@ function AllEvaluationsDrawerStub({
 }) {
   return open ? (
     <div>
-      {`all-evals-drawer:${runTestId}:${executionId}:${canRun}:${grading}`}
+      {`all-evals-drawer:${runTestId}:${canRun}:${grading}`}
       <span>{`drawer-rerun-pending:${rerunPending}`}</span>
       <button type="button" onClick={onAddEvaluations}>
         open add flow
@@ -242,7 +242,6 @@ function AllEvaluationsDrawerStub({
 AllEvaluationsDrawerStub.propTypes = {
   open: PropTypes.bool,
   runTestId: PropTypes.string,
-  executionId: PropTypes.string,
   canRun: PropTypes.bool,
   grading: PropTypes.bool,
   rerunPending: PropTypes.bool,
@@ -640,6 +639,16 @@ function LocationProbe() {
 
 const locationText = () => screen.getByTestId("location").textContent;
 
+// The header's More actions menu holds the coding agent's brief and the exports.
+const openMoreMenu = () =>
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+const moreItem = (label) =>
+  screen.queryByRole("menuitem", { name: new RegExp(`^${label}`) });
+const expectBlocked = (label, reason) => {
+  expect(moreItem(label)).toHaveAttribute("aria-disabled", "true");
+  expect(moreItem(label)).toHaveTextContent(reason);
+};
+
 const navArgs = () => callListNavigation.mock.calls.at(-1)[0];
 
 beforeEach(() => {
@@ -858,7 +867,7 @@ describe("RunDetail resume", () => {
     await user.click(screen.getByRole("button", { name: "Run again" }));
     await user.click(screen.getByRole("menuitem", { name: /Re-evaluate/ }));
     expect(
-      screen.getByText("all-evals-drawer:rt1:ex1:true:false"),
+      screen.getByText("all-evals-drawer:rt1:true:false"),
     ).toBeInTheDocument();
   });
 });
@@ -998,6 +1007,50 @@ describe("RunDetail", () => {
     expect(screen.queryByTestId("run-title-skeleton")).toBeNull();
     expect(screen.getByText("Run")).toBeInTheDocument();
     expect(screen.getByText("Refund Copilot")).toBeInTheDocument();
+  });
+
+  it("disables Run evals and Export when the calls request fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: null,
+    });
+    stubLoadError = new Error("404");
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeDisabled();
+    openMoreMenu();
+    expectBlocked("Export CSV", "This run couldn’t be loaded.");
+  });
+
+  it("keeps Run evals and Export usable when a refresh fails on a loaded run", () => {
+    useRunDetail.mockReturnValue({
+      identity: IDENTITY,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("503"),
+    });
+    stubLoadError = new Error("503");
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeEnabled();
+    openMoreMenu();
+    expect(moreItem("Export CSV")).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("disables Run evals and Export when the run detail request fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("404"),
+    });
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeDisabled();
+    openMoreMenu();
+    expectBlocked("Export CSV", "This run couldn’t be loaded.");
   });
 
   it.each([
@@ -1219,7 +1272,7 @@ describe("RunDetail", () => {
       });
       renderDetail();
 
-      for (const name of [/Run evals/, /Export/, /Debug failures/]) {
+      for (const name of [/Run evals/, /Debug failures/]) {
         expect(screen.getByRole("button", { name })).toBeDisabled();
       }
       // Stop stays available — it is the one action a live run needs.
@@ -1228,6 +1281,11 @@ describe("RunDetail", () => {
           screen.getByRole("button", { name: "Stop simulation" }),
         ).toBeEnabled();
       }
+      openMoreMenu();
+      expectBlocked(
+        "Export CSV",
+        "Wait for this run to finish before exporting.",
+      );
     },
   );
 
@@ -1245,9 +1303,14 @@ describe("RunDetail", () => {
     renderDetail();
 
     expect(screen.getByRole("button", { name: /Run evals/ })).toBeEnabled();
-    for (const name of [/Export/, /Debug failures/]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-    }
+    expect(
+      screen.getByRole("button", { name: /Debug failures/ }),
+    ).toBeDisabled();
+    openMoreMenu();
+    expectBlocked(
+      "Export CSV",
+      "Wait for this run to finish before exporting.",
+    );
   });
 
   describe("Run Epoch", () => {
@@ -1326,7 +1389,7 @@ describe("RunDetail", () => {
       ).toBeInTheDocument();
     });
 
-    it("locks Export, Run Epoch and Debug failures for a Viewer, saying why", async () => {
+    it("locks the exports, Run Epoch and Debug failures for a Viewer, saying why", async () => {
       const user = userEvent.setup();
       vi.mocked(useSimulationAccess).mockReturnValue({
         canEdit: false,
@@ -1340,7 +1403,6 @@ describe("RunDetail", () => {
         renderDetail();
 
         for (const [name, reason] of [
-          ["Export", "You don't have permission to export run results."],
           ["Run Epoch", "You don't have permission to start runs."],
           ["Debug failures", "You don't have permission to start runs."],
         ]) {
@@ -1351,6 +1413,11 @@ describe("RunDetail", () => {
           await user.unhover(button.parentElement);
           await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
         }
+        openMoreMenu();
+        expectBlocked(
+          "Export CSV",
+          "You don't have permission to export run results.",
+        );
       } finally {
         vi.mocked(useSimulationAccess).mockReturnValue({
           canEdit: true,
@@ -1446,9 +1513,11 @@ describe("RunDetail", () => {
     });
     renderDetail();
 
-    for (const name of [/Run evals/, /Export/, /Debug failures/]) {
+    for (const name of [/Run evals/, /Debug failures/]) {
       expect(screen.getByRole("button", { name })).toBeEnabled();
     }
+    openMoreMenu();
+    expect(moreItem("Export CSV")).not.toHaveAttribute("aria-disabled");
   });
 
   it("keeps Debug failures enabled to retry a failed diagnosis read even when counts block a new diagnosis", () => {
@@ -1493,7 +1562,7 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("button", { name: "Add evals" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Run evals" }));
     expect(
-      screen.getByText("all-evals-drawer:rt1:ex1:true:false"),
+      screen.getByText("all-evals-drawer:rt1:true:false"),
     ).toBeInTheDocument();
 
     expect(screen.queryByText(/^add-evals-drawer:/)).toBeNull();
@@ -1588,7 +1657,7 @@ describe("RunDetail", () => {
 
     await user.click(screen.getByRole("button", { name: "Run evals" }));
     expect(
-      screen.getByText("all-evals-drawer:rt1:ex1:false:true"),
+      screen.getByText("all-evals-drawer:rt1:false:true"),
     ).toBeInTheDocument();
   });
 
@@ -3180,7 +3249,8 @@ describe("RunDetail Fix with your coding agent", () => {
       stats: STATS,
     });
     renderDetail();
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    openMoreMenu();
+    expect(moreItem(NAME)).toBeNull();
   });
 
   it("is offered on a cancelled run with failing cases", () => {
@@ -3190,19 +3260,22 @@ describe("RunDetail Fix with your coding agent", () => {
       stats: STATS,
     });
     renderDetail();
-    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
+    openMoreMenu();
+    expect(moreItem(NAME)).toBeInTheDocument();
   });
 
   it("is not offered while coding-agent attempts are off", () => {
     renderDetail();
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    openMoreMenu();
+    expect(moreItem(NAME)).toBeNull();
   });
 
   it("is not offered to an org without Epoch", () => {
     codingAgentOn.mockReturnValue(true);
     fixMyAgentAllowed.mockReturnValue(false);
     renderDetail();
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    openMoreMenu();
+    expect(moreItem(NAME)).toBeNull();
   });
 
   it.each([
@@ -3216,7 +3289,8 @@ describe("RunDetail Fix with your coding agent", () => {
       stats: STATS,
     });
     renderDetail();
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    openMoreMenu();
+    expect(moreItem(NAME)).toBeNull();
   });
 
   it("opens the run's brief from the header without starting a diagnosis", async () => {
@@ -3228,11 +3302,11 @@ describe("RunDetail Fix with your coding agent", () => {
     const user = userEvent.setup();
     renderDetail();
 
-    await user.hover(screen.getByRole("button", { name: NAME }));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Your coding agent (Claude Code, Cursor, Codex) gets a brief, writes the fix in your repo, and sends each attempt back. Future AGI checks every attempt and gives a verdict.",
+    openMoreMenu();
+    expect(moreItem(NAME)).toHaveTextContent(
+      "A brief for Claude Code, Cursor or Codex",
     );
-    await user.click(screen.getByRole("button", { name: NAME }));
+    await user.click(moreItem(NAME));
 
     expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
     expect(request).not.toHaveBeenCalled();
@@ -3253,9 +3327,9 @@ describe("RunDetail Fix with your coding agent", () => {
     const user = userEvent.setup();
     renderDetail();
 
-    const button = screen.getByRole("button", { name: NAME });
-    expect(button).toBeEnabled();
-    await user.click(button);
+    openMoreMenu();
+    expect(moreItem(NAME)).not.toHaveAttribute("aria-disabled");
+    await user.click(moreItem(NAME));
     expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
   });
 
@@ -3263,8 +3337,11 @@ describe("RunDetail Fix with your coding agent", () => {
     codingAgentOn.mockReturnValue(true);
     const user = userEvent.setup();
     renderDetail();
-    // The header offers it on this run.
-    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
+    // The header's menu offers it on this run.
+    openMoreMenu();
+    expect(moreItem(NAME)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
     await user.click(screen.getByRole("button", { name: "Debug failures" }));
     const drawer = await screen.findByRole("presentation");
@@ -4004,6 +4081,8 @@ describe("RunDetail header layout", () => {
     expect(window.getComputedStyle(header).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(identityGroup).minWidth).toMatch(/^0(px)?$/);
     expect(window.getComputedStyle(actionsGroup).flexWrap).toBe("wrap");
+    // A group that may not shrink keeps all its buttons on one line, past a phone's edge.
+    expect(window.getComputedStyle(actionsGroup).flexShrink).not.toBe("0");
 
     expect(
       within(identityGroup).getByRole("button", { name: "Back" }),
@@ -4016,11 +4095,12 @@ describe("RunDetail header layout", () => {
       within(actionsGroup).getByRole("button", { name: /Run evals/ }),
     ).toBeInTheDocument();
     expect(
-      within(actionsGroup).getByRole("button", { name: /Export/ }),
-    ).toBeInTheDocument();
-    expect(
       within(actionsGroup).getByRole("button", { name: /Run again/ }),
     ).toBeInTheDocument();
+    // The less used actions come last, in the menu.
+    expect(
+      within(actionsGroup).getAllByRole("button").at(-1),
+    ).toHaveAccessibleName("More actions");
   });
 
   it("keeps the Back button paired with a long subtitle inside the identity container", () => {

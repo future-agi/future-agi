@@ -157,11 +157,29 @@ celery_app.conf.beat_schedule = {
         "schedule": 3600,
     },
     # ==========================================================================
+    # PROMOTIONAL CREDITS - Daily expiry sweep (also scheduled in Temporal)
+    # ==========================================================================
+    "expire_promotional_credits": {
+        "task": "ee.usage.tasks.promotional_credits.expire_promotional_credits_task",
+        "schedule": 86400,
+    },
+    # ==========================================================================
     # AGENTCC RETENTION - OSS-safe Celery Beat fallback (also scheduled in Temporal)
     # ==========================================================================
     "agentcc_purge_expired_request_logs": {
         "task": "agentcc.purge_expired_request_logs",
         "schedule": 86400,
+    },
+    # ==========================================================================
+    # AGENTCC WEBHOOKS - OSS-safe Celery Beat fallback (also scheduled in Temporal)
+    # ==========================================================================
+    "agentcc_process_webhook_events": {
+        "task": "agentcc.process_webhook_events",
+        "schedule": 30,
+    },
+    "agentcc_maintain_webhook_events": {
+        "task": "agentcc.maintain_webhook_events",
+        "schedule": 3600,
     },
     # ==========================================================================
     # SDK SCHEDULES - Migrated to Temporal (on-demand execution)

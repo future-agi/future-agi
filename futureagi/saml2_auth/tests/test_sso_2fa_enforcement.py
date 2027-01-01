@@ -11,6 +11,7 @@ import pyotp
 import pytest
 from django.core.cache import cache
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
@@ -30,6 +31,7 @@ from accounts.services.two_factor_challenge import (
     validate_challenge,
 )
 from accounts.services.two_factor_login import compute_new_org_flag
+from accounts.tests.test_webauthn_input import credential_envelope
 from saml2_auth import views
 from saml2_auth.models import (
     MicrosoftIdentityLink,
@@ -95,7 +97,9 @@ def _assert_deleted(response, name: str, path: str = "/") -> None:
 def _enroll_totp(user) -> pyotp.TOTP:
     _device, _uri, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now())
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time))
     return totp
 
 
@@ -164,7 +168,7 @@ def _passkey_verify(client: APIClient, token: str):
             {
                 "challenge_token": token,
                 "session_id": _PASSKEY_SESSION,
-                "credential": {"id": "x", "type": "public-key"},
+                "credential": credential_envelope(),
             },
             format="json",
         )
@@ -254,7 +258,11 @@ class TestSSOTwoFactorEnforcement:
         token_resp = MagicMock(status_code=200)
         token_resp.json.return_value = {"access_token": "synthetic-gh-token"}
         user_resp = MagicMock(status_code=200)
-        user_resp.json.return_value = {"name": "GH User", "login": "ghuser"}
+        user_resp.json.return_value = {
+            "id": 424242,
+            "name": "GH User",
+            "login": "ghuser",
+        }
         emails_resp = MagicMock(status_code=200)
         emails_resp.json.return_value = [
             {"email": user.email, "primary": True, "verified": True}

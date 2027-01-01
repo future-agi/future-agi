@@ -25,6 +25,7 @@ type stubResponsesProvider struct {
 	id       string
 	host     string
 	respBody []byte
+	stream   string
 	calls    int
 }
 
@@ -46,6 +47,10 @@ func (p *stubResponsesProvider) CreateResponse(_ context.Context, _ []byte) ([]b
 	return p.respBody, http.StatusOK, nil
 }
 func (p *stubResponsesProvider) StreamResponse(context.Context, []byte) (io.ReadCloser, int, error) {
+	p.calls++
+	if p.stream != "" {
+		return io.NopCloser(strings.NewReader(p.stream)), http.StatusOK, nil
+	}
 	return nil, http.StatusNotImplemented, nil
 }
 func (p *stubResponsesProvider) GetResponse(context.Context, string) ([]byte, int, error) {
@@ -105,6 +110,10 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 		t.Fatalf("create status = %d, want 200; body=%s", createRec.Code, createRec.Body.String())
 	}
 
+	if !strings.Contains(createRec.Body.String(), `"store": true`) {
+		t.Errorf("create body = %s, want store true: the gateway keeps the response", createRec.Body.String())
+	}
+
 	// 2. GET by same org returns 200.
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/responses/resp-or-123?id=resp-or-123", nil)
 	getReq.Header.Set("Authorization", "Bearer "+orgAKey)
@@ -150,7 +159,7 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	}
 }
 
-func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
+func TestResponses_BackgroundTrueWhereItIsNotSupported(t *testing.T) {
 	t.Parallel()
 
 	t.Run("openrouter refuses background=true before calling upstream", func(t *testing.T) {
@@ -176,7 +185,7 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		}
 	})
 
-	t.Run("generic proxy that echoes background=false is refused", func(t *testing.T) {
+	t.Run("generic proxy that echoes background=false returns completed response with fallback header", func(t *testing.T) {
 		upstream := &stubResponsesProvider{
 			id:       "custom-proxy",
 			host:     "proxy.example.com",
@@ -188,13 +197,70 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.serve(h.h.CreateResponse, rec, req)
 
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "background_not_supported") {
-			t.Errorf("body = %s, want code background_not_supported", rec.Body.String())
+		if upstream.calls != 1 {
+			t.Errorf("upstream calls = %d, want 1", upstream.calls)
+		}
+		if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "synchronous" {
+			t.Errorf("X-AgentCC-Background-Fallback = %q, want %q", got, "synchronous")
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if out["id"] != "resp-2" || out["status"] != "completed" || out["background"] != false {
+			t.Fatalf("unexpected response body: %v", out)
 		}
 	})
+
+	// Groq has no work in the background. It answers such a request at once, and says
+	// background false or nothing about it.
+	for _, echo := range []string{`"background":false,`, ``} {
+		t.Run("groq answers background=true at once, "+echo, func(t *testing.T) {
+			upstream := &stubResponsesProvider{id: "fast", host: "api.groq.com",
+				respBody: []byte(`{"id":"resp_groq","object":"response","status":"completed",` + echo + `"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}`)}
+			h, orgAKey, _ := newResponsesTestHandlers(t, upstream, "openai/gpt-oss-20b")
+			ask := func(method, path, body string, fn http.HandlerFunc) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+				req.Header.Set("Authorization", "Bearer "+orgAKey)
+				rec := httptest.NewRecorder()
+				h.serve(fn, rec, req)
+				return rec
+			}
+			rec := ask(http.MethodPost, "/v1/responses", `{"model":"openai/gpt-oss-20b","input":"hi","background":true}`, h.h.CreateResponse)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"text":"hello"`) || upstream.calls != 1 {
+				t.Fatalf("answer = %d %s after %d calls, want 200 after 1", rec.Code, rec.Body.String(), upstream.calls)
+			}
+			if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "synchronous" {
+				t.Errorf("X-AgentCC-Background-Fallback = %q, want synchronous", got)
+			}
+			// A client that polls for it finds it finished.
+			rec = ask(http.MethodGet, "/v1/responses/resp_groq?id=resp_groq", "", h.h.GetResponse)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"completed"`) {
+				t.Errorf("poll = %d %s, want the completed response", rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	for host, want := range map[string]string{"api.groq.com": "synchronous", "api.openai.com": ""} {
+		t.Run("a background stream of "+host, func(t *testing.T) {
+			upstream := &stubResponsesProvider{id: "fast", host: host,
+				stream: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_s\",\"status\":\"completed\",\"output\":[]}}\n\n"}
+			h, orgAKey, _ := newResponsesTestHandlers(t, upstream, "openai/gpt-oss-20b")
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"openai/gpt-oss-20b","input":"hi","background":true,"stream":true}`))
+			req.Header.Set("Authorization", "Bearer "+orgAKey)
+			rec := httptest.NewRecorder()
+			h.serve(h.h.CreateResponse, rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "response.completed") || upstream.calls != 1 {
+				t.Fatalf("answer = %d %s after %d calls, want 200 after 1", rec.Code, rec.Body.String(), upstream.calls)
+			}
+			if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != want {
+				t.Errorf("X-AgentCC-Background-Fallback = %q, want %q", got, want)
+			}
+		})
+	}
 
 	t.Run("provider that honors background=true succeeds", func(t *testing.T) {
 		upstream := &stubResponsesProvider{
@@ -211,6 +277,9 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
+		if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "" {
+			t.Errorf("unexpected X-AgentCC-Background-Fallback = %q when background=true honored", got)
+		}
 		var out map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("decode: %v", err)
@@ -219,4 +288,21 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 			t.Fatalf("unexpected response body: %v", out)
 		}
 	})
+}
+
+// Only the value of store changes: every other byte of the upstream's answer,
+// its spacing and its nested store fields included, is what the client gets.
+func TestSetResponseStoreKeepsEveryOtherByte(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`{"id":"r","store" : false , "n":1e3}`, `{"id":"r","store" : true , "n":1e3}`},
+		{`{"id":"r","a":{"store":false},"t":"<b>","store":false}`, `{"id":"r","a":{"store":false},"t":"<b>","store":true}`},
+		{`{"id":"r"}`, `{"store":true,"id":"r"}`},
+		{`{}`, `{"store":true}`},
+		{`[1]`, `[1]`},
+		{`{"id":`, `{"id":`},
+	} {
+		if got := string(setResponseStore([]byte(c.body), true)); got != c.want {
+			t.Errorf("setResponseStore(%s) = %s, want %s", c.body, got, c.want)
+		}
+	}
 }

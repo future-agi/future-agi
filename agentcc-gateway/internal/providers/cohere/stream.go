@@ -3,9 +3,11 @@ package cohere
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // streamState tracks state across Cohere stream events.
@@ -16,6 +18,11 @@ type streamState struct {
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	toolCallIndex int
+	inputs        common.CallInputs
+
+	// begun is set when the model has begun, if only to think or to plan, which
+	// gives no chunk.
+	begun bool
 }
 
 func newStreamState(model string) *streamState {
@@ -84,6 +91,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 		return nil, false, err
 	}
 
+	s.begun = s.begun || strings.HasPrefix(event.Type, "content-") || strings.HasPrefix(event.Type, "tool-")
 	switch event.Type {
 	case "message-start":
 		if event.ID != "" {
@@ -157,10 +165,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 	case "message-end":
 		// Cohere v2 puts the terminal usage in delta; retain support for
 		// top-level usage emitted by older compatible endpoints.
+		detail := ""
 		if event.Delta != nil {
 			var terminal struct {
 				FinishReason string       `json:"finish_reason"`
 				Usage        *cohereUsage `json:"usage"`
+				Error        string       `json:"error"`
 			}
 			if err := json.Unmarshal(event.Delta, &terminal); err == nil {
 				if terminal.FinishReason != "" {
@@ -169,7 +179,21 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 				if terminal.Usage != nil {
 					event.Usage = terminal.Usage
 				}
+				detail = terminal.Error
 			}
+		}
+		if err := cohereFailure(event.FinishReason, detail); err != nil {
+			// What it used until then is told all the same.
+			if event.Usage == nil {
+				return nil, true, err
+			}
+			return &models.StreamChunk{
+				ID:      s.chunkID,
+				Object:  "chat.completion.chunk",
+				Model:   s.model,
+				Created: s.created,
+				Usage:   event.Usage.toUsage(),
+			}, true, err
 		}
 		finishReason := mapCohereFinishReason(event.FinishReason)
 		chunk := &models.StreamChunk{
@@ -180,6 +204,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 			Choices: []models.StreamChoice{
 				{
 					Index:        0,
+					Delta:        models.Delta{ToolCalls: s.inputs.Empty(finishReason)},
 					FinishReason: &finishReason,
 				},
 			},
@@ -231,6 +256,8 @@ func (s *streamState) handleToolCallStart(event streamEvent) (*models.StreamChun
 		},
 	}
 	s.toolCallIndex++
+	s.inputs.Begins()
+	s.inputs.Reads(idx, tcs.Message.ToolCalls.Function.Arguments)
 	return chunk, false, nil
 }
 
@@ -250,6 +277,7 @@ func (s *streamState) handleToolCallDelta(event streamEvent) (*models.StreamChun
 	if tcIdx < 0 {
 		tcIdx = 0
 	}
+	s.inputs.Reads(tcIdx, tcd.Message.ToolCalls.Function.Arguments)
 
 	chunk := &models.StreamChunk{
 		ID:      s.chunkID,

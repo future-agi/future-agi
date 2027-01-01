@@ -1,5 +1,10 @@
+import {
+  creditsAsUsd,
+  creditsAsUsdWords,
+} from "src/sections/topics/explore/live/creditUnit";
 import { answerText, summarizeCounts } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
+import { formatShare, unwantedAnswer } from "./viz/askAnswers";
 
 // What the charts select, as the filter the rows and export endpoints read:
 //   {time_from, time_to}                   a time range (ISO or epoch ms)
@@ -185,22 +190,15 @@ export const rateWords = (rate) =>
 export const etaWords = (seconds) =>
   seconds ? `${durationWords(seconds)} left` : "";
 
-/** Credits as people read them: whole from 10 up, else to a tenth ("0.7"). */
-export const creditAmount = (credits) => {
-  const value = Math.max(0, credits || 0);
-  return value >= 10
-    ? Math.round(value).toLocaleString()
-    : String(Math.round(value * 10) / 10);
-};
+/** USD cost from server credits ($0.01 each): "$1.20", "<$0.01", "$0.00". */
+export const creditAmount = (credits) =>
+  creditsAsUsd(Math.max(0, Number(credits) || 0));
 
-/** "120 credits", "0.7 credits", "1 credit". */
-export const creditCount = (credits) => {
-  const amount = creditAmount(credits);
-  return `${amount} credit${amount === "1" ? "" : "s"}`;
-};
+/** Exact/charged cost in USD: "$1.20", "<$0.01", "$0.00". */
+export const creditCount = (credits) => creditAmount(credits);
 
-/** "about 120 credits". */
-export const creditWords = (credits) => `about ${creditCount(credits)}`;
+/** Prose estimate in USD: "about $1.20", "under $0.01". */
+export const creditWords = (credits) => creditsAsUsdWords(credits);
 
 /** "about 7 min", "about 3 h 20 min". */
 export function durationWords(seconds) {
@@ -227,7 +225,10 @@ export function sampleEstimate(run, question, focusAnswer) {
     focusAnswer && !focusAnswer.startsWith("__") ? focusAnswer : null;
   const yesNo = question.answerType === ANSWER_TYPES.YES_NO;
   if (focused || yesNo) {
-    const label = focused || ("No" in counts ? "No" : null);
+    // Without one in focus, the answer you want less of, else "No".
+    const label =
+      focused ||
+      [question.problemAnswer, "No"].find((answer) => answer in counts);
     if (!label) return null;
     const words = estimateWords(answerText(label), share(label));
     return { label, labels: [label], words, parts: [words] };
@@ -245,6 +246,23 @@ export function sampleEstimate(run, question, focusAnswer) {
 }
 
 const CATEGORY_ESTIMATES = 3;
+
+/**
+ * How far a sample was read: "1,000 of 184,230 sessions read, picked at
+ * random", or while rows are left (running, paused or stopped) "100 of the
+ * 1,000 picked at random have been read, out of 12,480 sessions".
+ * `sample.read` is the rows picked; those with an answer, or that Jev
+ * couldn't answer, are the ones read.
+ */
+export function sampleReadWords(run, plural) {
+  const { sample } = run;
+  const picked = sample.read.toLocaleString();
+  const all = `${sample.population.toLocaleString()}${sample.population_is_lower_bound ? "+" : ""} ${plural}`;
+  const read = run.answered + run.failed;
+  if (read < sample.read)
+    return `${read.toLocaleString()} of the ${picked} picked at random have been read, out of ${all}`;
+  return `${picked} of ${all} read, picked at random`;
+}
 
 // Past this share of a sample left unanswered, the estimate says how far the
 // unanswered rows could move it.
@@ -321,4 +339,24 @@ export function answeredSplit(item, counts) {
     answered,
     failed,
   };
+}
+
+/**
+ * The answer a rail card leads with: a Yes/No question's count of the answer
+ * its bar draws red ("24 No"), else of Yes ("25 Yes"); a category question's
+ * top answer, as its share in the hub ("Refunds 34%") and as its count on
+ * Observe.
+ */
+export function topAnswer(item, counts, inHub = false) {
+  const split = answeredSplit(item, counts);
+  if (inHub && item.answerType !== ANSWER_TYPES.CATEGORY) {
+    const label = unwantedAnswer(item) || "Yes";
+    const led = split.labels.find((entry) => entry.label === label);
+    if (led) return `${led.count.toLocaleString()} ${answerText(label)}`;
+  }
+  const top = [...split.labels].sort((a, b) => b.count - a.count)[0];
+  if (!top?.count) return "";
+  if (inHub && item.answerType === ANSWER_TYPES.CATEGORY)
+    return `${answerText(top.label)} ${formatShare(top.share)}`;
+  return `${top.count.toLocaleString()} ${answerText(top.label)}`;
 }

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: carnet
+version: 1.0.0
+name: Carnet
+description: MCP-native job-search tracker. Agents search, log, and research applications; you decide.
+vendor:
+  name: Carnet
+  domains:
+  - carnet.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://carnet.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://carnet.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

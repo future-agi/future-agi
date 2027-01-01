@@ -26,7 +26,7 @@ INSTALL_PS1 = ROOT / "bin" / "install.ps1"
 # Sourced by bin/install, bin/uninstall and bin/dev.
 INSTALL_LIB = ROOT / "bin" / "lib"
 # The code-executor base the Dockerfile pins.
-SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.4"
+SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.5"
 EXECUTOR_BUILD = "build -t futureagi/code-executor:local futureagi/code-executor"
 BACKFILL_SH = ROOT / "bin" / "property-catalog-backfill"
 BACKFILL_PS1 = ROOT / "bin" / "property-catalog-backfill.ps1"
@@ -88,6 +88,62 @@ def _compose_config(*overlays: Path, **variables: str) -> dict[str, object]:
     if result.returncode != 0:
         pytest.fail(f"docker compose config failed: {result.stderr}")
     return json.loads(result.stdout)
+
+
+def test_distributed_compose_leaves_the_mcp_secret_to_env_files() -> None:
+    """``environment`` wins over ``env_file``: an empty default there would hide the
+    secret that ``.env`` or an overlay's own ``env_file`` sets."""
+    # The file itself: some Compose versions leave env_file out of `config`.
+    written = yaml.safe_load(_read(COMPOSE_FILE))["services"]
+
+    for services in (written, _compose_config()["services"]):
+        assert {
+            name
+            for name, service in services.items()
+            if "AGENTCC_MCP_DJANGO_SECRET" in service.get("environment", {})
+        } == set()
+    for name in ("backend", "worker", "agentcc-gateway"):
+        assert [entry["path"] for entry in written[name]["env_file"]] == [".env"]
+
+
+@pytest.mark.parametrize("source", ["env", "overlay"])
+def test_distributed_compose_passes_on_the_mcp_secret(
+    tmp_path: Path, source: str
+) -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI is unavailable")
+    for name in ("docker-compose.distributed.yml", ".env.example"):
+        shutil.copy(ROOT / name, tmp_path / name)
+    secret = "synthetic-mcp-secret-0123456789abcdef"
+    setting = f"AGENTCC_MCP_DJANGO_SECRET={secret}\n"
+    (tmp_path / ".env").write_text(
+        "FI_COLLECTOR_VERSION=local\n" + (setting if source == "env" else ""),
+        encoding="utf-8",
+    )
+    files = ["-f", "docker-compose.distributed.yml"]
+    if source == "overlay":
+        (tmp_path / "mcp.env").write_text(setting, encoding="utf-8")
+        (tmp_path / "overlay.yml").write_text(
+            "services:\n"
+            "  backend: {env_file: [mcp.env]}\n"
+            "  agentcc-gateway: {env_file: [mcp.env]}\n",
+            encoding="utf-8",
+        )
+        files += ["-f", "overlay.yml"]
+    result = subprocess.run(
+        ["docker", "compose", *files, "config", "--format", "json"],
+        cwd=tmp_path,
+        env={k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    # The workers read .env too; the overlay names only the other two.
+    workers = ["worker"] if source == "env" else []
+    for name in ("backend", "agentcc-gateway", *workers):
+        assert services[name]["environment"]["AGENTCC_MCP_DJANGO_SECRET"] == secret
 
 
 def test_compose_builds_the_shared_collector_image_with_bounded_resources() -> None:
@@ -457,7 +513,8 @@ project() {
 
 # "service image" for each service of the stack COMPOSE_FILE selects, as the
 # YAML `config` below lists them. Unset tags take the compose files' pinned
-# release default.
+# release default; the backend's is the oldest collector tag the tests pin, as
+# bin/install refuses a collector older than the backend.
 stack_services() {
   local version collector frontend gateway
   # As in Compose: an image tag from the environment, even empty, wins over .env.
@@ -467,7 +524,7 @@ stack_services() {
     frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
     gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
     printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
-      "backend futureagi/future-agi:${version:-v1.66.0}" \
+      "backend futureagi/future-agi:${version:-v1.52.0}" \
       "fi-collector futureagi/fi-collector:${collector:-local}" \
       "frontend futureagi/frontend:${frontend:-v1.66.0}" \
       "postgres postgres:16"
@@ -538,20 +595,58 @@ service_env() {
 
 # `config --format json` for that stack: services at four spaces.
 render_json() {
-  local service image entry first=1 sep
-  printf '{\n  "name": %s,\n  "services": {' "$(json_string "$(project)")"
-  while read -r service image; do
+  local service image entry first=1 sep build current in_services collector
+  collector=${FI_COLLECTOR_VERSION-$(dotenv_value FI_COLLECTOR_VERSION)}
+  emit_service() {
     [ "$first" = 1 ] || printf ','
     first=0
-    printf '\n    %s: {\n      "image": %s,\n      "environment": {' \
-      "$(json_string "$service")" "$(json_string "$image")"
+    if [ "$build" = 1 ]; then
+      printf '\n    %s: {\n      "build": {},\n      "image": %s,\n      "environment": {' \
+        "$(json_string "$service")" "$(json_string "${image:--}")"
+    else
+      printf '\n    %s: {\n      "image": %s,\n      "environment": {' \
+        "$(json_string "$service")" "$(json_string "${image:--}")"
+    fi
     sep=""
     while IFS= read -r entry; do
       printf '%s\n        %s: %s' "$sep" "$(json_string "${entry%%=*}")" "$(json_string "${entry#*=}")"
       sep=","
     done < <(service_env "$service")
     printf '\n      }\n    }'
+  }
+
+  printf '{\n  "name": %s,\n  "services": {' "$(json_string "$(project)")"
+  while read -r service image; do
+    if [ "$service" = fi-collector ]; then build=1; else build=0; fi
+    emit_service
   done < <(stack_services)
+
+  if [ -f docker-compose.override.yml ] && [[ ":$compose_file:" == *:docker-compose.override.yml:* ]]; then
+    current=""; in_services=0; image=""; build=0
+    while IFS= read -r entry; do
+      case "$entry" in
+        services:*) in_services=1; continue ;;
+        [!\ ]*) in_services=0 ;;
+      esac
+      [ "$in_services" = 1 ] || continue
+      if [[ "$entry" =~ ^\ \ ([^[:space:]][^:]*):[[:space:]]*$ ]]; then
+        if [ -n "$current" ] && { [ -n "$image" ] || [ "$build" = 1 ]; }; then
+          service="$current"; emit_service
+        fi
+        current="${BASH_REMATCH[1]}"; image=""; build=0
+      elif [ -n "$current" ] && [[ "$entry" =~ ^\ \ \ \ build: ]]; then
+        build=1
+      elif [ -n "$current" ] && [[ "$entry" =~ ^\ \ \ \ image:[[:space:]]*(.*)$ ]]; then
+        image="${BASH_REMATCH[1]}"
+        image="${image#\"}"; image="${image%\"}"
+        image=${image//\$\{FI_COLLECTOR_VERSION:-local\}/${collector:-local}}
+      fi
+    done < docker-compose.override.yml
+    if [ -n "$current" ] && { [ -n "$image" ] || [ "$build" = 1 ]; }; then
+      service="$current"; emit_service
+    fi
+  fi
+
   printf '\n  },\n  "volumes": {\n    "postgres-data": {\n      "name": "futureagi_postgres-data"\n    }\n  }\n}\n'
 }
 
@@ -599,6 +694,7 @@ if [ "$1" = "compose" ]; then
       printf '%s\n' "${FAGI_STUB_COMPOSE_VERSION:-2.31.0}"
       exit 0 ;;
     config)
+      printf '%s\n' "$*" >> "$state/config.argv"
       # The configuration as JSON: $state/render.<COMPOSE_FILE>.json when
       # COMPOSE_FILE, as Compose takes it, is not empty and a test wrote that
       # file; else $state/render.json when a test wrote one.
@@ -628,7 +724,7 @@ if [ "$1" = "compose" ]; then
         frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
         gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
         set -- "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
-          "backend futureagi/future-agi:${version:-v1.66.0}" \
+          "backend futureagi/future-agi:${version:-v1.52.0}" \
           "fi-collector futureagi/fi-collector:${collector:-local}" \
           "frontend futureagi/frontend:${frontend:-v1.66.0}" \
           "postgres postgres:16"
@@ -835,7 +931,7 @@ case "$1" in
           file=$(inventory_file)
           if [ -n "$file" ]; then
             n=0
-            while IFS= read -r line; do n=$((n + 1)); printf 'cid-inv-%s\n' "$n"; done < "$file"
+            while IFS= read -r line; do n=$((n + 1)); printf 'a0b1c2d3%04x\n' "$n"; done < "$file"
           fi
         fi ;;
     esac
@@ -1254,7 +1350,7 @@ def test_installer_gates_the_sign_in_banner_and_exit_code_on_the_account_outcome
     assert "no account was created" in stdout
     assert "1. Sign in" not in stdout
     assert "as abhijai@futureagi.com" not in stdout
-    assert "docker compose exec app python manage.py create_user" in stdout
+    assert "docker compose exec --user 10001 app python manage.py create_user" in stdout
 
 
 def test_installer_rejects_a_control_character_in_the_typed_email_before_create_user(
@@ -1346,6 +1442,8 @@ def test_the_admin_password_reaches_create_user_on_stdin_only(
 BACKFILL_ARGV = [
     "exec",
     "-T",
+    "--user",
+    "10001",
     "-e",
     "SERVICE_TYPE=bootstrap",
     "-e",
@@ -1357,7 +1455,7 @@ BACKFILL_ARGV = [
     "--auto",
 ]
 BACKFILL_RERUN = (
-    "docker compose exec -T -e SERVICE_TYPE=bootstrap"
+    "docker compose exec -T --user 10001 -e SERVICE_TYPE=bootstrap"
     " -e STARTUP_DB_MUTATION_MODE=operator app"
     " python manage.py harness_versions_backfill --auto"
 )
@@ -1451,6 +1549,8 @@ def test_power_shell_installer_runs_the_harness_versions_backfill_after_readines
             "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
             "$AppService = 'app'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             'function Step { param($m) Write-Output "step: $m" }',
             'function Ok { param($m) Write-Output "ok: $m" }',
             'function Warn { param($m) Write-Output "warn: $m" }',
@@ -1527,6 +1627,8 @@ def test_power_shell_installer_pipes_the_admin_password_to_create_user(
         [
             "$ErrorActionPreference = 'Stop'",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $AppService = 'app'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             "function Invoke-Compose { & $DcCmd @DcArgs @args }",
             "$UserEmail = 'abhijai@futureagi.com'; $UserName = 'Abhijai'",
             f"$UserPass = '{ADMIN_PASSWORD}'",
@@ -1693,6 +1795,8 @@ def test_power_shell_installer_prints_a_readiness_heartbeat_with_migration_progr
         [
             "$ErrorActionPreference = 'Stop'",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $AppService = 'app'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             "$IsDistributed = $false; $GateContainers = 'containers to start'",
             f"$LogFile = '{tmp_path / 'install.log'}'",
             "function Invoke-Compose { & $DcCmd @DcArgs @args }",
@@ -1762,7 +1866,7 @@ def test_power_shell_installer_prints_a_readiness_heartbeat_with_migration_progr
     assert applied == sorted(applied)
     # The plan is read in the container, from this directory, as a job.
     exec_argv = _lines(tmp_path / "exec.argv")
-    assert exec_argv[:4] == ["compose", "exec", "-T", "app"]
+    assert exec_argv[:6] == ["compose", "exec", "-T", "--user", "10001", "app"]
     assert any("migration_plan(" in arg for arg in exec_argv)
     assert "all services up, confirming stable" in stdout
     assert "OK: Backend healthy at http://localhost:8000" in stdout
@@ -1859,9 +1963,11 @@ def test_a_standalone_install_runs_the_single_app_stack_without_recording_a_mode
     assert _lines(state / "pull.argv") == ["pull", "app", "clickhouse", "postgres"]
     assert not (state / "build.log").exists()
     # A short telemetry timeout: create_user waits for the registration.
-    assert _lines(state / "create_user.argv")[:5] == [
+    assert _lines(state / "create_user.argv")[:7] == [
         "exec",
         "-T",
+        "--user",
+        "10001",
         "-e",
         "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=2",
         "app",
@@ -2514,9 +2620,12 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
         "PG_PASSWORD MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN "
         "CH_PASSWORD still use the defaults published in this repository"
     ) in stderr
-    # No state depends on these three, so an existing install gets them too.
+    # The app keeps its encryption key on the data volume: one written here
+    # would win over it and leave every saved credential unreadable.
+    assert not values.get("INTEGRATION_ENCRYPTION_KEY")
+    assert "/data/.integration-encryption-key" in stderr
+    # No state depends on these, so an existing install gets them too.
     assert re.fullmatch(r"[0-9a-f]{64}", values["REDIS_PASSWORD"])
-    assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
     assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_ADMIN_TOKEN"])
@@ -2741,8 +2850,8 @@ def _power_shell_write_secrets(
             f"$containerEnv = '{container_env}'",
             "function docker {",
             "  if ($args[0] -eq 'ps' -and $containerEnv) { 'cid-clickhouse' }",
-            "  elseif ($args[0] -eq 'inspect' -and $args[2] -eq '{{json .Config.Env}}') {",
-            "    ConvertTo-Json -InputObject @($containerEnv -split ' ') -Compress",
+            "  elseif ($args[0] -eq 'inspect' -and $args[2] -like '*CLICKHOUSE_PASSWORD=*') {",
+            "    @($containerEnv -split ' ' | Where-Object { $_.StartsWith('CLICKHOUSE_PASSWORD=', [StringComparison]::Ordinal) } | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress }) + @('END')",
             "  } elseif ($args[0] -eq 'inspect') { $containerEnv -split '[ \\n]' }",
             "}",
             f"Write-Secrets ${str(fresh).lower()} $false 'futureagi'",
@@ -2886,7 +2995,7 @@ def _published_ports(compose: Path, profile: str) -> set[str]:
             continue
         for mapping in service.get("ports", []):
             found = re.fullmatch(
-                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
+                r"(?:(?:127\.0\.0\.1|\$\{FI_[A-Z]+_BIND-\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
                 mapping,
             )
             assert found, (
@@ -2972,13 +3081,91 @@ def test_installer_preserves_custom_ui_and_gateway_bind_settings(
     assert values["FI_GATEWAY_BIND"] == "0.0.0.0"
 
 
+def test_a_new_install_keeps_the_ui_and_the_gateway_on_this_machine(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    # An exported bind is the operator's choice, as one in .env is.
+    environment["FI_GATEWAY_BIND"] = "10.0.0.5"
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    values = _env_values(script.parents[1])
+    assert values["FI_UI_BIND"] == "127.0.0.1"
+    assert "FI_GATEWAY_BIND" not in values
+
+
+@pytest.mark.parametrize("wipe", [False, True])
+def test_an_install_that_has_volumes_keeps_its_unset_binds(
+    tmp_path: Path, wipe: bool
+) -> None:
+    """Its containers may be gone (`docker compose down`): unset stays every
+    interface."""
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+    (repo / ".env").write_text(SANDBOX_ENV_EXAMPLE, encoding="utf-8")
+
+    code, _, stderr = _run_installer(
+        script, environment, *(["--wipe-volumes"] if wipe else []), "--no-up"
+    )
+
+    assert code == 0, stderr
+    values = _env_values(repo)
+    assert "FI_UI_BIND" not in values
+    assert "FI_GATEWAY_BIND" not in values
+
+
+@pytest.mark.parametrize(
+    ("extra", "exported", "expected"),
+    [
+        ("", {}, {"FI_UI_BIND": "127.0.0.1", "FI_GATEWAY_BIND": "127.0.0.1"}),
+        (
+            "FI_UI_BIND=\n",
+            {"FI_GATEWAY_BIND": "10.0.0.5"},
+            {"FI_UI_BIND": ""},
+        ),
+    ],
+)
+def test_the_power_shell_installer_binds_a_new_install_to_this_machine(
+    tmp_path: Path, extra: str, exported: dict[str, str], expected: dict[str, str]
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text("SECRET_KEY=kept\n" + extra, encoding="utf-8")
+    result = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-Command",
+            f". '{INSTALL_LIB / 'env.ps1'}'; . '{INSTALL_LIB / 'ports.ps1'}'; "
+            "Set-NewInstallLoopbackBinds",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, **exported},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    values = _env_values(tmp_path)
+    assert values.pop("SECRET_KEY") == "kept"
+    assert values == expected
+
+
 def test_install_summary_accounts_for_loopback_ui_and_gateway_binds(
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "repo"
     shutil.copytree(ROOT / "bin", repo / "bin")
     (repo / ".env").write_text(
-        "VITE_HOST_API=http://192.0.2.10:8000\n",
+        "VITE_HOST_API=http://192.0.2.10:8000\n"
+        "FI_UI_BIND=127.0.0.1\n"
+        "FI_GATEWAY_BIND=127.0.0.1\n",
         encoding="utf-8",
     )
     script = """
@@ -3008,22 +3195,23 @@ def test_install_summary_accounts_for_loopback_ui_and_gateway_binds(
     assert "FI_UI_BIND=127.0.0.1" in loopback.stdout
     assert "FI_GATEWAY_BIND=127.0.0.1" in loopback.stdout
 
-    (repo / ".env").write_text(
-        "VITE_HOST_API=http://192.0.2.10:8000\n"
-        "FI_UI_BIND=0.0.0.0\n"
-        "FI_GATEWAY_BIND=0.0.0.0\n",
-        encoding="utf-8",
-    )
-    exposed = subprocess.run(
-        ["bash", "-c", script, "-", str(repo)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    assert "Other devices on your network: http://192.0.2.10:3000" in exposed.stdout
-    assert "FI_UI_BIND=127.0.0.1" not in exposed.stdout
+    # Unset is every interface, as 0.0.0.0 is.
+    for binds in ("FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=0.0.0.0\n", ""):
+        (repo / ".env").write_text(
+            "VITE_HOST_API=http://192.0.2.10:8000\n" + binds,
+            encoding="utf-8",
+        )
+        exposed = subprocess.run(
+            ["bash", "-c", script, "-", str(repo)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        assert "Other devices on your network: http://192.0.2.10:3000" in exposed.stdout
+        assert "FI_UI_BIND=" not in exposed.stdout
+        assert "FI_GATEWAY_BIND=" not in exposed.stdout
 
 
 def test_from_source_builds_every_image_in_order_and_never_pulls_them(
@@ -3040,11 +3228,13 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
     assert builds[:4] == [
         "build -t futureagi/future-agi:local -f futureagi/Dockerfile.oss "
         "--build-arg IMAGE_VARIANT=slim futureagi",
-        # The Skills trace UI, the Insights hub, the Topics tab and its explore
-        # views, and the change explainer stay off unless a local builder opts in.
+        # The Skills trace UI stays off unless a local builder opts in;
+        # the Insights hub, Topics, close-loop and change explainer are on by
+        # default.
         "build -t futureagi/frontend:local --build-arg VITE_SKILL_TRACES=off "
-        "--build-arg VITE_INSIGHTS_HUB=off --build-arg VITE_TOPICS_TAB=off "
-        "--build-arg VITE_TOPICS_EXPLORE=off --build-arg VITE_WHY_EXPLAINER=off "
+        "--build-arg VITE_INSIGHTS_HUB=on --build-arg VITE_TOPICS_TAB=on "
+        "--build-arg VITE_TOPICS_EXPLORE=on --build-arg VITE_TOPICS_LIVE=on "
+        "--build-arg VITE_TOPICS_CLOSE_LOOP=on --build-arg VITE_WHY_EXPLAINER=on "
         "frontend",
         "build -t futureagi/fi-collector:local fi-collector",
         "build -t futureagi/agentcc-gateway:local agentcc-gateway",
@@ -3212,12 +3402,14 @@ def test_a_local_tag_without_its_image_points_at_from_source(tmp_path: Path) -> 
     assert "--from-source" in stderr
 
 
-def test_from_source_stops_when_its_tag_renames_the_project(tmp_path: Path) -> None:
-    """An override naming the project ${FUTURE_AGI_VERSION:-futureagi} starts
-    project `local` once --from-source writes the tag; the notice's render has
-    the tag, so the install stops there rather than inspecting project
-    futureagi after the start."""
-    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+def test_from_source_tag_rename_stops_before_the_wipe(tmp_path: Path) -> None:
+    """The initial render uses the temporary source tag when an override names
+    the project from it, so the requested wipe stops at the project check."""
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
     repo = script.parents[1]
     (repo / "docker-compose.override.yml").write_text(
         "name: ${FUTURE_AGI_VERSION:-futureagi}\nservices: {}\n", encoding="utf-8"
@@ -3229,18 +3421,24 @@ def test_from_source_stops_when_its_tag_renames_the_project(tmp_path: Path) -> N
     )
 
     code, _, stderr = _run_installer(
-        script, environment, "--from-source", "--skip-user-creation"
+        script,
+        environment,
+        "--from-source",
+        "--skip-user-creation",
+        "--no-telemetry",
+        "--wipe-volumes",
     )
 
     assert code == 1
     assert (
-        "Docker Compose would now run this install as project local, but the "
+        "Docker Compose would run this install as project local, but the "
         "installer checked project futureagi"
     ) in stderr
-    assert "Nothing was started." in stderr
+    assert "Nothing was wiped and no secrets were written." in stderr
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
     assert not (state / "pull.argv").exists()
     assert not (state / "up.argv").exists()
-    # Stopped before the build: .env never got the tag.
     assert "FUTURE_AGI_VERSION" not in _env_values(repo)
 
 
@@ -5416,6 +5614,7 @@ class TestInstallersKeepAPinnedCollector:
             [
                 "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
                 f". '{INSTALL_LIB / 'env.ps1'}'",
+                f". '{INSTALL_LIB / 'compose_state.ps1'}'",
                 "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
                 "function Invoke-Compose { & $DcCmd @DcArgs @args }",
                 "function Invoke-Probe { param($Command) & $Command }",
@@ -5434,7 +5633,9 @@ class TestInstallersKeepAPinnedCollector:
                 "$Distributed = $true; $IsDistributed = $true; $AppService = 'backend'",
                 f"$FromSource = ${str(from_source).lower()}",
                 "$VmArch = ''; $projectServices = @(); $projectName = 'futureagi'",
+                "$ComposeRenders = $true",
                 _power_shell_section(installer, "source image tags (-FromSource)"),
+                "$installRender = Invoke-WithSourceTags { Get-ComposeRender }",
                 _power_shell_section(installer, "build from source (-FromSource)"),
                 _power_shell_section(installer, "pull"),
                 _power_shell_section(installer, "bring up"),
@@ -5555,6 +5756,9 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
         "    image: futureagi/fi-collector:${FI_COLLECTOR_VERSION:-local}\n"
         "    build:\n"
         "      context: /checkout/fi-collector\n"
+    )
+    OVERRIDE_SETTING = (
+        "COMPOSE_FILE=docker-compose.distributed.yml:docker-compose.override.yml\n"
     )
     OVERRIDE_PINNED_PULL = [*PINNED_PULL, "fi-property-catalog-consumer"]
     OVERRIDE_BUILD = ["build", "worker-extra", "sidecar"]
@@ -5689,6 +5893,27 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
         )
         assert not (state / "up.argv").exists()
 
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            # FUTURE_AGI_VERSION empty: the compose file's release, v1.52.0 here.
+            pytest.param("FI_COLLECTOR_VERSION=v1.51.0\n", id="default-backend"),
+            pytest.param(
+                "FUTURE_AGI_VERSION=v1.53.0\nexport FI_COLLECTOR_VERSION='v1.52.0'\n",
+                id="raised-backend",
+            ),
+        ],
+    )
+    def test_a_pin_older_than_the_backend_stops_before_the_pull(
+        self, tmp_path: Path, setting: str
+    ) -> None:
+        code, _, stderr, _, state = self._install(tmp_path, setting)
+
+        assert code == 1
+        assert "is older than the backend" in stderr
+        assert not (state / "pull.argv").exists()
+        assert not (state / "up.argv").exists()
+
     def test_both_installers_read_the_resolved_image_not_the_env_file(self) -> None:
         shell = _read(INSTALL_SH)
         powershell = _read(INSTALL_PS1)
@@ -5785,8 +6010,7 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
                 id="from-source-over-a-shell-pin",
             ),
             pytest.param(
-                "FI_COLLECTOR_VERSION=v1.52.0\n"
-                "COMPOSE_FILE=docker-compose.distributed.yml:docker-compose.override.yml\n",
+                "FI_COLLECTOR_VERSION=v1.52.0\n" + OVERRIDE_SETTING,
                 False,
                 OVERRIDE,
                 {},
@@ -5794,6 +6018,16 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
                 OVERRIDE_BUILD,
                 UP_NO_BUILD,
                 id="override",
+            ),
+            pytest.param(
+                OVERRIDE_SETTING,
+                False,
+                OVERRIDE,
+                {},
+                [*BUILT_PULL, "worker-extra"],
+                [],
+                UP_BUILD,
+                id="unpinned-override-with-build-only-sidecar",
             ),
         ],
     )
@@ -5822,10 +6056,29 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
         assert _lines(state / "pull.argv") == pull
         assert _lines(state / "compose_build.argv") == build
         assert _lines(state / "up.argv") == up
+        assert _lines(state / "config.argv") == ["config --format json"]
         if build:
             assert _lines(state / "compose_calls.log") == ["build", "up"]
         if from_source:
             assert _env_values(repo)["FI_COLLECTOR_VERSION"] == "local"
+
+    def test_power_shell_uses_yaml_when_the_json_render_fails(
+        self, tmp_path: Path
+    ) -> None:
+        _require_pwsh()
+        result, _, state = TestInstallersKeepAPinnedCollector._power_shell_pull_and_up(
+            tmp_path,
+            "FI_COLLECTOR_VERSION=v1.52.0\n" + self.OVERRIDE_SETTING,
+            from_source=False,
+            override=self.OVERRIDE,
+            FAGI_STUB_RENDER="fail",
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert _lines(state / "config.argv") == ["config --format json", "config"]
+        assert _lines(state / "pull.argv") == self.OVERRIDE_PINNED_PULL
+        assert _lines(state / "compose_build.argv") == self.OVERRIDE_BUILD
+        assert _lines(state / "up.argv") == self.UP_NO_BUILD
 
 
 # .env as Docker Compose reads it: env_value (bin/lib/env.sh) and Get-EnvValue
@@ -6516,7 +6769,11 @@ COMPOSE_STATE_POWER_SHELL = "\n".join(
         'foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
         "  $env:FAGI_STUB_STATE = $dir",
         "  Set-Location -LiteralPath $dir",
-        "  if ($env:FAGI_MODE -eq 'inventory') { $got = Get-ComposeInventory $project }",
+        "  if ($env:FAGI_MODE -eq 'inventory') {",
+        "    $got = Get-ComposeInventory $project",
+        "    $reader = if ($null -ne (Get-ComposeStateHelper)) { 'helper' } else { 'fallback' }",
+        "    Write-Output ('reader=' + $reader)",
+        "  }",
         "  else { $got = Get-ComposeRender $env:FAGI_SETTING }",
         "  if ($null -ne $got.Records) {",
         "    $state = Get-ComposeTelemetryState $got.Records",
@@ -6877,6 +7134,32 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
                 "embeddings": _service(
                     "registry.example.com:5000/futureagi/serving:1.2",
                     FUTURE_AGI_TELEMETRY_DISABLED="false",
+                ),
+            }
+        ),
+        {"state": "off", "on": "", "not_checked": ""},
+    ),
+    (
+        "the-model-server-image-built-locally-is-not-excluded",
+        _render(
+            {
+                "app": _service(**OFF),
+                "embeddings": {
+                    "image": "futureagi/serving:custom",
+                    "build": {"context": "./custom-sender"},
+                    "environment": {"FUTURE_AGI_ANALYTICS": "true"},
+                },
+            }
+        ),
+        {"state": "unknown", "unresolved": "embeddings"},
+    ),
+    (
+        "worker-prefixed-model-server-is-not-a-sender",
+        _render(
+            {
+                "app": _service(**OFF),
+                "worker-serving": _service(
+                    "futureagi/serving:latest", FUTURE_AGI_ANALYTICS="true"
                 ),
             }
         ),
@@ -7383,10 +7666,48 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
             "records": [f"S app {APP_IMAGE} 0 0 off absent absent futureagi-app-1"],
         },
     ),
+    (
+        "keyed-prefixed-non-shipped-container",
+        APP_OFF
+        + "\n"
+        + _container(
+            "temporal-backfill",
+            "mycorp/backend:1",
+            OPTED_IN,
+            "FUTURE_AGI_TELEMETRY_DISABLED=false",
+        )
+        + "\n",
+        {
+            "state": "on",
+            "on": "temporal-backfill",
+            "containers": "futureagi-temporal-backfill-1",
+        },
+    ),
+    (
+        "worker-prefixed-model-server-container",
+        APP_OFF
+        + "\n"
+        + _container("worker-serving", "futureagi/serving:latest", OPTED_IN)
+        + "\n",
+        {"state": "off", "on": "", "containers": ""},
+    ),
+    # Container IDs must match ^[0-9a-f]{12,64}$ before docker inspect runs.
+    (
+        "unexpected-container-id-rejected",
+        (("inventory", APP_OFF + "\n"), ("inventory.ids", "not-a-hex-id\n")),
+        {
+            "state": "unknown",
+            "cause": "docker ps printed an unexpected container id",
+            "records": [],
+        },
+    ),
     # Every listed container must come back as one record.
     (
         "two-ids-and-one-record",
-        (("inventory", APP_OFF + "\n"), ("inventory.ids", "cid-a\ncid-b\n")),
+        (
+            ("inventory", APP_OFF + "\n"),
+            ("inventory.ids", "0123456789ab\nfedcba987654\n"),
+        ),
         {"state": "unknown", "cause": "docker inspect failed", "records": []},
     ),
     (
@@ -7396,7 +7717,7 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
                 "inventory",
                 APP_OFF + "\n" + _container("postgres", "postgres:16") + "\n",
             ),
-            ("inventory.ids", "cid-a\n"),
+            ("inventory.ids", "0123456789ab\n"),
         ),
         {"state": "unknown", "cause": "docker inspect failed", "records": []},
     ),
@@ -7448,8 +7769,17 @@ def test_power_shell_reads_the_containers_as_bash_with_and_without_its_helper(
         for shell in ("bash", "pwsh", "pwsh-without-helper")
     }
 
-    assert results["pwsh"] == results["bash"]
-    assert results["pwsh-without-helper"] == results["bash"]
+    assert all(b.get("reader") == "helper" for b in results["pwsh"])
+    assert all(b.get("reader") == "fallback" for b in results["pwsh-without-helper"])
+    pwsh_clean = [
+        {k: v for k, v in b.items() if k != "reader"} for b in results["pwsh"]
+    ]
+    fb_clean = [
+        {k: v for k, v in b.items() if k != "reader"}
+        for b in results["pwsh-without-helper"]
+    ]
+    assert pwsh_clean == results["bash"]
+    assert fb_clean == results["bash"]
 
 
 def test_without_the_power_shell_helper_the_render_is_unknown(tmp_path: Path) -> None:
@@ -7483,7 +7813,15 @@ SENTINEL_RENDER = _render(
         },
     }
 )
-SENTINEL_INVENTORY = _container("app", APP_IMAGE, f"DO_NOT_TRACK={SENTINEL}") + "\n"
+SENTINEL_INVENTORY = (
+    _container(
+        "app",
+        APP_IMAGE,
+        f"DO_NOT_TRACK={SENTINEL}",
+        f"UNSELECTED_CANARY={SENTINEL}",
+    )
+    + "\n"
+)
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
@@ -7515,15 +7853,24 @@ def test_tracing_never_shows_a_rendered_or_inspected_value(
         )
         result = _run_compose_state(shell.split("-")[0], [directory], environment)
 
-        assert result.returncode == 0, result.stdout + result.stderr
+        combined = result.stdout + result.stderr
+        leaked = SENTINEL in combined
+        assert not leaked, f"sentinel value appeared in {shell}/{mode} output or trace"
+        assert result.returncode == 0, f"{shell}/{mode} exited with {result.returncode}"
         # The values were read: DO_NOT_TRACK turns telemetry off.
         assert "state=off" in result.stdout
         assert "keys=DO_NOT_TRACK" in result.stdout
-        assert SENTINEL not in result.stdout + result.stderr
-        if shell == "pwsh-without-helper":
+        if shell == "bash":
+            assert "compose_state_" in result.stderr
+        elif shell == "pwsh":
+            assert "DEBUG:" in combined
+            if mode == "inventory":
+                assert "reader=helper" in result.stdout
+        else:
             # The trace ran and was captured: its source lines name the
             # function that starts the runspace.
-            assert "Get-ComposeInventoryWithoutHelper" in result.stdout + result.stderr
+            assert "Get-ComposeInventoryWithoutHelper" in combined
+            assert "reader=fallback" in result.stdout
 
 
 SERVICE_LIST_BASH = r"""set -uo pipefail
@@ -7888,8 +8235,8 @@ def test_without_a_render_an_install_that_wipes_nothing_warns_and_continues(
         "(`docker compose config` failed), so the installer cannot confirm it is off."
     ) in stderr
     assert (
-        "docker compose exec app printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS "
-        "FUTURE_AGI_TELEMETRY_DISABLED"
+        "docker compose exec --user 10001 app printenv "
+        "DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
     ) in stdout
     assert "Telemetry: off in the current Compose configuration" not in stdout
 
@@ -8766,6 +9113,8 @@ def _power_shell_install_parts(
             "$NoTelemetry = $false; $NonInteractive = $false",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
             "$ComposeRenders = $true; $AppService = 'app'; $projectName = 'futureagi'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             *parts,
         ]
     )
@@ -8803,6 +9152,7 @@ def _power_shell_wipe_parts(
         "$freshInstall = $false; $IsDistributed = $true",
         f"$shellComposeFile = $null; $newComposeSetting = '{compose_setting}'",
         _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+        _power_shell_section(installer, "source image tags (-FromSource)"),
         _power_shell_slice(installer, POWER_SHELL_CHECK, "secrets"),
         "Write-Output 'went on'",
     ]
@@ -8907,6 +9257,7 @@ def test_power_shell_no_telemetry_names_the_senders_a_shell_value_keeps_on(
             "$NoTelemetry = $true",
             "$shellComposeFile = $null; $newComposeSetting = ''; $wipe = $false",
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, "source image tags (-FromSource)"),
             _power_shell_section(installer, POWER_SHELL_CHECK),
             "Write-Output 'went on'",
         ],
@@ -8937,6 +9288,7 @@ def test_power_shell_no_telemetry_names_exported_vars_without_values(
             "$NoTelemetry = $true",
             "$shellComposeFile = $null; $newComposeSetting = ''; $wipe = $false",
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, "source image tags (-FromSource)"),
             _power_shell_section(installer, POWER_SHELL_CHECK),
             "Write-Output 'went on'",
         ],
@@ -9022,33 +9374,84 @@ def test_power_shell_notice_stops_when_the_render_names_another_project(
     assert "went on" not in result.stdout
 
 
-def test_power_shell_from_source_stops_when_its_tag_renames_the_project(
+def test_power_shell_from_source_tag_rename_stops_before_the_wipe(
     tmp_path: Path,
 ) -> None:
     _require_pwsh()
     installer = _read(INSTALL_PS1)
 
-    result, _, _ = _power_shell_install_parts(
+    result, _, state = _power_shell_install_parts(
         tmp_path,
         [
             "Set-Content -LiteralPath 'docker-compose.override.yml' "
             "-Value @('name: ${FUTURE_AGI_VERSION:-futureagi}', 'services: {}')",
             "$env:COMPOSE_FILE = 'docker-compose.yml:docker-compose.override.yml'",
-            "$FromSource = $true; $IsDistributed = $false",
-            "function Build-LocalImages { param($Distributed) }",
+            "$FromSource = $true; $IsDistributed = $false; $NoTelemetry = $true",
+            "$shellComposeFile = $env:COMPOSE_FILE; $newComposeSetting = ''",
+            "$WipeVolumes = $true; $wipe = $true",
+            "$existingVolumes = @('futureagi_app-data')",
+            "function Invoke-Compose { & $DcCmd @DcArgs @args }",
+            "function Append-Log { param($m) }",
+            "function Write-Secrets { Write-Output 'SECRETS-WRITTEN' }",
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
             _power_shell_section(installer, "source image tags (-FromSource)"),
-            "Invoke-WithSourceTags { Show-TelemetryNotice }",
+            _power_shell_slice(installer, POWER_SHELL_CHECK, "secrets"),
             "Write-Output 'went on'",
         ],
     )
 
     assert result.returncode == 1, result.stdout + result.stderr
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
+    assert "SECRETS-WRITTEN" not in result.stdout
     assert (
-        "Docker Compose would now run this install as project local, but the "
+        "Docker Compose would run this install as project local, but the "
         "installer checked project futureagi"
     ) in result.stdout
+    assert "Nothing was wiped and no secrets were written." in result.stdout
     assert "went on" not in result.stdout
+
+
+def test_power_shell_from_source_tags_reach_the_real_notice_in_order(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "Set-Content -LiteralPath 'docker-compose.override.yml' -Value @(",
+            "  'services:',",
+            "  '  app:',",
+            "  '    environment:',",
+            "  '      FUTURE_AGI_TELEMETRY_DISABLED: \"${FUTURE_AGI_VERSION:-true}\"'",
+            ")",
+            "$env:COMPOSE_FILE = 'docker-compose.yml:docker-compose.override.yml'",
+            "$FromSource = $true; $IsDistributed = $false; $SkipUserCreation = $true",
+            "$shellComposeFile = $env:COMPOSE_FILE; $newComposeSetting = ''",
+            "$wipe = $false",
+            "function Step { param($m) Write-Output $m }",
+            "function Build-LocalImages { param($Distributed) }",
+            "function Build-LocalCodeExecutor {}",
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, "source image tags (-FromSource)"),
+            _power_shell_section(installer, POWER_SHELL_CHECK),
+            _power_shell_slice(
+                installer,
+                "collect first-user creds (up-front so the rest runs unattended)",
+                "build from source (-FromSource)",
+            ),
+            'Write-Output "notice=$TelemetryRenderState"',
+        ],
+        dotenv=SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "notice=on" in result.stdout
+    assert "this install registers with" in result.stdout
+    assert result.stdout.index("this install registers with") < result.stdout.index(
+        "Building images from this checkout"
+    )
 
 
 @pytest.mark.parametrize(
@@ -9080,7 +9483,7 @@ def test_power_shell_failed_source_build_leaves_the_pinned_tags_in_env(
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
             _power_shell_section(installer, "source image tags (-FromSource)"),
             "Invoke-WithSourceTags { Show-TelemetryNotice }",
-            'Write-Output "env after notice: [$env:FUTURE_AGI_VERSION]"',
+            'Write-Output "version present=$(Test-Path Env:FUTURE_AGI_VERSION)"',
             _power_shell_section(installer, "build from source (-FromSource)"),
             "Write-Output 'went on'",
         ],
@@ -9091,7 +9494,7 @@ def test_power_shell_failed_source_build_leaves_the_pinned_tags_in_env(
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Building futureagi/future-agi:local failed" in result.stdout
     assert "this install registers with" in result.stdout
-    assert "env after notice: []" in result.stdout
+    assert "version present=False" in result.stdout
     assert "went on" not in result.stdout
     assert "FUTURE_AGI_VERSION=local written to .env" not in result.stdout
     values = _env_values(repo)
@@ -9314,6 +9717,8 @@ def test_the_render_follows_what_compose_hands_the_containers(
     blocks = _compose_state(shell, [project], _real_docker_environment(**exported))
 
     assert blocks[0]["state"] == state, blocks
+    if state == "on":
+        assert blocks[0]["on"] == "app", blocks
 
 
 def _probe_compose_file(disabled: str) -> str:
@@ -9357,7 +9762,16 @@ def test_the_render_reads_the_files_an_exported_compose_file_selects(
         shell, directories, _real_docker_environment(COMPOSE_FILE="selected.yml")
     )
 
-    assert [block["state"] for block in blocks] == ["on", "off"], blocks
+    expected_states = []
+    for directory in directories:
+        rendered = _real_config(directory, COMPOSE_FILE="selected.yml")
+        app_env = rendered["services"]["app"]["environment"]
+        disabled = str(app_env.get("FUTURE_AGI_TELEMETRY_DISABLED", "")).strip().lower()
+        expected_states.append(
+            "off" if disabled in {"1", "true", "yes", "on"} else "on"
+        )
+    assert [block["state"] for block in blocks] == expected_states, blocks
+    assert blocks[0]["on"] == "app", blocks
 
 
 WRITER_THEN_COMPOSE = r"""set -Eeuo pipefail

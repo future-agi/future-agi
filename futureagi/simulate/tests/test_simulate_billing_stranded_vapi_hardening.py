@@ -233,7 +233,12 @@ def test_process_branches_activity_emits_idempotent_event_id_on_retry(monkeypatc
     monkeypatch.setattr(
         ScenarioGraph.objects,
         "get",
-        Mock(return_value=SimpleNamespace(organization=SimpleNamespace(id=org_id))),
+        Mock(
+            return_value=SimpleNamespace(
+                organization=SimpleNamespace(id=org_id),
+                scenario=SimpleNamespace(workspace_id="ws-1"),
+            )
+        ),
     )
 
     fake_mod = ModuleType("ee.agenthub.scenario_graph.enhanced_scenarios_agent")
@@ -282,6 +287,7 @@ def test_process_branches_activity_emits_idempotent_event_id_on_retry(monkeypatc
     assert events[0]["event_id"] is not None
     assert events[0]["event_id"] == events[1]["event_id"]
     assert events[2]["event_id"] != events[0]["event_id"]
+    assert all(event["properties"]["workspace_id"] == "ws-1" for event in events)
 
 
 @pytest.mark.unit
@@ -457,6 +463,28 @@ class TestStrandedLaunchAndSweepLivePg16:
         assert execution.picked_up_by_executor is False
         assert execution.error_reason == REASON_TEST_EXEC_NOT_SCHEDULED
         assert execution.completed_at is not None
+
+    def test_native_launch_ignores_a_saved_row_selection_with_no_row_left(self):
+        run_test = self._make_run_test()
+        run_test.dataset_row_ids = [str(uuid.uuid4()), "not-a-row-id"]
+        run_test.save(update_fields=["dataset_row_ids"])
+
+        with patch(
+            "simulate.temporal.client.start_test_execution_workflow",
+            return_value="wf-native-rows-1",
+        ) as start:
+            result = RunTestExecutionView()._execute_with_temporal(
+                run_test=run_test,
+                scenario_ids=[str(uuid.uuid4())],
+                simulator_id=None,
+            )
+
+        # The workflow runs every live row, so nothing was skipped either.
+        assert result["success"] is True, result
+        start.assert_called_once()
+        execution = TestExecution.no_workspace_objects.get(id=result["execution_id"])
+        assert "skipped_dataset_row_count" not in execution.execution_metadata
+        assert not result.get("skipped_dataset_row_count")
 
     def test_hosted_launch_failure_fails_execution_instead_of_stranding_pending(self):
         run_test = self._make_run_test()

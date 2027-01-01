@@ -26,9 +26,7 @@ RUNNER_RESERVED_ENVIRONMENT = frozenset(
 RUNTIME_STEERING_ENVIRONMENT = frozenset(
     {
         "BASH_ENV",
-        "BROWSER",
         "CLAUDE_CONFIG_DIR",
-        "ENV",
         "GCONV_PATH",
         "GLIBC_TUNABLES",
         "GODEBUG",
@@ -66,7 +64,6 @@ RUNTIME_STEERING_ENVIRONMENT = frozenset(
 RUNTIME_STEERING_ENVIRONMENT_PREFIXES = (
     "BUILDKIT_",
     "BUILDX_",
-    "CLAUDE_CODE_",
     "COMPOSE_",
     "DOCKER_",
     "DYLD_",
@@ -187,57 +184,26 @@ def is_tool_credential_name(name: str) -> bool:
 
 
 def is_runner_reserved_environment(name: str) -> bool:
-    """True for runner-owned, runtime-steering, or ALK_* env names, case-insensitively."""
+    """True for runner-owned or ALK_* environment names, case-insensitively."""
     key = str(name).strip().upper()
-    if key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_"):
-        return True
-    if is_tool_credential_name(key):
-        return False
-    return key in RUNTIME_STEERING_ENVIRONMENT or key.startswith(
-        RUNTIME_STEERING_ENVIRONMENT_PREFIXES
-    )
-
-
-_LEGACY_RUNTIME_STEERING_ENVIRONMENT = frozenset(
-    {
-        "BASH_ENV",
-        "NODE_OPTIONS",
-        "PWD",
-        "PYTHONHOME",
-        "SHELL",
-        "TMPDIR",
-        "USER",
-        "VIRTUAL_ENV",
-    }
-)
-_LEGACY_RUNTIME_STEERING_ENVIRONMENT_PREFIXES = ("LD_",)
+    return key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_")
 
 
 def is_valid_stored_credential_alias(name: object) -> bool:
-    """Structural and pre-existing reserved check for already-stored credential envelopes.
+    """Whether the name inside an already-stored credential file can be used.
 
-    Allows aliases that only became reserved under the expanded steering denylist
-    (such as ``SSH_KEY`` or ``DOCKER_CONFIG``) to keep decoding on read,
-    adaptation, and composition paths while continuing to refuse malformed names,
-    runner/platform-owned names, and pre-existing steering names (``LD_*``,
-    ``NODE_OPTIONS``, ``BASH_ENV``, ``PYTHONHOME``, ``TMPDIR``, ``SHELL``,
-    ``USER``, ``PWD``, ``VIRTUAL_ENV``).
+    The same names a customer may enter: malformed and runner/platform-owned
+    names are refused, any other name (``SSH_KEY``, ``NODE_OPTIONS``) is kept.
     """
     if not isinstance(name, str) or not name:
         return False
     if not name.replace("_", "").isalnum() or name[0].isdigit():
         return False
-    key = name.strip().upper()
-    return (
-        key not in RUNNER_RESERVED_ENVIRONMENT
-        and key not in _LEGACY_RUNTIME_STEERING_ENVIRONMENT
-        and not key.startswith(_LEGACY_RUNTIME_STEERING_ENVIRONMENT_PREFIXES)
-        and not key.startswith(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)
-    )
+    return not is_reserved_environment_name(name)
 
 
 def is_reserved_environment_name(name: object) -> bool:
-    """Whether ``name`` is owned by the runner/platform and must never be asked from users."""
+    """Whether ``name`` is owned by the runner/platform, so no customer value may use it."""
     if not isinstance(name, str):
         return False
     key = name.strip().upper()
@@ -248,12 +214,38 @@ def is_reserved_environment_name(name: object) -> bool:
     )
 
 
+def is_never_requested_environment_name(name: object) -> bool:
+    """Whether the scan and the forms leave ``name`` out of what they ask for.
+
+    True for a reserved name, and for one of a shell, a language runtime or a
+    command-line tool (``PWD``, ``TMPDIR``, ``SSH_AUTH_SOCK``), which code may
+    read without needing a value for it. The rule goes by prefix, so it covers an
+    agent's own ``GIT_SHA`` too. A person may still enter such a name: only
+    ``is_reserved_environment_name`` refuses a value. A build asks for one its
+    code needs, and a version names one its reading lists as required.
+    """
+    if not isinstance(name, str):
+        return False
+    key = name.strip().upper()
+    if not key:
+        return False
+    if is_reserved_environment_name(key):
+        return True
+    if is_tool_credential_name(key):
+        return False
+    return key in RUNTIME_STEERING_ENVIRONMENT or key.startswith(
+        RUNTIME_STEERING_ENVIRONMENT_PREFIXES
+    )
+
+
 def filter_user_environment_names(names: Iterable[object]) -> list[str]:
-    """Keep only non-empty string env names that are not runner-reserved or platform-managed."""
+    """Keep only the non-empty string env names a person can be asked for."""
     return [
         name
         for name in names
-        if isinstance(name, str) and name and not is_reserved_environment_name(name)
+        if isinstance(name, str)
+        and name
+        and not is_never_requested_environment_name(name)
     ]
 
 
@@ -299,25 +291,18 @@ def choice_label(names: Iterable[str]) -> str:
     return " or ".join(names)
 
 
-def check_variable_values(
-    values: Mapping[str, object], *, allow_legacy_stored: bool = False
-) -> list[str]:
+def check_variable_values(values: Mapping[str, object]) -> list[str]:
     """What is wrong with a map of variable values, by name; never a value."""
     if len(values) > 100:
         return ["at most 100 values may be stored at once"]
-    if allow_legacy_stored:
-        invalid = [
-            name for name in values if not is_valid_stored_credential_alias(name)
-        ]
-    else:
-        invalid = [
-            name
-            for name in values
-            if not name
-            or not name.replace("_", "").isalnum()
-            or name[0].isdigit()
-            or is_runner_reserved_environment(name)
-        ]
+    invalid = [
+        name
+        for name in values
+        if not name
+        or not name.replace("_", "").isalnum()
+        or name[0].isdigit()
+        or is_runner_reserved_environment(name)
+    ]
     if invalid:
         return [
             "invalid or runner-reserved environment names: "
@@ -335,11 +320,9 @@ def check_variable_values(
     return []
 
 
-def check_credential_values(
-    values: Mapping[str, object], *, allow_legacy_stored: bool = False
-) -> list[str]:
+def check_credential_values(values: Mapping[str, object]) -> list[str]:
     """Credential input problems by name, without exposing any values."""
-    problems = check_variable_values(values, allow_legacy_stored=allow_legacy_stored)
+    problems = check_variable_values(values)
     reserved = sorted(
         name for name in values if str(name).strip().upper().startswith("SIMULATOR_")
     )
@@ -354,3 +337,26 @@ def check_credential_values(
     if not_text:
         problems.append(f"values must be strings: {', '.join(not_text)}")
     return problems
+
+
+_GOOGLE_SERVICE_ACCOUNT_FIELDS = frozenset(
+    {"type", "project_id", "client_email", "private_key"}
+)
+
+
+def validate_google_service_account(document: object) -> str | None:
+    """Validate a parsed Google service-account JSON document.
+
+    Returns an error message when invalid, or ``None`` when valid.
+    """
+    if not isinstance(document, dict):
+        return "Google credential JSON must contain an object"
+    missing_fields = [
+        field for field in _GOOGLE_SERVICE_ACCOUNT_FIELDS if not document.get(field)
+    ]
+    if document.get("type") != "service_account" or missing_fields:
+        return (
+            "Google credential file must be service-account JSON containing "
+            "type, project_id, client_email, and private_key"
+        )
+    return None

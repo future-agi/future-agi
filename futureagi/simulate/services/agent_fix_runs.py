@@ -629,7 +629,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
 def continue_fix_run(
     original: AgentFixRun,
     *,
-    budget_credits: int | None = None,
+    budget_credits: Decimal | int | None = None,
     extra_minutes: int | None = None,
     user: Any,
     notify_me: bool = False,
@@ -662,7 +662,7 @@ def continue_fix_run(
         )
     max_total_usd = Decimal(BUDGET_CREDITS_MAX)
     if budget_credits is not None:
-        if budget_credits < 1:
+        if budget_credits <= 0:
             raise HostedHarnessError(
                 "fix_budget_too_low",
                 "Choose a positive credit budget.",

@@ -14,6 +14,7 @@ import {
 } from "../../../scenarios/ScenarioTableCells";
 import {
   CALL_DETAILS_COL_WIDTH,
+  EVAL_COL_MIN_WIDTH,
   REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
@@ -22,6 +23,7 @@ import {
   formatBackgroundNoise,
   isCallLive,
   isCallNotStarted,
+  metricColWidthSx,
   numCellSx,
   subGoalLabel,
   subGoalOutcome,
@@ -34,13 +36,15 @@ import {
   UnscoredEval,
 } from "./traceCells";
 import {
-  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
+  formatSubGoalEvidence,
+} from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
-  formatSubGoalEvidence,
   resolveSubGoalVerdict,
-} from "./subGoalTooltip.constants";
+} from "src/api/simulate-environments/subGoals";
 import TraceCheckLines from "./TraceCheckLines";
 import TrialChips from "./TrialChips";
 
@@ -73,7 +77,12 @@ const hasPersonaDetails = (p) =>
 function WithAdornment({ adornment, children }) {
   if (!adornment) return children;
   return (
-    <Stack direction="row" alignItems="center" spacing={0.75}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      justifyContent="flex-end"
+      spacing={0.75}
+    >
       {children}
       {adornment}
     </Stack>
@@ -172,6 +181,12 @@ const isRowNotStarted = (t) =>
   isCallNotStarted(t) &&
   (!t.scenarioResult || t.scenarioResult === "not_scored");
 
+// A call's outcome reason; a raw usage-gate code is not shown.
+const callReason = (t) =>
+  t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
+    ? t.outcomeReason
+    : null;
+
 // A scenario row's result across its trials, its dots and how many passed;
 // a call row's own outcome otherwise. Trial chips, when given, stand in for
 // the dots: same dots, and each picks its trial's sub-goals.
@@ -223,9 +238,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
     ? "Not charged"
     : t.scenarioResult
       ? t.cause
-      : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
-        ? t.outcomeReason
-        : null;
+      : callReason(t);
   return (
     <Box sx={{ minWidth: 0, maxWidth: CALL_DETAILS_INNER_WIDTH }}>
       <Stack
@@ -377,13 +390,17 @@ export function TraceCell({
   onOpen,
   adornment = null,
   numSx = null,
-  cellSx = null,
+  cellSx,
   chatRun = false,
   isBenchmark = false,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
   // A figure cell can be styled by its table (compare right-aligns them).
-  const figureSx = numSx ? { ...numCellSx, ...numSx } : numCellSx;
+  const figureSxFor = (key) => ({
+    ...numCellSx,
+    ...metricColWidthSx(key),
+    ...numSx,
+  });
   switch (columnKey) {
     case "callDetails":
       // Indented past the group row's chevron so a call reads as nested
@@ -515,7 +532,7 @@ export function TraceCell({
     }
     case "csat":
       return (
-        <TableCell sx={figureSx} onClick={open}>
+        <TableCell sx={figureSxFor("csat")} onClick={open}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -533,7 +550,7 @@ export function TraceCell({
       const value =
         columnKey === "turns" ? (rawValue > 0 ? rawValue : null) : rawValue;
       return (
-        <TableCell sx={figureSx} onClick={open}>
+        <TableCell sx={figureSxFor(columnKey)} onClick={open}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
@@ -608,7 +625,12 @@ export function EvalCell({ column, task: t, onOpen, adornment = null }) {
   return (
     <TableCell
       className="eval-cell"
-      sx={{ ...bodyCellSx, p: 0, position: "relative" }}
+      sx={{
+        ...bodyCellSx,
+        minWidth: EVAL_COL_MIN_WIDTH,
+        p: 0,
+        position: "relative",
+      }}
       onClick={onOpen ? () => onOpen(t) : undefined}
     >
       {cellResult?.score != null || cellResult?.label ? (
@@ -621,7 +643,8 @@ export function EvalCell({ column, task: t, onOpen, adornment = null }) {
         <UnscoredEval
           result={cellResult}
           callLive={isCallLive(t)}
-          callStatus={t.executionStatus}
+          callOutcome={callRowOutcome(t)}
+          callReason={callReason(t)}
           isSubGoal={isSubGoal}
           columnName={column.name || column.id}
         />

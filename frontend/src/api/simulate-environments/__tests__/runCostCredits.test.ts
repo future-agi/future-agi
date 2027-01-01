@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
-  CREDIT_LIMIT_INPUT_ERROR,
+  CREDIT_LIMIT_NOT_A_NUMBER_ERROR,
+  CREDIT_LIMIT_TOO_LARGE_ERROR,
+  CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR,
+  CREDIT_LIMIT_TOO_SMALL_ERROR,
+  MAX_RUN_CREDITS,
   SIMULATION_CREDIT_RATE_LABEL,
   SIMULATION_CREDIT_USD,
   creditLimitInputValue,
+  creditsFromCents,
   formatCreditLimit,
+  formatCreditTotal,
   formatRunCredits,
   formatRunCreditsUsd,
   formatRunCreditsWithUnit,
@@ -26,6 +32,24 @@ describe("the simulation credit unit", () => {
     expect(formatRunCreditsUsd(1)).toBe("$1.00");
     expect(formatRunCreditsUsd(5000)).toBe("$5,000.00");
     expect(formatRunCreditsUsd(0.25)).toBe("$0.25");
+  });
+
+  it("turns the cents AI model use is counted in into credits", () => {
+    expect(creditsFromCents(100)).toBe(1);
+    expect(formatRunCreditsWithUnit(creditsFromCents(130))).toBe("1.3 credits");
+    expect(formatRunCreditsWithUnit(creditsFromCents(24))).toBe("0.24 credits");
+  });
+
+  it("never shows a small charge as 0", () => {
+    expect(formatRunCredits(0.0025)).toBe("0.0025");
+    expect(formatRunCreditsWithUnit(0.00512)).toBe("0.0051 credits");
+    expect(formatRunCredits(0)).toBe("0");
+    expect(formatRunCredits(0.25)).toBe("0.25");
+    // The API's decimal text of 3,456 tokens at $2 a million.
+    expect(formatCreditTotal(Number("0.0069120000"))).toBe("0.0069");
+    expect(formatCreditTotal(0)).toBe("0");
+    expect(formatCreditTotal(21.5)).toBe("21.5");
+    expect(formatCreditTotal(1200.254)).toBe("1,200.25");
   });
 });
 
@@ -96,13 +120,19 @@ describe("reading a typed credit limit", () => {
     expect(parseCreditLimitInput("  ")).toEqual({ value: null, error: null });
   });
 
-  it.each(["0", "0.00", "1.234", "-3", "abc", "1e3", "12,5"])(
-    "refuses %j",
-    (typed) => {
-      expect(parseCreditLimitInput(typed)).toEqual({
-        value: null,
-        error: CREDIT_LIMIT_INPUT_ERROR,
-      });
-    },
-  );
+  it.each([
+    ["0", CREDIT_LIMIT_TOO_SMALL_ERROR],
+    ["0.00", CREDIT_LIMIT_TOO_SMALL_ERROR],
+    ["-3", CREDIT_LIMIT_TOO_SMALL_ERROR],
+    ["1.234", CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR],
+    ["abc", CREDIT_LIMIT_NOT_A_NUMBER_ERROR],
+    ["1e3", CREDIT_LIMIT_NOT_A_NUMBER_ERROR],
+    ["12,5", CREDIT_LIMIT_NOT_A_NUMBER_ERROR],
+    [String(MAX_RUN_CREDITS + 1), CREDIT_LIMIT_TOO_LARGE_ERROR],
+  ])("refuses %j with a specific error", (typed, expectedError) => {
+    expect(parseCreditLimitInput(typed)).toEqual({
+      value: null,
+      error: expectedError,
+    });
+  });
 });

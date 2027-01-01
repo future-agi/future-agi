@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 
-from accounts.models import OrgApiKey
+from accounts.models import Organization, OrgApiKey
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
@@ -461,6 +461,18 @@ class TestOnALockedPair:
         assert result["held_back_by"] == "sample"
         assert result["locked_version"] is None
 
+    def test_a_verify_reports_only_a_lock_of_its_own_organization(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        run = _verify(environment, _second_agent(environment))
+        assert verify_result(run)["locked_version"]["id"] == str(locked.id)
+
+        run.organization = Organization.objects.create(name="Other Organization")
+        result = verify_result(run)
+
+        assert result["held_back_by"] == "sample"
+        assert result["locked_version"] is None
+
     def test_a_held_back_case_the_suite_dropped_stays_held_back(self, environment):
         _hold(environment, [KEYS[1], "dropped_case"])
         _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
@@ -836,6 +848,9 @@ class TestVerify:
             _verify(environment, _second_agent(environment))
 
         assert refused.value.code == "held_back_empty"
+        assert refused.value.message == (
+            "this environment's scenarios include no held-back case to verify on"
+        )
 
 
 def test_a_held_back_trial_failed_only_by_a_check_its_proof_never_verified_is_not_counted_failed(
@@ -1562,6 +1577,8 @@ class TestWhatACodingAgentReads:
         chosen = held_back(environment)
         hidden = chosen.scenario_keys[0]
         every = _suite_keys(environment)
+        assert set(chosen.read_keys) == set(every) - {hidden}
+        assert "full_scope_read_at" not in environment.payload["metadata"]
         assert {row["scenario_key"] for row in person.json()["scenarios"]} == set(every)
         assert {row["scenario_key"] for row in coder.json()["scenarios"]} == set(
             every
@@ -2086,7 +2103,7 @@ class TestWhatACodingAgentReads:
 
         assert response.status_code == 200, response.content
         rows = {row["id"]: row for row in response.json()["results"]}
-        assert rows[str(calls[0].id)]["failure_domain"] == "simulator"
+        assert rows[str(calls[0].id)]["failure_domain"] == "artifact"
         assert rows[str(calls[0].id)]["failure_code"] == "evidence_missing"
         # A code that is not a code is free text; it is left out.
         assert rows[str(calls[1].id)]["failure_domain"] == "simulator"

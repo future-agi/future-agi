@@ -96,10 +96,8 @@ def mark_stripe_event(event_id: str, *, status: str, error: str = "") -> None:
         raise StripeRecordError(f"no Stripe event {event_id!r} was recorded")
 
 
-def upsert_invoice_mirror(
-    org: Any,
+def invoice_values(
     *,
-    mode: str,
     stripe_invoice_id: str,
     kind: str,
     status: str,
@@ -112,10 +110,8 @@ def upsert_invoice_mirror(
     hosted_invoice_url: str = "",
     invoice_pdf_url: str = "",
     stripe_created_at: datetime,
-) -> tuple[Any, bool]:
-    from ee.usage.models.billing_ledger import BillingInvoiceMirror
-
-    mode = _mode(mode)
+) -> dict[str, Any]:
+    """The columns of one invoice, checked; ``StripeRecordError`` for a bad one."""
     invoice_id = _text(stripe_invoice_id, "stripe_invoice_id")
     if not _INVOICE_ID.match(invoice_id):
         raise StripeRecordError(
@@ -141,8 +137,8 @@ def upsert_invoice_mirror(
     ):
         if url and not str(url).startswith("https://"):
             raise StripeRecordError(f"{name} must be an https URL")
-    values = {
-        "organization": org,
+    return {
+        "stripe_invoice_id": invoice_id,
         "kind": kind,
         "status": status,
         "period_start": period_start,
@@ -155,6 +151,44 @@ def upsert_invoice_mirror(
         "invoice_pdf_url": str(invoice_pdf_url or "")[:2048],
         "stripe_created_at": stripe_created_at,
     }
+
+
+def upsert_invoice_mirror(
+    org: Any,
+    *,
+    mode: str,
+    stripe_invoice_id: str,
+    kind: str,
+    status: str,
+    period_start: date | None,
+    period_end: date | None,
+    subtotal_cents: int,
+    tax_cents: int,
+    total_cents: int,
+    amount_due_cents: int,
+    hosted_invoice_url: str = "",
+    invoice_pdf_url: str = "",
+    stripe_created_at: datetime,
+) -> tuple[Any, bool]:
+    from ee.usage.models.billing_ledger import BillingInvoiceMirror
+
+    mode = _mode(mode)
+    values = invoice_values(
+        stripe_invoice_id=stripe_invoice_id,
+        kind=kind,
+        status=status,
+        period_start=period_start,
+        period_end=period_end,
+        subtotal_cents=subtotal_cents,
+        tax_cents=tax_cents,
+        total_cents=total_cents,
+        amount_due_cents=amount_due_cents,
+        hosted_invoice_url=hosted_invoice_url,
+        invoice_pdf_url=invoice_pdf_url,
+        stripe_created_at=stripe_created_at,
+    )
+    invoice_id = values.pop("stripe_invoice_id")
+    values["organization"] = org
     with transaction.atomic():
         row = (
             BillingInvoiceMirror.objects.select_for_update()

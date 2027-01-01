@@ -57,14 +57,17 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("@iconify/react", () => ({ Icon: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 
+import { OPENAPI_CONTRACT } from "src/api/contracts/openapi-contract.generated";
 import AIProviders from "../AIProviders";
 import CustomModalKeyCard from "src/components/custom-model-dropdown/CustomModalKeyCard";
 
+// A row of CustomAIModelView (model_hub/views/custom_model.py).
 const model = {
   id: "d0ae91fc-33a9-4f0d-af45-7d3f6d9ed772",
+  created_at: "2026-12-01T10:00:00Z",
   user_model_id: "my-custom-model",
-  model_name: "provider-model-name",
-  model_provider: "openai",
+  deleted: false,
+  provider: "openai",
   input_token_cost: 0,
   output_token_cost: 2.75,
   match_pattern: "acme-*",
@@ -73,14 +76,30 @@ const model = {
     key: "masked-test-placeholder",
     api_base: "https://example.invalid",
   },
+  user: "Maya Chen",
+  updated_at: "2026-12-01T10:00:00Z",
+  read_only: false,
+  volume: 0,
+  total_count: 0,
 };
+
+const acceptedEditFields = Object.keys(
+  OPENAPI_CONTRACT.definitions.CustomAIModelEditRequest.properties,
+);
 
 function renderPage(rows = [model]) {
   mocks.get.mockImplementation(async (url) => ({
     data:
       url === "/provider-status/"
         ? { result: { providers: [] } }
-        : { results: rows },
+        : {
+            count: rows.length,
+            next: null,
+            previous: null,
+            results: rows,
+            total_pages: 1,
+            current_page: 1,
+          },
   }));
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -124,7 +143,7 @@ it.each([
     },
   ],
 ])(
-  "prefills only the two per-million prices from a %s card",
+  "prefills only the two per-million prices and the matching fields from a %s card",
   async (_, row) => {
     renderPage([row]);
     const dialog = await openPrices();
@@ -148,7 +167,7 @@ it.each([
   },
 );
 
-it("sends only UUID id and prices, refreshes model queries, and closes after saving", async () => {
+it("sends only UUID id, prices and matching fields, refreshes model queries, and closes after saving", async () => {
   const { invalidate } = renderPage();
   const dialog = await openPrices();
   fireEvent.change(
@@ -168,7 +187,18 @@ it("sends only UUID id and prices, refreshes model queries, and closes after sav
       },
     ),
   );
-  for (const key of ["customModals", "custom-models", "model-list"]) {
+  // The server refuses the whole request for one unknown field.
+  expect(
+    Object.keys(mocks.patch.mock.calls[0][1]).filter(
+      (field) => !acceptedEditFields.includes(field),
+    ),
+  ).toEqual([]);
+  for (const key of [
+    "customModals",
+    "custom-models",
+    "model-list",
+    "custom-model-prices",
+  ]) {
     await waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] }),
     );
@@ -293,7 +323,7 @@ it.each([
   [null, 2.75],
   [0, null],
 ])(
-  "allows pattern-only editing with nullable prices %j / %j",
+  "leaves a missing price out when saving only a pattern with prices %j / %j",
   async (input, output) => {
     renderPage([
       { ...model, input_token_cost: input, output_token_cost: output },
@@ -301,9 +331,7 @@ it.each([
     const dialog = await openPrices();
     fireEvent.change(
       within(dialog).getByLabelText("Also price models matching"),
-      {
-        target: { value: "new-*" },
-      },
+      { target: { value: "new-*" } },
     );
     fireEvent.change(within(dialog).getByLabelText("Match priority"), {
       target: { value: "7" },
@@ -371,7 +399,19 @@ it("discards a cancelled draft and prefills saved prices on reopen", async () =>
   expect(mocks.patch).not.toHaveBeenCalled();
 });
 
-it.each(["acme-?", "acme-[ab]", "a".repeat(201)])(
+it("offers no change on a model the whole organization shares", async () => {
+  // A model saved without a workspace: the server lists it so and answers 403
+  // to every change from a workspace (ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE).
+  renderPage([{ ...model, read_only: true, config_json: null }]);
+  expect(await screen.findByText(model.user_model_id)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Shared by the whole organization/),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit prices" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+});
+
+it.each(["acme-?", "acme-[ab]", "a".repeat(201), "*", "*-mini"])(
   "rejects invalid pattern %s",
   async (pattern) => {
     renderPage();

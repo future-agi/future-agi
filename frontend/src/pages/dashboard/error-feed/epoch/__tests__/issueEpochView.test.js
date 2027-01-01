@@ -306,9 +306,42 @@ describe("a launched epoch", () => {
     expect(failedReason("fix_deadline")).toBe("ran out of time");
     expect(failedReason("fix_queue_timeout")).toBe("couldn't start");
     expect(failedReason("fix_engine_died")).toBe("a problem on our side");
+    expect(failedReason("fix_sandbox_failed")).toBe("a problem on our side");
+    expect(failedReason("fix_sandbox_unavailable")).toBe(
+      "a problem on our side",
+    );
+    expect(failedReason("public_base_url_missing")).toBe(
+      "a problem on our side",
+    );
+    expect(failedReason("fix_verify_unavailable")).toBe(
+      "a problem on our side",
+    );
+    expect(failedReason("fix_recheck_prepare_failed")).toBe(
+      "a problem on our side",
+    );
     expect(failedReason(undefined)).toBe("a problem on our side");
     expect(failedReason("fix_agent_crashed")).toBe(
       "something only you can change",
+    );
+  });
+
+  it("reports sandbox launch failures as a problem on our side without echoing operator env vars", () => {
+    const status = launched({
+      state: "failed",
+      retryable: true,
+      failure: {
+        code: "fix_sandbox_failed",
+        message: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+      },
+    });
+    expect(epochSentence(status)).toBe(
+      "Epoch 3 stopped because of a problem on our side, not your agent. Nothing changed. Retry it.",
+    );
+    expect(epochSentence(status)).not.toContain(
+      "AGENT_FIX_E2B_TEMPLATE_REFERENCE",
+    );
+    expect(epochIcon(status).tip).toBe(
+      "Epoch 3 · Failed: a problem on our side",
     );
   });
 

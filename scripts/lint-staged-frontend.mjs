@@ -56,6 +56,13 @@ const normalizeFrontendPath = (file) => {
   }
   if (
     relativeToFrontend.startsWith(
+      path.join("src", "api", "contracts", "strict-body.generated"),
+    )
+  ) {
+    return null;
+  }
+  if (
+    relativeToFrontend.startsWith(
       path.join("src", "api", "contracts", "api-surface.generated"),
     )
   ) {

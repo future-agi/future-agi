@@ -131,7 +131,9 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
   }),
   context: "Agent context",
   connectedApp: "Connected app",
-  loadsCount: (count) => plural(count, "load"),
+  loadsCount: (count) => plural(count, "logical load"),
+  repeatLoadsGrouped:
+    "Repeat loads of this version by the same agent and request are grouped into one logical load.",
   digestVerified: "Contents match the published version",
   sourceBar: Object.freeze({
     label: "Opened from a skill",

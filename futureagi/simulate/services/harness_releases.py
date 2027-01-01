@@ -25,13 +25,15 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import structlog
-from django.db import transaction
-from django.db.models import F, Q
+from django.db import DEFAULT_DB_ALIAS, connections, transaction
+from django.db.models import BooleanField, Case, F, Func, JSONField, Q, Value, When
+from django.db.models.functions import Cast
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -50,12 +52,18 @@ from simulate.models import (
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
+    HostedHarnessAttempt,
     HostedHarnessJob,
     HostedHarnessScenario,
 )
 from simulate.models.harness_release import PUBLISHED_VISIBILITIES
 from simulate.selectors.agent_environments import in_scope
-from simulate.services.connected_agent_config import is_http_url
+from simulate.services.connected_agent_config import (
+    PROCESS_NEEDS_CODE,
+    chat_transport_fields,
+    chat_transport_of,
+    is_chat_url,
+)
 from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
@@ -71,6 +79,9 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     create_hosted_job,
     next_run_cycle,
+    publication_refused,
+    revoke_prior_attempt_credentials,
+    still_stopping_error,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
@@ -490,15 +501,16 @@ def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """Select the release's primary base suite, matching `readyEnvironments.js`."""
     if not suites:
         return None
-    for suite in suites:
+    latest = list(reversed(suites))
+    for suite in latest:
         if str(suite.get("name") or "").endswith("_base"):
             return dict(suite)
-    for suite in suites:
+    for suite in latest:
         scenario_count = int(suite.get("scenario_count") or 0)
         origins = suite.get("origins") or {}
         if origins.get("base") == scenario_count:
             return dict(suite)
-    return dict(suites[0])
+    return dict(latest[0])
 
 
 def serialize_releases(
@@ -1661,12 +1673,19 @@ def declared_agent_digest(config: Mapping[str, Any]) -> str:
 
 
 def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`."""
+    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`.
+
+    A plain HTTP endpoint's profile is unchanged; any other transport is named in it."""
     url = str(config.get("url") or config.get("source_target_id") or "").strip()
-    if not url.startswith(("http://", "https://")):
+    transport = chat_transport_of(config)
+    if transport == "process":
+        raise _error("adaptation_profile_invalid", PROCESS_NEEDS_CODE)
+    if not is_chat_url(url, transport):
         raise _error(
             "adaptation_profile_invalid",
-            "http chat agent requires an http:// or https:// url",
+            "websocket chat agent requires a ws:// or wss:// url"
+            if transport == "websocket"
+            else "http chat agent requires an http:// or https:// url",
         )
     profile: dict[str, Any] = {
         "provider": "http",
@@ -1674,6 +1693,8 @@ def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
         "url": url,
         "tools": [],
     }
+    if transport != "http":
+        profile["transport"] = transport
     model = str(config.get("model") or "").strip()
     if model:
         profile["model"] = model
@@ -2171,11 +2192,12 @@ def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
 
 
 def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
-    """The config a run reaches a version's HTTP chat endpoint with: the URL and model its
-    runtime pins, each falling back to the agent's, and the agent's prompt. A version that
-    pins an HTTP chat connector is a chat endpoint whatever its agent now says; one that
-    pins none is when its agent is an "others" text agent. None for any other version. The
-    URL is returned as found, unchecked."""
+    """The config a run reaches a version's chat endpoint with: the URL and model its
+    runtime pins, each falling back to the agent's, the agent's prompt, and how it is talked
+    to (`transport` and its mapping, when the runtime pins one). A version that pins an HTTP
+    chat connector is a chat endpoint whatever its agent now says; one that pins none is when
+    its agent is an "others" text agent. None for any other version. The URL is returned as
+    found, unchecked."""
     definition = agent_version.agent_definition
     runtime = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -2203,6 +2225,7 @@ def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
     prompt_text = str(definition.description or "").strip()
     if prompt_text:
         config["target_system_prompt"] = prompt_text
+    config.update(chat_transport_fields(pinned))
     return config
 
 
@@ -2214,9 +2237,9 @@ def connected_agent_connection(
     secret only once a job is made. A chat endpoint is reached with `chat_endpoint_config`;
     Retell and Vapi agents by the definition's provider agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
-        _own_provider_row,
-        _row_values,
-        _version_values,
+        chat_endpoint_adaptation_key,
+        values_row,
+        version_values_for,
     )
 
     definition = agent_version.agent_definition
@@ -2224,44 +2247,44 @@ def connected_agent_connection(
     agent_type = str(definition.agent_type or "").strip().lower()
     config = chat_endpoint_config(agent_version)
     if config is not None:
-        if not is_http_url(config["url"]):
+        transport = chat_transport_of(config)
+        if transport == "process":
+            raise _error("adaptation_agent_unsupported", PROCESS_NEEDS_CODE, 409)
+        if not is_chat_url(config["url"], transport):
             raise _error(
                 "adaptation_agent_unsupported",
-                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
+                "the WebSocket chat agent needs a ws:// or wss:// endpoint URL; reconnect it on the Agents page"
+                if transport == "websocket"
+                else "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
                 409,
             )
         secret_values: dict[str, str] = {}
-        stored = _version_values(organization.id, agent_version.id) or {}
-        api_key = str(
-            stored.get(TARGET_API_KEY_ENV)
-            or stored.get("API_KEY")
-            or stored.get("api_key")
-            or ""
-        ).strip()
-        if not api_key:
-            from simulate.services.voice_binding import MARKER
+        from simulate.services.agent_definition import (
+            STORED_KEY_NEEDS_HTTPS,
+            same_endpoint,
+            takes_stored_key,
+        )
 
-            row = _own_provider_row(agent_version.id)
-            snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
-            if (
-                row is not None
-                and not snapshot.get(MARKER)
-                and str(getattr(row, "provider_type", "") or "").lower()
-                in ("", "others", "vapi")
-                and not str(getattr(row, "assistant_id", "") or "").strip()
-                and not str(getattr(row, "agent_name", "") or "").strip()
-                and not str(getattr(row, "server_url", "") or "").strip()
-            ):
-                row_values = _row_values(row)
-                api_key = str(
-                    row_values.get(TARGET_API_KEY_ENV)
-                    or row_values.get("API_KEY")
-                    or row_values.get("api_key")
-                    or row_values.get("VAPI_API_KEY")
-                    or ""
-                ).strip()
-        if not api_key:
+        same_url = same_endpoint(
+            config["url"], getattr(definition, "websocket_url", None)
+        )
+        api_key = chat_endpoint_adaptation_key(
+            organization.id,
+            agent_version,
+            TARGET_API_KEY_ENV,
+            allow_provider_row_fallback=same_url,
+        )
+        if not api_key and same_url:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
+        if api_key and not takes_stored_key(config["url"]):
+            # An adaptation sends a stored key only over https or wss. Neither the
+            # key nor the URL is logged.
+            logger.warning(
+                "chat_endpoint_key_withheld",
+                reason="endpoint_not_https",
+                agent_version_id=str(agent_version.id),
+            )
+            raise _error("chat_endpoint_https_required", STORED_KEY_NEEDS_HTTPS, 409)
         if api_key:
             secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
@@ -2282,9 +2305,11 @@ def connected_agent_connection(
             409,
         )
     key_name = "VAPI_API_KEY" if provider == "vapi" else "RETELL_API_KEY"
-    secret_values = _version_values(organization.id, agent_version.id) or {}
-    if not secret_values.get(key_name):
-        secret_values = _row_values(_own_provider_row(agent_version.id))
+    # The version's set and its own provider row; never a row recorded at build time,
+    # whose values only the build made from it reads.
+    secret_values = version_values_for(
+        values_row(organization.id, agent_version.id), agent_version.id, job=None
+    )
     if not secret_values.get(key_name):
         raise _error(
             "provider_credentials_missing",
@@ -2661,6 +2686,13 @@ def adaptation_settled(job: HostedHarnessJob) -> bool:
     return adaptation_of(job) is not None and job.state in _TERMINAL_STATES
 
 
+def _displaced(attempt: HostedHarnessAttempt | None, job: HostedHarnessJob) -> bool:
+    """Whether the job was queued again, or launched again, since `attempt` produced
+    what is being recorded; the caller holds its row lock. Without an attempt there is
+    nothing to compare."""
+    return attempt is not None and publication_refused(attempt, job)
+
+
 def _adaptation_failure(code: str, message: str) -> dict[str, Any]:
     return {
         "domain": "environment",
@@ -2857,7 +2889,11 @@ def _adapt(
 
 
 def complete_adaptation(
-    job: HostedHarnessJob, output: Path | None, verified: Any = None
+    job: HostedHarnessJob,
+    output: Path | None,
+    verified: Any = None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish an adaptation job from its `/work/authoring/adaptation` output (contract §7.5).
 
@@ -2866,10 +2902,13 @@ def complete_adaptation(
     registers the binding and the composition on the base suite and records
     `metadata.adaptation_result`; anything the platform refuses, or a failed result, fails the
     job with the reason. One that was canceled or deleted composes nothing, and one already
-    settled keeps its outcome: only the run it still owes is started.
+    settled keeps its outcome: only the run it still owes is started. `attempt` is the
+    one that left the output: a job queued again since then is returned as it is.
     """
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        if _displaced(attempt, locked):
+            return locked
         if not adaptation_settled(locked):
             _settle_adaptation(locked, output, verified)
     result = (locked.payload.get("metadata") or {}).get("adaptation_result") or {}
@@ -3046,19 +3085,51 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
+_WORLD_SAMPLE_BYTES = 64 * 1024  # Shared by the sampled rows of all tables.
 _WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
 @contextmanager
-def _world_names_readable() -> Iterator[None]:
-    """Refuse, as an invalid release, a world file naming a table no SQL statement can
-    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
+def _open_release_world(world: bytes) -> Iterator[sqlite3.Connection]:
+    """Stage and open a sealed world, distinguishing local I/O from file rejection."""
     try:
-        yield
+        with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+            file.write(world)
+            file.flush()
+            with open_world(file.name) as connection:
+                # Report undecodable metadata the same way for PRAGMA values
+                # and cursor descriptions. Sample data has its own decoder.
+                connection.text_factory = bytes.decode
+                try:
+                    yield connection
+                except UnicodeDecodeError as exc:
+                    raise _error(
+                        "release_invalid", "The world database schema is not readable."
+                    ) from exc
     except UnquotableNameError as exc:
         raise _error(
             "release_invalid", "The world database names a table no query can read."
+        ) from exc
+    except (sqlite3.DatabaseError, OSError) as exc:
+        # Only a rejection of the sealed contents is final. An open or I/O
+        # failure on the local copy says nothing about the release itself.
+        code = getattr(exc, "sqlite_errorcode", -1)
+        if code == sqlite3.SQLITE_ERROR or (code & 0xFF) in {
+            sqlite3.SQLITE_CORRUPT,
+            sqlite3.SQLITE_NOTADB,
+            sqlite3.SQLITE_TOOBIG,
+            sqlite3.SQLITE_FORMAT,
+            sqlite3.SQLITE_MISMATCH,
+        }:
+            raise _error(
+                "release_invalid", "The world database cannot be read."
+            ) from exc
+        raise HostedHarnessError(
+            "world_read_unavailable",
+            "The world database could not be read now.",
+            status_code=503,
+            retryable=True,
         ) from exc
 
 
@@ -3087,64 +3158,535 @@ def template_source_columns(
             "release_invalid",
             "The template database does not match its sealed release.",
         )
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
-        file.write(body)
-        file.flush()
-        with _world_names_readable(), open_world(file.name) as connection:
-            return {
-                table: [
-                    (name, column_type, int(bool(notnull or pk)))
-                    for _, name, column_type, notnull, _, pk in table_columns(
-                        connection, table
-                    )
-                ]
-                for table in table_names(connection, virtual=False)
-                if table not in _INTERNAL_TABLES
-            }
+    with _open_release_world(body) as connection:
+        return {
+            table: [
+                (name, column_type, int(bool(notnull or pk)))
+                for _, name, column_type, notnull, _, pk in table_columns(
+                    connection, table
+                )
+            ]
+            for table in table_names(connection, virtual=False)
+            if table not in _INTERNAL_TABLES
+        }
 
 
-class _WorldSampleTooLarge(HostedHarnessError):
-    """The table preview exceeds the SQLite size limit."""
+def _decode_sample_text(raw: bytes) -> str | None:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _world_sample_source(connection: sqlite3.Connection, table: str) -> str:
+    # For a WITHOUT ROWID table, index_xinfo(table) describes the table's
+    # own b-tree. Its complete key gives each offset one row identity, even
+    # when individual fields are read from different covering indexes.
+    key = [
+        f"{quoted(name)} COLLATE {quoted(collation)} {'DESC' if desc else 'ASC'}"
+        for _, _, name, desc, collation, is_key in connection.execute(
+            f"PRAGMA main.index_xinfo({table})"
+        )
+        if is_key
+    ]
+    if key:
+        return f"{table} ORDER BY {', '.join(key)}"
+    return f"{table} NOT INDEXED"
+
+
+_WORLD_SAMPLE_PIECE = 4096
+
+
+def _world_sample_cell(
+    connection: sqlite3.Connection,
+    source: str,
+    columns: list[str],
+    text_unit_bytes: int,
+    offset: int,
+    index: int,
+    budget: int,
+) -> Any:
+    field = quoted(columns[index])
+    text_factory = connection.text_factory
+    connection.text_factory = _decode_sample_text
+    try:
+        # Numbers are sized by their JSON text. Text is only read in pieces
+        # once its stored size could fit, so no oversized string crosses.
+        kind, stored_bytes, quoted_chars, value = connection.execute(
+            f"SELECT typeof({field}), "  # noqa: S608
+            f"CASE typeof({field}) WHEN 'text' THEN length(CAST({field} AS BLOB)) END, "
+            # Each quotation mark or backslash costs a second byte once escaped.
+            f"CASE typeof({field}) WHEN 'text' THEN length({field}) - "
+            f"length(replace(replace({field}, '\"', ''), '\\', '')) END, "
+            f"CASE WHEN typeof({field}) IN ('text', 'blob') THEN NULL "
+            f"ELSE {field} END FROM {source} LIMIT 1 OFFSET ?",
+            (offset,),
+        ).fetchone()
+        if kind != "text":
+            return value
+        # Each byte (UTF-8) or code unit (UTF-16) needs at least one byte
+        # inside the ASCII JSON string.
+        if (
+            stored_bytes > (budget - 2) * text_unit_bytes
+            or stored_bytes // text_unit_bytes + quoted_chars > budget - 2
+        ):
+            return None
+        pieces: list[str] = []
+        escaped = 0
+        for start in range(1, stored_bytes + 1, _WORLD_SAMPLE_PIECE):
+            (piece,) = connection.execute(
+                f"SELECT substr({field}, ?, ?) FROM {source} LIMIT 1 OFFSET ?",  # noqa: S608
+                (start, _WORLD_SAMPLE_PIECE, offset),
+            ).fetchone()
+            if piece is None:
+                return None
+            # JSON escaping can grow a piece; stop as soon as the text cannot fit.
+            escaped += len(json.dumps(piece)) - 2
+            if escaped > budget - 2:
+                return None
+            pieces.append(piece)
+            if not piece:
+                break
+    finally:
+        connection.text_factory = text_factory
+    text = "".join(pieces)
+    try:
+        encoded = text.encode("utf-8" if text_unit_bytes == 1 else "utf-16-le")
+    except UnicodeEncodeError:
+        return None
+    # A piece read stops at an embedded NUL; a short read is not the stored text.
+    return text if len(encoded) == stored_bytes else None
+
+
+def _sample_scalar(value: Any, budget: int) -> tuple[Any, int]:
+    # Test the lower bound before encoding a potentially large cached string.
+    if isinstance(value, bytes) or (isinstance(value, str) and len(value) > budget):
+        return None, 4
+    try:
+        validate_jsonb_strings(value, field="World sample")
+    except HostedHarnessError:
+        return None, 4
+    if (
+        isinstance(value, int)
+        and not -(2**63) <= value < 2**63
+        and value.bit_length() <= 1024
+    ):
+        # Only a REAL can produce an integer this large in a SQLite sample.
+        number = float(str(value))
+        if Decimal(str(number)) == value:
+            value = number
+    elif isinstance(value, float) and value == 0:
+        value = 0.0  # JSONB has no negative zero.
+    size = len(json.dumps(value, allow_nan=False))
+    return (value, size) if size <= budget else (None, 4)
+
+
+def _cell_reader(rows: Any) -> Callable[[int, int, int], Any]:
+    """Read cell ``[r][c]`` of a stored sample; the size limit is not needed here."""
+    return lambda r, c, _limit: rows[r][c]
+
+
+def _world_sample(
+    width: int,
+    rows: int,
+    budget: int,
+    read_cell: Callable[[int, int, int], Any],
+) -> tuple[list[list[Any]], int]:
+    sample: list[list[Any]] = []
+    for offset in range(min(rows, _WORLD_SAMPLE_ROWS)):
+        # Reserve a full-width row of nulls, including JSON brackets and separators.
+        reserved = max(2, 6 * width) + (2 if sample else 0)
+        if reserved > budget:
+            break
+        budget -= reserved
+        row = []
+        for index in range(width):
+            limit = budget + 4
+            value, size = _sample_scalar(read_cell(offset, index, limit), limit)
+            budget += 4 - size
+            row.append(value)
+        sample.append(row)
+    return sample, budget
+
+
+def _sample_budget(table_count: int) -> tuple[int, int]:
+    # Reserve [] for as many tables as fit; the rest have metadata only.
+    slots = min(table_count, _WORLD_SAMPLE_BYTES // 2)
+    return slots, _WORLD_SAMPLE_BYTES - 2 * slots
+
+
+# JSONB retains decimal scale but not exponent notation. In the range shared
+# with SQLite INTEGER, retain a fractional place on REALs so their type is
+# unambiguous on the next read. Quoted JSON strings remain verbatim.
+_CACHE_NUMBER_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?e\+1[678]\b')
+
+
+def world_cache_value(outputs):
+    """Store release REALs as JSON numbers distinct from signed 64-bit integers."""
+
+    def with_scale(match):
+        token = match[0]
+        return token if token.startswith('"') else f"{Decimal(token):f}.0"
+
+    parts = []
+    for output in outputs:
+        text = json.dumps(output)
+        if (
+            isinstance(output, dict)
+            and output.get("id") == "release-environment"
+            and "e+1" in text
+        ):
+            text = _CACHE_NUMBER_TOKEN.sub(with_scale, text)
+        parts.append(text)
+    return Cast(Value("[" + ",".join(parts) + "]"), JSONField())
+
+
+# Match _sample_budget and _world_sample inside the cache projection. Row starts
+# reserve every cell as null; a retained cell then pays only its difference.
+# Keep each priced token as json through the outer aggregates: converting it
+# back to jsonb would expand exponent notation before Django receives it.
+_CACHED_WORLD_TABLES_SQL = r"""(
+    WITH RECURSIVE tables AS (
+        SELECT entry, pos FROM jsonb_array_elements(item #> '{data,tables}')
+            WITH ORDINALITY AS t(entry, pos)
+    ), quota AS (
+        SELECT least(jsonb_array_length(item #> '{data,tables}'),
+                     budget::integer / 2) AS slots
+    ), sample_rows AS (
+        SELECT pos, r, entry->'sample'->r AS cells
+        FROM tables CROSS JOIN quota CROSS JOIN generate_series(0, row_limit - 1) r
+        WHERE pos <= slots AND jsonb_typeof(entry->'sample'->r) = 'array'
+    ), tokens AS (
+        SELECT pos, r, col, jsonb_typeof(cell) AS kind,
+               CASE WHEN digits IS NULL THEN txt ELSE
+                   sign || left(digits, 1) || CASE WHEN length(digits) > 1
+                       THEN '.' || substr(digits, 2) ELSE '' END || 'e' || exponent
+               END AS token
+        FROM sample_rows CROSS JOIN LATERAL jsonb_array_elements(cells)
+            WITH ORDINALITY AS v(cell, col)
+        CROSS JOIN LATERAL (VALUES (cell::text)) AS encoded(txt)
+        CROSS JOIN LATERAL (VALUES (CASE WHEN jsonb_typeof(cell) = 'number'
+            THEN regexp_match(txt, '^(-?)0\.(0{4,})([1-9][0-9]{0,16})$') END,
+            CASE WHEN jsonb_typeof(cell) = 'number' THEN
+                regexp_match(txt, '^(-?)([1-9][0-9]{16,})(\.0)?$') END)) AS num(sm, lg)
+        CROSS JOIN LATERAL (VALUES (CASE WHEN lg IS NOT NULL THEN
+            lg[3] IS NOT NULL OR cell::numeric NOT BETWEEN -9223372036854775808
+                AND 9223372036854775807 END)) AS provenance(is_real)
+        CROSS JOIN LATERAL (VALUES (
+            coalesce(sm[1], lg[1]),
+            CASE WHEN length(sm[2]) <= 323 THEN sm[3]
+                 WHEN is_real AND length(lg[2]) <= 309
+                     AND length(rtrim(lg[2], '0')) <= 17 THEN rtrim(lg[2], '0') END,
+            CASE WHEN sm IS NOT NULL THEN
+                (CASE WHEN length(sm[2]) < 9 THEN '-0' ELSE '-' END)
+                || (length(sm[2]) + 1)::text
+                ELSE '+' || (length(lg[2]) - 1)::text END
+        )) AS scientific(sign, digits, exponent)
+    ), steps AS (
+        SELECT pos, r, 0::bigint AS col, NULL::text AS token,
+               greatest(2, 6::bigint * jsonb_array_length(cells))
+                   + CASE WHEN r > 0 THEN 2 ELSE 0 END AS cost
+        FROM sample_rows
+        UNION ALL
+        SELECT pos, r, col, CASE WHEN octet_length(token) <= budget THEN token END,
+               -- An ASCII JSON string uses two Unicode escapes per non-BMP character.
+               CASE WHEN octet_length(token) <= budget AND kind = 'string'
+                    THEN length(regexp_replace(regexp_replace(token COLLATE "C",
+                        U&'[\+010000-\+10ffff]', '............', 'g'),
+                        '[^ -~]', '......', 'g'))
+                    ELSE octet_length(token) END - 4
+        FROM tokens
+    ), ordered AS (
+        SELECT *, row_number() OVER (ORDER BY pos, r, col) AS n FROM steps
+    ), prices AS MATERIALIZED (
+        SELECT array_agg(cost ORDER BY n) AS costs,
+               array_agg(col = 0 ORDER BY n) AS headers FROM ordered
+    ), walk(n, available, row_fits, kept) AS (
+        SELECT 0, (budget - 2 * slots)::bigint, false, false FROM quota
+        UNION ALL
+        SELECT n + 1, CASE WHEN fits THEN available - cost ELSE available END,
+               CASE WHEN header THEN fits ELSE row_fits END, fits
+        FROM walk CROSS JOIN prices
+        CROSS JOIN LATERAL (VALUES (costs[n + 1], headers[n + 1])) AS step(cost, header)
+        CROSS JOIN LATERAL (VALUES ((header OR row_fits) AND cost <= available))
+            AS decision(fits)
+        WHERE n < cardinality(costs)
+    ), kept_rows AS (
+        SELECT pos, r, COALESCE(json_agg(CASE WHEN kept THEN token::json END
+                   ORDER BY col) FILTER (WHERE col > 0), '[]'::json) AS cells
+        FROM ordered JOIN walk USING (n)
+        GROUP BY pos, r HAVING bool_or(col = 0 AND kept)
+    ), samples AS (
+        SELECT pos, json_agg(cells ORDER BY r) AS sample FROM kept_rows GROUP BY pos
+    )
+    SELECT COALESCE(json_agg(CASE
+        WHEN jsonb_typeof(entry) <> 'object' OR NOT (entry ? 'sample') THEN entry::json
+        WHEN pos > slots THEN (entry - 'sample')::json
+        ELSE (SELECT json_object_agg(k, CASE WHEN k = 'sample'
+                   THEN COALESCE(sample, '[]'::json) ELSE v::json END)
+              FROM jsonb_each(entry) AS field(k, v))
+        END ORDER BY pos), '[]'::json)
+    FROM tables LEFT JOIN samples USING (pos) CROSS JOIN quota
+)"""
+
+
+_RELEASE_ENVIRONMENT_MARKER = [{"id": "release-environment"}]
+
+
+@contextmanager
+def _without_pg_jit(using: str | None = None) -> Iterator[None]:
+    """Keep PostgreSQL JIT off for one bounded-preview SQL statement.
+
+    The world-preview projection nests jsonb subqueries whose planner cost
+    exceeds stock PostgreSQL's ``jit_above_cost``, causing several seconds
+    of LLVM compilation for a millisecond query. ``set_config(..., true)``
+    scopes the override to this transaction and restores any outer setting
+    on success (on error, ``transaction.atomic`` rolls back the savepoint
+    and its setting).
+    """
+    conn = connections[using or DEFAULT_DB_ALIAS]
+    if conn.vendor != "postgresql":
+        yield
+        return
+    with transaction.atomic(using=conn.alias):
+        with conn.cursor() as cursor:
+            cursor.execute("SHOW jit")
+            previous = cursor.fetchone()[0]
+            if previous != "off":
+                cursor.execute("SELECT set_config('jit', 'off', true)")
+        yield
+        if previous != "off" and not conn.needs_rollback:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT set_config('jit', %s, true)", [previous])
+
+
+def with_world_preview_cache(jobs):
+    """Select [outputs, changed] without fetching out-of-budget release samples."""
+    return jobs.defer("stage_outputs").annotate(
+        world_preview_cache=Func(
+            "stage_outputs",
+            Value(_WORLD_SAMPLE_BYTES),
+            Value(_WORLD_SAMPLE_ROWS),
+            output_field=JSONField(),
+            bounded_tables=_CACHED_WORLD_TABLES_SQL,
+            template="""(
+                SELECT json_build_array(COALESCE(bounded, outputs::json),
+                    bounded IS NOT NULL AND bounded::jsonb <> outputs)::text
+                FROM (VALUES (%(expressions)s)) AS cache(outputs, budget, row_limit)
+                CROSS JOIN LATERAL (
+                    SELECT json_agg(CASE
+                        WHEN item->>'id' = 'release-environment'
+                            AND item->>'kind' = 'environment'
+                            AND item #>> '{data,kind}' = 'world'
+                            AND jsonb_typeof(item #> '{data,release}') = 'object'
+                            AND item #> '{data,release}' <> '{}'::jsonb
+                            AND jsonb_typeof(item #> '{data,tables}') = 'array'
+                        THEN (SELECT json_object_agg(k, CASE WHEN k = 'data' THEN
+                            (SELECT json_object_agg(dk, CASE WHEN dk = 'tables'
+                                THEN %(bounded_tables)s ELSE dv::json END)
+                             FROM jsonb_each(v) AS data_field(dk, dv)) ELSE v::json END)
+                            FROM jsonb_each(item) AS output_field(k, v))
+                        ELSE item::json END ORDER BY ordinal) AS bounded
+                    FROM jsonb_array_elements(CASE
+                        WHEN outputs @> '[{"id":"release-environment"}]'::jsonb
+                        THEN outputs END) WITH ORDINALITY AS o(item, ordinal)
+                ) AS preview
+            )""",
+        )
+    )
+
+
+def first_with_world_preview_cache(jobs):
+    """Fetch one job, projecting bounded samples only when it holds a released world."""
+    if not jobs.filter(stage_outputs__contains=_RELEASE_ENVIRONMENT_MARKER).exists():
+        return jobs.first()
+    with _without_pg_jit(jobs.db):
+        return with_world_preview_cache(jobs).first()
+
+
+def list_with_world_preview_cache(jobs, *, limit: int = 100) -> list[HostedHarnessJob]:
+    """Fetch up to ``limit`` ordered jobs, projecting only jobs that hold a released world.
+
+    Plain jobs read ``stage_outputs`` directly without planning the bounded
+    world-preview SQL, and jobs that do hold a released world run that
+    projection with PostgreSQL JIT turned off so stock PostgreSQL never
+    spends seconds LLVM-compiling a millisecond query.
+    """
+    page_meta = list(
+        jobs.annotate(
+            _has_release_world=Case(
+                When(
+                    stage_outputs__contains=_RELEASE_ENVIRONMENT_MARKER,
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        ).values_list("id", "_has_release_world")[:limit]
+    )
+    if not page_meta:
+        return []
+    plain_ids = [job_id for job_id, has_world in page_meta if not has_world]
+    world_ids = [job_id for job_id, has_world in page_meta if has_world]
+    by_id: dict[uuid.UUID, HostedHarnessJob] = {}
+    base = HostedHarnessJob.no_workspace_objects.using(jobs.db)
+    if plain_ids:
+        for job in base.filter(id__in=plain_ids):
+            by_id[job.id] = job
+    if world_ids:
+        with _without_pg_jit(jobs.db):
+            for job in with_world_preview_cache(base.filter(id__in=world_ids)):
+                by_id[job.id] = job
+    return [by_id[job_id] for job_id, _ in page_meta if job_id in by_id]
+
+
+def bounded_cached_world(output: dict[str, Any]) -> dict[str, Any]:
+    """Apply the sample budget only to the environment derived from a release."""
+    if (
+        not isinstance(output, dict)
+        or output.get("id") != "release-environment"
+        or output.get("kind") != "environment"
+    ):
+        return output
+    data = output.get("data")
+    if (
+        not isinstance(data, dict)
+        or data.get("kind") != "world"
+        or not data.get("release")
+        or not isinstance(data.get("tables"), list)
+    ):
+        return output
+    tables = data["tables"]
+    slots, budget = _sample_budget(len(tables))
+    bounded = []
+    for index, table in enumerate(tables):
+        entry = table
+        if "sample" in table:
+            if index >= slots:
+                entry = {key: value for key, value in table.items() if key != "sample"}
+            else:
+                rows = table["sample"]
+                sample, budget = _world_sample(
+                    len(table["columns"]),
+                    len(rows),
+                    budget,
+                    _cell_reader(rows),
+                )
+                entry = {**table, "sample": sample}
+        bounded.append(entry)
+    return {**output, "data": {**data, "tables": bounded}}
+
+
+def _sample_rows(output: Any) -> list[list[Any]]:
+    """Each table's sample rows in a stage output."""
+    data = output.get("data") if isinstance(output, dict) else None
+    tables = data.get("tables") if isinstance(data, dict) else None
+    result: list[list[Any]] = []
+    for table in tables if isinstance(tables, list) else []:
+        sample = table.get("sample") if isinstance(table, dict) else None
+        result.append(sample if isinstance(sample, list) else [])
+    return result
+
+
+# The [output, table, row, column] offsets of each stored sample cell that holds
+# a JSON integer of 17 to 19 digits: the cells numeric_sample_cell_dropped
+# checks. Only these offsets are returned, never a sample's text.
+_LARGE_INTEGER_CELLS_SQL = r"""(
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_array(o.n - 1, t.n - 1, r.n - 1, c.n - 1)), '[]'::jsonb)::text
+    FROM (VALUES (%(expressions)s)) AS cache(outputs)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(outputs) = 'array' THEN outputs END)
+        WITH ORDINALITY AS o(item, n)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(o.item #> '{data,tables}') = 'array'
+        THEN o.item #> '{data,tables}' END) WITH ORDINALITY AS t(entry, n)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(t.entry -> 'sample') = 'array'
+        THEN t.entry -> 'sample' END) WITH ORDINALITY AS r(cells, n)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(r.cells) = 'array' THEN r.cells END)
+        WITH ORDINALITY AS c(cell, n)
+    WHERE jsonb_typeof(c.cell) = 'number'
+        AND c.cell::text ~ '^-?[1-9][0-9]{16,18}$'
+)"""
+
+
+def stored_large_integer_cells(job_id: uuid.UUID) -> list[list[int]]:
+    """Where a job's stored samples hold a JSON integer of 17 to 19 digits."""
+    with _without_pg_jit():
+        offsets = (
+            HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+            .annotate(
+                large_integer_cells=Func(
+                    "stage_outputs",
+                    output_field=JSONField(),
+                    template=_LARGE_INTEGER_CELLS_SQL,
+                )
+            )
+            .values_list("large_integer_cells", flat=True)
+            .first()
+        )
+    return offsets or []
+
+
+def numeric_sample_cell_dropped(
+    offsets: list[list[int]],
+    projected: list[Any],
+) -> bool:
+    """Whether a projection nulled a cell only an unmarked cache could mislead.
+
+    ``offsets`` place the stored cells that hold a JSON integer of 17 to 19
+    digits (``stored_large_integer_cells``). A cache written without the REAL
+    marker holds a large REAL as such an integer, which the projection prices
+    as 17 bytes and may null though the sealed world's REAL fits. A marked
+    cache stores such a cell as a float, so a null there is the budget's
+    answer and needs no reload.
+    """
+    for output, table, row, column in offsets:
+        if output >= len(projected):
+            continue
+        tables = _sample_rows(projected[output])
+        rows = tables[table] if table < len(tables) else []
+        cells = rows[row] if row < len(rows) else None
+        if isinstance(cells, list) and column < len(cells) and cells[column] is None:
+            return True
+    return False
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
-        file.write(world)
-        file.flush()
-        try:
-            with _world_names_readable(), open_world(file.name) as connection:
-                connection.setlimit(
-                    sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES
+    with _open_release_world(world) as connection:
+        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES)
+        (encoding,) = connection.execute("PRAGMA encoding").fetchone()
+        text_unit_bytes = 1 if encoding == "UTF-8" else 2
+        tables = []
+        names = [
+            name for name in table_names(connection) if name not in _INTERNAL_TABLES
+        ]
+        sample_slots, budget = _sample_budget(len(names))
+        for index, name in enumerate(names):
+            table = quoted(name)
+            cursor = connection.execute(f"SELECT * FROM {table} LIMIT 0")  # noqa: S608
+            columns = [column[0] for column in cursor.description]
+            types = {
+                row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
+            }
+            rows = connection.execute(
+                f"SELECT count(*) FROM {table}"  # noqa: S608
+            ).fetchone()[0]
+            entry = {"name": name, "columns": columns, "types": types, "rows": rows}
+            if index < sample_slots:
+                source = _world_sample_source(connection, table)
+                entry["sample"], budget = _world_sample(
+                    len(columns),
+                    rows,
+                    budget,
+                    partial(
+                        _world_sample_cell, connection, source, columns, text_unit_bytes
+                    ),
                 )
-                tables = []
-                for name in table_names(connection):
-                    if name in _INTERNAL_TABLES:
-                        continue
-                    table = quoted(name)
-                    cursor = connection.execute(
-                        f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
-                    )
-                    types = {
-                        row[1]: row[2] or "TEXT"
-                        for row in table_columns(connection, name)
-                    }
-                    tables.append(
-                        {
-                            "name": name,
-                            "columns": [column[0] for column in cursor.description],
-                            "types": types,
-                            "rows": connection.execute(
-                                f"SELECT count(*) FROM {table}"  # noqa: S608
-                            ).fetchone()[0],
-                            "sample": [list(row) for row in cursor.fetchall()],
-                        }
-                    )
-                return tables
-        except sqlite3.DataError as exc:
-            raise _WorldSampleTooLarge(
-                "release_invalid",
-                "The world sample exceeds the SQLite size limit.",
-            ) from exc
+            tables.append(entry)
+        return tables
 
 
 def _world_outputs(
@@ -3160,7 +3702,16 @@ def _world_outputs(
         if f"{WORLD}/world.sqlite" in files:
             world = files
             break
-    tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
+    try:
+        tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
+    except HostedHarnessError as exc:
+        if exc.code != "release_invalid":
+            raise
+        # World outputs are optional; the composition can still show its contract.
+        logger.warning(
+            "harness_release_world_preview_unavailable", digest=release.digest
+        )
+        return [], []
     counts = [{"name": table["name"], "rows": table["rows"]} for table in tables]
     return [
         {
@@ -3293,10 +3844,10 @@ def design_world_outputs(
     return [contract_output, *outputs]
 
 
-def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
-    """What a composition's Contract and Environment tabs show (contract §7.3). A composition
-    authored nothing, so it has no stage outputs of its own; these describe the agent it runs
-    and the released world it runs in, read from the releases themselves."""
+def composition_stage_outputs(
+    job: HostedHarnessJob, *, cache: bool = False
+) -> list[dict[str, Any]]:
+    """Describe the agent and released world, optionally caching a completed read."""
     composition = ((job.payload or {}).get("metadata") or {}).get("release_composition")
     if not composition:
         return []
@@ -3343,10 +3894,16 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         one_liner = f"{label} on the {environment.name} environment"
     try:
         world, tables = _world_outputs(chain)
-    except _WorldSampleTooLarge:
-        # The contract is available independently of the optional world preview.
+    except HostedHarnessError as exc:
+        if exc.code != "world_read_unavailable":
+            raise
+        # Show the contract for this read. The next read can load the world.
+        cache = False
         world, tables = [], []
-    return [
+        logger.warning(
+            "harness_release_world_read_unavailable", digest=environment.digest
+        )
+    outputs = [
         {
             "id": "release-contract",
             "kind": "contract",
@@ -3370,6 +3927,11 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         },
         *world,
     ]
+    if cache:
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=job.id, updated_at=job.updated_at
+        ).update(stage_outputs=world_cache_value(outputs))
+    return outputs
 
 
 def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
@@ -3477,13 +4039,11 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             **caller_result,
             **dict(metadata.get("adaptation_result") or {}),
         }
-        if "run" in existing and "run_failure" in outcome:
-            # Never overwrite an already-recorded run with a late failure from a racing caller.
+        if "run" in existing or "run_failure" in existing:
+            # Never overwrite an already-recorded outcome from a racing caller.
             merged = existing
         else:
             merged = {**existing, **outcome}
-            if "run" in outcome:
-                merged.pop("run_failure", None)
         metadata["adaptation_result"] = merged
         payload["metadata"] = metadata
         locked.payload = payload
@@ -3644,9 +4204,7 @@ def customization_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         job.organization, template["environment"], template["suite"]
     )
     parked = parked_checkpoint(job)
-    resume_key = ((job.payload or {}).get("metadata") or {}).get(
-        "customization_resume_object_key"
-    )
+    resume_key = _resume_workspace_key(job)
     if resume_key and parked is None:
         from simulate.services.harness_designs import restorable_design_checkpoint
 
@@ -3705,11 +4263,38 @@ def customization_settled(job: HostedHarnessJob) -> bool:
 # A design that paused on an unanswered question (agent-learning-kit `_park_design`).
 DESIGN_WAITING = "design_waiting"
 DESIGN_CHECKPOINT_PATH = "/work/design-checkpoint.tar.gz"
+# Where a paused copy's workspace is stored: `<root>/<organization>/<job>/<digest>.tar.gz`.
+PARKED_KEY_ROOT = "harness-customizations"
 
 
 def parked_checkpoint(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """The workspace a paused copy left, when the platform stored it for this job
+    (`_parked_checkpoint_key`)."""
+    from simulate.services.harness_versioning.archives import own_key
+
     value = ((job.payload or {}).get("metadata") or {}).get("customization_parked")
-    return value if isinstance(value, dict) and value.get("object_key") else None
+    if not isinstance(value, dict):
+        return None
+    own = own_key(job, value.get("object_key"), (PARKED_KEY_ROOT,))
+    return value if own else None
+
+
+def _resume_workspace_key(job: HostedHarnessJob) -> str:
+    """The workspace a timed-out copy starts again from, when the platform stored it for
+    this copy's own chat, else ""."""
+    from simulate.models import HostedHarnessConversation
+    from simulate.services.harness_versioning.archives import own_key
+
+    key = ((job.payload or {}).get("metadata") or {}).get(
+        "customization_resume_object_key"
+    )
+    if not key:
+        return ""
+    conversation = HostedHarnessConversation.no_workspace_objects.filter(
+        job_id=job.id
+    ).first()
+    # Chat workspaces are stored as `<root>/<organization>/<conversation>/<digest>.tar.gz`.
+    return str(own_key(conversation, key, ("harness-conversations",)))
 
 
 def design_waiting(output: Path | None) -> bool:
@@ -3727,13 +4312,18 @@ def design_waiting(output: Path | None) -> bool:
 
 def _parked_checkpoint_key(job: Any, digest: str) -> str:
     owner = job.organization_id
-    return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+    return f"{PARKED_KEY_ROOT}/{owner}/{job.id}/{digest}.tar.gz"
 
 
-def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:
+def park_customization(
+    job: HostedHarnessJob,
+    checkpoint: bytes,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
+) -> HostedHarnessJob:
     """Keep a copy whose design paused on an unanswered question: its workspace is stored and the
     job waits, not ended, until Continue starts it again from there. A copy cancelled meanwhile
-    ends as cancelled instead."""
+    ends as cancelled instead, and one continued since `attempt` paused stays as is."""
     from simulate.models import HostedHarnessConversation
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
@@ -3743,10 +4333,10 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     if len(checkpoint) > WORKSPACE_MAX_BYTES:
         raise _error("design_checkpoint_too_large", "the paused design is over 256 MiB")
     validate_workspace_archive(checkpoint)
-    # A copy already settled or cancelled stores nothing.
+    # A copy already settled, cancelled or continued stores nothing.
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if _settled_before_parking(locked):
+        if _displaced(attempt, locked) or _settled_before_parking(locked):
             return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
     object_key = _parked_checkpoint_key(job, digest)
@@ -3754,9 +4344,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     replaced_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if _settled_before_parking(locked):
-            # Settled or cancelled while the workspace was uploading: remove it, unless it is
-            # the very checkpoint the copy already keeps.
+        if _displaced(attempt, locked) or _settled_before_parking(locked):
+            # Settled, cancelled or continued while the workspace was uploading: remove
+            # it, unless it is the very checkpoint the copy already keeps.
             if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
                 _remove(object_key)
             return locked
@@ -3813,8 +4403,6 @@ def _settled_before_parking(job: HostedHarnessJob) -> bool:
 def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
     """Whether the sandbox a copy paused in is not yet verified gone. Continuing before then
     would let that cleanup settle the queued copy instead of starting it again."""
-    from simulate.models import HostedHarnessAttempt
-
     parked = parked_checkpoint(job) or {}
     return HostedHarnessAttempt._base_manager.filter(
         job_id=job.id,
@@ -3877,11 +4465,9 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 )
             return locked, False
         if _parked_attempt_stopping(locked):
-            raise _error(
-                "customization_still_stopping",
+            raise still_stopping_error(
+                "customization",
                 "This copy is still stopping. Try again in a moment.",
-                409,
-                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
@@ -3898,6 +4484,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             metadata.pop("customization_parked", None)
             if previous_key and previous_key != resume_key:
                 stale_parked_key = str(previous_key)
+        revoke_prior_attempt_credentials(locked)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata.update(next_run_cycle(locked))
@@ -3938,13 +4525,18 @@ def _customization_failure(code: str, message: str) -> dict[str, Any]:
 
 
 def fail_customization(
-    job: HostedHarnessJob, code: str, message: str
+    job: HostedHarnessJob,
+    code: str,
+    message: str,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """End a copy as failed for a reason found outside its design output, such as a paused
-    design too large to keep; a copy already settled keeps its outcome."""
+    design too large to keep; a copy already settled keeps its outcome, and one
+    continued since `attempt` designed it is left as it is."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if not customization_settled(locked):
+        if not (_displaced(attempt, locked) or customization_settled(locked)):
             _settle_customization(
                 locked, None, failure=_customization_failure(code, message)
             )
@@ -3952,14 +4544,19 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
+    job: HostedHarnessJob,
+    output: Path | None,
+    attempt_id: Any = None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
     registers the sealed environment and suite as the organization's own releases and records
-    them in `metadata.customization_result`; anything else fails the job with the reason."""
+    them in `metadata.customization_result`; anything else fails the job with the
+    reason. A copy continued since `attempt` designed it is left as it is."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if not customization_settled(locked):
+        if not (_displaced(attempt, locked) or customization_settled(locked)):
             _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 

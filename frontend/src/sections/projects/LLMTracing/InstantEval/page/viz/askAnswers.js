@@ -1,3 +1,4 @@
+import { problemInWords } from "src/sections/topics/explore/track/problemAnswer";
 import {
   ERROR_ANSWER,
   LOW_CONFIDENCE,
@@ -91,6 +92,27 @@ export function problemAnswer(question) {
   );
 }
 
+/**
+ * The answer you want less of, as the hub marks it on the run's page and on
+ * its card alike: the one the run's origin names for it (`named`), else the
+ * one the question names, else, for a Yes/No question, the one its words
+ * leave no doubt about. Null for a neutral question ("Is this a repeat
+ * customer?").
+ */
+export function unwantedAnswer(question, named = null) {
+  if (!question) return null;
+  if (named && questionLabels(question).includes(named)) return named;
+  const own = problemAnswer(question);
+  if (own || question.answerType !== ANSWER_TYPES.YES_NO) return own;
+  return problemInWords(question.fullQuestion || question.question);
+}
+
+/** The question with the answer you want less of, where there is one. */
+export function withUnwanted(question, named = null) {
+  const unwanted = unwantedAnswer(question, named);
+  return unwanted ? { ...question, problemAnswer: unwanted } : question;
+}
+
 /** The question being coloured, and the answer in focus (or the default). */
 export function resolveFocus(focus, questions, records) {
   const question =
@@ -148,6 +170,29 @@ const NUMBER = new Intl.NumberFormat("en-US");
 export const formatCount = (value) =>
   Number.isFinite(value) ? NUMBER.format(value) : "–";
 
+// A count written short, as the design writes it: "940", "12.4k", "184k",
+// "1.2M", "12M". One decimal below 100k and below 10M, none from there,
+// and a count that rounds up to the next unit reads in it (999,999 is
+// "1M", not "1000k").
+export function compactCount(value) {
+  if (!Number.isFinite(value)) return "–";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  const scaled = (size, wide) =>
+    Number((abs / size).toFixed(abs >= wide ? 0 : 1));
+  if (Math.round(abs) < 1e3) return `${sign}${Math.round(abs)}`;
+  const thousands = scaled(1e3, 1e5);
+  if (abs < 1e6 && thousands < 1e3) return `${sign}${thousands}k`;
+  return `${sign}${scaled(1e6, 1e7)}M`;
+}
+
+// "2.4k" past a thousand, for a count in a narrow column (a group's "k of
+// n" was cut to "2,417 of 2,4…"); its tip keeps the whole number.
+export const shortCount = (value) =>
+  Number.isFinite(value) && value >= 1000
+    ? compactCount(value)
+    : formatCount(value);
+
 export function formatShare(value) {
   if (!Number.isFinite(value)) return "–";
   const pct = value * 100;
@@ -155,6 +200,10 @@ export function formatShare(value) {
   if (pct < 100 && pct > 99.5) return ">99%";
   return `${Math.round(pct)}%`;
 }
+
+// "+12" or "−8": points of a group's share against the whole run's.
+export const pointsText = (delta) =>
+  `${delta > 0 ? "+" : "−"}${Math.round(Math.abs(delta) * 100)}`;
 
 /**
  * Each count's share of `total` in whole percents that add up to what the

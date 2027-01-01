@@ -37,8 +37,14 @@ type MessagesRequest struct {
 	// Output configuration (e.g., effort level).
 	OutputConfig *OutputConfig `json:"output_config,omitempty"`
 
+	// OutputFormat is the earlier place of output_config.format.
+	OutputFormat *AnswerFormat `json:"output_format,omitempty"`
+
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
+
+	// CacheControl marks the last block of the request for the prompt cache.
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 }
 
 // ThinkingConfig controls extended thinking.
@@ -49,7 +55,24 @@ type ThinkingConfig struct {
 
 // OutputConfig controls optional output settings on /v1/messages.
 type OutputConfig struct {
-	Effort string `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
+	Effort string        `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
+	Format *AnswerFormat `json:"format,omitempty"`
+}
+
+// AnswerFormat is the shape that the answer must have.
+type AnswerFormat struct {
+	Type   string          `json:"type"` // "json_schema"
+	Schema json.RawMessage `json:"schema"`
+}
+
+// UnmarshalJSON reads something else than a format as an empty one. Such a
+// request was answered before the field was read, and its answer names the field.
+func (f *AnswerFormat) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil && json.Unmarshal(fields["type"], &f.Type) == nil {
+		f.Schema = fields["schema"]
+	}
+	return nil
 }
 
 // RequestMetadata holds optional user-id / request metadata.
@@ -74,6 +97,10 @@ type ContentBlock struct {
 	// image
 	Source *ImageSource `json:"source,omitempty"`
 
+	// document
+	Title   string `json:"title,omitempty"`
+	Context string `json:"context,omitempty"`
+
 	// tool_use (assistant side)
 	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name,omitempty"`
@@ -82,6 +109,7 @@ type ContentBlock struct {
 	// tool_result (user side)
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"` // string or []ContentBlock
+	IsError   bool            `json:"is_error,omitempty"`
 
 	// thinking
 	Thinking  string `json:"thinking,omitempty"`
@@ -110,6 +138,23 @@ type ImageSource struct {
 // CacheControl marks a content block for prompt caching.
 type CacheControl struct {
 	Type string `json:"type"` // "ephemeral"
+	// TTL is "5m", "1h", or "" for five minutes. It goes in the marks beside a
+	// message, not in the content of the system message.
+	TTL string `json:"ttl,omitempty"`
+}
+
+// UnmarshalJSON passes over a ttl that is no text: it was never read before.
+func (c *CacheControl) UnmarshalJSON(data []byte) error {
+	var read struct {
+		Type string          `json:"type"`
+		TTL  json.RawMessage `json:"ttl"`
+	}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	c.Type, c.TTL = read.Type, ""
+	_ = json.Unmarshal(read.TTL, &c.TTL)
+	return nil
 }
 
 // AnthropicTool is a function tool definition.
@@ -144,7 +189,7 @@ type ResponseUsage struct {
 	OutputTokens int `json:"output_tokens"`
 	// The cache reads and writes, which input_tokens does not count
 	// (Anthropic's convention; dialectUsage).
-	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     *int `json:"cache_read_input_tokens,omitempty"`
 }
 

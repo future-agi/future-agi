@@ -114,6 +114,15 @@ function openMenu(run) {
 const itemNames = () =>
   screen.getAllByRole("menuitem").map((item) => item.textContent);
 
+describe("a waiting run's menu", () => {
+  it("offers no simulated results, only the run's id", async () => {
+    window.innerWidth = 1600;
+    openMenu(realRun({ status: "WaitingForResults" }));
+    await screen.findByRole("menuitem", { name: "Copy run ID" });
+    expect(itemNames().filter((name) => /simulat/i.test(name))).toEqual([]);
+  });
+});
+
 describe("a run's menu door to its experiment", () => {
   it("names the experiment, never #undefined, and opens its page", async () => {
     window.innerWidth = 1600;
@@ -135,6 +144,13 @@ describe("a run's menu door to its experiment", () => {
       await screen.findByRole("menuitem", { name: "Open experiment" }),
     ).toBeInTheDocument();
     expect(itemNames().filter((name) => /undefined/.test(name))).toEqual([]);
+  });
+
+  it("offers no simulated results on a run that waits for them", async () => {
+    window.innerWidth = 1600;
+    openMenu(realRun({ status: "WaitingForResults" }));
+    await screen.findByRole("menuitem", { name: "Copy run ID" });
+    expect(itemNames().filter((name) => /Simulate/.test(name))).toEqual([]);
   });
 
   it("offers no experiment door for a run outside any experiment", async () => {

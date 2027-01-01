@@ -30,6 +30,10 @@ func TestGroqCompletionsNonStreamAndMetadataStripping(t *testing.T) {
 	var completionHits, chatHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/v1/ocr", "/v1/images/generations":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"Unknown request URL: `+r.URL.Path+`","type":"invalid_request_error","code":"unknown_url"}}`)
 		case "/v1/completions":
 			completionHits.Add(1)
 			w.Header().Set("Content-Type", "application/json")
@@ -99,6 +103,18 @@ func TestGroqCompletionsNonStreamAndMetadataStripping(t *testing.T) {
 		}
 	})
 
+	t.Run("an endpoint Groq does not have is the request's error", func(t *testing.T) {
+		for path, body := range map[string]string{
+			"/v1/ocr":                `{"model":"llama-3.1-8b-instant","document":{"type":"document_url","document_url":"https://example.com/a.pdf"}}`,
+			"/v1/images/generations": `{"model":"llama-3.1-8b-instant","prompt":"a cat"}`,
+		} {
+			w := callerAPIReq(t, srv, http.MethodPost, path, rawKey, body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"route_not_supported_upstream"`) || strings.Contains(w.Body.String(), "api_format") {
+				t.Errorf("%s: %d %s, want a 400 route_not_supported_upstream", path, w.Code, w.Body.String())
+			}
+		}
+	})
+
 	t.Run("chat request body metadata is stripped before forwarding to Groq", func(t *testing.T) {
 		w := callerAPIReq(t, srv, http.MethodPost, "/v1/chat/completions", rawKey,
 			`{"model":"llama-3.1-8b-instant","messages":[{"role":"user","content":"hi"}],"metadata":{"session_id":"sess-groq-1","env":"test"}}`)
@@ -120,7 +136,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		BaseURL:   "https://api.openai.com/v1",
 		APIKey:    "sk-test-placeholder",
 		APIFormat: "openai",
-		Models:    []string{"gpt-5-mini", "gpt-4o"},
+		Models:    []string{"gpt-5-mini", "gpt-image-1-mini", "gpt-6.1-terra"},
 	}
 	reg, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -142,7 +158,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "sk-org-placeholder",
 				BaseURL:   "https://api.openai.com/v1",
 				APIFormat: "openai",
-				Models:    []string{"gpt-5-mini", "gpt-4o"},
+				Models:    []string{"gpt-5-mini", "gpt-image-1-mini", "gpt-6.1-terra"},
 			},
 		},
 	})
@@ -153,7 +169,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "az-org-placeholder",
 				BaseURL:   "https://acme.openai.azure.com",
 				APIFormat: "azure",
-				Models:    []string{"gpt-5-mini"},
+				Models:    []string{"gpt-5-mini", "gpt-image-1-mini"},
 			},
 		},
 	})
@@ -180,40 +196,43 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		return out
 	}
 
-	t.Run("scoped org openai excludes shut-down gpt-5-mini", func(t *testing.T) {
-		ids := listIDs(byokRaw)
-		if ids["gpt-5-mini"] {
-			t.Fatalf("shut-down gpt-5-mini appeared in scoped GET /v1/models: %v", ids)
-		}
-		if !ids["gpt-4o"] {
-			t.Fatalf("active gpt-4o missing from scoped GET /v1/models: %v", ids)
-		}
-		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", byokRaw, nil)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("GET /v1/models/gpt-5-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
-		}
-	})
+	// Ended at OpenAI: one that the gateway still sends, one that it refuses.
+	for _, ended := range []string{"gpt-5-mini", "gpt-image-1-mini"} {
+		t.Run("scoped org openai excludes shut-down "+ended, func(t *testing.T) {
+			ids := listIDs(byokRaw)
+			if ids[ended] {
+				t.Fatalf("shut-down %s appeared in scoped GET /v1/models: %v", ended, ids)
+			}
+			if !ids["gpt-6.1-terra"] {
+				t.Fatalf("active gpt-6.1-terra missing from scoped GET /v1/models: %v", ids)
+			}
+			w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/"+ended, byokRaw, nil)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("GET /v1/models/%s status = %d, want 404; body=%s", ended, w.Code, w.Body.String())
+			}
+		})
 
-	t.Run("scoped org azure keeps gpt-5-mini before Azure shutdown date", func(t *testing.T) {
-		ids := listIDs(azureRaw)
-		if !ids["gpt-5-mini"] {
-			t.Fatalf("azure gpt-5-mini (shuts down 2027-02-09) was filtered out: %v", ids)
-		}
-	})
+		t.Run("scoped org azure keeps "+ended+" before Azure shutdown date", func(t *testing.T) {
+			ids := listIDs(azureRaw)
+			if !ids[ended] {
+				t.Fatalf("azure %s (shuts down there in 2027) was filtered out: %v", ended, ids)
+			}
+		})
 
-	t.Run("unscoped internal key excludes shut-down gpt-5-mini", func(t *testing.T) {
-		ids := listIDs(internalRaw)
-		if ids["gpt-5-mini"] {
-			t.Fatalf("shut-down gpt-5-mini appeared in unscoped GET /v1/models: %v", ids)
-		}
-		if !ids["gpt-4o"] {
-			t.Fatalf("active gpt-4o missing from unscoped GET /v1/models: %v", ids)
-		}
-		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", internalRaw, nil)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("unscoped GET /v1/models/gpt-5-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
-		}
-	})
+		t.Run("unscoped internal key excludes shut-down "+ended, func(t *testing.T) {
+			ids := listIDs(internalRaw)
+			if ids[ended] {
+				t.Fatalf("shut-down %s appeared in unscoped GET /v1/models: %v", ended, ids)
+			}
+			if !ids["gpt-6.1-terra"] {
+				t.Fatalf("active gpt-6.1-terra missing from unscoped GET /v1/models: %v", ids)
+			}
+			w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/"+ended, internalRaw, nil)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("unscoped GET /v1/models/%s status = %d, want 404; body=%s", ended, w.Code, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestGoogleInvalidAPIKeyClassifiedConsistentlyAcrossChatAndEmbeddings(t *testing.T) {
@@ -485,8 +504,8 @@ func TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails(t *testing.T) {
 	const chatBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`
 
 	for _, tc := range []struct {
-		name              string
-		withEmptyPlugin   bool
+		name            string
+		withEmptyPlugin bool
 	}{
 		{"guardrail plugin disabled", false},
 		{"guardrail plugin enabled with zero static rules", true},

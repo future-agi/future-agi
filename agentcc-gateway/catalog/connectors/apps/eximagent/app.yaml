@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eximagent
+version: 1.0.0
+name: EximAgent
+description: 'AI sales team for export-import: outbound prospecting, trade data analysis, HS codes, tariffs, OFAC.'
+vendor:
+  name: EximAgent
+  domains:
+  - eximagent.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://eximagent.ai/docs/integrations/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eximagent.ai/docs/integrations/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

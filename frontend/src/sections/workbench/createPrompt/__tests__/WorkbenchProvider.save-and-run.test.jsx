@@ -385,6 +385,41 @@ describe("Unit: Workbench save-before-run", () => {
     expect(sentVersions()).toEqual(["v1"]);
   });
 
+  it("keeps the run's session between its rows, so Stop always names it", async () => {
+    await mount(false);
+    await startRun(0);
+    sentVersions();
+    const receive = (message) =>
+      act(async () => {
+        sockets[0].onmessage({
+          data: JSON.stringify({
+            type: "run_prompt",
+            version: "v1",
+            session_uuid: "session-1",
+            num_results: 3,
+            ...message,
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    // Before the server answers there is no session, and never a null one.
+    expect(context.getStreamingIds(["v1"])).toEqual([]);
+
+    await receive({ streaming_status: "started", result_index: 0 });
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+    await receive({ streaming_status: "completed", result_index: 0 });
+    // Row 1 of 3 is done; the run is not.
+    expect(context.promptGeneratingStatus).toEqual([true]);
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+
+    await receive({ streaming_status: "started", result_index: 1 });
+    await receive({ streaming_status: "completed", result_index: 1 });
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+    await receive({ streaming_status: "all_completed" });
+    expect(context.promptGeneratingStatus).toEqual([false]);
+    expect(context.getStreamingIds(["v1"])).toEqual([]);
+  });
+
   it("Stop on one column during Run all clears every column's spinner", async () => {
     await mount();
     act(() => context.applyCompare([savedVersion("v2", true)]));
@@ -538,6 +573,35 @@ describe("Unit: Workbench save-before-run", () => {
       expect(sentVersions()).toEqual(["v1"]);
     },
   );
+
+  it("runs the stored version over HTTP when the socket is unavailable", async () => {
+    await mount(false);
+    mocks.streamUrl = null;
+    axios.post.mockResolvedValue({});
+    axios.get.mockResolvedValue({
+      data: {
+        result: {
+          status: "completed",
+          executions_result: { output: ["new answer"] },
+        },
+      },
+    });
+    await act(async () => {
+      await context.saveAndRun(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [url, payload] = axios.post.mock.calls[0];
+    expect(url).toBe("/prompts/prompt-1/run_template/");
+    expect(payload).toMatchObject({ version: "v1", is_run: "prompt" });
+    // Sending the configuration of a committed version would run a new draft.
+    expect(payload).not.toHaveProperty("prompt_config");
+    expect(axios.get).toHaveBeenLastCalledWith(
+      "/prompts/prompt-1/get-run-status/",
+      { params: { template_version: "v1" } },
+    );
+    expect(context.results[0].output[0].text).toBe("new answer");
+  });
 
   it.each([true, false])(
     "does not dispatch or overwrite the newly navigated prompt (save succeeds: %s)",

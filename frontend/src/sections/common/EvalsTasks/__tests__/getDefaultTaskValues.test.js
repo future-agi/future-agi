@@ -98,4 +98,76 @@ describe("getDefaultTaskValues time window", () => {
     expect(v.datePreset).toBe("6M");
     expect(inferPreset(v.startDate, v.endDate)).toBe("6M");
   });
+
+  it("preserves savedHistoricalWindow and savedDatePreset for a historical task", () => {
+    const saved = ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"];
+    const v = getDefaultTaskValues(task(saved, { date_preset: "12m" }), null);
+    expect(v.savedHistoricalWindow).toEqual(saved);
+    expect(v.savedDatePreset).toBe("12m");
+  });
+
+  it("does not set savedHistoricalWindow on a continuous task", () => {
+    const v = getDefaultTaskValues(
+      task(
+        ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"],
+        {},
+        "continuous",
+      ),
+      null,
+    );
+    expect(v.savedHistoricalWindow).toBeUndefined();
+  });
+});
+
+describe("getDefaultTaskValues weekly spend limit", () => {
+  it.each([
+    ["5.000000", 5],
+    ["0.250000", 0.25],
+    [null, null],
+    [undefined, null],
+  ])("maps the API value %j to the form value %j", (apiValue, formValue) => {
+    const v = getDefaultTaskValues(
+      { ...task(null, {}, "continuous"), weekly_spend_limit_usd: apiValue },
+      null,
+    );
+    expect(v.weekly_spend_limit_usd).toBe(formValue);
+  });
+});
+
+describe("getDefaultTaskValues run condition and webhook hydration", () => {
+  it("hydrates run_condition, webhook_saved, and webhook_condition from task details", () => {
+    const runCondition = {
+      task_id: "task-up-1",
+      eval_config_id: "cfg-1",
+      operator: "fail",
+      value: null,
+    };
+    const webhookCondition = {
+      eval_config_id: "cfg-1",
+      operator: "lt",
+      value: 0.5,
+    };
+    const values = getDefaultTaskValues(
+      {
+        ...task(["2026-06-01 00:00:00", "2026-07-01 00:00:00"]),
+        run_condition: runCondition,
+        webhook_configured: true,
+        webhook_condition: webhookCondition,
+      },
+      null,
+    );
+    expect(values.run_condition).toEqual(runCondition);
+    expect(values.webhook_saved).toBe(true);
+    expect(values.webhook_condition).toEqual(webhookCondition);
+  });
+
+  it("defaults missing condition and webhook fields cleanly", () => {
+    const values = getDefaultTaskValues(
+      task(["2026-06-01 00:00:00", "2026-07-01 00:00:00"]),
+      null,
+    );
+    expect(values.run_condition).toBeNull();
+    expect(values.webhook_saved).toBe(false);
+    expect(values.webhook_condition).toBeNull();
+  });
 });

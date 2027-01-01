@@ -41,6 +41,7 @@ from model_hub.models.develop_dataset import (
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
+    EvalTemplateVersion,
     UserEvalMetric,
 )
 from model_hub.models.experiments import ExperimentsTable
@@ -49,6 +50,9 @@ from tfc.constants.api_calls import (
     FIX_CHECK_RUN_EVAL_SOURCE,
 )
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.tests import usage_refusal_fixtures
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture
@@ -266,6 +270,67 @@ class TestAddUserEvalView:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+    def test_add_user_eval_persists_selected_pinned_version(
+        self,
+        auth_client,
+        dataset,
+        output_column,
+        valid_eval_config,
+        eval_template,
+        user,
+        organization,
+        workspace,
+    ):
+        version = EvalTemplateVersion.objects.create_version(
+            eval_template=eval_template,
+            criteria="Version two: {{output}}",
+            model="gpt-4o-mini",
+            config_snapshot={
+                "eval_type_id": "CustomPromptEvaluator",
+                "rule_prompt": "Version two",
+            },
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "pinned-add-eval",
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+                "pinned_version_id": str(version.id),
+                "run": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(name="pinned-add-eval", dataset=dataset)
+        assert metric.pinned_version_id == version.id
+
+    def test_add_user_eval_rejects_unknown_pinned_version(
+        self, auth_client, dataset, output_column, valid_eval_config, eval_template
+    ):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "invalid-pinned-eval",
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+                "pinned_version_id": str(uuid.uuid4()),
+                "run": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Selected version not found" in str(response.data)
+        assert not UserEvalMetric.objects.filter(
+            name="invalid-pinned-eval", dataset=dataset
+        ).exists()
 
     def test_add_user_eval_persists_instance_description(
         self, auth_client, dataset, eval_template
@@ -2615,6 +2680,45 @@ class TestSingleRowEvaluationView:
         assert eval_cell.value is None
         assert eval_cell.value_infos == {}
 
+    def test_an_evaluation_that_cannot_start_keeps_the_results(
+        self, auth_client, dataset, row, user_eval_metric
+    ):
+        eval_column = Column.objects.create(
+            name="Eval Output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+            status=StatusType.COMPLETED.value,
+        )
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            column=eval_column,
+            row=row,
+            value="existing",
+            value_infos={"reason": "kept"},
+            status=CellStatus.PASS.value,
+        )
+
+        with patch(
+            "model_hub.views.develop_dataset.run_evaluation_task.apply_async",
+            side_effect=RuntimeError("the job queue is down"),
+        ):
+            response = auth_client.post(
+                "/model-hub/evaluate-rows/",
+                {
+                    "row_ids": [str(row.id)],
+                    "user_eval_metric_ids": [str(user_eval_metric.id)],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        eval_cell.refresh_from_db()
+        assert eval_cell.status == CellStatus.PASS.value
+        assert eval_cell.value == "existing"
+        assert eval_cell.value_infos == {"reason": "kept"}
+
     def test_evaluate_single_row_rejects_row_outside_metric_dataset(
         self, auth_client, organization, workspace, user_eval_metric
     ):
@@ -2834,7 +2938,7 @@ class TestSingleRowEvaluationView:
         mock_runner.run_evaluation_for_row.assert_called_once_with(str(row.id))
 
     def test_dataset_eval_rerun_stops_when_usage_limit_exceeded(
-        self, user_eval_metric, row
+        self, user_eval_metric, row, usage_refusals
     ):
         """If AI credits are exhausted, reruns should not execute evaluator calls."""
         from model_hub.models.choices import StatusType
@@ -2870,6 +2974,65 @@ class TestSingleRowEvaluationView:
         assert user_eval_metric.status == StatusType.FAILED.value
         mock_mark_limit.assert_called_once()
         mock_runner_class.assert_not_called()
+        usage_refusals.assert_one_warning(
+            user_eval_metric.organization_id,
+            "USAGE_LIMIT_EXCEEDED",
+            current_usage=10,
+            limit=10,
+        )
+
+    def test_dataset_eval_rerun_goes_on_after_a_refused_metric(
+        self, user_eval_metric, row, usage_refusals
+    ):
+        """A refused metric fails alone: the next one in the rerun still runs."""
+        from model_hub.views.develop_dataset import run_evaluation_task
+
+        allowed_metric = UserEvalMetric.objects.create(
+            name="Allowed Evaluation",
+            dataset=user_eval_metric.dataset,
+            organization=user_eval_metric.organization,
+            workspace=user_eval_metric.workspace,
+            template=user_eval_metric.template,
+            config=user_eval_metric.config,
+        )
+        refused = SimpleNamespace(
+            allowed=False,
+            reason="Usage is paused",
+            error_code="BUDGET_PAUSED",
+            dimension="ai_credits",
+            current_usage=0,
+            limit=0,
+            upgrade_cta=None,
+        )
+
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                side_effect=[refused, SimpleNamespace(allowed=True)],
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch(
+                "model_hub.views.develop_dataset.EvaluationRunner"
+            ) as mock_runner_class,
+        ):
+            run_evaluation_task._original_func(
+                {
+                    "metric_ids": [str(user_eval_metric.id), str(allowed_metric.id)],
+                    "row_ids": [str(row.id)],
+                }
+            )
+
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.FAILED.value
+        mock_runner_class.assert_called_once()
+        assert str(mock_runner_class.call_args.kwargs["user_eval_metric_id"]) == str(
+            allowed_metric.id
+        )
+        usage_refusals.assert_one_warning(user_eval_metric.organization_id)
 
 
 # ==================== Workspace Isolation Tests ====================

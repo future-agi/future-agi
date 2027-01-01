@@ -16,6 +16,8 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     ARCHIVE_KEYS_MAX,
+    HAND_EDIT_KINDS,
+    HAND_EDIT_OPS,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
     STATUS_APPLYING_SOURCES,
@@ -42,6 +44,7 @@ from simulate.constants.remote_browser import (
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.run_plan import RunPlanEditableField
+from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_named_suites import MAX_SCENARIO_KEY_LENGTH
@@ -63,6 +66,7 @@ from simulate.serializers.harness_job import (
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
+    RunStopSerializer,
 )
 from simulate.serializers.harness_named_suites import (
     HarnessScenarioNamedSuiteRefSerializer,
@@ -423,6 +427,17 @@ class HarnessRunSummarySerializer(
     run_test_name = serializers.CharField(allow_blank=True)
     run_number = serializers.IntegerField(allow_null=True)
     status = serializers.CharField()
+    stop = RunStopSerializer(
+        allow_null=True,
+        required=False,
+        help_text="The run's Stop and how far it got confirmed; null for a run never stopped.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        allow_null=True,
+        required=False,
+        help_text="Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+    )
     environment = RunEnvironmentRefSerializer(allow_null=True)
     agent_version = AgentVersionRefSerializer(allow_null=True)
     environment_version = EnvironmentVersionRefSerializer(allow_null=True)
@@ -474,6 +489,11 @@ class HarnessEnvironmentAgentRefSerializer(serializers.Serializer):
 class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
     agent = HarnessEnvironmentAgentRefSerializer(allow_null=True)
     last_run = HarnessRunSummarySerializer(allow_null=True)
+    last_completed_run = HarnessRunSummarySerializer(
+        allow_null=True,
+        required=False,
+        help_text="Newest completed run of this environment, preserving completed pass rate while a newer run is live, stopping, cancelled, or failed.",
+    )
     epoch_pickable = serializers.BooleanField(
         help_text="Whether Run Epoch can be picked for it: an uploaded or GitHub agent,"
         " with or without its agent version yet. Once picked, the plan says what is"
@@ -503,6 +523,9 @@ class HarnessEnvironmentListResponseSerializer(serializers.Serializer):
     current_page = serializers.IntegerField()
     results = HarnessEnvironmentSerializer(many=True)
     status_counts = HarnessEnvironmentStatusCountsSerializer()
+    listed_total = serializers.IntegerField(
+        help_text="Every environment the list shows, before search and filters."
+    )
 
 
 class HarnessEnvironmentRunLinkSerializer(serializers.Serializer):
@@ -1386,6 +1409,9 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
     runnable = serializers.BooleanField()
     editable = serializers.BooleanField()
     required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    optional = serializers.BooleanField(
+        help_text="A failing score never fails the call: another evaluation is required and this one is not."
+    )
     pass_threshold = serializers.FloatField(min_value=0, max_value=1)
 
 
@@ -2802,6 +2828,19 @@ class HarnessDefaultMoveValidatingSerializer(serializers.Serializer):
     validation = HarnessPairValidationSerializer()
 
 
+class HandEditSerializer(serializers.Serializer):
+    """One hand edit of the environment draft's contract, undoable until Save or Discard."""
+
+    id = serializers.RegexField(
+        r"^[0-9a-f]{32}$", help_text="Send it to undo the edit."
+    )
+    kind = serializers.ChoiceField(choices=HAND_EDIT_KINDS)
+    op = serializers.ChoiceField(choices=HAND_EDIT_OPS)
+    summary = serializers.CharField(help_text="The edit in words.")
+    at = serializers.DateTimeField()
+    by = HarnessVersionPersonSerializer(allow_null=True)
+
+
 class HarnessDraftItemSerializer(HarnessVersionSerializer):
     """An unsaved draft of the environment or the suite, as the Save bar shows it."""
 
@@ -2822,6 +2861,13 @@ class HarnessDraftItemSerializer(HarnessVersionSerializer):
         help_text=(
             "Counts against the parent: added, removed and changed for the suite;"
             " actors, tools, rules, sub_goals and world_files for the environment."
+        ),
+    )
+    hand_edits = HandEditSerializer(
+        many=True,
+        help_text=(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An"
+            " undo answers whether one still applies."
         ),
     )
 

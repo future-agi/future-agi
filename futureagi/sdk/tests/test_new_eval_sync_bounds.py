@@ -11,6 +11,7 @@ Covers:
   3. A single (non-batched) sync call has no deadline: a slow, charged run
      returns its result.
   4. Timing logs carry ids, sizes and timings only, never inputs.
+  5. A batch needs at least one item, sync or async.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import pytest
 from django.core.cache import cache
 from structlog.testing import capture_logs
 
+from model_hub.models.evaluation import Evaluation
 from sdk.tests import test_eval_after_charge_and_batch_stop as charge_fixtures
 from sdk.tests import test_evaluations as evaluation_fixtures
 from sdk.utils.evaluations import (
@@ -194,6 +196,39 @@ def test_new_eval_default_sync_batch_has_no_cap_and_no_deadline(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("key", [None, "inline-media-key"])
+def test_new_eval_accepts_inline_media_over_the_default_upload_limit(
+    sdk_client, eval_template, settings, key
+):
+    # Released SDKs send audio, images and PDFs inline as base64.
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+    media = "data:audio/wav;base64," + "A" * (11 * 1024 * 1024)
+
+    with patch(
+        "sdk.views.evaluations._run_standalone_eval", return_value={"output": 1.0}
+    ) as run_single:
+        response = _post(sdk_client, eval_template, media, key=key)
+
+    assert response.status_code == 200, response.data
+    run_single.assert_called_once()
+    assert len(run_single.call_args.kwargs["inputs"]["input"]) == len(media)
+
+
+@pytest.mark.django_db
+def test_new_eval_refuses_a_body_over_the_evaluation_limit(
+    sdk_client, eval_template, settings, monkeypatch
+):
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 1024
+    monkeypatch.setattr("tracer.utils.parsers.EVAL_MAX_JSON_BODY_BYTES", 2048)
+
+    with patch("sdk.views.evaluations._run_standalone_eval") as run_single:
+        response = _post(sdk_client, eval_template, "x" * 4096)
+
+    assert response.status_code == 400, response.data
+    run_single.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_new_eval_sync_batch_cap_applies_when_configured(
     sdk_client, eval_template, settings
 ):
@@ -271,6 +306,83 @@ def test_new_eval_rejects_mismatched_batched_input_list_lengths(
     assert response.status_code == 400, response.data
     assert response.data["code"] == "invalid_batch_inputs"
     run_batched.assert_not_called()
+
+
+def _post_inputs(client, template, inputs, required_keys, *, is_async):
+    """Submit with the real handlers; workflow starts and events are stubbed."""
+    template.config = {**template.config, "required_keys": required_keys}
+    template.save(update_fields=["config"])
+    with (
+        patch("tfc.temporal.evaluations.start_evaluation_workflow"),
+        patch("tfc.temporal.evaluations.start_evaluation_batch_workflow"),
+        patch(
+            "sdk.views.evaluations.track_mixpanel_event_in_background"
+        ) as track_event,
+    ):
+        response = client.post(
+            "/sdk/api/v1/new-eval/",
+            {"eval_name": template.name, "inputs": inputs, "is_async": is_async},
+            format="json",
+        )
+    return response, track_event
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("required_keys", "inputs"),
+    [
+        pytest.param(["input"], {"input": []}, id="one-list"),
+        pytest.param(["input", "output"], {"input": [], "output": []}, id="every-list"),
+        pytest.param(
+            ["input", "output"], {"input": [], "output": "out"}, id="list-and-string"
+        ),
+    ],
+)
+def test_new_eval_batch_requires_at_least_one_item(
+    sdk_client, eval_template, required_keys, inputs, is_async
+):
+    response, track_event = _post_inputs(
+        sdk_client, eval_template, inputs, required_keys, is_async=is_async
+    )
+
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "invalid_batch_inputs"
+    assert (
+        response.data["message"]
+        == "Batched input lists must contain at least one item."
+    )
+    assert not Evaluation.no_workspace_objects.filter(
+        eval_template=eval_template
+    ).exists()
+    track_event.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_new_eval_async_batch_of_one_item_creates_one_evaluation(
+    sdk_client, eval_template
+):
+    response, _ = _post_inputs(
+        sdk_client, eval_template, {"input": ["a"]}, ["input"], is_async=True
+    )
+
+    assert response.status_code == 200, response.data
+    [entry] = response.data["result"][0]["evaluations"]
+    created = Evaluation.no_workspace_objects.get(eval_template=eval_template)
+    assert entry["eval_id"] == str(created.id)
+
+
+@pytest.mark.django_db
+def test_new_eval_sync_batch_of_one_item_returns_one_graded_entry(
+    sdk_client, eval_template, billing, engine
+):
+    response = _post(sdk_client, eval_template, ["one"])
+
+    assert response.status_code == 200, response.data
+    [entry] = response.data["result"][0]["evaluations"]
+    assert entry["reason"] == "graded one"
+    assert engine.graded == ["one"]
+    assert billing.charged == ["one"]
 
 
 @pytest.mark.django_db

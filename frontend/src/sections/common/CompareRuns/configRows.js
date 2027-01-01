@@ -2,7 +2,11 @@
 // exactly the chips of the one config diff (`configDiff(a, b, {all: true})`,
 // import); this module only groups them and, for unchanged settings, prints
 // the shared value from the run's config snapshot.
-import { AXIS_NOUNS, configDiff } from "src/sections/common/Runs/configDiff";
+import {
+  AXIS_NOUNS,
+  configDiff,
+  resolvedConfigOf,
+} from "src/sections/common/Runs/configDiff";
 
 /** Display groups, in order, and the configDiff axes each holds. */
 export const CONFIG_GROUPS = Object.freeze([
@@ -21,7 +25,7 @@ const GROUP_OF = Object.fromEntries(
   CONFIG_GROUPS.flatMap(([title, axes]) => axes.map((a) => [a, title])),
 );
 
-const configOf = (run) => run?.config ?? null;
+const configOf = (run) => (run?.config ? resolvedConfigOf(run) : null);
 const listText = (xs) => (xs?.length ? xs.join(", ") : null);
 const scalar = (v) =>
   v == null || v === ""
@@ -36,7 +40,11 @@ export function settingValue(config, axis) {
   switch (axis) {
     case "model":
       return (
-        c.model?.id ?? c.harness?.model ?? c.agent?.nodes?.[0]?.model ?? null
+        c.model?.id ??
+        c.model?.name ??
+        c.harness?.model ??
+        c.agent?.nodes?.[0]?.model ??
+        null
       );
     case "params": {
       const p = c.model?.params ?? {};

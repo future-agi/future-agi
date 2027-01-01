@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import BaseNode from "../BaseNode";
+import ConditionalNode from "../ConditionalNode";
 import {
   AGENT_NODE,
   NODE_TYPES,
@@ -176,6 +177,38 @@ describe("Unit: BaseNode", () => {
     expect(
       screen.queryByRole("button", { name: /delete canvas node/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it("names an If/Else step and offers none of its outputs to rename", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ConditionalNode
+          id="node-1"
+          isConnectable
+          data={{
+            label: "Is it a refund",
+            config: {
+              branches: [{ id: "vip", label: "Refund", conditions: [] }],
+            },
+            ports: [
+              { id: "p1", display_name: "vip", direction: "output" },
+              { id: "p2", display_name: "else", direction: "output" },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("Is it a refund")).toBeInTheDocument();
+    expect(screen.getByText("Refund")).toBeInTheDocument();
+    expect(screen.queryByText("vip")).not.toBeInTheDocument();
+    // It can still be connected and deleted like any other step.
+    expect(screen.getByTestId("handle-source-output")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Delete canvas node: Is it a refund",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("does not render the delete tooltip control while the workflow is running", () => {

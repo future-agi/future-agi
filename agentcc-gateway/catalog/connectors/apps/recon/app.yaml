@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: recon
+version: 1.0.0
+name: SBSC Recon
+description: Passive website, email and DNS security checks for small businesses, with A-F grades and fixes.
+vendor:
+  name: SBSC Recon
+  domains:
+  - smallbizsecuritycheck.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.smallbizsecuritycheck.com/claude
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.smallbizsecuritycheck.com/claude
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

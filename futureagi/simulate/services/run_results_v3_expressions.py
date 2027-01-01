@@ -177,7 +177,7 @@ def _json_text(field: str | Expression, *keys: str):
     return NullIf(expression, Value(""), output_field=TextField())
 
 
-def _safe_json_float(field: str, *keys: str):
+def safe_json_float(field: str, *keys: str):
     lookup = "__".join((field, *keys, "regex"))
     return Case(
         When(

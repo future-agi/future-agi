@@ -15,6 +15,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 }));
 const keyState = vi.hoisted(() => ({ data: null }));
 vi.mock("./hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: keyState.data, isError: false }),
   useCreateApiKey: () => ({ mutate: vi.fn() }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
@@ -47,7 +48,7 @@ describe("KeyDetailDrawer metadata (r5g2b)", () => {
     expect(screen.queryByText(/3f2b8c1e/)).toBeNull();
     expect(screen.queryByText(/0123456789abcdef/)).toBeNull();
     expect(screen.queryByText("something")).toBeNull();
-    expect(screen.getByText("60")).toBeVisible();
+    expect(screen.getByText("60 (not enforced)")).toBeVisible();
   });
 
   it("keeps two settings whose names read the same apart", () => {

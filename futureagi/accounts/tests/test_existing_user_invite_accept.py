@@ -6,6 +6,9 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
+from django.db import connection
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -17,9 +20,12 @@ from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import (
+    ACCEPT_LINK_RELEASE_MIGRATION,
+    issue_tokens,
+)
 from accounts.utils import build_existing_user_invite_accept_link, send_invite_email
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.constants.roles import OrganizationRoles
@@ -74,6 +80,209 @@ def _bearer_client(access_token: str) -> APIClient:
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
     return client
+
+
+def _sign_in_era_invite(
+    invitee,
+    organization,
+    workspace,
+    inviter,
+    *,
+    sent=timedelta(days=1),
+    updated=timedelta(minutes=5),
+    installed=timedelta(days=30),
+):
+    """An invite sent, on a server installed and updated, so long ago."""
+    recorded = MigrationRecorder.Migration.objects.filter(app="accounts")
+    recorded.update(applied=timezone.now() - installed)
+    recorded.filter(name=ACCEPT_LINK_RELEASE_MIGRATION).update(
+        applied=timezone.now() - updated
+    )
+    sent_at = timezone.now() - sent
+    waiting = OrganizationMembership.no_workspace_objects.create(
+        user=invitee,
+        organization=organization,
+        role=Level.to_org_string(Level.MEMBER),
+        level=Level.MEMBER,
+        invited_by=inviter,
+        is_active=False,
+    )
+    OrganizationMembership.no_workspace_objects.filter(pk=waiting.pk).update(
+        updated_at=sent_at
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=invitee.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=inviter,
+        accepted_by=invitee,
+    )
+    OrganizationInvite.objects.filter(pk=invite.pk).update(created_at=sent_at)
+    invite.refresh_from_db()
+    return invite
+
+
+def _is_member(user, organization):
+    return OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization, is_active=True
+    ).exists()
+
+
+def test_accept_link_release_migration_exists():
+    recorded = MigrationLoader(connection).disk_migrations
+    assert ("accounts", ACCEPT_LINK_RELEASE_MIGRATION) in recorded
+
+
+def test_signing_in_joins_when_the_invite_email_asked_to_sign_in():
+    org_a, ws_a = _make_org_with_workspace("home")
+    org_b, ws_b = _make_org_with_workspace("second")
+    alice = _make_active_user(org_a, ws_a, prefix="alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="owner-b", level=Level.OWNER)
+    invite = _sign_in_era_invite(alice, org_b, ws_b, inviter)
+
+    issue_tokens(alice)
+
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert _is_member(alice, org_b)
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=alice, workspace=ws_b, is_active=True, level=Level.WORKSPACE_MEMBER
+    ).exists()
+
+
+def test_signed_in_person_joins_when_the_invite_email_asked_to_sign_in():
+    org_a, ws_a = _make_org_with_workspace("home")
+    org_b, ws_b = _make_org_with_workspace("second")
+    alice = _make_active_user(org_a, ws_a, prefix="alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="owner-b", level=Level.OWNER)
+    client = _bearer_client(issue_tokens(alice)["access"])
+    _sign_in_era_invite(alice, org_b, ws_b, inviter)
+
+    resp = client.get("/accounts/organizations/")
+
+    assert resp.status_code == status.HTTP_200_OK
+    listed = {entry["id"] for entry in resp.data["result"]["organizations"]}
+    assert listed == {str(org_a.pk), str(org_b.pk)}
+    assert _is_member(alice, org_b)
+
+
+@pytest.mark.parametrize(
+    "installed, joins",
+    [(timedelta(days=30), True), (timedelta(hours=2, minutes=1), False)],
+    ids=["updated server", "new installation"],
+)
+def test_invite_sent_while_the_update_rolls_out(installed, joins):
+    org_a, ws_a = _make_org_with_workspace("home")
+    org_b, ws_b = _make_org_with_workspace("second")
+    alice = _make_active_user(org_a, ws_a, prefix="alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="owner-b", level=Level.OWNER)
+    _sign_in_era_invite(
+        alice,
+        org_b,
+        ws_b,
+        inviter,
+        sent=timedelta(hours=1),
+        updated=timedelta(hours=2),
+        installed=installed,
+    )
+
+    issue_tokens(alice)
+
+    assert _is_member(alice, org_b) is joins
+
+
+@pytest.mark.parametrize(
+    "updated, new_email",
+    [(timedelta(hours=2), True), (timedelta(days=1, minutes=1), False)],
+    ids=["email with the link", "update is over"],
+)
+def test_renewed_invite_waits_for_the_accept_link(updated, new_email):
+    org_a, ws_a = _make_org_with_workspace("home")
+    org_b, ws_b = _make_org_with_workspace("second")
+    alice = _make_active_user(org_a, ws_a, prefix="alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="owner-b", level=Level.OWNER)
+    invite = _sign_in_era_invite(
+        alice, org_b, ws_b, inviter, sent=timedelta(days=3), updated=updated
+    )
+    invite.refresh_expiration()
+    if new_email:
+        with (
+            patch("accounts.utils.email_helper") as mock_mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            send_invite_email(alice.email, org_b, inviter, offer=invite)
+        assert "invite_link" in mock_mail.call_args.args[2]
+
+    client = _bearer_client(issue_tokens(alice)["access"])
+    assert client.get("/accounts/organizations/").status_code == status.HTTP_200_OK
+
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert not _is_member(alice, org_b)
+
+
+@pytest.mark.parametrize("caller", ["support session", "API key", "forced in"])
+def test_only_the_persons_own_session_joins_from_the_organization_list(caller):
+    org_a, ws_a = _make_org_with_workspace("home")
+    org_b, ws_b = _make_org_with_workspace("second")
+    alice = _make_active_user(org_a, ws_a, prefix="alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="owner-b", level=Level.OWNER)
+    invite = _sign_in_era_invite(alice, org_b, ws_b, inviter)
+
+    client = APIClient()
+    if caller == "support session":
+        row = AuthToken.no_workspace_objects.create(
+            user=alice,
+            auth_type=AuthTokenType.ACCESS.value,
+            auth_origin=SOS_ORIGIN,
+            last_used_at=timezone.now(),
+            is_active=True,
+        )
+        client = _bearer_client(
+            generate_encrypted_message({"user_id": str(alice.pk), "id": str(row.pk)})
+        )
+    elif caller == "API key":
+        key = OrgApiKey.no_workspace_objects.create(
+            name="alice-key",
+            organization=org_a,
+            workspace=ws_a,
+            user=alice,
+            type="user",
+            enabled=True,
+        )
+        client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    else:
+        client.force_authenticate(user=alice)
+
+    resp = client.get("/accounts/organizations/")
+
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    listed = {entry["id"] for entry in resp.data["result"]["organizations"]}
+    assert listed == {str(org_a.pk)}
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert not _is_member(alice, org_b)
+
+
+def test_expired_sign_in_invite_and_password_change_join_nothing():
+    org_a, ws_a = _make_org_with_workspace("home")
+    org_b, ws_b = _make_org_with_workspace("second")
+    alice = _make_active_user(org_a, ws_a, prefix="alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="owner-b", level=Level.OWNER)
+    invite = _sign_in_era_invite(alice, org_b, ws_b, inviter)
+
+    issue_tokens(alice, accept_invites=False)
+    assert not _is_member(alice, org_b)
+
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        created_at=timezone.now() - timedelta(days=INVITE_VALIDITY_DAYS, minutes=1)
+    )
+    issue_tokens(alice)
+    assert not _is_member(alice, org_b)
 
 
 def test_existing_user_invite_email_uses_accept_existing_link_and_requires_explicit_accept():
@@ -608,3 +817,65 @@ def test_workspace_viewer_in_home_org_can_accept_invite_to_second_org():
     assert OrganizationMembership.no_workspace_objects.filter(
         user=viewer, organization=org_b, is_active=True, level=Level.MEMBER
     ).exists()
+
+
+@pytest.mark.parametrize("key_type", ["user", "mcp", "system"])
+def test_api_key_previews_an_invite_and_the_signed_in_user_accepts_it(key_type):
+    org_a, ws_a = _make_org_with_workspace("key-home")
+    org_b, ws_b = _make_org_with_workspace("key-second")
+    # The only user of org_a, so its system key acts as alice too.
+    alice = _make_active_user(org_a, ws_a, prefix="key-alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="key-owner", level=Level.OWNER)
+    invite = OrganizationInvite.objects.create(
+        organization=org_b,
+        target_email=alice.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(ws_b.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=inviter,
+        accepted_by=alice,
+    )
+    token = make_existing_user_invite_token(alice, invite)
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        type=key_type,
+        user=None if key_type == "system" else alice,
+    )
+    key_client = APIClient()
+    key_client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    # Every row counts here, an inactive or soft-deleted one included.
+    org_rows = OrganizationMembership._base_manager.filter(
+        user=alice, organization=org_b
+    )
+    workspace_rows = WorkspaceMembership._base_manager.filter(
+        user=alice, workspace=ws_b
+    )
+
+    preview = key_client.get("/accounts/organization/invite/accept/", {"token": token})
+    assert preview.status_code == status.HTTP_200_OK, preview.content
+    assert preview.data["email"] == alice.email
+
+    refused = key_client.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.data["code"] == "api_key_session"
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert not org_rows.exists()
+    assert not workspace_rows.exists()
+    assert not alice.invited_organizations.filter(pk=org_b.pk).exists()
+
+    # The same token works from alice's own sign-in.
+    tokens = issue_tokens(alice, accept_invites=False)
+    accepted = _bearer_client(tokens["access"]).post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accepted.status_code == status.HTTP_200_OK, accepted.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert org_rows.filter(is_active=True, level=Level.MEMBER).exists()
+    assert workspace_rows.filter(is_active=True, level=Level.WORKSPACE_MEMBER).exists()

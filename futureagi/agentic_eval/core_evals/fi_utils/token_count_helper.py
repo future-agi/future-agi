@@ -1,6 +1,7 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -205,6 +206,45 @@ def optional_usage_count(value: object) -> int | None:
         return None
 
 
+def _reported_count(value: object) -> int | float | None:
+    """``value`` as a token count, or None when it is not one."""
+    if isinstance(value, str):
+        return optional_usage_count(value)
+    if isinstance(value, Decimal):
+        value = float(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def billable_count(value: object) -> int | float:
+    """A reported token count that cost arithmetic can use: 0 unless it is a
+    positive, finite number."""
+    return _reported_count(value) or 0
+
+
+def cached_prompt_tokens(usage: Any) -> int:
+    """The cache-read input tokens in ``usage``, a mapping or an object, under
+    whichever name the provider or LiteLLM gave them.
+
+    ``cached_input_tokens``, when it is a count (0 included), wins. Callers
+    cap the result at their prompt count.
+    """
+
+    def field(source: Any, name: str) -> Any:
+        if isinstance(source, Mapping):
+            return source.get(name)
+        return getattr(source, name, None)
+
+    own = _reported_count(field(usage, "cached_input_tokens"))
+    if own is not None:
+        return int(own)
+    return int(
+        billable_count(field(usage, "cache_read_input_tokens"))
+        or billable_count(field(field(usage, "prompt_tokens_details"), "cached_tokens"))
+    )
+
+
 def optional_audio_seconds(value: object) -> float | None:
     """Parse a reported non-negative audio duration in seconds."""
     if not isinstance(value, (int, str, float)) or isinstance(value, bool):
@@ -310,6 +350,32 @@ def usage_cost(
     )
 
 
+def combined_usage_cost(
+    costs: Iterable[tuple[str, Mapping[str, Any] | None]], **log_fields: Any
+) -> tuple[float, dict[str, str]]:
+    """``usage_cost`` for one event that bills several model objects, each given
+    with the name of the part of the work it did.
+
+    ``pricing_source: "unknown"`` makes older plans count 0 for the whole event,
+    so it is set only when no part has a known cost. Next to a known cost, the
+    parts without a price are logged and named in ``unpriced_parts``.
+    """
+    known = 0.0
+    unknown: dict[str, Mapping[str, Any]] = {}
+    for part, cost in costs:
+        if cost is not None and cost_is_unknown(cost):
+            unknown.setdefault(part, cost)
+        else:
+            known += known_total_cost(cost, part=part, **log_fields)
+    if not unknown:
+        return known, {}
+    if known <= 0:
+        return usage_cost(next(iter(unknown.values())), **log_fields)
+    parts = ",".join(sorted(unknown))
+    logger.warning("usage_cost_part_unknown", unpriced_parts=parts, **log_fields)
+    return known, {"unpriced_parts": parts}
+
+
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,
@@ -317,6 +383,8 @@ def calculate_total_cost(
     *,
     custom_endpoint: bool = False,
     at: datetime | None = None,
+    warn_missing: bool = True,
+    platform: bool = False,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -345,6 +413,11 @@ def calculate_total_cost(
             a catalogue entry that only matches the endpoint's name.
         at: The instant the usage happened, timezone-aware; catalogue prices
             are those in force then. None means now.
+        warn_missing: Log a warning for a model that is not in the catalogue.
+            A caller that prices many requests turns it off and reports the
+            models once.
+        platform: The cost is charged for one of the platform's own AI
+            features, at the prices PLATFORM_AI_PRICES_AT keeps.
 
     Returns:
         Dict with keys:
@@ -356,6 +429,7 @@ def calculate_total_cost(
     from agentic_eval.core_evals.run_prompt.model_pricing import (
         _has_numeric_pricing,
         get_model_pricing,
+        platform_model_pricing,
     )
     from evaluations.decision_models import is_decision_model
 
@@ -372,7 +446,8 @@ def calculate_total_cost(
         # Try to get pricing from available_models.py. Placeholder entries with
         # no finite numeric rate (e.g. "Varies by deployment", "pay-per-token",
         # "N/A") are treated as missing so they never report verified $0.
-        pricing = get_model_pricing(model_name, at=at)
+        price_of = platform_model_pricing if platform else get_model_pricing
+        pricing = price_of(model_name, at=at)
         if isinstance(pricing, dict) and not _has_numeric_pricing(pricing):
             pricing = None
         pricing_source = "available_models"
@@ -401,11 +476,12 @@ def calculate_total_cost(
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
         else:
-            logger.warning(
-                "unknown_model_pricing",
-                model=model_name,
-                fallback_type="unknown",
-            )
+            if warn_missing:
+                logger.warning(
+                    "unknown_model_pricing",
+                    model=model_name,
+                    fallback_type="unknown",
+                )
             return {
                 "total_cost": None,
                 "prompt_cost": None,
@@ -413,11 +489,12 @@ def calculate_total_cost(
                 "pricing_source": "unknown",
             }
 
-        logger.warning(
-            f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
-            model=model_name,
-            fallback_type=fallback_type,
-        )
+        if warn_missing:
+            logger.warning(
+                f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
+                model=model_name,
+                fallback_type=fallback_type,
+            )
         pricing_source = "fallback" if fallback_pricing else "default"
 
     # Detect pricing type and calculate accordingly
@@ -452,11 +529,9 @@ def calculate_total_cost(
         else:
             # Provider usage includes cache reads in prompt_tokens. Price that subset at
             # the model's cache-read rate when the catalog declares one.
-            prompt_tokens = token_usage.get("prompt_tokens") or 0
-            completion_tokens = token_usage.get("completion_tokens") or 0
-            cached_input_tokens = min(
-                max(token_usage.get("cached_input_tokens") or 0, 0), prompt_tokens
-            )
+            prompt_tokens = billable_count(token_usage.get("prompt_tokens"))
+            completion_tokens = billable_count(token_usage.get("completion_tokens"))
+            cached_input_tokens = min(cached_prompt_tokens(token_usage), prompt_tokens)
             if cached_input_rate is None:
                 prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
             else:

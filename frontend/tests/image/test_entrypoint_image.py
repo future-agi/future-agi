@@ -250,17 +250,17 @@ class ImageTestCase(unittest.TestCase):
             time.sleep(0.25)
         self.fail(f"timed out waiting for {what}")
 
-    def http_get(self, container, path="/"):
-        url = f"http://127.0.0.1:{self.port(container, 8080)}{path}"
+    def http_get(self, container, path="/", port=8080):
+        url = f"http://127.0.0.1:{self.port(container, port)}{path}"
         try:
             with urllib.request.urlopen(url, timeout=3) as response:
                 return response.status, response.read().decode()
         except OSError:
             return None
 
-    def served_fingerprint(self, container):
+    def served_fingerprint(self, container, port=8443):
         """SHA-256 fingerprint of the certificate nginx serves, or None."""
-        port = self.port(container, 8443)
+        port = self.port(container, port)
         try:
             hello = run(
                 ["openssl", "s_client", "-connect", f"127.0.0.1:{port}",
@@ -302,6 +302,80 @@ class DefaultUser(ImageTestCase):
         self.assertTrue(top, "docker top listed no process")
         for line in top:
             self.assertEqual(line.split()[1], "101", line)
+        self.assert_running(container)
+
+    def test_the_page_answers_on_container_port_80_too(self):
+        # Compose files up to v1.68 publish container port 80.
+        result = docker("run", "-d", "-p", "127.0.0.1::8080", "-p", "127.0.0.1::80", IMAGE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        container = result.stdout.strip()
+        self.containers.append(container)
+        self.wait_for(lambda: self.http_get(container), what="HTTP on 8080")
+        url = f"http://127.0.0.1:{self.port(container, 80)}/"
+        with urllib.request.urlopen(url, timeout=3) as response:
+            self.assertEqual(response.status, 200)
+        self.assert_running(container)
+
+
+class OldComposeFiles(ImageTestCase):
+    """The Compose files up to v1.68 follow the image tag "latest" and lead to this
+    image's ports of then, 80 and 443: `docker compose pull` puts it under them."""
+
+    as_key_owner = False
+
+    def listens(self, container):
+        listen = docker("exec", container, "cat", "/tmp/futureagi-nginx/listen.conf")
+        self.assertEqual(listen.returncode, 0, listen.stderr)
+        return [
+            line.rstrip(";") for line in listen.stdout.splitlines()
+            if line.startswith("listen ") and "[" not in line
+        ]
+
+    def test_the_page_is_also_served_on_80(self):
+        container = self.start(options=["-p", "127.0.0.1::80"])
+        for port in (80, 8080):
+            status, _ = self.wait_for(
+                lambda: self.http_get(container, port=port), what=f"HTTP on {port}"
+            )
+            self.assertEqual(status, 200)
+        self.assertIn(
+            "[entrypoint] also listening on port 80, where the Compose files up to "
+            "v1.68 lead", self.logs(container),
+        )
+        self.assert_running(container)
+
+    def test_only_a_chosen_port_is_served(self):
+        container = self.start({"FRONTEND_HTTP_PORT": "8080"})
+        self.wait_for(lambda: self.http_get(container), what="HTTP")
+        self.assertEqual(self.listens(container), ["listen 8080"])
+        self.assertNotIn("also listening", self.logs(container))
+
+    def test_80_is_left_alone_where_a_process_without_rights_may_not_have_it(self):
+        # Kubernetes, and the host's network.
+        container = self.start(
+            options=["--sysctl", "net.ipv4.ip_unprivileged_port_start=1024"]
+        )
+        status, _ = self.wait_for(lambda: self.http_get(container), what="HTTP")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.listens(container), ["listen 8080"])
+        self.assertNotIn("also listening", self.logs(container))
+        self.assert_running(container)
+
+
+class OldComposeFilesTls(ImageTestCase):
+    def test_https_is_also_served_on_443(self):
+        cert, key = self.ca.issue("localhost", "491231235959Z")
+        env = self.tls_env()
+        del env["FRONTEND_TLS_PORT"]
+        container = self.start(
+            env, ["-p", "127.0.0.1::443"], self.secret_dir(cert, key)
+        )
+        for port in (443, 8443):
+            served = self.wait_for(
+                lambda: self.served_fingerprint(container, port), what=f"HTTPS on {port}"
+            )
+            self.assertEqual(served, self.fingerprint(cert))
+        self.assertIn("also listening on port 80 and 443,", self.logs(container))
         self.assert_running(container)
 
 
@@ -567,8 +641,18 @@ class ConfigOnly(ImageTestCase):
         self.assertEqual(only, normal)
         self.assertEqual(
             (out / "tmp" / "futureagi-nginx" / "listen.conf").read_text(),
-            "listen 8080;\nlisten [::]:8080;\n",
+            # Docker lets any uid bind 80, which Compose files up to v1.68 publish.
+            "listen 8080;\nlisten [::]:8080;\nlisten 80;\nlisten [::]:80;\n",
         )
+
+    def test_port_80_is_listed_once_when_it_is_the_http_port(self):
+        code, logs, _, out = self.generate(FRONTEND_HTTP_PORT="80")
+        self.assertEqual(code, 0, logs)
+        self.assertEqual(
+            (out / "tmp" / "futureagi-nginx" / "listen.conf").read_text(),
+            "listen 80;\nlisten [::]:80;\n",
+        )
+        self.assertIn("[entrypoint] warning: FRONTEND_HTTP_PORT is 80", logs)
 
     def test_a_normal_start_still_checks_tls(self):
         code, logs, _, _ = self.generate(

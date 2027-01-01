@@ -24,7 +24,7 @@ vi.mock("src/components/traceDetailDrawer/AddLabelDrawer", () => ({
   default: h.Null,
 }));
 vi.mock("src/components/traceDetailDrawer/AnnotationSidebarContent", () => ({
-  default: h.Null,
+  default: () => <button type="button">5 stars</button>,
 }));
 vi.mock("src/components/iconify", () => ({ default: h.Null }));
 vi.mock("src/sections/common/ux/oneview/Section", () => ({
@@ -115,6 +115,17 @@ it("retains loaded annotations and warns when a refresh fails", async () => {
     status: true,
     result: [SCORE],
   });
+});
+
+it("marks the label form, so the Row view's 1–4 leave its keys alone", async () => {
+  h.read.mockResolvedValueOnce({ status: true, result: [SCORE] });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Annotate" }));
+  expect(
+    screen
+      .getByRole("button", { name: "5 stars" })
+      .closest("[data-row-label-form]"),
+  ).not.toBeNull();
 });
 
 it("shows the empty state only after a successful empty read", async () => {

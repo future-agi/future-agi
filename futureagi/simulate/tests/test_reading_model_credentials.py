@@ -173,6 +173,105 @@ class TestToken:
         assert HARNESS_KEY not in str(refused)
 
 
+class TestDirectRouteMark:
+    def test_mark_sets_remaining_life_and_claim_logs_once_per_token(self, monkeypatch):
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr(credentials, "time", SimpleNamespace(time=lambda: clock[0]))
+        token = _mint(run_seconds=600)
+        grant = credentials.authorize(token)
+
+        assert credentials.claim_direct_route_backend_log(grant) is False
+
+        clock[0] += 100.0
+        timeouts: list[tuple[str, int]] = []
+        real_set = credentials.cache.set
+        real_add = credentials.cache.add
+
+        def _spy_set(key, value, timeout=None, *args, **kwargs):
+            timeouts.append(("set", timeout))
+            return real_set(key, value, timeout, *args, **kwargs)
+
+        def _spy_add(key, value, timeout=None, *args, **kwargs):
+            timeouts.append(("add", timeout))
+            return real_add(key, value, timeout, *args, **kwargs)
+
+        monkeypatch.setattr(credentials.cache, "set", _spy_set)
+        monkeypatch.setattr(credentials.cache, "add", _spy_add)
+
+        assert credentials.mark_direct_route(token) is True
+        assert credentials.claim_direct_route_backend_log(grant) is True
+        assert credentials.claim_direct_route_backend_log(grant) is False
+        # Remaining life after 100 s elapsed from (600 + 900) s lifetime is 1400 s.
+        assert timeouts[0] == ("set", 1400)
+        assert timeouts[1] == ("add", 1400)
+
+    def test_revoke_removes_both_direct_route_mark_and_logged_key(self):
+        token = _mint(run_seconds=600)
+        grant = credentials.authorize(token)
+
+        assert credentials.mark_direct_route(token) is True
+        assert credentials.claim_direct_route_backend_log(grant) is True
+        assert cache.get(credentials._direct_route_key(grant.digest)) is not None
+        assert (
+            cache.get(credentials._direct_route_fallback_logged_key(grant.digest))
+            is not None
+        )
+
+        credentials.revoke(token)
+
+        assert cache.get(credentials._direct_route_key(grant.digest)) is None
+        assert (
+            cache.get(credentials._direct_route_fallback_logged_key(grant.digest))
+            is None
+        )
+
+    def test_mark_on_expired_or_unknown_token_is_ignored(self, monkeypatch):
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr(credentials, "time", SimpleNamespace(time=lambda: clock[0]))
+        token = _mint(run_seconds=60)
+        clock[0] += 60 + 15 * 60 + 1
+
+        assert credentials.mark_direct_route(token) is False
+        assert credentials.mark_direct_route("fagi_ep_rd_unknown") is False
+
+    def test_claim_on_expired_grant_returns_false(self, monkeypatch):
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr(credentials, "time", SimpleNamespace(time=lambda: clock[0]))
+        token = _mint(run_seconds=60)
+        grant = credentials.authorize(token)
+        assert credentials.mark_direct_route(token) is True
+
+        clock[0] = grant.expires_at + 1.0
+
+        assert credentials.claim_direct_route_backend_log(grant) is False
+        assert (
+            cache.get(credentials._direct_route_fallback_logged_key(grant.digest))
+            is None
+        )
+
+    def test_mark_and_claim_fail_open_on_cache_error(self, monkeypatch):
+        token = _mint(run_seconds=600)
+        grant = credentials.authorize(token)
+        assert credentials.mark_direct_route(token) is True
+
+        class _AddFails:
+            def __getattr__(self, name):
+                return getattr(cache, name)
+
+            def add(self, *_args, **_kwargs):
+                raise ConnectionError("the cache is down")
+
+        monkeypatch.setattr(credentials, "cache", _AddFails())
+        assert credentials.claim_direct_route_backend_log(grant) is False
+
+        monkeypatch.setattr(credentials, "cache", _BrokenCache())
+        assert credentials.mark_direct_route(token) is False
+        assert (
+            credentials.mark_direct_route(token, expires_at=grant.expires_at) is False
+        )
+        assert credentials.claim_direct_route_backend_log(grant) is False
+
+
 class TestRequestCheck:
     def test_only_the_runs_model_may_be_called(self):
         grant = credentials.authorize(_mint())
@@ -240,6 +339,32 @@ class TestSpend:
             "reading_model_spend_cap_reached",
         )
         assert (_spent(token), _in_flight(token)) == (2 * HOLD, 2)
+
+    def test_a_large_run_goes_on_and_its_high_spend_is_logged_once(
+        self, settings, monkeypatch
+    ):
+        settings.AGENT_READING_SANDBOX_SPEND_CAP_USD = None
+        monkeypatch.delenv("AGENT_READING_SANDBOX_SPEND_CAP_USD", raising=False)
+        logged = []
+        monkeypatch.setattr(
+            credentials,
+            "logger",
+            SimpleNamespace(
+                info=lambda *_args, **_fields: None,
+                warning=lambda event, **_fields: logged.append(event),
+            ),
+        )
+        token = _mint()
+        grant = credentials.authorize(token)
+        credentials.settle(credentials.reserve(grant), 4_000_000)
+        assert logged == []
+
+        credentials.settle(credentials.reserve(grant), 2_000_000)
+        credentials.settle(credentials.reserve(grant), 1_000_000)
+        credentials.settle(credentials.reserve(grant), 1_000_000)
+
+        assert _spent(token) == 8_000_000
+        assert logged == ["reading_model_spend_high"]
 
     def test_too_many_calls_in_flight_are_told_to_wait(self, settings):
         settings.AGENT_READING_SANDBOX_MAX_CALLS_IN_FLIGHT = 2
@@ -449,7 +574,7 @@ class TestReadingSandbox:
             assert where["ALK_CLAUDE_GATEWAY_URL"] == ENDPOINT
             assert where["AGENTCC_BASE_URL"] == ENDPOINT
         assert PLATFORM_HOST in reading.spec.allowed_domains
-        assert GATEWAY_HOST not in reading.spec.allowed_domains
+        assert GATEWAY_HOST in reading.spec.allowed_domains
         assert token in run.secret_values
         assert reading.sandbox.live == [ORG]
         assert _refusal(credentials.authorize, token).status_code == 401
@@ -707,6 +832,8 @@ class TestModelEndpoint:
 
         assert response.status_code == 200
         assert response["Content-Type"].startswith("text/event-stream")
+        assert response["Cache-Control"] == "no-cache"
+        assert response["X-Accel-Buffering"] == "no"
         assert await _body(response) == b"".join(parts)
         assert await sync_to_async(_spent)(token) == 4_200
         assert await sync_to_async(_in_flight)(token) == 0
@@ -809,6 +936,19 @@ class TestModelEndpoint:
         assert len(gateway.requests) == 1
         assert await sync_to_async(_spent)(token) == 80_000
         assert await sync_to_async(_in_flight)(token) == 0
+
+    async def test_without_the_harness_key_nothing_goes_out_on_the_internal_key(
+        self, async_client, gateway, monkeypatch
+    ):
+        token = await sync_to_async(_mint)()
+        monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
+
+        response = await _post(async_client, "messages", _MESSAGES, token=token)
+
+        assert response.status_code == 503
+        assert json.loads(response.content)["error"] == "agentcc_not_configured"
+        assert gateway.requests == []
+        assert await sync_to_async(_spent)(token) == 0
 
     async def test_an_unreachable_gateway_charges_nothing(self, async_client, gateway):
         token = await sync_to_async(_mint)()

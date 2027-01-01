@@ -43,6 +43,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (
 from tracer.tests.test_instant_eval_insights_licensing import enterprise
 from tracer.tests.test_instant_eval_insights_roles import REFUSED, _signed_in
 from tracer.views.topics import TopicConfigView
+from tracer.views.topics.config import DID_LENS
 
 pytestmark = pytest.mark.django_db
 
@@ -178,8 +179,9 @@ def test_a_project_without_settings_reads_the_defaults(auth_client, observe_proj
     assert result["redact_pii"] is False
     assert result["lenses"] == [
         builtin("want", "What users want"),
-        builtin("short", "Where it falls short"),
-        builtin("feel", "How it feels"),
+        builtin("short", "Where AI falls short"),
+        builtin("feel", "How users feel"),
+        DID_LENS,
     ]
     assert result["coverage_rate"] == 1.0
     assert result["readiness_s"] == 600
@@ -238,8 +240,9 @@ def test_put_saves_the_settings_and_get_reads_them_back(
     result = saved.json()["result"]
     assert result["lenses"] == [
         builtin("want", "What users want"),
-        builtin("feel", "How it feels"),
+        builtin("feel", "How users feel"),
         {**REFUND_LENS, **LIVE_LENS, "builtin": False},
+        DID_LENS,
     ]
     assert result["coverage_rate"] == 0.25
     assert result["readiness_s"] == 900
@@ -260,6 +263,17 @@ def test_put_saves_the_settings_and_get_reads_them_back(
     again = put(auth_client, observe_project, lenses=result["lenses"])
     assert again.status_code == status.HTTP_200_OK, again.content
     assert again.json()["result"] == result
+
+    # So can what it returned before the built-in lenses were renamed, from a
+    # page opened before then; GET reads the new names.
+    want, feel, refund, _did = result["lenses"]
+    former = put(
+        auth_client,
+        observe_project,
+        lenses=[want, {**feel, "name": "How it feels"}, refund],
+    )
+    assert former.status_code == status.HTTP_200_OK, former.content
+    assert former.json()["result"] == result
 
 
 def test_fields_left_out_keep_their_value(auth_client, observe_project):
@@ -468,7 +482,8 @@ def test_a_custom_lens_in_auto_mode_names_its_own_topics(auth_client, observe_pr
     saved = put(auth_client, observe_project, lenses=[lens])
     assert saved.status_code == status.HTTP_200_OK, saved.content
     assert saved.json()["result"]["lenses"] == [
-        {**lens, **LIVE_LENS, "builtin": False, "labels": []}
+        {**lens, **LIVE_LENS, "builtin": False, "labels": []},
+        DID_LENS,
     ]
 
 
@@ -571,8 +586,34 @@ def test_basic_mode_is_an_explicit_persistent_policy(auth_client, observe_projec
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
     put(auth_client, observe_project, reading_mode="model")
     assert TopicConfig.objects.get(project=observe_project).basic_only is False
+    # Sessions read basic while no model answered leave the choice as it is.
+    TopicConfig.objects.filter(project=observe_project).update(reading_mode="basic")
+    read = get(auth_client, observe_project).json()["result"]
+    assert (read["reading_mode"], read["basic_only"]) == ("basic", False)
     put(auth_client, observe_project, reading_mode="basic")
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
     bad = put(auth_client, observe_project, reading_mode="unknown")
     assert bad.status_code == 400
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
+
+
+def test_switching_basic_to_ai_defaults_to_the_project_credit_cap(
+    auth_client, observe_project
+):
+    saved = put(auth_client, observe_project, reading_mode="model")
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.basic_only is False
+    assert config.credit_cap == 5000
+
+
+def test_switching_basic_to_ai_honors_an_explicit_organization_limit(
+    auth_client, observe_project
+):
+    saved = put(auth_client, observe_project, reading_mode="model", credit_cap=None)
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.basic_only is False
+    assert config.credit_cap is None

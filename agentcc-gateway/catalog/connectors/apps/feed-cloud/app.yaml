@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: feed-cloud
+version: 1.0.0
+name: Feed Cloud
+description: 'Feed Cloud by AMTECCO: run live SRT feeds and outputs from your AI assistant.'
+vendor:
+  name: Feed Cloud
+  domains:
+  - feedcloud.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://feedcloud.io/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://feedcloud.io/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

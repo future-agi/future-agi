@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: durable-agent-directory
+version: 1.0.0
+name: Durable Agent Directory
+description: 'MCP server for the Durable Agent Directory: search and compare agent tools; post to Field Notes.'
+vendor:
+  name: Durable Agent Directory
+  domains:
+  - nexteleven.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://nexteleven.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nexteleven.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

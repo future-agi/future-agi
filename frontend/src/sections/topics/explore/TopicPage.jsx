@@ -39,6 +39,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useTopicsExploreEnabled } from "../topicsExploreFlag";
 import { useTopicsLiveEnabled } from "../topicsLiveFlag";
 import TopicWhyButton from "../why/TopicWhyButton";
+import { isTopicsActive, useTopicsConfig } from "./api/configApi";
 import TopicDetailSummary from "./TopicDetailSummary";
 import TopicBreakdown from "./TopicBreakdown";
 import { useTopicsCloseLoopEnabled } from "./closeLoopFlag";
@@ -161,25 +162,60 @@ TopicHeader.propTypes = {
 const LiveTopicDetail = lazy(() => import("./topic/LiveTopicDetail"));
 const TopicFixPlan = lazy(() => import("./topic/TopicFixPlan"));
 
+const topicPending = (
+  <Skeleton variant="rounded" height={220} aria-label="Loading topic" />
+);
+
+// The project's live Topics settings decide what a plain topic link opens:
+// with Topics live (or sorting, or paused) the live topic page, else the
+// report's. A failed read (Topics off on this server) keeps the report's.
+function TopicPageBySource({ projectId, live, report }) {
+  const config = useTopicsConfig(projectId);
+  if (config.isLoading) return topicPending;
+  const active = !config.isError && isTopicsActive(config.data, projectId);
+  return active ? live : report;
+}
+
+TopicPageBySource.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  live: PropTypes.node.isRequired,
+  report: PropTypes.node.isRequired,
+};
+
+// A topic's one address, /dashboard/insights/:observeId/topics/:lens/:id,
+// opens the live topic page whenever Topics is live for the project. Only a
+// link that asks for the report (source=report, or a run=) opens the
+// report's topic page there; source=live always asks for the live one.
 export default function TopicPage() {
   const [params] = useSearchParams();
   const { observeId, lens, topicId } = useParams();
   const live = useTopicsLiveEnabled();
-  if (params.get("source") !== "live")
-    return <ReportTopicPage key={`${observeId}/${lens}/${topicId}`} />;
-  if (!live)
+  const source = params.get("source");
+  const report = <ReportTopicPage key={`${observeId}/${lens}/${topicId}`} />;
+  const liveDetail = (
+    <Suspense fallback={topicPending}>
+      <LiveTopicDetail
+        key={`${observeId}/${lens}/${topicId}/${params.get("start")}/${params.get("end")}`}
+      />
+    </Suspense>
+  );
+  if (!live) {
+    if (source !== "live") return report;
     return (
       <EmptyState
         title="Live Topics is unavailable"
         icon="solar:widget-4-linear"
       />
     );
+  }
+  if (source === "report" || params.has("run")) return report;
+  if (source === "live") return liveDetail;
   return (
-    <Suspense fallback={<Skeleton variant="rounded" height={220} />}>
-      <LiveTopicDetail
-        key={`${observeId}/${lens}/${topicId}/${params.get("start")}/${params.get("end")}`}
-      />
-    </Suspense>
+    <TopicPageBySource
+      projectId={observeId}
+      live={liveDetail}
+      report={report}
+    />
   );
 }
 
@@ -430,7 +466,8 @@ function ReportTopicPage() {
       {explore && !noSessions && (
         <TopicDetailSummary key={topic.id} topic={topic} run={run} />
       )}
-      {canWrite && explore && !noSessions && (
+      {/* The same four working steps with or without the explore views. */}
+      {canWrite && (closeLoop || explore) && !noSessions && (
         <Suspense fallback={<Skeleton variant="rounded" height={110} />}>
           <TopicFixPlan
             projectId={observeId}
@@ -444,7 +481,8 @@ function ReportTopicPage() {
           />
         </Suspense>
       )}
-      {closeLoop && !explore && (
+      {/* A Viewer reads the numbers and has no steps. */}
+      {closeLoop && !explore && !canWrite && (
         <CloseLoop
           key={`close-loop-${topicId}`}
           projectId={observeId}

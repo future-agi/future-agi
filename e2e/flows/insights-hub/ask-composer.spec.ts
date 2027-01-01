@@ -36,8 +36,6 @@ const PICKER = 'Project';
 // so the server's count at the start is past what was confirmed.
 const TRACES = 4;
 const CONFIRM_ROWS = 3;
-// The largest sample that starts without a confirm: the confirm size, under the view's 4.
-const SAMPLE = CONFIRM_ROWS;
 // useInstantEval.js estimateAsk / startAskRun (tracer/views/instant_eval_scale.py).
 const ESTIMATE = '/tracer/instant-eval/estimate/';
 const START = '/tracer/instant-eval/start/';
@@ -56,9 +54,12 @@ const ASK_ABOUT_TRACES = 'Ask about recent traces';
 const PRESETS = ['Today', 'Yesterday', '7D', '30D', '3M', '6M', '12M'];
 const ROLLING = ['7D', '30D', '3M', '6M', '12M'];
 const DATE_PILL = 'Past 7D';
-// page/AskComposer.jsx ConfirmDrawer: the hub's confirm, with the sample it offers.
-const SAMPLE_LINE = new RegExp(
-  `^A sample of ${SAMPLE}: .+\\. You can pause or stop it while it runs\\.$`);
+// page/AskComposer.jsx ConfirmDrawer: the hub's confirm. It offers a sample in place of
+// every row only when that sample gives the same shares within a few points
+// (MIN_DRAWER_SAMPLE, 100 rows, as the design's drawer offers a sample of 1,000), so a
+// confirm size of 3 offers none: the drawer has Close and Read all only.
+const SAMPLE_OFFER = /A random sample of/;
+const READ_SAMPLE = /^Read a sample/;
 
 interface Estimate { result: { population: number; rows_to_read: number; needs_confirm: boolean; confirm_rows: number } }
 interface Started { result: { task_id: string; rows_requested: number; population: number; is_sample: boolean } }
@@ -107,11 +108,11 @@ function tracesByProject(probe: StateProbe, traceIds: string[]) {
     { ids: JSON.stringify(traceIds) });
 }
 
-test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, with each date preset counted and a run past the confirm size confirmed in a drawer that offers a sample', {
+test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, with each date preset counted and a run past the confirm size confirmed in a drawer, and confirmed again at the server\'s count', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-002', area: 'insights-hub',
-    userGoal: 'In the Insights hub, ask Jev a question about a project\'s traces: see how many traces each date preset holds, confirm a read past the confirm size in a side drawer, and read a sample instead when the server counts more traces at the start than were confirmed',
+    userGoal: 'In the Insights hub, ask Jev a question about a project\'s traces: see how many traces each date preset holds, confirm a read past the confirm size in a side drawer, and confirm the new count when the server counts more traces at the start than were confirmed',
     steps: [
       'send 4 traces to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
@@ -122,21 +123,21 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
       'type a question and click Ask',
       'send a fifth trace to the project while the confirm drawer is open',
       'click Read all 4 in the drawer',
-      'click Read a sample in the drawer the server\'s count opens',
+      'click Read all 5 in the drawer the server\'s count opens',
     ],
     backendChecks: [
       'POST /tracer/instant-eval/estimate/ answers population 4, rows_to_read 4, needs_confirm true and confirm_rows 3 for the project\'s past week',
       'no POST /tracer/instant-eval/estimate/ is sent for another date preset before the date menu opens, and one is sent for each of the seven presets, with its date_preset and its own created_at window, once it opens',
       'POST /tracer/instant-eval/start/ sent confirmed for 4 rows answers 409 INSTANT_EVAL_CONFIRM with rows_to_read 5',
-      'POST /tracer/instant-eval/start/ sent unconfirmed with sample_size 3 returns a task_id for 3 of 5 rows, as a sample',
-      'PG holds exactly one tracer_instant_eval_run for the project in the actor org, that task\'s, with rows_requested 3, sample_size 3 and population 5, and its tracer_eval_task has spans_limit 3',
+      'POST /tracer/instant-eval/start/ sent confirmed for 5 rows, with no sample, returns a task_id for all 5 rows, not as a sample',
+      'PG holds exactly one tracer_instant_eval_run for the project in the actor org, that task\'s, with rows_requested 5, no sample_size and population 5, and its tracer_eval_task has spans_limit 5',
     ],
     browserChecks: [
       'the sidebar\'s Insights links to /dashboard/insights and opens the hub\'s "Pick a project" page; picking the project opens it at /dashboard/insights/:id/, and the tab row\'s Ask, not marked Enterprise, opens the composer at /dashboard/insights/:id/ask',
       'the date menu shows each of Past 7D to Past 12M with 4, Today and Yesterday each with a count, and Custom range with none',
-      'Ask opens a side drawer "Read all 4 traces?" offering a sample of 3, with Back, Read a sample and Read all 4, no inline Start, and no start request sent',
-      'the server\'s count opens the drawer again as "Read all 5 traces?", with Read all 5 and the same sample of 3',
-      'Read a sample opens the run in the hub, at /dashboard/insights/:id/ask?run=<task_id>',
+      'Ask opens a side drawer "Read all 4 traces?" with Close and Read all 4 only, no sample offered (a sample of 3 would not stand for the rest), no inline Start, and no start request sent',
+      'the server\'s count opens the drawer again as "Read all 5 traces?", with Close and Read all 5 only',
+      'Read all 5 opens the run in the hub, at /dashboard/insights/:id/ask?run=<task_id>',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -230,7 +231,25 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     // Before the menu opens, only the past week (the scope's own) is counted.
     expect(estimates.filter(body => body.date_preset !== '7D')).toEqual([]);
     const before = estimates.length;
+    // How each preset's count ended: its status, or why the request failed.
+    const outcomes: { preset?: string; status?: number; failure?: string }[] = [];
+    const presetOf = (r: { postDataJSON(): unknown }) =>
+      (r.postDataJSON() as EstimateBody | null)?.date_preset;
+    page.on('response', r => {
+      if (new URL(r.url()).pathname === ESTIMATE && r.request().method() === 'POST')
+        outcomes.push({ preset: presetOf(r.request()), status: r.status() });
+    });
+    page.on('requestfailed', r => {
+      if (new URL(r.url()).pathname === ESTIMATE && r.method() === 'POST')
+        outcomes.push({ preset: presetOf(r), failure: r.failure()?.errorText });
+    });
     await page.getByRole('button', { name: DATE_PILL, exact: true }).click();
+    try {
+      await expect.poll(() => outcomes.length, { timeout: UI_READY }).toBeGreaterThanOrEqual(PRESETS.length);
+    } finally {
+      await testInfo.attach('preset-outcomes', { contentType: 'application/json', body: JSON.stringify(outcomes) });
+    }
+    expect(outcomes.filter(outcome => outcome.status !== 200), JSON.stringify(outcomes)).toEqual([]);
     for (const key of ROLLING) {
       await ui(page.getByRole('menuitem', { name: `Past ${key}, ${TRACES}`, exact: true })).toBeVisible();
     }
@@ -263,15 +282,22 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
   const askJev = actions.getByRole('button', { name: 'Ask', exact: true });
   const drawer = page.getByTestId('ask-confirm-drawer');
 
-  await test.step('UI: Ask opens the confirm drawer, with a sample of 3 offered', async () => {
+  /** The drawer offers Close and Read all `rows`, and no sample in their place. */
+  async function expectReadAllOnly(rows: number) {
+    for (const name of ['Close', `Read all ${rows}`]) {
+      await ui(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
+    await expect(drawer.getByRole('button')).toHaveCount(2);
+    await expect(drawer.getByRole('button', { name: READ_SAMPLE })).toHaveCount(0);
+    await expect(drawer.getByText(SAMPLE_OFFER)).toHaveCount(0);
+  }
+
+  await test.step('UI: Ask opens the confirm drawer, with no sample of 3 offered', async () => {
     await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
     await ui(askJev).toBeEnabled();
     await askJev.click();
     await ui(drawer.getByRole('heading', { name: `Read all ${TRACES} traces?`, exact: true })).toBeVisible();
-    await ui(drawer.getByText(SAMPLE_LINE)).toBeVisible();
-    for (const name of ['Back', 'Read a sample', `Read all ${TRACES}`]) {
-      await ui(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
-    }
+    await expectReadAllOnly(TRACES);
     // The drawer replaces the inline confirm Observe shows. The modal drawer hides
     // the page from the accessibility tree, so hidden buttons are counted too.
     await ui(actions.getByRole('button', { name: 'Start', exact: true, includeHidden: true })).toHaveCount(0);
@@ -305,40 +331,37 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     expect(JSON.stringify(body)).toContain('"error_code":"INSTANT_EVAL_CONFIRM"');
     expect(JSON.stringify(body)).toContain(`"rows_to_read":${TRACES + 1}`);
     await ui(drawer.getByRole('heading', { name: `Read all ${TRACES + 1} traces?`, exact: true })).toBeVisible();
-    await ui(drawer.getByText(SAMPLE_LINE)).toBeVisible();
-    for (const name of ['Back', 'Read a sample', `Read all ${TRACES + 1}`]) {
-      await ui(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
-    }
+    await expectReadAllOnly(TRACES + 1);
     await testInfo.attach('held-drawer', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  const taskId = await test.step('UI + API: Read a sample starts 3 of the 5 traces, unconfirmed, and opens the run', async () => {
+  const taskId = await test.step('UI + API: Read all 5 starts every one of the 5 traces, confirmed, and opens the run', async () => {
     const started = page.waitForResponse(r => new URL(r.url()).pathname === START
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await drawer.getByRole('button', { name: 'Read a sample', exact: true }).click();
+    await drawer.getByRole('button', { name: `Read all ${TRACES + 1}`, exact: true }).click();
     const response = await started;
     const body = await response.json() as Started;
     const sent = response.request().postDataJSON() as Record<string, unknown>;
     await testInfo.attach('start', { contentType: 'application/json',
       body: JSON.stringify({ request: sent, status: response.status(), body }) });
     expect(response.status()).toBe(200);
-    expect(sent).toMatchObject({ project_id: projectId, unit: 'traces', sample_size: SAMPLE, confirm: false });
-    expect(sent).not.toHaveProperty('confirmed_rows');
-    expect(body.result).toMatchObject({ rows_requested: SAMPLE, population: TRACES + 1, is_sample: true });
+    expect(sent).toMatchObject({ project_id: projectId, unit: 'traces', sample_size: null, confirm: true,
+      confirmed_rows: TRACES + 1 });
+    expect(body.result).toMatchObject({ rows_requested: TRACES + 1, population: TRACES + 1, is_sample: false });
     expect(starts).toHaveLength(2);
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask\\?run=${body.result.task_id}(&|$)`));
     await ui(drawer).toHaveCount(0);
     return body.result.task_id;
   });
 
-  await test.step('storage: one Instant eval run, the sample\'s, in the actor org', async () => {
+  await test.step('storage: one Instant eval run, every trace\'s, in the actor org', async () => {
     const rows = await probe.pg<{ task_id: string; spans_limit: number; unit: string; rows_requested: number;
-      sample_size: number; population: number }>(
+      sample_size: number | null; population: number }>(
       `SELECT r.eval_task_id::text AS task_id, t.spans_limit, r.unit, r.rows_requested, r.sample_size, r.population
          FROM tracer_instant_eval_run r JOIN tracer_eval_task t ON t.id = r.eval_task_id
         WHERE r.project_id = $1 AND r.organization_id = $2`,
       [projectId, actor.organizationId]);
-    expect(rows).toEqual([{ task_id: taskId, spans_limit: SAMPLE, unit: 'traces', rows_requested: SAMPLE,
-      sample_size: SAMPLE, population: TRACES + 1 }]);
+    expect(rows).toEqual([{ task_id: taskId, spans_limit: TRACES + 1, unit: 'traces', rows_requested: TRACES + 1,
+      sample_size: null, population: TRACES + 1 }]);
   });
 });

@@ -15,6 +15,12 @@ import {
 import { Icon } from "@iconify/react";
 import { useConfirmRemoval } from "../../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../../hooks/useAvailableModels";
+import {
+  entryAction,
+  modelLimitsIdle,
+  tagBudgetWaits,
+  waitingTagWords,
+} from "../../budgets/budgetLevels";
 import { matchBudgetKeyEntry } from "./matchBudgetKeyEntry";
 import {
   AddEntryRow,
@@ -26,26 +32,29 @@ import {
 } from "./BudgetGrid";
 import { BUDGET_COLUMNS, PERIODS, gridSx } from "./constants";
 import ModelAddRow from "./ModelAddRow";
+import { budgetField } from "../typedEntries";
 
 const COLUMN_LABELS = ["Name", "Limit (USD)", "Period", "Hard limit", ""];
 
 // ---------------------------------------------------------------------------
 // Per-model limits: an indented sub-list on the entry's own columns
 // ---------------------------------------------------------------------------
-const PerModelLimits = ({ perModel, onUpdate }) => {
+const PerModelLimits = ({ perModel, onUpdate, newModelName, onType }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const entries = perModel || {};
-  const [newModelName, setNewModelName] = useState("");
   // The model field stays hidden behind "Add model limit" until it is needed,
   // so a long list of entries reads as names and limits, not as empty fields.
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(newModelName));
   const hasEntries = Object.keys(entries).length > 0;
 
   const handleAdd = () => {
-    if (!newModelName.trim()) return;
-    onUpdate({ ...entries, [newModelName.trim()]: 0 });
-    setNewModelName("");
+    const model = newModelName.trim();
+    if (!model) return;
+    // The limit of a model that is listed already stays.
+    if (!Object.prototype.hasOwnProperty.call(entries, model))
+      onUpdate({ ...entries, [model]: 0 });
+    onType("");
     setAdding(false);
   };
 
@@ -96,7 +105,7 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
         <ModelAddRow
           options={availableModels}
           value={newModelName}
-          onChange={setNewModelName}
+          onChange={onType}
           onAdd={handleAdd}
           sx={{ pl: 2, mt: 0.5 }}
         />
@@ -117,33 +126,159 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
 PerModelLimits.propTypes = {
   perModel: PropTypes.object,
   onUpdate: PropTypes.func.isRequired,
+  newModelName: PropTypes.string.isRequired,
+  onType: PropTypes.func.isRequired,
 };
 
-const KeyMatch = ({ name, apiKeys }) => {
+const KeyMatch = ({
+  name,
+  apiKeys,
+  apiKeysLoading = false,
+  apiKeysError = false,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
+}) => {
+  const hasServerMatch =
+    budgetKeyMatches != null &&
+    Object.prototype.hasOwnProperty.call(budgetKeyMatches, name);
+  if (hasServerMatch) {
+    const serverMatch = budgetKeyMatches[name];
+    if (serverMatch?.matched) {
+      const label =
+        serverMatch.key_name ||
+        serverMatch.gateway_key_id ||
+        serverMatch.key_id ||
+        name;
+      return (
+        <Typography
+          typography="s3"
+          color="success.main"
+          noWrap
+          data-testid={`budget-key-match-${name}`}
+        >
+          Matches key {label}
+        </Typography>
+      );
+    }
+    return (
+      <Typography
+        typography="s3"
+        color="warning.main"
+        data-testid={`budget-key-nomatch-${name}`}
+      >
+        No key matches, so it is not in force
+      </Typography>
+    );
+  }
   const matched = matchBudgetKeyEntry(name, apiKeys);
-  return matched ? (
-    <Typography
-      typography="s3"
-      color="success.main"
-      noWrap
-      data-testid={`budget-key-match-${name}`}
-    >
-      Matches key {matched.name || matched.keyPrefix || matched.id}
-    </Typography>
-  ) : (
+  if (matched) {
+    return (
+      <Typography
+        typography="s3"
+        color="success.main"
+        noWrap
+        data-testid={`budget-key-match-${name}`}
+      >
+        Matches key {matched.name || matched.keyPrefix || matched.id}
+      </Typography>
+    );
+  }
+  if (
+    budgetKeyMatchesLoading ||
+    budgetKeyMatchesError ||
+    apiKeysLoading ||
+    apiKeysError
+  ) {
+    return null;
+  }
+  return (
     <Typography
       typography="s3"
       color="warning.main"
       data-testid={`budget-key-nomatch-${name}`}
     >
-      No key matches
+      No key matches, so it is not in force
     </Typography>
   );
 };
 
 KeyMatch.propTypes = {
   name: PropTypes.string.isRequired,
-  apiKeys: PropTypes.array.isRequired,
+  apiKeys: PropTypes.array,
+  apiKeysLoading: PropTypes.bool,
+  apiKeysError: PropTypes.bool,
+  budgetKeyMatches: PropTypes.object,
+  budgetKeyMatchesLoading: PropTypes.bool,
+  budgetKeyMatchesError: PropTypes.bool,
+};
+
+// Beside a tag budget from before the gateway counted every request with its
+// tag: what it does, and the way to let it hold them. A save that changes the
+// budget lets it as well: the server decides that by comparing.
+const WaitingTag = ({ name, entry, onStart }) => {
+  const { holdsNow, hold, held } = waitingTagWords(name, entryAction(entry));
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      gap={1}
+      sx={{ mt: 0.5 }}
+    >
+      <Typography typography="s3" color="text.secondary">
+        {`${holdsNow}, and not ${held} until it is changed and saved.`}
+      </Typography>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onStart}
+        aria-label={`Let ${name} ${hold} all`}
+      >
+        {`Let it ${hold} all`}
+      </Button>
+    </Stack>
+  );
+};
+
+WaitingTag.propTypes = {
+  name: PropTypes.string.isRequired,
+  entry: PropTypes.object.isRequired,
+  onStart: PropTypes.func.isRequired,
+};
+
+// The model limits of a budget without a limit of its own apply only where the
+// budget says so (per_model_alone). A tag budget says it with request_tags, which
+// the server adds when the budget is saved.
+const appliesModelLimitsByField = (levelKey, entry) =>
+  levelKey !== "tags" && !(Number(entry.limit) > 0);
+
+const WaitingModelLimits = ({ name, onStart }) => (
+  <Stack
+    direction="row"
+    alignItems="center"
+    flexWrap="wrap"
+    gap={1}
+    sx={{ mt: 0.5, pl: 2 }}
+  >
+    <Typography typography="s3" color="text.secondary">
+      These model limits do not apply yet, because this budget has no limit of
+      its own. They apply once one of them is changed and saved.
+    </Typography>
+    <Button
+      size="small"
+      variant="outlined"
+      onClick={onStart}
+      aria-label={`Let the model limits of ${name} apply`}
+    >
+      Let them apply
+    </Button>
+  </Stack>
+);
+
+WaitingModelLimits.propTypes = {
+  name: PropTypes.string.isRequired,
+  onStart: PropTypes.func.isRequired,
 };
 
 // ---------------------------------------------------------------------------
@@ -155,16 +290,31 @@ const BudgetScopeSection = ({
   note,
   levelKey,
   entries,
+  saved,
   onUpdate,
   addLabel,
   placeholder,
   apiKeys,
+  apiKeysLoading = false,
+  apiKeysError = false,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
+  waiting,
+  typed,
+  onType,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
-  const [expanded, setExpanded] = useState(false);
+  const field = budgetField(levelKey);
+  const newName = typed[field] ?? "";
+  const [expanded, setExpanded] = useState(
+    Boolean(newName) ||
+      Object.keys(entries || {}).some(
+        (name) => typed[budgetField(levelKey, name)],
+      ),
+  );
   const bodyId = useId();
   const noteId = useId();
-  const [newName, setNewName] = useState("");
   const [duplicateError, setDuplicateError] = useState("");
   const items = entries || {};
   const count = Object.keys(items).length;
@@ -179,7 +329,7 @@ const BudgetScopeSection = ({
     }
     const updated = { ...items, [name]: { limit: 0 } };
     onUpdate(updated);
-    setNewName("");
+    onType({ [field]: "" });
     setDuplicateError("");
     setExpanded(true);
   };
@@ -190,6 +340,7 @@ const BudgetScopeSection = ({
       delete updated[name];
       if (newName.trim() === name) setDuplicateError("");
       onUpdate(updated);
+      onType({ [budgetField(levelKey, name)]: "" });
     });
   };
 
@@ -197,6 +348,29 @@ const BudgetScopeSection = ({
     const updated = { ...items };
     updated[name] = { ...(updated[name] || {}), [field]: value };
     onUpdate(updated);
+  };
+
+  // A model limit that is typed here applies, also without a limit above it. When
+  // the last one is put back as it was saved, whether they apply is, too.
+  const handleModelLimits = (name, perModel) => {
+    const entry = items[name] || {};
+    const savedEntry = saved?.[name] || {};
+    const savedLimits = savedEntry.per_model || savedEntry.perModel || {};
+    const hasTyped = (limits) =>
+      Object.entries(limits || {}).some(
+        ([model, limit]) =>
+          Number(limit) > 0 && Number(limit) !== Number(savedLimits[model]),
+      );
+    const updated = { ...entry, per_model: perModel };
+    if (hasTyped(perModel)) {
+      if (appliesModelLimitsByField(levelKey, entry))
+        updated.per_model_alone = true;
+    } else if (hasTyped(entry.per_model || entry.perModel)) {
+      if (savedEntry.per_model_alone === undefined)
+        delete updated.per_model_alone;
+      else updated.per_model_alone = savedEntry.per_model_alone;
+    }
+    onUpdate({ ...items, [name]: updated });
   };
 
   return (
@@ -277,6 +451,9 @@ const BudgetScopeSection = ({
                 const config = cfg || {};
                 const hardValue =
                   config.hard !== undefined ? config.hard : true;
+                const tagWaits = tagBudgetWaits(name, config, waiting);
+                const limitsWait =
+                  (levelKey !== "tags" || tagWaits) && modelLimitsIdle(config);
                 return (
                   <Box
                     key={name}
@@ -288,9 +465,21 @@ const BudgetScopeSection = ({
                   >
                     <Box sx={gridSx(BUDGET_COLUMNS)}>
                       <NameCell name={name}>
-                        {levelKey === "keys" && Array.isArray(apiKeys) && (
-                          <KeyMatch name={name} apiKeys={apiKeys} />
-                        )}
+                        {levelKey === "keys" &&
+                          (Array.isArray(apiKeys) ||
+                            budgetKeyMatches != null ||
+                            budgetKeyMatchesLoading ||
+                            budgetKeyMatchesError) && (
+                            <KeyMatch
+                              name={name}
+                              apiKeys={apiKeys}
+                              apiKeysLoading={apiKeysLoading}
+                              apiKeysError={apiKeysError}
+                              budgetKeyMatches={budgetKeyMatches}
+                              budgetKeyMatchesLoading={budgetKeyMatchesLoading}
+                              budgetKeyMatchesError={budgetKeyMatchesError}
+                            />
+                          )}
                       </NameCell>
                       <LimitField
                         value={config.limit || ""}
@@ -335,12 +524,37 @@ const BudgetScopeSection = ({
                         onClick={() => handleRemove(name)}
                       />
                     </Box>
+                    {tagWaits && !limitsWait && (
+                      <WaitingTag
+                        name={name}
+                        entry={config}
+                        onStart={() =>
+                          handleEntryChange(name, "request_tags", true)
+                        }
+                      />
+                    )}
                     <PerModelLimits
                       perModel={config.per_model || config.perModel}
-                      onUpdate={(pm) =>
-                        handleEntryChange(name, "per_model", pm)
+                      onUpdate={(pm) => handleModelLimits(name, pm)}
+                      newModelName={typed[budgetField(levelKey, name)] ?? ""}
+                      onType={(model) =>
+                        onType({ [budgetField(levelKey, name)]: model })
                       }
                     />
+                    {limitsWait && (
+                      <WaitingModelLimits
+                        name={name}
+                        onStart={() =>
+                          handleEntryChange(
+                            name,
+                            levelKey === "tags"
+                              ? "request_tags"
+                              : "per_model_alone",
+                            true,
+                          )
+                        }
+                      />
+                    )}
                   </Box>
                 );
               })}
@@ -352,7 +566,7 @@ const BudgetScopeSection = ({
             placeholder={placeholder}
             value={newName}
             onChange={(val) => {
-              setNewName(val);
+              onType({ [field]: val });
               if (duplicateError) setDuplicateError("");
             }}
             onAdd={handleAdd}
@@ -370,10 +584,21 @@ BudgetScopeSection.propTypes = {
   note: PropTypes.string.isRequired,
   levelKey: PropTypes.string.isRequired,
   entries: PropTypes.object,
+  // The entries as they are saved.
+  saved: PropTypes.object,
   onUpdate: PropTypes.func.isRequired,
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,
   apiKeys: PropTypes.array,
+  apiKeysLoading: PropTypes.bool,
+  apiKeysError: PropTypes.bool,
+  budgetKeyMatches: PropTypes.object,
+  budgetKeyMatchesLoading: PropTypes.bool,
+  budgetKeyMatchesError: PropTypes.bool,
+  // The tag budgets that wait for a save (tagBudgetWaits).
+  waiting: PropTypes.arrayOf(PropTypes.string),
+  typed: PropTypes.object.isRequired,
+  onType: PropTypes.func.isRequired,
 };
 
 export default BudgetScopeSection;

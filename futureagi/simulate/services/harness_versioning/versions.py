@@ -27,7 +27,12 @@ from simulate.models import (
     HostedHarnessScenario,
     HostedHarnessStageOutput,
 )
-from simulate.models.harness_versioning import ArchiveLayout, HashKind, VersionStatus
+from simulate.models.harness_versioning import (
+    ArchiveLayout,
+    HashKind,
+    VersionOrigin,
+    VersionStatus,
+)
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services.harness_versioning import archives, diffs, hashing
 from simulate.services.hosted_harness import HostedHarnessError
@@ -669,13 +674,35 @@ def retired_keys(job: HostedHarnessJob, documents: list[dict[str, Any]]) -> list
         }
     if not keys:
         return []
-    return sorted(
-        key
-        for key in HostedHarnessScenario._base_manager.filter(
-            job=job, deleted=True
-        ).values_list("scenario_key", flat=True)
-        if scenario_token(key) in keys
+    deleted_rows = list(
+        HostedHarnessScenario._base_manager.filter(job=job, deleted=True).values_list(
+            "id", "scenario_key"
+        )
     )
+    matching = [
+        (row_id, key) for row_id, key in deleted_rows if scenario_token(key) in keys
+    ]
+    if not matching:
+        return []
+    matching_ids = [row_id for row_id, _key in matching]
+    evidence_check_ids = set(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            scenario_id__in=matching_ids,
+            suite_version__origin=VersionOrigin.EVIDENCE_CHECK,
+        ).values_list("scenario_id", flat=True)
+    )
+    if evidence_check_ids:
+        published_ids = set(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                scenario_id__in=evidence_check_ids,
+            )
+            .exclude(suite_version__origin=VersionOrigin.EVIDENCE_CHECK)
+            .values_list("scenario_id", flat=True)
+        )
+        private_only_ids = evidence_check_ids - published_ids
+    else:
+        private_only_ids = set()
+    return sorted(key for row_id, key in matching if row_id not in private_only_ids)
 
 
 def archived_keys(job: HostedHarnessJob, documents: list[dict[str, Any]]) -> list[str]:
@@ -984,29 +1011,82 @@ def other_agents(
     return {OTHER_AGENTS: kept} if kept else {}
 
 
+class ResolvedSources(NamedTuple):
+    """One case's file sources, resolved: those it cited, and each file's result."""
+
+    cited: list[Any]
+    results: list[Any]
+
+
+def _incoming_proofs(
+    members: list[tuple[str, Any, Any]], proofs: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """The proofs of these cases, under the cases' own keys."""
+    from simulate.services.harness_starting_records import scenario_token
+
+    by_token = {scenario_token(key): key for key, _, _ in members}
+    return {
+        by_token[scenario_token(key)]: value
+        for key, value in proofs.items()
+        if isinstance(value, dict) and scenario_token(key) in by_token
+    }
+
+
+def _sources_citing_files(content: object) -> list[Any] | None:
+    """A case's sources when at least one is a file, else ``None``."""
+    sources = content.get("sources") if isinstance(content, Mapping) else None
+    if isinstance(sources, list) and any(
+        isinstance(one, Mapping) and one.get("kind") == "file" for one in sources
+    ):
+        return sources
+    return None
+
+
+def resolve_file_sources(
+    suite_version: HarnessSuiteVersion,
+    environment_version: HarnessEnvironmentVersion,
+    proofs: Mapping[str, Any],
+) -> dict[str, ResolvedSources]:
+    """Resolve each member's file sources ahead of `record_proofs`, for a caller that
+    records under a lock: a file its proof has no digest for is read from the
+    environment's stored archive, and no lock may wait for that. Writes nothing."""
+    from simulate.services.harness_scenario_sources import stored_file_results
+
+    members = suite_cases(suite_version)
+    incoming = _incoming_proofs(members, proofs)
+    resolved: dict[str, ResolvedSources] = {}
+    for key, scenario_id, content in members:
+        sources = _sources_citing_files(content)
+        if scenario_id is None or sources is None:
+            continue
+        results = stored_file_results(
+            sources,
+            archive_key=environment_version.archive_object_key,
+            proof_sources=incoming.get(key, {}).get("sources") or [],
+        )
+        resolved[key] = ResolvedSources(cited=sources, results=results)
+    return resolved
+
+
 def record_proofs(
     suite_version: HarnessSuiteVersion,
     environment_version: HarnessEnvironmentVersion,
     proofs: object,
     job: HostedHarnessJob | None,
+    *,
+    resolved_sources: Mapping[str, ResolvedSources] | None = None,
 ) -> HarnessSuiteValidation | None:
     """Record a validation's proofs of this pair, replacing earlier entries key by key.
 
     A certification proves every member, so there is no origin or session-time filter. Locked,
     because a prove-only and a with-certify job can finish on one pair. An incoming
     ``validation_incomplete`` entry never replaces an existing one: the case was not reached.
+    Given ``resolved_sources`` (`resolve_file_sources`), no stored file is read here.
     """
-    from simulate.services.harness_starting_records import scenario_token
-
     if not isinstance(proofs, dict):
         return None
     members = suite_cases(suite_version)
-    by_token = {scenario_token(key): key for key, _, _ in members}
-    incoming = {
-        by_token[scenario_token(key)]: value
-        for key, value in proofs.items()
-        if isinstance(value, dict) and scenario_token(key) in by_token
-    }
+    incoming = _incoming_proofs(members, proofs)
     with transaction.atomic():
         validation, _ = HarnessSuiteValidation.no_workspace_objects.get_or_create(
             suite_version=suite_version,
@@ -1075,7 +1155,13 @@ def record_proofs(
         validation.save(
             update_fields=["proofs", "status", "job", "proved_at", "updated_at"]
         )
-    _store_file_sources(suite_version, environment_version, members, incoming)
+    _store_file_sources(
+        suite_version,
+        environment_version,
+        members,
+        incoming,
+        resolved=resolved_sources,
+    )
     from simulate.services.harness_readiness.release import record_proof_release_checks
 
     record_proof_release_checks(environment_version)
@@ -1087,29 +1173,29 @@ def _store_file_sources(
     environment_version: HarnessEnvironmentVersion,
     members: list[tuple[str, Any, Any]],
     incoming: Mapping[str, Any],
+    *,
+    resolved: Mapping[str, ResolvedSources] | None = None,
 ) -> None:
-    """Resolve each member's file sources once and keep the result on its scenario row."""
+    """Resolve each member's file sources once and keep the result on its scenario row.
+    ``resolved`` holds the ones the caller resolved already."""
     from simulate.services.harness_scenario_sources import stored_file_results
 
+    # Where the caller resolved them, a case that cites other sources since then reads
+    # as not checked yet: its files are not read under the caller's locks.
+    archive_key = environment_version.archive_object_key if resolved is None else None
     for key, scenario_id, content in members:
-        sources = (
-            (content or {}).get("sources") if isinstance(content, Mapping) else None
-        )
-        if (
-            scenario_id is None
-            or not isinstance(sources, list)
-            or not any(
-                isinstance(one, Mapping) and one.get("kind") == "file"
-                for one in sources
-            )
-        ):
+        sources = _sources_citing_files(content)
+        if scenario_id is None or sources is None:
             continue
-        proof = incoming.get(key) or {}
-        results = stored_file_results(
-            sources,
-            archive_key=environment_version.archive_object_key,
-            proof_sources=proof.get("sources") or [],
-        )
+        known = resolved.get(key) if resolved is not None else None
+        if known is not None and known.cited == sources:
+            results = known.results
+        else:
+            results = stored_file_results(
+                sources,
+                archive_key=archive_key,
+                proof_sources=incoming.get(key, {}).get("sources") or [],
+            )
         HostedHarnessScenario.no_workspace_objects.filter(id=scenario_id).update(
             sources=[
                 dict(one)
@@ -1499,6 +1585,12 @@ def record_authoring(
         record_proof_release_checks(
             environment_version, default_suite_id=locked.suite_version_id
         )
+        if locked.agent_version is not None and (
+            agent_pinned or base_environment is None or origin == "authoring"
+        ):
+            from simulate.services.harness_agent_versions import mirror_sealed_default
+
+            mirror_sealed_default(locked.agent_version)
         if (
             base_environment is not None
             and environment_version.id != base_environment.id
@@ -1680,7 +1772,10 @@ def _rollback_unavailable(piece: str) -> HostedHarnessError:
 def _default_runtime(
     job: HostedHarnessJob, *, agent_version_id: Any = None
 ) -> HarnessAgentVersionRuntime | None:
-    """The target agent's side row (defaulting to the environment's), with the facts it runs with in ``job``."""
+    """The target agent's side row (defaulting to the environment's), with the facts
+    it runs with in ``job``; a row a build recorded is none unless ``job`` is the build
+    made from it."""
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     target_id = agent_version_id or job.agent_version_id
@@ -1688,9 +1783,12 @@ def _default_runtime(
         return None
     return effective_runtime(
         job,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=target_id
-        ).first(),
+        lent_side_row(
+            job,
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=target_id
+            ).first(),
+        ),
     )
 
 
@@ -1925,7 +2023,11 @@ def _conflict(piece: str, current: Any) -> HostedHarnessError:
 
 
 def move_agent(
-    locked: HostedHarnessJob, version: Any, *, moved: Mapping[str, Any] | None = None
+    locked: HostedHarnessJob,
+    version: Any,
+    *,
+    moved: Mapping[str, Any] | None = None,
+    may_pin: bool = True,
 ) -> None:
     """Make ``version`` the locked environment's default agent.
 
@@ -1978,9 +2080,9 @@ def move_agent(
         locked.payload = payload
         update_fields.append("payload")
     if moved is not None:
-        from simulate.services.harness_agent_versions import HAND_MOVE_KEY
+        from simulate.services.harness_agent_versions import _note_hand_move
 
-        metadata[HAND_MOVE_KEY] = dict(moved)
+        _note_hand_move(locked, metadata, moved, may_pin=may_pin)
         payload["metadata"] = metadata
         locked.payload = payload
         if "payload" not in update_fields:
@@ -1993,7 +2095,12 @@ def move_agent(
 
 
 def _move_agent_default(
-    locked: HostedHarnessJob, version_id: Any, expected_default_id: Any, user: Any
+    locked: HostedHarnessJob,
+    version_id: Any,
+    expected_default_id: Any,
+    user: Any,
+    *,
+    may_pin: bool,
 ) -> tuple[HostedHarnessJob, Validation | None]:
     from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
@@ -2030,12 +2137,12 @@ def _move_agent_default(
         organization_id=locked.organization_id, agent_version_id=version_id
     )
     version = AgentVersion.no_workspace_objects.get(id=version_id)
-    validation = gate_agent_move("hand", locked, version, user=user)
+    validation = gate_agent_move("hand", locked, version, user=user, may_pin=may_pin)
     if validation is not None:
         # Moved by the validation once the pairing passes; shown on the version.
         _record_activation(version.id, {str(locked.id): "validating"})
         return locked, validation
-    move_agent(locked, version, moved=hand_move(user, version.id))
+    move_agent(locked, version, moved=hand_move(user, version.id), may_pin=may_pin)
     report = getattr(_side_row(version.id), "preflight_report", None)
     if _activation_outcome(report, locked.id) == "validating":
         # An earlier pick of this version that waited here was replaced by this one:
@@ -2168,10 +2275,16 @@ def set_defaults(
         record_proof_release_checks(
             environment_version, default_suite_id=locked.suite_version_id
         )
-    if agent_moved and locked.agent_version is not None:
-        from simulate.services.harness_agent_versions import mirror_default_status
+    if locked.agent_version is not None and (agent_moved or base_environment is None):
+        from simulate.services.harness_agent_versions import (
+            mirror_default_status,
+            mirror_sealed_default,
+        )
 
-        mirror_default_status(locked.agent_version)
+        if agent_moved:
+            mirror_default_status(locked.agent_version)
+        else:
+            mirror_sealed_default(locked.agent_version)
     if "environment" in pieces:
         schedule_environment_moved(
             locked.id,
@@ -2226,6 +2339,7 @@ def move_agent_default(
     *,
     expected_default_id: Any,
     user: Any = None,
+    may_pin: bool = True,
 ) -> tuple[HostedHarnessJob, Validation | None]:
     """Make an agent version the environment's default by hand.
 
@@ -2255,7 +2369,7 @@ def move_agent_default(
         if not stopped_first_build:
             require_not_busy(locked, "agent")
         moved, validation = _move_agent_default(
-            locked, version_id, expected_default_id, user
+            locked, version_id, expected_default_id, user, may_pin=may_pin
         )
         if stopped_first_build and validation is None:
             follow_default(moved, user=user)
@@ -2269,6 +2383,7 @@ def move_default(
     *,
     expected_default_id: Any,
     user: Any = None,
+    may_pin: bool = True,
 ) -> HostedHarnessJob:
     """Make an agent, environment or suite version the environment's default.
 
@@ -2283,7 +2398,11 @@ def move_default(
 
     if piece == "agent":
         return move_agent_default(
-            environment, version_id, expected_default_id=expected_default_id, user=user
+            environment,
+            version_id,
+            expected_default_id=expected_default_id,
+            user=user,
+            may_pin=may_pin,
         )[0]
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
     with transaction.atomic():

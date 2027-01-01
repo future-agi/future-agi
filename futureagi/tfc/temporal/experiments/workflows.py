@@ -116,7 +116,9 @@ with workflow.unsafe.imports_passed_through():
         SetupAgentInput,
         SetupExperimentInput,
         SetupPromptV2Input,
+        StartWaitingRerunInput,
         StopExperimentCleanupInput,
+        WaitThenRerunInput,
     )
 
 
@@ -190,8 +192,26 @@ class ControlledRun:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
+    def _should_pause_on_late_stop(self) -> bool:
+        """Return True only when replaying a pre-patch history that paused on
+        a late stop signal after all work had already finished."""
+        if not self._control_stopped:
+            return False
+        return workflow.in_workflow() and not workflow.patched(
+            _COMPLETE_CONTROL_NO_LATE_STOP_PATCH
+        )
+
+    async def post_loop_control_checkpoint(self, pending=()):
+        """Honor legacy post-loop pauses during replay only; new runs finish
+        rather than blocking forever once all rows have completed."""
+        if self._should_pause_on_late_stop():
+            await self.control_checkpoint(pending)
+
     async def complete_control(self):
-        await self.control_checkpoint()
+        if self._should_pause_on_late_stop():
+            await self.control_checkpoint()
+        self._control_stopped = False
+        self._control_drained = False
         self._control_finished = True
         await self.persist_control("COMPLETED")
 
@@ -326,6 +346,17 @@ _NATIVE_ADMISSION_ACK_PATCH = "native-admission-ack-v1"
 # failures or raise on uncaught row exceptions, so replaying them without this
 # marker preserves their recorded command sequence.
 _AGENT_ROW_SETTLEMENT_PATCH = "agent-row-settlement-v1"
+# ProcessAgentWorkflow now batches dependent evals per batch, caps/drains
+# pending eval handles at MAX_PENDING_EVAL_ACTIVITIES, and continues as new
+# across batch hops (skipping setup on continued runs). Checked before the
+# first command so pre-patch histories replay on the legacy path unchanged.
+_AGENT_ROW_BATCHING_PATCH = "agent-experiment-row-batching-v1"
+# A late stop signal arriving during the final batch (or after all rows are
+# already done) must not block completion waiting forever for a resume signal
+# that can never arrive once the run is completed. Pre-patch histories that
+# paused at post-loop or complete_control replay on the old path when this
+# marker is absent.
+_COMPLETE_CONTROL_NO_LATE_STOP_PATCH = "complete-control-no-late-stop-v1"
 
 
 def _should_continue_as_new(batches: int, threshold: int | None) -> bool:
@@ -1550,6 +1581,297 @@ class ProcessAgentWorkflow(ControlledRun):
 
     @workflow.run
     async def run(self, input: ProcessAgentWorkflowInput) -> ProcessAgentWorkflowOutput:
+        # Before the first command, so the whole run takes one path: a
+        # continued run's first divergent command is the setup it skips.
+        if workflow.patched(_AGENT_ROW_BATCHING_PATCH):
+            return await self._run_batched(input)
+        return await self._run_before_batching(input)
+
+    async def _run_batched(
+        self, input: ProcessAgentWorkflowInput
+    ) -> ProcessAgentWorkflowOutput:
+        await self.bind_control(
+            input.experiment_id, input.experiment_agent_config_id, "agent"
+        )
+        if (
+            input.row_ids is not None
+            and input.graph_version_id is not None
+            and input.node_column_mapping is not None
+        ):
+            experiment_dataset_id = input.experiment_dataset_id
+            graph_version_id = input.graph_version_id
+            node_column_mapping = dict(input.node_column_mapping)
+            terminal_column_ids = list(input.terminal_column_ids or [])
+            row_ids = list(input.row_ids)
+        else:
+            # Step 1: Setup agent columns + cells
+            setup_result = await workflow.execute_activity(
+                "setup_agent_activity",
+                SetupAgentInput(
+                    experiment_id=input.experiment_id,
+                    dataset_id=input.dataset_id,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                    rerun_row_ids=input.rerun_row_ids,
+                    failed_only=input.failed_only,
+                    native_context=input.native_context,
+                ),
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=SETUP_RETRY_POLICY,
+            )
+
+            if get_result_field(setup_result, "status") == "TERMINAL":
+                rows = get_result_field(setup_result, "row_ids", [])
+                completed = get_result_field(setup_result, "terminal_completed_rows", 0)
+                experiment_dataset_id = get_result_field(
+                    setup_result, "experiment_dataset_id"
+                )
+                if (
+                    not rows
+                    and input.native_context is not None
+                    and experiment_dataset_id
+                    and workflow.patched("carried-variant-status-v1")
+                ):
+                    # Every row was carried and the run was sealed at admission:
+                    # the variant still reports its status from those results.
+                    await workflow.execute_activity(
+                        "check_experiment_dataset_status_activity",
+                        CheckStatusInput(
+                            entity_type="experiment_dataset",
+                            entity_id=experiment_dataset_id,
+                            native_context=input.native_context,
+                        ),
+                        start_to_close_timeout=timedelta(minutes=5),
+                        retry_policy=STATUS_CHECK_RETRY_POLICY,
+                    )
+                return ProcessAgentWorkflowOutput(
+                    experiment_id=input.experiment_id,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                    total_rows=len(rows),
+                    completed_rows=completed,
+                    failed_rows=len(rows) - completed,
+                    status="COMPLETED" if completed == len(rows) else "PARTIAL",
+                )
+            if get_result_field(setup_result, "status") == "FAILED":
+                return ProcessAgentWorkflowOutput(
+                    experiment_id=input.experiment_id,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                    total_rows=0,
+                    completed_rows=0,
+                    failed_rows=0,
+                    status="FAILED",
+                )
+
+            experiment_dataset_id = get_result_field(
+                setup_result, "experiment_dataset_id"
+            )
+            graph_version_id = get_result_field(setup_result, "graph_version_id")
+            node_column_mapping = get_result_field(
+                setup_result, "node_column_mapping", {}
+            )
+            terminal_column_ids = get_result_field(
+                setup_result, "terminal_column_ids", []
+            )
+            row_ids = get_result_field(setup_result, "row_ids", [])
+
+        total_rows = len(row_ids)
+
+        if total_rows == 0:
+            await self.complete_control()
+            return ProcessAgentWorkflowOutput(
+                experiment_id=input.experiment_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                total_rows=0,
+                completed_rows=0,
+                failed_rows=0,
+                status="COMPLETED",
+            )
+
+        eval_template_ids = (
+            [] if input.native_context is not None else input.eval_template_ids
+        )
+
+        # Step 2: Process rows in batches — only agent execution gates batches,
+        # evals are scheduled per batch and drained before continue-as-new or cap
+        completed_count = input.completed_count
+        failed_count = input.failed_count
+        batch_size = input.max_concurrent_rows
+        eval_handles: list[Any] = []
+        # Use terminal columns (end nodes) for eval; fallback to last column
+        if not terminal_column_ids and node_column_mapping:
+            terminal_column_ids = [list(node_column_mapping.values())[-1]]
+
+        use_row_settlement = (
+            workflow.patched(_AGENT_ROW_SETTLEMENT_PATCH)
+            if workflow.in_workflow()
+            else True
+        )
+
+        batches_in_run = 0
+        can_threshold = (
+            input.continue_as_new_batch_threshold
+            if input.continue_as_new_batch_threshold is not None
+            else DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES
+        )
+
+        for batch_start in range(input.row_offset, total_rows, batch_size):
+            await self.control_checkpoint(eval_handles)
+            batch_end = min(batch_start + batch_size, total_rows)
+            batch_row_ids = row_ids[batch_start:batch_end]
+
+            agent_tasks = []
+            for row_id in batch_row_ids:
+                agent_tasks.append(
+                    self._process_agent_for_row(
+                        row_id=row_id,
+                        dataset_id=input.dataset_id,
+                        experiment_id=input.experiment_id,
+                        graph_version_id=graph_version_id,
+                        node_column_mapping=node_column_mapping,
+                        task_queue=input.task_queue,
+                        experiment_agent_config_id=input.experiment_agent_config_id,
+                        native_context=input.native_context,
+                        use_row_settlement=use_row_settlement,
+                    )
+                )
+
+            batch_results = await asyncio.gather(*agent_tasks, return_exceptions=True)
+            if use_row_settlement:
+                # Ordinary execution failures return only after output settlement.
+                # Remaining exceptions are persistence/authorization failures.
+                for result in batch_results:
+                    if isinstance(result, BaseException):
+                        raise RuntimeError(
+                            "Agent output settlement did not finish"
+                        ) from result
+
+            # Group batch outcomes so evals are dispatched per batch per
+            # (template, terminal_column) rather than one activity per row.
+            batch_completed_row_ids: list[str] = []
+            batch_failed_row_ids: list[str] = []
+            for row_id, result in zip(batch_row_ids, batch_results, strict=False):
+                if not isinstance(result, Exception) and result == "COMPLETED":
+                    completed_count += 1
+                    batch_completed_row_ids.append(row_id)
+                else:
+                    failed_count += 1
+                    batch_failed_row_ids.append(row_id)
+
+            if eval_template_ids and terminal_column_ids:
+                if batch_completed_row_ids:
+                    for eval_template_id in eval_template_ids:
+                        for eval_col_id in terminal_column_ids:
+                            eval_handles.append(
+                                workflow.start_activity(
+                                    "process_batch_template_eval_activity",
+                                    ProcessBatchEvalInput(
+                                        row_ids=batch_completed_row_ids,
+                                        column_id=eval_col_id,
+                                        dataset_id=input.dataset_id,
+                                        experiment_id=input.experiment_id,
+                                        eval_template_id=eval_template_id,
+                                    ),
+                                    start_to_close_timeout=timedelta(hours=12),
+                                    heartbeat_timeout=timedelta(minutes=5),
+                                    retry_policy=ROW_PROCESSING_RETRY_POLICY,
+                                )
+                            )
+                if batch_failed_row_ids:
+                    for eval_col_id in terminal_column_ids:
+                        eval_handles.append(
+                            workflow.start_activity(
+                                "create_error_eval_cells_activity",
+                                CreateErrorEvalCellsInput(
+                                    failed_row_ids=batch_failed_row_ids,
+                                    column_id=eval_col_id,
+                                    dataset_id=input.dataset_id,
+                                    experiment_id=input.experiment_id,
+                                    eval_template_ids=eval_template_ids,
+                                ),
+                                start_to_close_timeout=timedelta(minutes=5),
+                                retry_policy=SETUP_RETRY_POLICY,
+                            )
+                        )
+
+            batches_in_run += 1
+            should_can = batch_end < total_rows and _should_continue_as_new(
+                batches_in_run, can_threshold
+            )
+
+            # Drain pending eval handles when approaching pending-activity cap or
+            # before continuing as new so no child activities are orphaned.
+            if eval_handles and (
+                should_can or len(eval_handles) >= MAX_PENDING_EVAL_ACTIVITIES
+            ):
+                await asyncio.gather(*eval_handles, return_exceptions=True)
+                eval_handles = []
+
+            if should_can:
+                await self.control_checkpoint()
+                workflow.continue_as_new(
+                    ProcessAgentWorkflowInput(
+                        experiment_id=input.experiment_id,
+                        dataset_id=input.dataset_id,
+                        experiment_agent_config_id=input.experiment_agent_config_id,
+                        eval_template_ids=list(eval_template_ids),
+                        max_concurrent_rows=input.max_concurrent_rows,
+                        task_queue=input.task_queue,
+                        rerun_row_ids=list(input.rerun_row_ids),
+                        failed_only=input.failed_only,
+                        native_context=input.native_context,
+                        row_offset=batch_end,
+                        experiment_dataset_id=experiment_dataset_id,
+                        graph_version_id=graph_version_id,
+                        node_column_mapping=node_column_mapping,
+                        terminal_column_ids=terminal_column_ids,
+                        row_ids=row_ids,
+                        completed_count=completed_count,
+                        failed_count=failed_count,
+                        continue_as_new_batch_threshold=input.continue_as_new_batch_threshold,
+                    )
+                )
+
+        await self.post_loop_control_checkpoint(eval_handles)
+
+        # All agent rows are done — update agent output column statuses immediately
+        # so the UI reflects completion while evals may still be running
+        for col_id in node_column_mapping.values():
+            await workflow.execute_activity(
+                "check_column_status_activity",
+                CheckStatusInput(entity_type="column", entity_id=str(col_id)),
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=STATUS_CHECK_RETRY_POLICY,
+            )
+
+        # Await all eval handles before final status checks
+        if eval_handles:
+            await asyncio.gather(*eval_handles, return_exceptions=True)
+
+        # Step 3: Check EDT status
+        if experiment_dataset_id:
+            await workflow.execute_activity(
+                "check_experiment_dataset_status_activity",
+                CheckStatusInput(
+                    entity_type="experiment_dataset",
+                    entity_id=experiment_dataset_id,
+                    native_context=input.native_context,
+                ),
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=STATUS_CHECK_RETRY_POLICY,
+            )
+
+        await self.complete_control()
+        return ProcessAgentWorkflowOutput(
+            experiment_id=input.experiment_id,
+            experiment_agent_config_id=input.experiment_agent_config_id,
+            total_rows=total_rows,
+            completed_rows=completed_count,
+            failed_rows=failed_count,
+            status="COMPLETED" if failed_count == 0 else "PARTIAL",
+        )
+
+    async def _run_before_batching(
+        self, input: ProcessAgentWorkflowInput
+    ) -> ProcessAgentWorkflowOutput:
         await self.bind_control(
             input.experiment_id, input.experiment_agent_config_id, "agent"
         )
@@ -1722,7 +2044,7 @@ class ProcessAgentWorkflow(ControlledRun):
                                 )
                             )
 
-        await self.control_checkpoint(eval_handles)
+        await self.post_loop_control_checkpoint(eval_handles)
 
         # All agent rows are done — update agent output column statuses immediately
         # so the UI reflects completion while evals may still be running
@@ -1773,8 +2095,12 @@ class ProcessAgentWorkflow(ControlledRun):
         native_context: dict | None = None,
         *,
         legacy_graph_failure_only: bool = False,
+        failure: dict[str, str] | None = None,
     ) -> str:
-        """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'."""
+        """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'.
+
+        ``failure`` gets the graph's own reason, such as the missing input.
+        """
 
         # Step 1: Prepare row data + create GraphExecution
         prep_result = await workflow.execute_activity(
@@ -1848,6 +2174,8 @@ class ProcessAgentWorkflow(ControlledRun):
 
         graph_status = get_result_field(graph_result, "status")
         if graph_status != "SUCCESS":
+            if failure is not None:
+                failure["reason"] = str(get_result_field(graph_result, "error") or "")
             if legacy_graph_failure_only:
                 # Write error cells for agent output columns still in RUNNING state
                 await workflow.execute_activity(
@@ -1903,6 +2231,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 native_context=native_context,
                 legacy_graph_failure_only=True,
             )
+        failure: dict[str, str] = {}
         try:
             result = await self._execute_agent_for_row(
                 row_id=row_id,
@@ -1913,6 +2242,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 task_queue=task_queue,
                 experiment_agent_config_id=experiment_agent_config_id,
                 native_context=native_context,
+                failure=failure,
             )
         except Exception:  # noqa: BLE001
             result = "FAILED"
@@ -1926,7 +2256,8 @@ class ProcessAgentWorkflow(ControlledRun):
                     node_column_mapping=node_column_mapping,
                     experiment_agent_config_id=experiment_agent_config_id,
                     native_context=native_context,
-                    error_message="Agent preparation or execution failed",
+                    error_message=failure.get("reason")
+                    or "Agent preparation or execution failed",
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=SETUP_RETRY_POLICY,
@@ -3074,6 +3405,58 @@ class RerunCellsV2Workflow:
             raise
 
 
+# A look that fails is taken again: the rerun was accepted, so a restart of the
+# database or of this service must not lose it.
+WAITING_RERUN_RETRY_POLICY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=60,
+    backoff_coefficient=2.0,
+)
+# How long a run may have no workflow before it counts as lost.
+LOST_RUN_AFTER = timedelta(minutes=2)
+
+
+@workflow.defn
+class WaitThenRerunWorkflow:
+    """Starts an accepted rerun when the run that is going has ended.
+
+    A Stop cancels it like any other rerun, and ends the note that it waits.
+    It ran nothing, so there is nothing else to clean up.
+    """
+
+    @workflow.run
+    async def run(self, input: WaitThenRerunInput) -> str:
+        info = workflow.info()
+        pause = 2.0
+        quiet_since = None
+        for _ in range(300):
+            outcome: str = await workflow.execute_activity(
+                "start_waiting_rerun_activity",
+                StartWaitingRerunInput(
+                    rerun=input,
+                    execution_key=f"{info.workflow_id}:{info.run_id}",
+                    take_over=(
+                        quiet_since is not None
+                        and workflow.now() - quiet_since >= LOST_RUN_AFTER
+                    ),
+                ),
+                result_type=str,
+                start_to_close_timeout=timedelta(minutes=10),
+                retry_policy=WAITING_RERUN_RETRY_POLICY,
+            )
+            if outcome == "DONE":
+                return outcome
+            if outcome != "QUIET":
+                quiet_since = None
+            elif quiet_since is None:
+                quiet_since = workflow.now()
+            await workflow.sleep(timedelta(seconds=pause))
+            pause = min(pause * 1.5, 10.0)
+        # Bound the history of a long wait.
+        workflow.continue_as_new(input)
+
+
 # Export workflows
 __all__ = [
     "RunExperimentInput",
@@ -3094,6 +3477,7 @@ __all__ = [
     "RerunCellsV2Workflow",
     "RerunCellsV2WorkflowInput",
     "RerunCellsV2WorkflowOutput",
+    "WaitThenRerunWorkflow",
 ]
 
 

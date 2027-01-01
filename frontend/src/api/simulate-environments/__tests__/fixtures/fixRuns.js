@@ -694,8 +694,7 @@ export function fixtureRunCalls(
   const rows = fixtureRunTasks(testExecutionId).map((t) => ({
     id: t.id,
     source_scenario_key: t.sourceScenarioKey,
-    // The real row's scenario field is the suite name, not the scenario's.
-    scenario: "Pickup dispatch agent",
+    scenario: t.sourceScenario,
     trial_index: t.trialIndex,
     outcome: t.status,
   }));

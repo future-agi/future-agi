@@ -1,0 +1,69 @@
+schema: connector-manifest/v1#provider
+app: percia
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://playground.percia.ai/mcp/directory
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Percia account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://www.percia.ai
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://playground.percia.ai/.well-known/oauth-authorization-server/api/auth
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Percia-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "goal.met"
+      description: "A watch's goal became true."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Percia-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://percia.ai/docs/webhooks.md", fetchedAt: 2026-12-31 }

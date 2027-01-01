@@ -5,6 +5,10 @@ import { useLocation, useNavigationType } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useAuthContext } from "src/auth/hooks";
+// Per user, for this page load: the history entry the strip appeared on
+// and whether it has retired (a page retires it there on the viewer's own
+// in-place moves). The × button's tip is kept there too.
+import { HUB_STRIP_HIDE_TIP, pageLoad } from "./hubStripMemory";
 
 // A compact "How they fit together" for a viewer's first visit to the hub.
 // It shows once per user in this browser, and only on the page where it
@@ -12,15 +16,8 @@ import { useAuthContext } from "src/auth/hooks";
 // title keeps the full version.
 
 const SEEN_KEY = "insights-hub-strip-seen";
-export const HUB_STRIP_HIDE_TIP =
-  "Hide. The ⓘ next to Insights brings it back.";
 
 const keyFor = (userId) => `${SEEN_KEY}:${userId}`;
-
-// Per user, for this page load: the history entry the strip appeared on
-// (its key and pathname) and whether it has retired. It outlives a remount
-// of the frame, and stands in for storage when storage is blocked.
-const pageLoad = new Map();
 
 function seenBefore(userId) {
   try {
@@ -69,11 +66,6 @@ function retire(userId) {
   if (entry) entry.gone = true;
 }
 
-/** Forgets this page load's state, as a reload does. For tests. */
-export function resetHubFirstVisitStrip() {
-  pageLoad.clear();
-}
-
 export default function HubFirstVisitStrip({ onHide, children }) {
   const { user } = useAuthContext();
   const userId = user?.id ? String(user.id) : null;
@@ -112,7 +104,7 @@ export default function HubFirstVisitStrip({ onHide, children }) {
     <Box sx={{ px: { xs: 1.5, sm: 3 }, pb: 1.5, flexShrink: 0 }}>
       <Box
         role="note"
-        aria-label="How Topics, Ask and Reports fit together"
+        aria-label="How the Topics, Ask and Insights tabs fit together"
         sx={{
           display: "flex",
           alignItems: "center",

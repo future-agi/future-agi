@@ -68,7 +68,19 @@ logger = structlog.get_logger(__name__)
 # 53: add five simulation-level CustomCodeEval templates (290-293, 295).
 # 54: detect_hallucination marks input optional for outbound calls.
 # 55: add eleven pure-Python voice math CustomCodeEval templates (248-267).
-SYSTEM_EVALS_VERSION = 55
+# 56: add eight pure-Python CUA math CustomCodeEval templates (268-279).
+# 57: add eight misc CustomCodeEval templates (236, 239, 297-299, 304, 365, 367).
+# 58: add seven pure-Python code-specialist CustomCodeEval templates (283-289).
+# 59: add four hybrid voice CustomCodeEval templates (253-256).
+# 60: add trace-backed tool_call_loop_repetition evaluator (220).
+# 61: latency_check, fleiss_kappa and code_complexity score 0 again when the
+#     graded text cannot be parsed: an error stops an SDK batch and drops the
+#     row from an average. Only audio_signal_metrics still raises (its settings).
+#     tone matches v1.68.0 without choice_scores.
+# 62: list the 43 CUA, simulation, voice, code-specialist and misc code evals
+#     that were hidden, and add 17 judges: reasoning (368-372), healthcare
+#     (373-376), finance (377-380) and sales (381-384).
+SYSTEM_EVALS_VERSION = 62
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
@@ -111,6 +123,9 @@ def seed_evals(dry_run=False, force=False, verbose=False):
 
     from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
+    from tracer.services.eval_tasks.reconciler import (
+        carry_revisions_over_template_refresh,
+    )
 
     with transaction.atomic():
         # Serialise concurrent seeders. pg_advisory_xact_lock releases at
@@ -218,7 +233,10 @@ def seed_evals(dry_run=False, force=False, verbose=False):
                 "allow_copy",
                 "updated_at",
             ]
-            system_templates.bulk_update(to_update, update_fields)
+            # An upgrade is not a user edit: continuous eval tasks keep their
+            # results instead of re-running, and re-billing, their history.
+            with carry_revisions_over_template_refresh([t.pk for t in to_update]):
+                system_templates.bulk_update(to_update, update_fields)
 
         # Update version cache
         try:

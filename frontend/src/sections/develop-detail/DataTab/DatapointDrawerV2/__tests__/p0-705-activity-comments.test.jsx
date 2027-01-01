@@ -33,7 +33,8 @@ vi.mock("src/api/develop/row-collab", async (importOriginal) => ({
   ...(await importOriginal()),
   useRowComments: (datasetId, rowId, options) => {
     calls.comments.push(options);
-    return { data: { threads } };
+    const on = threads && options?.enabled !== false;
+    return { data: on ? { threads } : undefined };
   },
   usePostComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -95,15 +96,12 @@ const mount = (search = "") => {
 beforeEach(() => {
   calls.history.length = 0;
   calls.comments.length = 0;
-  events = [
-    { id: "e1", type: "run", at: AT },
-    { id: "e2", type: "comment", at: AT, resolved: false },
-  ];
+  events = [{ id: "e1", type: "run", at: AT }];
   threads = [
-    { root: { id: "t1", resolved: false, deleted: false }, replies: [] },
-    { root: { id: "t2", resolved: true, deleted: false }, replies: [] },
-    { root: { id: "t3", resolved: false, deleted: true }, replies: [] },
-  ];
+    { id: "t1", resolved: false, deleted: false },
+    { id: "t2", resolved: true, deleted: false },
+    { id: "t3", resolved: false, deleted: true },
+  ].map((root) => ({ root: { ...root, created_at: AT }, replies: [] }));
   vi.spyOn(axios, "get").mockResolvedValue({
     data: { result: { column_config: [] } },
   });
@@ -138,7 +136,9 @@ describe("P0 705: RowActivityTab per claim", () => {
     expect(calls.history.at(-1)?.enabled).not.toBe(false);
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("activity-chip-runs")).toBeTruthy();
-    expect(screen.getByTestId("history").textContent).toBe("runcomment");
+    expect(screen.getByTestId("history").textContent).toBe(
+      "runcommentcommentcomment",
+    );
     expect(screen.getByTestId("pinned-composer")).toBeTruthy();
   });
 
@@ -167,12 +167,13 @@ describe("P0 705: RowActivityTab per claim", () => {
     );
     mount("?row=r1&rowTab=activity");
     expect(calls.history.at(-1)?.enabled).not.toBe(false);
-    // The counts come from the history; the tab adds no comments read.
-    expect(tabCommentsRead().every((o) => o.enabled === false)).toBe(true);
+    // The comment counts come from the threads (the Row view's own read, every
+    // run's threads).
+    expect(tabCommentsRead().every((o) => o.enabled !== false)).toBe(true);
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("activity-chip-runs")).toBeTruthy();
     const history = screen.getByTestId("history");
-    expect(history.textContent).toBe("runcomment");
+    expect(history.textContent).toBe("runcommentcommentcomment");
     expect(history.dataset.commentDoor).toBe("yes");
     expect(screen.getByTestId("pinned-composer")).toBeTruthy();
   });
@@ -182,9 +183,45 @@ describe("P0 705: RowActivityTab per claim", () => {
     expect(calls.history.at(-1)?.enabled).not.toBe(false);
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("threads").dataset.status).toBe("resolved");
-    // Status counts read the history's comment events (one open).
+    // Status counts read the threads (one open).
     expect(screen.getByTestId("comment-status-open").textContent).toBe(
       "Open 1",
     );
+  });
+
+  // The history lists row and cell changes only (row_activity.py).
+  it("counts the comments from the threads, which the history never lists", () => {
+    events = [{ id: "e1", type: "edit", at: AT }];
+    threads = ["t1", "t2"].map((id) => ({
+      root: { id, resolved: false, deleted: false },
+      replies: [],
+    }));
+    mount("?row=r1&rowTab=activity&ract=comments");
+    const text = (id) => screen.getByTestId(id).textContent;
+    expect(text("activity-chip-comments")).toBe("Comments 2");
+    expect(text("activity-chip-edits")).toBe("Edits 1");
+    expect(text("comment-status-open")).toBe("Open 2");
+    expect(text("comment-status-resolved")).toBe("Resolved 0");
+    expect(text("comment-status-all")).toBe("All 2");
+  });
+
+  it("counts the threads shown, not the history, which lists no comments", () => {
+    events = [{ id: "e1", type: "edit", at: AT }];
+    mount("?row=r1&rowTab=activity&ract=comments");
+    const text = (id) => screen.getByTestId(id).textContent;
+    expect(text("activity-chip-comments")).toBe("Comments 3");
+    expect(text("activity-chip-edits")).toBe("Edits 1");
+    expect(text("comment-status-open")).toBe("Open 1");
+    expect(text("comment-status-resolved")).toBe("Resolved 1");
+    expect(text("comment-status-all")).toBe("All 3");
+  });
+
+  it("shows no count until the threads are read", () => {
+    threads = undefined;
+    mount("?row=r1&rowTab=activity&ract=comments");
+    const text = (id) => screen.getByTestId(id).textContent;
+    expect(text("activity-chip-comments")).toBe("Comments");
+    expect(text("comment-status-open")).toBe("Open");
+    expect(text("comment-status-all")).toBe("All");
   });
 });

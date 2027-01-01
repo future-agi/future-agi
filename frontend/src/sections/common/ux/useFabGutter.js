@@ -5,7 +5,7 @@
 //   scroller ends above it (`paddingBottom: "var(--fa-fab-gutter)"`).
 // - Hidden while the Falcon sidebar is open, while any right drawer, dialog
 //   or the Row panel is open, on side by side (`/compare/tasks`) and the
-//   review page (they show a top-bar `Ask Falcon ⌘J` instead), and while a
+//   review page (they show a top-bar `Ask Falcon` instead), and while a
 //   screen calls `useHideFab(true)`.
 import { useEffect, useState } from "react";
 import { create } from "src/utils/zustand";
@@ -14,6 +14,10 @@ export const FAB_GUTTER_VAR = "--fa-fab-gutter";
 export const FAB_GUTTER_PX = 56;
 /** sx for a bottom-anchored scroller: `{ pb: FAB_GUTTER_PB }`. */
 export const FAB_GUTTER_PB = `var(${FAB_GUTTER_VAR}, 0px)`;
+/** `pb` of a page that scrolls as a whole: its last line comes clear of the
+ * bubble, whose top is 124 px above the bottom (FalconAIFab). Phones show no
+ * bubble. */
+export const FAB_CLEARANCE_PB = { xs: 5, sm: "132px" };
 
 const HIDE_ROUTES = [
   /\/compare\/tasks\/?$/,

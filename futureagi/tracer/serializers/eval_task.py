@@ -16,6 +16,15 @@ from tracer.models.eval_task import (
 )
 from tracer.models.project import Project
 from tracer.serializers.eval_sampling import SamplingPolicySerializer
+from tracer.serializers.eval_task_conditions import (
+    RunConditionSerializer,
+    validate_run_condition,
+)
+from tracer.serializers.eval_task_webhook import (
+    WebhookConditionSerializer,
+    WebhookURLField,
+    validate_task_webhook,
+)
 from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
@@ -48,6 +57,18 @@ EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
 EVAL_TASK_USAGE_MAX_RANGE = timedelta(days=366)
 # A DST rollback can add two elapsed hours between the picker's local midnights.
 EVAL_TASK_USAGE_DST_ALLOWANCE = timedelta(hours=2)
+
+RUN_CONDITION_HELP = (
+    "Evaluate a row only when another task's result for the same row meets this "
+    "condition. Null evaluates every row. Not available for session tasks."
+)
+WEBHOOK_URL_HELP = (
+    "Public HTTPS address that receives each matching span or trace result of the "
+    "task, signed. Write-only; an empty string turns delivery off."
+)
+WEBHOOK_CONDITION_HELP = (
+    "Which results are sent. Required while a webhook URL is set; null clears it."
+)
 
 
 def _in_sent_offset(raw, value):
@@ -319,6 +340,12 @@ class EvalTaskDetailsEvalSerializer(serializers.Serializer):
     evalType = serializers.CharField(allow_null=True, allow_blank=True)
     templateType = serializers.CharField(allow_null=True, allow_blank=True)
     outputType = serializers.CharField(allow_null=True, allow_blank=True)
+    pinned_version = serializers.UUIDField(
+        allow_null=True,
+        required=False,
+        help_text="The evaluator version runs use; null is its default version.",
+    )
+    pinned_version_number = serializers.IntegerField(allow_null=True, required=False)
 
 
 class EvalTaskDetailsSamplingPolicySerializer(SamplingPolicySerializer):
@@ -347,6 +374,38 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
     )
     row_type = serializers.ChoiceField(choices=RowType.choices)
+    # Always sent; null when the task has no weekly limit.
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18, decimal_places=6, allow_null=True, required=True
+    )
+    spend_limit_reached = serializers.BooleanField(
+        required=False, help_text="Whether the limit holds new evaluations back now."
+    )
+    spend_limit_reason = serializers.ChoiceField(
+        choices=("limit_reached", "spend_unknown"),
+        allow_null=True,
+        required=False,
+        help_text="Why new evaluations are held back; null when they are not.",
+    )
+    spend_limit_holds_rows = serializers.BooleanField(
+        required=False,
+        help_text="Whether the limit left rows of this task unevaluated.",
+    )
+    run_condition = RunConditionSerializer(allow_null=True, required=False)
+    webhook_configured = serializers.BooleanField(
+        required=False,
+        help_text="Whether a result webhook is set. Its URL is never returned.",
+    )
+    webhook_condition = WebhookConditionSerializer(allow_null=True, required=False)
+    webhook_signing_secret = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text=(
+            "The key that signs the task's deliveries: X-FutureAGI-Signature is "
+            '"v1=" and the hex HMAC-SHA256 of X-FutureAGI-Timestamp, a dot and '
+            "the request body. Null without a webhook, or without edit access."
+        ),
+    )
 
 
 class EvalTaskDetailsResponseSerializer(serializers.Serializer):
@@ -380,6 +439,10 @@ class EvalTaskLogsResultSerializer(serializers.Serializer):
     warnings_count = serializers.IntegerField()
     total_count = serializers.IntegerField()
     target_count = serializers.IntegerField()
+    # True when a continuous task's counts cover only its newest
+    # ``counts_row_limit`` entries rather than its whole history.
+    counts_sampled = serializers.BooleanField()
+    counts_row_limit = serializers.IntegerField(min_value=1)
     error_groups = EvalTaskLogsErrorGroupSerializer(many=True)
     warning_groups = EvalTaskLogsWarningGroupSerializer(many=True)
     error_groups_truncated = serializers.BooleanField()
@@ -423,6 +486,19 @@ class EvalTaskListWithProjectNameQuerySerializer(EvalTaskListQuerySerializer):
 
 class EvalTaskIdQuerySerializer(StrictInputSerializer):
     eval_task_id = serializers.UUIDField(required=True)
+
+
+class EvalTaskResumeQuerySerializer(EvalTaskIdQuerySerializer):
+    from_now = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "For a continuous task: go on with what arrives from now on. What "
+            "came while it was stopped, and what it had not answered before, "
+            "stays unanswered and costs nothing. Without it a resumed task "
+            "answers those too."
+        ),
+    )
 
 
 class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
@@ -517,6 +593,19 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "spend past it. Null means no limit. Resets Monday 00:00 UTC."
         ),
     )
+    run_condition = RunConditionSerializer(
+        required=False, allow_null=True, help_text=RUN_CONDITION_HELP
+    )
+    webhook_url = WebhookURLField(
+        required=False,
+        allow_blank=True,
+        max_length=2048,
+        write_only=True,
+        help_text=WEBHOOK_URL_HELP,
+    )
+    webhook_condition = WebhookConditionSerializer(
+        required=False, allow_null=True, help_text=WEBHOOK_CONDITION_HELP
+    )
     spans_limit = serializers.IntegerField(
         min_value=1, max_value=1000000, required=False, allow_null=True
     )
@@ -538,6 +627,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # Create only, never stored: hand back a live task with the same row type,
     # evaluators, filters and sampling instead of saving a second one.
     reuse_existing = serializers.BooleanField(required=False, write_only=True)
+    webhook_configured = serializers.SerializerMethodField()
 
     def get_fields(self):
         fields = super().get_fields()
@@ -582,6 +672,9 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "sampling_rate",
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "last_run",
             "spans_limit",
             "run_type",
@@ -597,6 +690,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "failed_spans",
             "progress",
             "reuse_existing",
+            "webhook_configured",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -613,6 +707,9 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(obj.webhook_url)
 
     def get_progress(self, obj):
         if obj.run_type != RunType.HISTORICAL:
@@ -726,6 +823,33 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             )
         if run_type == RunType.CONTINUOUS:
             attrs.pop("spans_limit", None)
+        if not self.context.get("sampling_edit_preflight"):
+            # The preflight has no stored task to check these against; the
+            # scoped instance serializer checks them before any save.
+            preserved = self.context.get("preserved_eval_ids") or ()
+            if "evals" in attrs and preserved:
+                preserved_configs = list(
+                    CustomEvalConfig.objects.using("default").filter(id__in=preserved)
+                )
+                check_attrs = {**attrs, "evals": [*attrs["evals"], *preserved_configs]}
+            else:
+                check_attrs = attrs
+            if any(
+                key in attrs
+                for key in ("run_condition", "evals", "project", "row_type")
+            ):
+                validate_run_condition(check_attrs, instance=self.instance)
+            if any(
+                key in attrs
+                for key in (
+                    "webhook_url",
+                    "webhook_condition",
+                    "evals",
+                    "project",
+                    "row_type",
+                )
+            ):
+                validate_task_webhook(check_attrs, instance=self.instance)
         return attrs
 
 
@@ -737,6 +861,17 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
     class Meta:
         model = EvalTaskLogger
         fields = ["id", "eval_task", "status", "errors"]
+
+
+class EvalConfigUpdateItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    eval_template = serializers.UUIDField(required=False)
+    name = serializers.CharField(required=False)
+    model = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    mapping = serializers.DictField(required=False)
+    config = serializers.DictField(required=False)
+    error_localizer = serializers.BooleanField(required=False)
+    pinned_version = serializers.UUIDField(required=False, allow_null=True)
 
 
 class EditEvalTaskSerializer(serializers.Serializer):
@@ -752,6 +887,19 @@ class EditEvalTaskSerializer(serializers.Serializer):
             "spend reaches this limit. Runs already in progress finish and can take "
             "spend past it. Null means no limit. Resets Monday 00:00 UTC."
         ),
+    )
+    run_condition = RunConditionSerializer(
+        required=False, allow_null=True, help_text=RUN_CONDITION_HELP
+    )
+    webhook_url = WebhookURLField(
+        required=False,
+        allow_blank=True,
+        max_length=2048,
+        write_only=True,
+        help_text=WEBHOOK_URL_HELP,
+    )
+    webhook_condition = WebhookConditionSerializer(
+        required=False, allow_null=True, help_text=WEBHOOK_CONDITION_HELP
     )
     name = serializers.CharField(
         required=False, allow_blank=False, min_length=1, max_length=255
@@ -769,6 +917,7 @@ class EditEvalTaskSerializer(serializers.Serializer):
         choices=[(tag.value, tag.name) for tag in EvalTaskStatus], required=False
     )
     evals = serializers.ListField(child=serializers.UUIDField(), required=False)
+    eval_config_updates = EvalConfigUpdateItemSerializer(many=True, required=False)
     edit_type = serializers.ChoiceField(
         choices=[("edit_rerun", "edit_rerun"), ("fresh_run", "fresh_run")],
         required=True,

@@ -3,9 +3,11 @@ package batch
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -19,7 +21,7 @@ func successHandler(_ context.Context, req *models.ChatCompletionRequest) (*mode
 			PromptTokens:     100,
 			CompletionTokens: 50,
 		},
-	}, map[string]string{"cost": "0.005000"}, nil
+	}, map[string]string{"cost": "0.005000", "cost_known": "true"}, nil
 }
 
 func errorHandler(_ context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
@@ -244,12 +246,17 @@ func waitForBatchSignal(t *testing.T, signal <-chan struct{}) {
 	}
 }
 
-func TestCancel(t *testing.T) {
+// TestCancel runs on the synctest clock, so the first item is always in flight
+// when the batch is cancelled, however slowly the worker is scheduled.
+func TestCancel(t *testing.T) { synctest.Test(t, testCancel) }
+
+func testCancel(t *testing.T) {
 	p := NewProcessor(slowHandler)
+	t.Cleanup(p.Stop)
 	b := p.Submit(makeRequests(5), 1) // concurrency 1, slow handler
 
-	// Cancel after short delay.
-	time.Sleep(50 * time.Millisecond)
+	// Cancel once the first item is in flight.
+	synctest.Wait()
 	b, ok := p.Cancel(b.ID)
 	if !ok {
 		t.Fatal("cancel failed")
@@ -258,8 +265,8 @@ func TestCancel(t *testing.T) {
 		t.Fatalf("Status = %q, want cancelled", b.Status)
 	}
 
-	// Wait for goroutines to finish.
-	time.Sleep(600 * time.Millisecond)
+	// Wait until every item has its result.
+	synctest.Wait()
 
 	b, _ = p.Get(b.ID)
 	failed, cancelled := 0, 0
@@ -289,7 +296,7 @@ func TestCancelCompletedRepeated(t *testing.T) {
 	if completedAt == nil {
 		t.Fatal("CompletedAt should be set")
 	}
-	result := *b.GetResults()[0]
+	result := b.GetResults()[0]
 	if result.Status != "success" || result.Response == nil {
 		t.Fatalf("unexpected completed result: %+v", result)
 	}
@@ -305,7 +312,7 @@ func TestCancelCompletedRepeated(t *testing.T) {
 		if b.GetCompletedAt() != completedAt {
 			t.Fatal("Cancel changed CompletedAt")
 		}
-		if *b.GetResults()[0] != result || b.Summary() != summary {
+		if !reflect.DeepEqual(b.GetResults()[0], result) || b.Summary() != summary {
 			t.Fatal("Cancel changed completed results or summary")
 		}
 	}
@@ -354,7 +361,7 @@ func TestCancelActiveRepeated(t *testing.T) {
 	if b.GetCompletedAt() == nil {
 		t.Fatal("CompletedAt should be set after processing drains")
 	}
-	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
+	if result := b.GetResults()[0]; result.Status != "error" || result.Error != "cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown" {
 		t.Fatalf("unexpected cancelled handler result: %+v", result)
 	}
 	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {

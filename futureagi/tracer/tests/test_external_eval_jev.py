@@ -397,13 +397,18 @@ def test_a_jev_composite_whose_children_fail_bills_nothing(
     auth_client, user, workspace, jev_gateway
 ):
     config = _composite_config(auth_client, user, workspace, [{}, {}])
-    error, events, post, _ = _execute(
+    error, events, post, send = _execute(
         config, typesafe=_gateway_error(403, "provider_key_rejected")
     )
-    assert error is None
+    assert isinstance(error, ValueError)
+    assert str(error).startswith("2 of 2 child evaluations failed. ")
+    assert "jev-child-0:" in str(error)
+    assert "jev-child-1:" in str(error)
     assert post.call_count == 2
+    send.assert_not_called()
     assert events == []
     config.refresh_from_db()
+    assert config.eval_results["aggregate_pass"] is not True
     assert [child["status"] for child in config.eval_results["children"]] == [
         "failed"
     ] * 2
@@ -467,12 +472,12 @@ def test_a_non_jev_composite_adds_no_event_of_its_own(
 
 # The eval path closes DB connections, so these need real transactions.
 @pytest.mark.django_db(transaction=True)
-def test_a_code_evaluator_is_logged_and_billed_by_the_model_it_is_configured_with(
+def test_a_code_evaluator_is_logged_and_billed_as_a_check_beside_a_jev_model(
     auth_client, user, workspace, jev_gateway
 ):
     """The binding's column names a Jev model and its run setting an ordinary
     one. A code evaluator is handed no model, so it runs; its row and its
-    up-front event are both labelled by the model the run is configured with."""
+    event are both labelled as the code check it is, by neither model."""
     from ee.usage.models.usage import APICallLog
 
     config = _config(auth_client, user, workspace, "jev-latest")
@@ -492,10 +497,10 @@ def test_a_code_evaluator_is_logged_and_billed_by_the_model_it_is_configured_wit
     assert str(error) == "stop"
     post.assert_not_called()
     log = APICallLog.objects.get(source="tracer", source_id=config.id)
-    assert log.api_call_type.name == "turing_large_evaluator"
+    assert log.api_call_type.name == "code_evaluator"
     assert float(log.deducted_cost) == 0
     [event] = events
-    assert event.event_type == "turing_large_evaluator"
+    assert event.event_type == "code_evaluator"
 
 
 # The eval path closes DB connections, so these need real transactions.

@@ -126,9 +126,11 @@ export function draftCostLine({
     line.cap && draft.kind !== "voice"
       ? `Stops at ${money(line.cap)}${draft.kind === "harness" ? " per try" : " for the run"}.`
       : null,
-    judgeCalls
-      ? `${n(judgeCalls)} judge calls ≈ ${money(judgeUsd)} (${JUDGE_COST_PER_CALL === judgeUsd / judgeCalls ? `$${JUDGE_COST_PER_CALL} each` : "at each eval's judge model"}).`
-      : "Judges: none picked (Evals step).",
+    judgeCalls && !judgeUsd
+      ? `${n(judgeCalls)} judge calls, price unknown.`
+      : judgeCalls
+        ? `${n(judgeCalls)} judge calls ≈ ${money(judgeUsd)} (${JUDGE_COST_PER_CALL === judgeUsd / judgeCalls ? `$${JUDGE_COST_PER_CALL} each` : "at each eval's judge model"}).`
+        : "Judges: none picked (Evals step).",
   ]
     .filter(Boolean)
     .join(" ");

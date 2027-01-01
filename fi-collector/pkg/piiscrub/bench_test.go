@@ -1,12 +1,15 @@
 package piiscrub
 
 import (
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nyaruka/phonenumbers"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
@@ -130,6 +133,156 @@ func benchCleanDistinct(b *testing.B, wireBytes int) {
 			b.Fatal("distinct clean leaves were not all scanned without finding budget")
 		}
 	}
+}
+
+// phoneLibrary holds what the phone library's package initialisers build and
+// keep for the process lifetime.
+type phoneLibrary struct {
+	regions       map[int][]string // calling code to region codes
+	supported     map[string]bool
+	metadata      map[string]*phonenumbers.PhoneMetadata
+	nonGeographic map[int]*phonenumbers.PhoneMetadata
+	shortNumbers  map[string]*phonenumbers.PhoneMetadata
+	patterns      []*regexp.Regexp
+}
+
+// phoneLibraryInit repeats the work of the phone library's package
+// initialisers on fresh copies. Go runs a package's initialisers once per
+// process, before main, and cannot run them again, so a scan never observes
+// this cost and the benchmark repeats each step instead:
+//
+//   - region map: calling code to region codes and the set of supported regions
+//     built from it;
+//   - number metadata: gzip + protobuf collection via MetadataCollection,
+//     indexed by region and by non-geographic calling code;
+//   - short number metadata: the same via ShortNumberMetadataCollection;
+//   - the library's package-level regular expressions, compiled again from
+//     their source.
+//
+// Every process that links the scrubber pays this, whichever phone matcher
+// it selects: the library is linked for the parity matcher.
+func phoneLibraryInit(tb testing.TB) *phoneLibrary {
+	callingCodes := phonenumbers.GetSupportedCallingCodes()
+	lib := &phoneLibrary{
+		regions:       make(map[int][]string, len(callingCodes)),
+		supported:     make(map[string]bool, 320),
+		metadata:      make(map[string]*phonenumbers.PhoneMetadata, 320),
+		nonGeographic: make(map[int]*phonenumbers.PhoneMetadata, 16),
+		shortNumbers:  make(map[string]*phonenumbers.PhoneMetadata, 320),
+	}
+	for code := range callingCodes {
+		codes := slices.Clone(phonenumbers.GetRegionCodesForCountryCode(code))
+		lib.regions[code] = codes
+		for _, r := range codes {
+			lib.supported[r] = true
+		}
+	}
+	coll, err := phonenumbers.MetadataCollection()
+	if err != nil || len(coll.GetMetadata()) == 0 {
+		tb.Fatalf("cannot parse number metadata: %v", err)
+	}
+	for _, md := range coll.GetMetadata() {
+		if md.GetId() == phonenumbers.REGION_CODE_FOR_NON_GEO_ENTITY {
+			lib.nonGeographic[int(md.GetCountryCode())] = md
+		} else {
+			lib.metadata[md.GetId()] = md
+		}
+	}
+	short, err := phonenumbers.ShortNumberMetadataCollection()
+	if err != nil || len(short.GetMetadata()) == 0 {
+		tb.Fatalf("cannot parse short number metadata: %v", err)
+	}
+	for _, md := range short.GetMetadata() {
+		if md.GetId() != phonenumbers.REGION_CODE_FOR_NON_GEO_ENTITY {
+			lib.shortNumbers[md.GetId()] = md
+		}
+	}
+	for _, re := range []*regexp.Regexp{
+		phonenumbers.UNIQUE_INTERNATIONAL_PREFIX,
+		phonenumbers.PLUS_CHARS_PATTERN,
+		phonenumbers.SEPARATOR_PATTERN,
+		phonenumbers.NOT_SEPARATOR_PATTERN,
+		phonenumbers.CAPTURING_DIGIT_PATTERN,
+		phonenumbers.VALID_START_CHAR_PATTERN,
+		phonenumbers.SECOND_NUMBER_START_PATTERN,
+		phonenumbers.UNWANTED_END_CHAR_PATTERN,
+		phonenumbers.VALID_ALPHA_PHONE_PATTERN,
+		phonenumbers.EXTN_PATTERN,
+		phonenumbers.VALID_PHONE_NUMBER_PATTERN,
+		phonenumbers.NON_DIGITS_PATTERN,
+		phonenumbers.DIGITS_PATTERN,
+		phonenumbers.FIRST_GROUP_PATTERN,
+		phonenumbers.NP_PATTERN,
+		phonenumbers.FG_PATTERN,
+		phonenumbers.CC_PATTERN,
+		phonenumbers.FIRST_GROUP_ONLY_PREFIX_PATTERN,
+		phonenumbers.RFC3966_GLOBAL_NUMBER_DIGITS_PATTERN,
+		phonenumbers.RFC3966_DOMAINNAME_PATTERN,
+	} {
+		lib.patterns = append(lib.patterns, regexp.MustCompile(re.String()))
+	}
+	if len(lib.regions) == 0 || len(lib.metadata) == 0 || len(lib.shortNumbers) == 0 {
+		tb.Fatal("phone library data is incomplete")
+	}
+	return lib
+}
+
+// The benchmark's copy must be what the library loaded, or it measures
+// something else.
+func TestPhoneLibraryInitMatchesLibrary(t *testing.T) {
+	lib := phoneLibraryInit(t)
+	for code, regions := range lib.regions {
+		if !slices.Equal(regions, phonenumbers.GetRegionCodesForCountryCode(code)) {
+			t.Fatalf("calling code %d maps to different regions", code)
+		}
+	}
+	if !slices.Equal(lib.regions[1][:1], []string{"US"}) || len(lib.regions[49]) != 1 || lib.regions[49][0] != "DE" {
+		t.Fatal("the region map was misread")
+	}
+	coll, err := phonenumbers.MetadataCollection()
+	if err != nil || len(coll.GetMetadata()) != len(lib.metadata)+len(lib.nonGeographic) {
+		t.Fatal("the number metadata differs from the library's")
+	}
+	short, err := phonenumbers.ShortNumberMetadataCollection()
+	if err != nil || len(short.GetMetadata()) < len(lib.shortNumbers) {
+		t.Fatal("the short-number metadata differs from the library's")
+	}
+}
+
+// BenchmarkPhoneMetadataLoad is the phone library's start-up cost: the work
+// of its package initialisers (phoneLibraryInit), which every process that
+// links the scrubber pays once, before it serves a request. Metadata patterns
+// that the library compiles lazily on first parse, per region, are not
+// included.
+func BenchmarkPhoneMetadataLoad(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		phoneLibraryInit(b)
+	}
+}
+
+// BenchmarkPhoneMetadataHeap reports the heap that one copy of those
+// structures keeps live; the library keeps its copy for the process lifetime.
+func BenchmarkPhoneMetadataHeap(b *testing.B) {
+	b.ReportAllocs()
+	var retained uint64
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		b.StartTimer()
+		lib := phoneLibraryInit(b)
+		b.StopTimer()
+		runtime.GC()
+		runtime.ReadMemStats(&after)
+		runtime.KeepAlive(lib)
+		if after.HeapAlloc > before.HeapAlloc {
+			retained = after.HeapAlloc - before.HeapAlloc
+		}
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(retained), "retained-B")
 }
 
 // This ordinary test guards the numeric workload even when CI runs no -bench

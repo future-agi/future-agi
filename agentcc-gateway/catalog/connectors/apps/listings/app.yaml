@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: listings
+version: 1.0.0
+name: 'BizForSale: businesses for sale'
+description: Search businesses for sale by type, place and price. Free, no login, read only.
+vendor:
+  name: 'BizForSale: businesses for sale'
+  domains:
+  - bizforsale.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.bizforsale.io/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.bizforsale.io/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

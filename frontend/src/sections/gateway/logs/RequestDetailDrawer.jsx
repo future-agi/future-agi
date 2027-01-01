@@ -40,7 +40,12 @@ import {
 import { GatewayIcon } from "../shell/gateway-icons";
 import { copyText } from "../models/copyText";
 import FeedbackWidget from "../guardrails/FeedbackWidget";
-import { EMPTY, NO_PRICE, isUnpriced } from "../utils/formatters";
+import {
+  EMPTY,
+  ESTIMATED_COST_HINT,
+  isEstimatedCost,
+  unknownCostText,
+} from "../utils/formatters";
 import useRequestDetail from "./hooks/useRequestDetail";
 import {
   AutoRoutingSection,
@@ -56,7 +61,12 @@ import { callEndOf } from "./callEnd";
 import { errorSourceLabel } from "./errorSource";
 import { NO_CHARGE, formatLogCost, noChargeComputed } from "./logCost";
 import RequestTimeline from "./timeline/RequestTimeline";
-import { BILLING_MODES, apiKeyLabel } from "./explorerLabels";
+import {
+  BILLING_MODES,
+  ERROR_CLASSES,
+  apiKeyLabel,
+  labelOf,
+} from "./explorerLabels";
 import { DetailRow, DetailSection } from "../components/frame/DetailRows";
 import EventTime from "../components/EventTime";
 import { formatMs, statusOf } from "./logStatus";
@@ -67,12 +77,7 @@ import MetricStrip from "src/components/metric-strip";
 import { actionName } from "../guardrails/catalog/actions";
 import { ruleLabel } from "../guardrails/catalog/rule-model";
 import { CopyRuleId } from "../guardrails/logs/RuleIdentity";
-import {
-  BILLING_MODE_LABEL,
-  isManagedMode,
-  providerLabel,
-} from "../utils/providerLabel";
-import { providerDisplayName } from "../providers/providerDisplayName";
+import { BILLING_MODE_LABEL, providerLabel } from "../utils/providerLabel";
 import { GatewayContext } from "../context/GatewayContext";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 
@@ -287,8 +292,9 @@ IdentityLinks.propTypes = {
 
 // The timeline already shows each attempt; the full cards (credential,
 // error text, tokens, per-attempt cost) open on request.
-function AttemptDetails({ attempts }) {
+function AttemptDetails({ log }) {
   const [open, setOpen] = useState(false);
+  const { attempts } = log;
   if (!Array.isArray(attempts) || attempts.length === 0) return null;
   return (
     <Box>
@@ -306,14 +312,14 @@ function AttemptDetails({ attempts }) {
       </Button>
       <Collapse in={open} unmountOnExit>
         <Box sx={{ pt: 1 }}>
-          <AttemptsTimeline attempts={attempts} />
+          <AttemptsTimeline attempts={attempts} log={log} />
         </Box>
       </Collapse>
     </Box>
   );
 }
 
-AttemptDetails.propTypes = { attempts: PropTypes.array };
+AttemptDetails.propTypes = { log: PropTypes.object.isRequired };
 
 // A call that ended before its answer finished reads as how it ended, in
 // the same words as its row and timeline (callEnd.js), not as an error
@@ -495,7 +501,7 @@ function OverviewTab({ log }) {
         <>
           <Box>
             <RequestTimeline log={log} />
-            <AttemptDetails attempts={log.attempts} />
+            <AttemptDetails log={log} />
           </Box>
 
           <BillingSection log={log} />
@@ -510,6 +516,15 @@ function OverviewTab({ log }) {
               </DetailRow>
               {/* The auto block shows these itself. */}
               {!isAutoRouted(log) && <PolicyRows routing={log.routing} />}
+              {/* What the Error class filter matches: a request that was
+                  answered can have had a failed attempt too. */}
+              {log.error_classes?.length > 0 && (
+                <DetailRow label="Error class">
+                  {log.error_classes
+                    .map((value) => labelOf(ERROR_CLASSES, value))
+                    .join(", ")}
+                </DetailRow>
+              )}
             </Box>
           </DetailSection>
 
@@ -943,12 +958,7 @@ const RequestDetailDrawer = ({
             )}
             <span>{resolved}</span>
             {log.provider && (
-              <span>
-                ·{" "}
-                {isManagedMode(billingMode)
-                  ? providerLabel(log.provider, billingMode)
-                  : providerDisplayName({ name: log.provider })}
-              </span>
+              <span>· {providerLabel(log.provider, billingMode)}</span>
             )}
             <span>
               · <EventTime value={log.started_at} />
@@ -1077,14 +1087,16 @@ const RequestDetailDrawer = ({
                   key: "cost",
                   label: "Cost",
                   value:
-                    isUnpriced(log) || noChargeComputed(log)
+                    unknownCostText(log) || noChargeComputed(log)
                       ? EMPTY
                       : formatLogCost(log.cost),
-                  hint: isUnpriced(log)
-                    ? NO_PRICE
-                    : noChargeComputed(log)
+                  hint:
+                    unknownCostText(log) ??
+                    (noChargeComputed(log)
                       ? NO_CHARGE
-                      : undefined,
+                      : isEstimatedCost(log)
+                        ? ESTIMATED_COST_HINT
+                        : undefined),
                 },
                 {
                   key: "billing",

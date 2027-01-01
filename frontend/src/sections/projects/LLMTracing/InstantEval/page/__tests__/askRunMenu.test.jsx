@@ -18,6 +18,7 @@ import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { VIEWER_CANT_RUN } from "src/sections/projects/runPermission";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const capabilities = vi.hoisted(() => ({ denied: new Set() }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: http.get, post: http.post },
@@ -28,7 +29,7 @@ vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureDenied: () => false,
+  useFeatureDenied: (feature) => capabilities.denied.has(feature),
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 
@@ -128,6 +129,7 @@ const compactCalls = () =>
   http.get.mock.calls.filter(([, options]) => options?.params?.compact);
 
 beforeEach(() => {
+  capabilities.denied = new Set();
   http.get.mockReset();
   http.post.mockReset();
   http.get.mockResolvedValue(response([], 0));
@@ -149,12 +151,18 @@ describe("the run's menu outside the Insights hub", () => {
 });
 
 describe("Edit as a new question", () => {
-  it("hands the run's questions and unit to the composer", async () => {
+  it("hands the run's questions, unit and scope to the composer", async () => {
     const onEditAsNew = vi.fn();
     renderRun(runOf(), { onEditAsNew });
     openMenu();
     fireEvent.click(item("Edit as a new question"));
-    expect(onEditAsNew).toHaveBeenCalledExactlyOnceWith([QUESTION], "sessions");
+    // The third is the run's scope as a hand-off, so the composer keeps its
+    // date and filters.
+    expect(onEditAsNew).toHaveBeenCalledExactlyOnceWith(
+      [QUESTION],
+      "sessions",
+      expect.objectContaining({ unit: "sessions", window: runOf().window }),
+    );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 });
@@ -248,7 +256,10 @@ describe("Delete", () => {
       onDeleted: vi.fn(),
     });
     openMenu();
-    expect(item("Delete")).toHaveAttribute("aria-disabled", "true");
+    // The item says why, under its name.
+    const off = item(/^Delete/);
+    expect(off).toHaveAttribute("aria-disabled", "true");
+    expect(off).toHaveTextContent("Pause or stop the run first");
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
@@ -301,7 +312,7 @@ describe("Delete", () => {
   });
 });
 
-describe("Explain in Reports", () => {
+describe("Explain in Insights", () => {
   it("opens a report on the No answers of a Yes/No question", async () => {
     http.get.mockImplementation((url, { params }) =>
       Promise.resolve(
@@ -312,7 +323,7 @@ describe("Explain in Reports", () => {
     );
     renderRun(runOf());
     openMenu();
-    await act(async () => fireEvent.click(item("Explain “No” in Reports")));
+    await act(async () => fireEvent.click(item("Explain “No” in Insights")));
     await waitFor(() =>
       expect(handoff().path).toBe("/dashboard/insights/project-1/reports"),
     );
@@ -350,7 +361,7 @@ describe("Explain in Reports", () => {
     };
     renderRun(run);
     openMenu();
-    await act(async () => fireEvent.click(item("Explain “No” in Reports")));
+    await act(async () => fireEvent.click(item("Explain “No” in Insights")));
     await waitFor(() =>
       expect(handoff().path).toBe("/dashboard/insights/project-1/reports"),
     );
@@ -383,9 +394,9 @@ describe("Explain in Reports", () => {
       renderRun(runOf({ questions: [question] }));
       openMenu();
       expect(
-        screen.queryByRole("menuitem", { name: "Explain “No” in Reports" }),
+        screen.queryByRole("menuitem", { name: "Explain “No” in Insights" }),
       ).toBeNull();
-      await act(async () => fireEvent.click(item("Explain “Yes” in Reports")));
+      await act(async () => fireEvent.click(item("Explain “Yes” in Insights")));
       await waitFor(() =>
         expect(handoff().path).toBe("/dashboard/insights/project-1/reports"),
       );
@@ -415,7 +426,7 @@ describe("Explain in Reports", () => {
     };
     renderRun(run);
     openMenu();
-    expect(item("Explain “Refund” in Reports")).toBeInTheDocument();
+    expect(item("Explain “Refund” in Insights")).toBeInTheDocument();
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
@@ -424,10 +435,19 @@ describe("Explain in Reports", () => {
     run.summary = { ...run.summary, counts: { [CONFIG]: { Yes: 53 } } };
     renderRun(run);
     openMenu();
-    expect(item("Explain “No” in Reports")).toHaveAttribute(
+    expect(item("Explain “No” in Insights")).toHaveAttribute(
       "aria-disabled",
       "true",
     );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("opens the hub Reports tab when Insights is denied instead of the legacy observe path", async () => {
+    capabilities.denied = new Set(["insights"]);
+    renderRun(runOf());
+    openMenu();
+    await act(async () => fireEvent.click(item("Explain “No” in Insights")));
+    expect(handoff().path).toBe("/dashboard/insights/project-1/reports");
+    expect(compactCalls()).toHaveLength(0);
   });
 });

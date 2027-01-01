@@ -69,18 +69,37 @@ describe("stepIssues", () => {
     ]);
   });
 
-  it("caps runs at 12", () => {
-    const many = {
-      ...prompt,
-      model: Array.from({ length: 13 }, (_, i) => ({ value: `m${i}` })),
-    };
+  it("compares as many runs as the person adds", () => {
+    const models = (count) =>
+      Array.from({ length: count }, (_, i) => ({ value: `m${i}` }));
     expect(
       configurationIssues({
         name: "x",
         experimentType: "llm",
-        promptConfig: [many],
+        promptConfig: [{ ...prompt, model: models(13) }],
       }),
-    ).toContain("Up to 12 runs per experiment");
+    ).toEqual([]);
+    // Four prompts on four models each.
+    expect(
+      configurationIssues({
+        name: "x",
+        experimentType: "llm",
+        promptConfig: Array.from({ length: 4 }, (_, i) => ({
+          ...prompt,
+          promptId: `p${i}`,
+          model: models(4),
+        })),
+      }),
+    ).toEqual([]);
+    // Two speech models with seven voices each.
+    const voices = Array.from({ length: 7 }, (_, i) => `voice-${i}`);
+    expect(
+      configurationIssues({
+        name: "x",
+        experimentType: "tts",
+        promptConfig: [{ model: models(2).map((m) => ({ ...m, voices })) }],
+      }),
+    ).toEqual([]);
   });
 
   it("names unmapped variables with run letters", () => {
@@ -98,6 +117,27 @@ describe("stepIssues", () => {
         { columns },
       ),
     ).toEqual([]);
+  });
+
+  it("asks for the expected column the server requires, never an optional one", () => {
+    const issuesOf = (config) =>
+      evaluationIssues({ userEvalMetrics: [{ name: "BLEU", config }] });
+    expect(
+      issuesOf({ mapping: { hypothesis: "output", reference: null } }),
+    ).toEqual(["BLEU: choose a column for reference"]);
+    expect(issuesOf({ mapping: { reference: "c1" } })).toEqual([]);
+    expect(
+      issuesOf({
+        optional_keys: ["reference_answer"],
+        mapping: { output: "output", reference_answer: null },
+      }),
+    ).toEqual([]);
+    // Added from the list: the card doesn't know reference_answer is optional.
+    expect(
+      issuesOf({ mapping: { expected: "c1", reference_answer: null } }),
+    ).toEqual([]);
+    // Other inputs are the server's to check.
+    expect(issuesOf({ mapping: { input: null } })).toEqual([]);
   });
 
   it("requires an evaluation and valid settings", () => {

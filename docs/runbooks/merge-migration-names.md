@@ -58,7 +58,7 @@ merge with an explicit name that describes the leaves it joins:
 
 ```bash
 cd futureagi
-python manage.py makemigrations <app> --merge --name merge_<leaf_a>_and_<leaf_b>
+NO_STARTUP_DB_MUTATIONS=false python manage.py makemigrations <app> --merge --name merge_<leaf_a>_and_<leaf_b>
 ```
 
 Use short forms of the two leaf names, for example

@@ -4,10 +4,12 @@ version is production; and whether an environment follows it or is pinned."""
 
 from __future__ import annotations
 
+import re
 import tarfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
@@ -25,8 +27,14 @@ from simulate.models import (
     ProviderCredentials,
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
+from simulate.services.agent_definition import (
+    config_endpoint,
+    pinned_endpoint,
+    same_endpoint,
+)
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
+    chat_transport_of,
     is_chat_endpoint,
     runtime_connection,
 )
@@ -34,6 +42,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    _last_in_production,
     becomes_production,
     bound_environments,
     create_agent_version,
@@ -48,9 +57,11 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     promote_to_production,
     record_hand_move,
+    recorded_at_build,
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    store_endpoint_key,
     stored_choices,
     stored_version_values,
     trigger_label,
@@ -63,8 +74,12 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
-from simulate.services.voice_binding import MARKER, logical
+from simulate.services.voice_binding import CURRENT, MARKER, logical
+from simulate.services.voice_binding_writer import edit_binding
 from tracer.models.observability_provider import ObservabilityProvider
+
+if TYPE_CHECKING:
+    from simulate.services.harness_agent_changes import AgentEdit
 
 logger = structlog.get_logger(__name__)
 
@@ -75,7 +90,7 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 # The provider a connector reads its agent from, when the two names differ.
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
-_CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_CONNECTOR_ALIASES = {"livekit_bridge": "livekit", "http": "chat_endpoint"}
 _FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, "http": SourceKind.PROVIDER}
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
@@ -110,7 +125,10 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
     model: str = "",
+    chat_transport: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """The runtime payload of a connected agent. A chat endpoint's ``chat_transport`` (the
+    checked output of ``chat_transport_config``) is stored in its config beside the url."""
     chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
@@ -122,6 +140,7 @@ def connected_payload(
     elif connector in ("http", "chat_endpoint"):
         config["url"] = target
         config["model"] = model
+        config.update(chat_transport or {})
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
@@ -137,6 +156,28 @@ def connected_payload(
     if not chat:
         payload["call_direction"] = "inbound" if inbound else "outbound"
     return payload
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def connect_kind(fields: Mapping[str, Any]) -> str | None:
+    """The connector an agent with these settings connects through: Vapi or Retell
+    with both an assistant and a key (a Retell agent that is not a voice agent
+    connects as Retell chat), a LiveKit voice agent, or a voice agent reached on its
+    own number; None for any other. The create form and a build recording an older
+    version both ask this."""
+    from simulate.serializers.requests.agent_definition import configured_connector
+    from simulate.services.provider_profile import reads_at_connect
+
+    provider = _text(fields.get("provider"))
+    if reads_at_connect(
+        provider, _text(fields.get("assistant_id")), _text(fields.get("api_key"))
+    ):
+        voice = fields.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
+        return "retell_chat" if provider == "retell" and not voice else provider
+    return configured_connector(fields)
 
 
 def environment_of(
@@ -180,6 +221,10 @@ def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
     )
 
 
+_CHAT_ENDPOINT_URL_REGEX = r"^\s*(?:https?|wss?)://\S"
+_CHAT_ENDPOINT_URL_RE = re.compile(_CHAT_ENDPOINT_URL_REGEX, re.IGNORECASE)
+
+
 def _configured_connector(definition: AgentDefinition) -> str:
     connector = str(definition.provider or "")
     connector = _CONNECTOR_ALIASES.get(connector, connector)
@@ -191,11 +236,17 @@ def _configured_connector(definition: AgentDefinition) -> str:
         and not str(definition.websocket_url or "").strip()
     ):
         return "phone"
+    if (
+        connector == "others"
+        and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        and bool(_CHAT_ENDPOINT_URL_RE.match(str(definition.websocket_url or "")))
+    ):
+        return "chat_endpoint"
     return connector
 
 
 def _first_version_connector(definition: AgentDefinition) -> str:
-    if is_chat_endpoint(
+    if definition.provider == "http" or is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
     ):
         return "http"
@@ -220,6 +271,12 @@ def configured_connector_expression() -> Case:
             & ~Q(websocket_url__regex=r"\S"),
             then=Value("phone"),
         ),
+        When(
+            provider="others",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            websocket_url__iregex=_CHAT_ENDPOINT_URL_REGEX,
+            then=Value("chat_endpoint"),
+        ),
         default=F("provider"),
         output_field=CharField(),
     )
@@ -230,6 +287,15 @@ def _syncs_from_provider(definition: AgentDefinition) -> bool:
 
     connector = str(definition.provider or "")
     return _SYNC_PROVIDERS.get(connector, connector) in PROVIDERS
+
+
+def _change_parent_runtime(
+    parent: AgentVersion | None,
+) -> HarnessAgentVersionRuntime | None:
+    """The parent's side row as a change of the agent reads it: a row a build recorded
+    stands for none, so the change is made as before that build."""
+    runtime = _runtime(parent)
+    return None if recorded_at_build(runtime) else runtime
 
 
 def _parent(definition: AgentDefinition) -> AgentVersion:
@@ -365,7 +431,7 @@ def sync_version(definition: AgentDefinition, *, user: Any = None) -> AgentVersi
     """A version at the branch's current head, or the parent when it is at the head.
     A Vapi or Retell agent syncs from its provider instead."""
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind == SourceKind.PROVIDER:
         return provider_sync(definition, parent, dict(runtime.source or {}), user=user)
     if runtime is None and _syncs_from_provider(definition):
@@ -443,7 +509,7 @@ def version_at_head(
     from simulate.services.harness_versioning.backfill import source_access
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
     parent_stands = trigger == Trigger.PUSH or runtime.preflight_status not in (
@@ -785,7 +851,7 @@ def upload_version(
     from simulate.services.hosted_harness_gateway import _source_object_key
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind not in (
         SourceKind.ARCHIVE,
         SourceKind.GITHUB,
@@ -980,7 +1046,7 @@ def credentials_version(
     )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     livekit_url = secret_values.get("LIVEKIT_URL")
     agent_payload = (
@@ -1005,25 +1071,123 @@ def credentials_version(
     return version
 
 
-def endpoint_version(
-    definition: AgentDefinition, *, user: Any = None
-) -> AgentVersion | None:
-    if not is_chat_endpoint(
-        definition.provider, definition.agent_type, definition.websocket_url
+def _endpoint_parent(
+    definition: AgentDefinition,
+) -> tuple[AgentVersion, HarnessAgentVersionRuntime] | None:
+    if not any(
+        is_chat_endpoint(
+            definition.provider, definition.agent_type, definition.websocket_url, kind
+        )
+        for kind in ("http", "websocket")
     ):
         return None
-    parent = _parent(definition)
-    runtime = _runtime(parent)
-    payload = dict(runtime.agent_payload or {}) if runtime else {}
-    if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+    parent = production_version(definition) or latest_version(definition)
+    if parent is None:
         return None
+    runtime = _change_parent_runtime(parent)
+    payload = (runtime.agent_payload or {}) if runtime else {}
+    if runtime is None or payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+        return None
+    # The URL is checked against the transport the agent was connected with.
+    if not is_chat_endpoint(
+        definition.provider,
+        definition.agent_type,
+        definition.websocket_url,
+        chat_transport_of(payload.get("config") or {}),
+    ):
+        return None
+    return parent, runtime
+
+
+def _endpoint_of(definition: AgentDefinition) -> tuple[str, str, str]:
+    return (
+        str(definition.websocket_url or "").strip(),
+        str(definition.model or "").strip(),
+        str(definition.api_key or "").strip(),
+    )
+
+
+@contextmanager
+def edit_endpoint(
+    definition: AgentDefinition,
+    values: dict[str, Any],
+    submitted: Mapping[str, Any],
+    *,
+    workspace: Any,
+    selection: Any = CURRENT,
+    user: Any = None,
+) -> Iterator[None]:
+    before = _endpoint_of(definition)
+
+    def deferred() -> bool:
+        resolved = _endpoint_parent(definition)
+        if resolved is None:
+            return False
+        after = _endpoint_of(definition)
+        return after != before or pinned_endpoint(resolved[0]) not in ("", after[0])
+
+    with edit_binding(
+        definition,
+        values,
+        submitted,
+        workspace=workspace,
+        selection=selection,
+        defer_version_write=deferred,
+    ):
+        yield
+    if _endpoint_of(definition) != before:
+        endpoint_version(definition, user=user, key_sent="api_key" in values)
+
+
+def _endpoint_awaits_a_version(
+    definition: AgentDefinition, runtime: HarnessAgentVersionRuntime
+) -> bool:
+    """Whether the agent's endpoint URL was changed and production (``runtime``) still
+    has the one before: a passed version waits as a draft until a person makes it
+    production. False when production was moved back by hand: the newest version with
+    the URL started from a production version with it, later than today's."""
+    url = str(definition.websocket_url or "").strip()
+    if _endpoint_parent(definition) is None or url == config_endpoint(
+        runtime.agent_payload
+    ):
+        return False
+    with_url = _versions_of(definition).filter(
+        harness_runtime__agent_payload__config__url=url
+    )
+    newest = with_url.first()
+    return (
+        newest is None
+        or not with_url.filter(
+            id=_last_in_production(newest),
+            version_number__gt=runtime.agent_version.version_number,
+        ).exists()
+    )
+
+
+def endpoint_version(
+    definition: AgentDefinition,
+    *,
+    user: Any = None,
+    key_sent: bool = False,
+    edit: AgentEdit | None = None,
+) -> AgentVersion | None:
+    resolved = _endpoint_parent(definition)
+    if resolved is None:
+        return None
+    parent, runtime = resolved
+    payload = dict(runtime.agent_payload or {})
     config = {
-        **(payload.get("config") or {}),
+        **((edit.config if edit else None) or payload.get("config") or {}),
         "url": str(definition.websocket_url or "").strip(),
         "model": str(definition.model or "").strip(),
     }
     key = str(definition.api_key or "").strip()
-    return create_agent_version(
+    key_dropped = not key and (
+        key_sent
+        or TARGET_API_KEY_ENV in (runtime.credential_names or [])
+        or not same_endpoint(config["url"], config_endpoint(payload))
+    )
+    version = create_agent_version(
         definition,
         parent=parent,
         env=None,
@@ -1034,10 +1198,18 @@ def endpoint_version(
             },
         },
         secret_values={TARGET_API_KEY_ENV: key} if key else None,
-        remove_names=() if key else (TARGET_API_KEY_ENV,),
-        trigger=Trigger.AGENT_PAYLOAD,
+        remove_names=(TARGET_API_KEY_ENV,) if key_dropped else (),
+        prompt=edit.prompt if edit else None,
+        trigger=edit.trigger if edit else Trigger.AGENT_PAYLOAD,
         user=user,
     )
+    if key or key_dropped:
+        store_endpoint_key(version, TARGET_API_KEY_ENV, key)
+    snapshot = version.configuration_snapshot or {}
+    if snapshot.get("websocket_url") != config["url"]:
+        version.configuration_snapshot = {**snapshot, "websocket_url": config["url"]}
+        version.save(update_fields=["configuration_snapshot", "updated_at"])
+    return version
 
 
 def _configured_payload(
@@ -1098,10 +1270,16 @@ def manual_version(
     """A version from an edited prompt or settings, or the parent when they are the
     ones it already has (except when a legacy configured agent has no active runtime
     version yet, in which case an unchanged save backfills one draft)."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its version from there",
+            status_code=409,
+        )
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind in (
         SourceKind.GITHUB,
         SourceKind.ARCHIVE,
@@ -1149,6 +1327,8 @@ def manual_version(
     )
     if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
+    if runtime is not None and _endpoint_awaits_a_version(definition, runtime):
+        return endpoint_version(definition, user=user, edit=edit) or parent
     changes: dict[str, Any] = {}
     if runtime is None:
         changes["source"] = {}
@@ -1670,7 +1850,7 @@ def discard_version(version: AgentVersion) -> None:
                 " first",
                 status_code=409,
             )
-        discard_agent_version(version)
+        discard_agent_version(version, by_environment=None)
         transaction.on_commit(lambda: cancel_agent_version_workflow(str(version.id)))
 
 
@@ -1686,6 +1866,7 @@ def set_environment_policy(
     from simulate.services.harness_versioning.read import (
         environment_agent_definition_id,
     )
+    from simulate.services.harness_versioning.validation import drop_waiting_moves
     from simulate.services.harness_versioning.versions import move_default
     from simulate.services.hosted_harness import agent_version_pickable
 
@@ -1738,9 +1919,14 @@ def set_environment_policy(
                 target.id,
                 expected_default_id=locked.agent_version_id,
                 user=user,
+                may_pin=policy != POLICY_FOLLOW,
             )
         elif policy == POLICY_PINNED:
             record_hand_move(locked, user, locked.agent_version_id)
+            if locked.agent_version_id is not None:
+                drop_waiting_moves(locked, locked.agent_version_id)
+        elif policy == POLICY_FOLLOW and locked.agent_version_id is not None:
+            drop_waiting_moves(locked, locked.agent_version_id)
         logger.info(
             "harness_environment_policy_set",
             environment_id=str(locked.id),
@@ -1776,9 +1962,12 @@ def build_preflight(
     from simulate.services.code_archives import archive_scope_q
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
+        SIMULATION_RUNNER_UNAVAILABLE_CODE,
         VERSION_UNOWNED,
+        connected_agent,
         credential_file_names,
         names_without_values,
+        recordable_at_build,
         stored_rejections,
         values_to_warn_of,
         version_build_refusal,
@@ -1802,8 +1991,32 @@ def build_preflight(
     runtime = _runtime(version)
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
-    if runtime is None:
+    if runtime is None and recordable_at_build(definition, version):
+        # Not blocked: the build's own check decides, and records the version if it
+        # passes. A warning lets the Build dialog send that build.
+        checks.append(
+            {
+                "name": "version",
+                "status": "warning",
+                "message": f"{label} is checked when you build it",
+            }
+        )
+    elif runtime is None:
         check("version", False, unchecked_version_message(definition, label))
+    elif (
+        refusal == VERSION_UNOWNED
+        and recorded_at_build(runtime)
+        and (connected_agent(definition.id) or environment_owned(definition.id))
+    ):
+        # Refused as the build refuses it (``stamp_recorded_build``), whatever the
+        # switch: the agent was connected or made by environments after a build
+        # recorded this version.
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: a build checked it before the agent"
+            " got a version of its own. Build the agent's current version instead",
+        )
     elif refusal == VERSION_UNOWNED:
         check(
             "version",
@@ -1837,7 +2050,21 @@ def build_preflight(
             )
         elif ready:
             version_status = "ok"
-            version_message = f"{label} is ready"
+            preflight_report = (
+                runtime.preflight_report
+                if isinstance(runtime.preflight_report, Mapping)
+                else {}
+            )
+            if (
+                preflight_report.get("skipped")
+                and preflight_report.get("reason") == SIMULATION_RUNNER_UNAVAILABLE_CODE
+            ):
+                version_message = (
+                    f"{label} is ready (preflight check skipped because the "
+                    "simulation_runner worker queue is not enabled on this install)"
+                )
+            else:
+                version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
             version_status = "in_progress"
             version_message = f"{label} is still checking. Wait for the check to pass before building."

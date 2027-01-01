@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import _ from "lodash";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -46,8 +47,9 @@ const samplingRateMarks = [
 
 // Caches that list Observe projects by name: the Tracing list
 // (ObserveListView), the bulk-delete list (ProjectWrapperView) and the header
-// project switcher (useProjectList). Invalidating marks inactive entries
-// stale, so they refetch on their next mount whatever their staleTime.
+// project switcher (useProjectSwitcherPage, key ["project-list", "switcher", ...]).
+// Invalidating marks inactive entries stale, so they refetch on their next
+// mount whatever their staleTime.
 const OBSERVE_PROJECT_LIST_KEYS = [
   ["observe-projects"],
   ["project-observe-list"],
@@ -65,6 +67,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   const canDelete = module === "prototype" || observePermissions.canDelete;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
+  const initialPiiSettings = getProjectPiiSettings(projectDetail);
+
   const {
     control,
     setValue,
@@ -77,9 +81,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       projectName: projectDetail?.name || "",
       samplingRate: getSamplingRatePercent(projectDetail, module),
       samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
-      piiRedactionEnabled: projectDetail?.pii_redaction_enabled ?? false,
-      piiRedactionMode: projectDetail?.pii_redaction_mode ?? "mask_pii",
-      piiCustomRules: projectDetail?.pii_custom_rules ?? [],
+      piiRedactionEnabled: initialPiiSettings.piiRedactionEnabled,
+      piiRedactionMode: initialPiiSettings.piiRedactionMode,
+      piiCustomRules: initialPiiSettings.piiCustomRules,
     },
     resolver: zodResolver(projectSchema),
     mode: "onChange",
@@ -145,12 +149,14 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       payload.sampling_contact_attribute = data.samplingContactAttribute || "";
       payload.pii_redaction_enabled = data.piiRedactionEnabled;
       payload.pii_redaction_mode = data.piiRedactionMode;
-      const customRules = data.piiCustomRules ?? [];
-      // Send an empty list only when clearing rules the project already had.
-      if (customRules.length || projectDetail.pii_custom_rules?.length) {
-        payload.pii_custom_rules = customRules.map(
-          ({ name, regex, replacement }) => ({ name, regex, replacement }),
-        );
+      const customRules = toRulePayload(data.piiCustomRules);
+      const existingCustomRules = toRulePayload(
+        getProjectPiiSettings(projectDetail).piiCustomRules,
+      );
+      // Send the rules only when they changed: a server that cannot check
+      // rules refuses them, and the other settings must still save.
+      if (!_.isEqual(customRules, existingCustomRules)) {
+        payload.pii_custom_rules = customRules;
       }
     }
     updateProject(payload);
@@ -158,20 +164,20 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
 
   useEffect(() => {
     if (projectDetail) {
+      const piiSettings = getProjectPiiSettings(projectDetail);
       reset({
         projectName: projectDetail.name || "",
         samplingRate: getSamplingRatePercent(projectDetail, module),
         samplingContactAttribute:
           projectDetail?.sampling_contact_attribute || "",
-        piiRedactionEnabled: projectDetail.pii_redaction_enabled ?? false,
-        piiRedactionMode: projectDetail.pii_redaction_mode ?? "mask_pii",
-        piiCustomRules: projectDetail.pii_custom_rules ?? [],
+        piiRedactionEnabled: piiSettings.piiRedactionEnabled,
+        piiRedactionMode: piiSettings.piiRedactionMode,
+        piiCustomRules: piiSettings.piiCustomRules,
       });
     }
   }, [module, projectDetail, reset]);
 
   const handleDeleteClick = () => {
-    handleClose();
     setDeleteDialogOpen(true);
   };
 
@@ -185,7 +191,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   return (
     <>
       <ClosableDialog
-        open={open}
+        open={open && !deleteDialogOpen}
         onClose={handleClose}
         fullWidth
         aria-labelledby="configure-dialog-title"
@@ -237,6 +243,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               margin="normal"
               fullWidth
               helperText={errors.projectName?.message || renameWarning}
+              FormHelperTextProps={{ sx: { overflowWrap: "anywhere" } }}
               isSpinnerField={false}
               fieldType="text"
             />
@@ -303,7 +310,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                 <Typography typography="s2_1" color="text.secondary">
                   Applies to newly ingested traces only. Existing traces are
                   unchanged. Mask PII replaces detected personal information;
-                  hide inputs and outputs replaces their content with [hidden].
+                  hide inputs and outputs replaces their content with [hidden:
+                  io].
                 </Typography>
                 <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
                   <CustomPiiRulesField
@@ -537,7 +545,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       {canDelete && (
         <DeleteProject
           open={deleteDialogOpen}
-          onClose={() => setDeleteDialogOpen(false)}
+          onClose={() => {
+            setDeleteDialogOpen(false);
+            handleClose();
+          }}
           projectId={projectDetail?.id}
           projectName={projectDetail?.name}
           projectType={module === "observe" ? "observe" : "experiment"}
@@ -558,9 +569,33 @@ ConfigureProject.propTypes = {
   module: PropTypes.oneOf(["prototype", "observe"]),
 };
 
+function toRulePayload(rules) {
+  return (rules ?? []).map(({ name, regex, replacement }) => ({
+    name,
+    regex,
+    replacement,
+  }));
+}
+
 export function getSamplingRatePercent(projectDetail, module) {
   if (projectDetail == null) {
     return module === "observe" ? 0 : undefined;
   }
   return Math.round(projectDetail.sampling_rate * 10000) / 100;
+}
+
+export function getProjectPiiSettings(projectDetail) {
+  const metadata = projectDetail?.metadata;
+  return {
+    piiRedactionEnabled:
+      projectDetail?.pii_redaction_enabled ??
+      metadata?.pii_redaction_enabled ??
+      false,
+    piiRedactionMode:
+      projectDetail?.pii_redaction_mode ??
+      metadata?.pii_redaction_mode ??
+      "mask_pii",
+    piiCustomRules:
+      projectDetail?.pii_custom_rules ?? metadata?.pii_custom_rules ?? [],
+  };
 }

@@ -28,6 +28,23 @@ def _unix_microseconds(value: datetime) -> int:
     return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
+def filter_value_microseconds(value: Any) -> Any:
+    """A datetime filter value (or list) as UTC unix microseconds; naive = UTC.
+
+    Parses with ``_parse_dt`` (the Timestamp filter's parser). Raises
+    ``ValueError``/``OverflowError`` on a bad value so callers can fail closed.
+    """
+
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        return [filter_value_microseconds(item) for item in value]
+    instant = _parse_dt(value)
+    if instant is None:
+        raise ValueError(f"Invalid datetime filter value: {value!r}")
+    return _unix_microseconds(instant)
+
+
 def _utc_isoformat(value: datetime) -> str:
     """Serialize a ClickHouse timestamp with an explicit UTC offset."""
 
@@ -53,17 +70,23 @@ def exact_datetime_bound_sql(params: dict[str, Any], name: str) -> str:
     this module's ``datetime`` name with a subclass whose ``utcnow`` returns
     plain ``datetime`` instances; ``date`` and ``time`` values keep the
     historical text.
+
+    A builder can render the same name again with a new value (successive span
+    partitions share one params dict), so the binding is recomputed on every
+    call: a whole-second value drops ``<name>_exact_us`` left by an earlier
+    sub-second one.
     """
 
     value = params[name]
+    exact_name = f"{name}_exact_us"
     if (
         getattr(value, "microsecond", 0)
         and hasattr(value, "year")
         and hasattr(value, "hour")
     ):
-        exact_name = f"{name}_exact_us"
         params[exact_name] = _unix_microseconds(value)
         return f"fromUnixTimestamp64Micro(%({exact_name})s, 'UTC')"
+    params.pop(exact_name, None)
     return f"%({name})s"
 
 
@@ -101,6 +124,66 @@ def filtered_window_statement(
     if any(not BaseQueryBuilder.is_datetime_filter(item) for item in filters):
         query = exact_datetime_bounds_in_sql(query, params, bounds)
     return query, params
+
+
+# The sort key of ``spans`` without ``service_name``: the part of it that
+# ``proj_root_spans`` holds.
+_SPAN_IDENTITY = "project_id, observation_type, toStartOfHour(start_time), trace_id, id"
+
+
+def undeleted_rows_sql(table: str, project_sql: str, *, roots: bool) -> str:
+    """An ``AND`` for a live-rows scan of the ``start_date``/``end_date``
+    window: leave out the rows of a span whose newest version is deleted.
+
+    ``spans`` is a ReplacingMergeTree. Until its parts merge, a deleted span
+    still has the rows it had before, and ``is_deleted = 0`` alone brings them
+    back. Deleted spans are few, so the window's tombstones are looked up first
+    (a tombstone copies its span) and only the spans they name have their
+    versions compared, by the whole sort key. A span sent again after it was
+    deleted has a newer live version and stays. The key holds the hour of
+    ``start_time``, so both lookups reach an hour past the window.
+
+    The first test is a scalar, so that with no tombstone in the window
+    ClickHouse can fold the whole predicate to a constant and read no more
+    columns than without it. ``roots`` reads the tombstones of root spans only
+    (one given a parent before its deletion is not found), and keeps to columns
+    ``proj_root_spans`` holds, so a scan it serves can still use it. A root
+    scan counts traces, so a span that stays keeps every live row with its
+    newest start: one that has moved past the window's edge since is not read
+    at its old start. Otherwise a span keeps only its newest row, and counts
+    once.
+    """
+    window = """start_time >= %(start_date)s - INTERVAL 1 HOUR
+                AND start_time < %(end_date)s + INTERVAL 1 HOUR"""
+    root_only = (
+        "\n                AND (parent_span_id IS NULL OR parent_span_id = '')"
+        if roots
+        else ""
+    )
+    tombstones = f"""FROM {table}
+              WHERE {project_sql}
+                AND is_deleted = 1{root_only}
+                AND {window}"""
+    if roots:
+        row = f"{_SPAN_IDENTITY}, start_time"
+        newest = f"{_SPAN_IDENTITY}, argMax(start_time, _peerdb_version)"
+    else:
+        row = f"{_SPAN_IDENTITY}, service_name, _peerdb_version"
+        newest = f"{_SPAN_IDENTITY}, service_name, max(_peerdb_version)"
+    return f"""
+          AND (
+              (SELECT count() FROM (SELECT 1 {tombstones} LIMIT 1)) = 0
+              OR ({_SPAN_IDENTITY}) NOT IN (SELECT {_SPAN_IDENTITY} {tombstones})
+              OR ({row}) IN (
+                  SELECT {newest}
+                  FROM {table}
+                  WHERE {project_sql}
+                    AND {window}
+                    AND ({_SPAN_IDENTITY}) IN (SELECT {_SPAN_IDENTITY} {tombstones})
+                  GROUP BY {_SPAN_IDENTITY}, service_name
+                  HAVING argMax(is_deleted, _peerdb_version) = 0
+              )
+          )"""
 
 
 @dataclass(frozen=True)
@@ -156,6 +239,18 @@ def _parse_dt(val: Any) -> datetime | None:
             except ValueError:
                 continue
     return None
+
+
+_COARSE_INTERVALS = frozenset({"week", "month", "year"})
+
+
+def long_window_interval(interval: str, start: datetime, end: datetime) -> str:
+    """Use weekly buckets past the long-window limit unless already coarser."""
+    if interval not in _COARSE_INTERVALS and end - start > timedelta(
+        days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
+    ):
+        return "week"
+    return interval
 
 
 class BaseQueryBuilder(ABC):
@@ -689,13 +784,14 @@ class BaseQueryBuilder(ABC):
         end_date: datetime,
         interval: str,
     ) -> Generator[datetime, None, None]:
-        """Yield normalized timestamps from *start_date* to *end_date*."""
+        """Yield the buckets of the window from *start_date* up to, not
+        including, *end_date*; one where both are the same instant."""
         interval = interval.lower()
-        current = BaseQueryBuilder._normalize_timestamp(start_date, interval)
+        current = first = BaseQueryBuilder._normalize_timestamp(start_date, interval)
         if end_date.tzinfo:
             end_date = end_date.astimezone(UTC).replace(tzinfo=None)
 
-        while current <= end_date:
+        while current < end_date or current == first == end_date:
             yield current
             if interval == "minute":
                 current += timedelta(minutes=1)
@@ -723,11 +819,14 @@ class BaseQueryBuilder(ABC):
         start_date: datetime,
         end_date: datetime,
         value_keys: list[str] | None = None,
+        fill: int | None = 0,
     ) -> list[dict[str, Any]]:
         """Convert ClickHouse result rows to time-series format with zero-fill.
 
         The first column is assumed to be the time bucket.  Remaining columns
-        become value fields.  Missing time buckets are filled with zeros.
+        become value fields.  Missing time buckets are filled with ``fill``:
+        zeros for counts and sums, ``None`` where the series is an average, as
+        that of nothing is not 0.
 
         Args:
             rows: Raw rows from ClickHouse.
@@ -741,7 +840,7 @@ class BaseQueryBuilder(ABC):
 
         Returns:
             A list of dicts with ``"timestamp"`` and value fields, sorted
-            chronologically with gaps zero-filled.
+            chronologically with gaps filled.
         """
         if value_keys is None:
             value_keys = columns[1:] if len(columns) > 1 else []
@@ -759,13 +858,18 @@ class BaseQueryBuilder(ABC):
             if ts is None:
                 continue
             normalized = self._normalize_timestamp(ts, interval)
-            point = {"timestamp": _utc_isoformat(normalized)}
+            point: dict[str, Any] = {"timestamp": _utc_isoformat(normalized)}
             for i, col in enumerate(columns[1:], start=1):
                 if isinstance(row, dict):
                     val = row.get(col, 0)
                 else:
                     val = row[i] if i < len(row) else 0
-                point[col] = round(val, 9) if isinstance(val, float) else (val or 0)
+                if val is None:
+                    point[col] = fill
+                elif isinstance(val, float):
+                    point[col] = round(val, 9)
+                else:
+                    point[col] = val or 0
             existing[normalized] = point
 
         # Generate full timestamp range and fill gaps
@@ -774,9 +878,9 @@ class BaseQueryBuilder(ABC):
             if ts in existing:
                 result.append(existing[ts])
             else:
-                zero_point: dict[str, Any] = {"timestamp": _utc_isoformat(ts)}
+                empty_point: dict[str, Any] = {"timestamp": _utc_isoformat(ts)}
                 for key in value_keys:
-                    zero_point[key] = 0
-                result.append(zero_point)
+                    empty_point[key] = fill
+                result.append(empty_point)
 
         return result

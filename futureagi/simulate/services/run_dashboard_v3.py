@@ -39,7 +39,7 @@ from simulate.services.run_dashboard_v3_distributions import (
 from simulate.services.run_results_v3_expressions import (
     PercentileCont,
     _json_text,
-    _safe_json_float,
+    safe_json_float,
 )
 from simulate.services.run_results_v3_queries import FacetCount, _value_facets
 from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
@@ -655,8 +655,8 @@ def build_run_dashboard(
     values = queryset.annotate(
         **{
             f"slo_{key}": Coalesce(
-                _safe_json_float("customer_latency_metrics", "systemMetrics", key),
-                _safe_json_float("customer_latency_metrics", key),
+                safe_json_float("customer_latency_metrics", "systemMetrics", key),
+                safe_json_float("customer_latency_metrics", key),
             )
             for key in slos
         }

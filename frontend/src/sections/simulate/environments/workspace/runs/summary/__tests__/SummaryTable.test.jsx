@@ -42,6 +42,38 @@ describe("SummaryTable Pass column", () => {
     expect(passCell("Run 3")).toHaveTextContent(format(66.67, "percent"));
     expect(passCell("Run 3")).not.toHaveTextContent("66.67");
   });
+
+  it("shows the measured denominator inline when passMeasured is positive", () => {
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "a",
+            label: "Run 2",
+            status: "failed",
+            tasks: 40,
+            passRate: 75.76,
+            passPassed: 25,
+            passMeasured: 33,
+          },
+          {
+            id: "b",
+            label: "Run 1",
+            status: "failed",
+            tasks: 10,
+            passRate: 80,
+            passPassed: 0,
+            passMeasured: 0,
+          },
+        ]}
+      />,
+    );
+    expect(passCell("Run 2")).toHaveTextContent(format(75.76, "percent"));
+    expect(passCell("Run 2")).toHaveTextContent("25/33");
+    expect(passCell("Run 1")).toHaveTextContent("80%");
+    expect(passCell("Run 1")).not.toHaveTextContent("0/0");
+  });
 });
 
 describe("SummaryTable changes against the baseline run", () => {
@@ -328,4 +360,88 @@ it("keeps a failed adaptation inspectable and links recovery to its composed env
       "cell",
     )[5],
   ).toHaveTextContent("-");
+});
+
+describe("SummaryTable Tokens and Cost columns", () => {
+  const cellsFor = (label) =>
+    within(screen.getByText(label).closest("tr")).getAllByRole("cell");
+
+  it("renders formatted tokens and credit totals matching Run Detail, falling back to - only when null or unavailable", async () => {
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          buildSummaryRow({
+            id: "r3",
+            label: "Run 3",
+            status: "passed",
+            passRate: 100,
+            tokens: 1069,
+            cost: {
+              credits: 0.05,
+              basis: "list_rate",
+              state: "final",
+              reason: null,
+            },
+          }),
+          buildSummaryRow({
+            id: "r2",
+            label: "Run 2",
+            status: "running",
+            passRate: null,
+            tokens: 0,
+            cost: {
+              credits: 1,
+              basis: "list_rate",
+              state: "provisional",
+              reason: null,
+            },
+          }),
+          buildSummaryRow({
+            id: "r1",
+            label: "Run 1",
+            status: "cancelled",
+            passRate: null,
+            tokens: null,
+            cost: {
+              credits: null,
+              basis: "list_rate",
+              state: "final",
+              reason: "billing_off",
+            },
+          }),
+          buildSummaryRow({
+            id: "r0",
+            label: "Run 0",
+            status: "failed",
+            passRate: null,
+            tokens: null,
+            cost: null,
+          }),
+        ]}
+      />,
+    );
+
+    // Without scenario columns: Run(0), Status(1), Scenarios(2), Trials(3), Simulations(4), Pass(5), Duration(6), Tokens(7), Cost(8)
+    const run3 = cellsFor("Run 3");
+    expect(run3[7]).toHaveTextContent("1,069");
+    expect(run3[8]).toHaveTextContent("0.05 credits");
+
+    fireEvent.mouseOver(within(run3[8]).getByText("0.05 credits"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Final · standard rates",
+    );
+
+    const run2 = cellsFor("Run 2");
+    expect(run2[7]).toHaveTextContent("0");
+    expect(run2[8]).toHaveTextContent("1 credit");
+
+    const run1 = cellsFor("Run 1");
+    expect(run1[7]).toHaveTextContent("-");
+    expect(run1[8]).toHaveTextContent("-");
+
+    const run0 = cellsFor("Run 0");
+    expect(run0[7]).toHaveTextContent("-");
+    expect(run0[8]).toHaveTextContent("-");
+  });
 });

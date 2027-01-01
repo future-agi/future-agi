@@ -177,7 +177,8 @@ def test_standalone_app_service_contract() -> None:
     assert "FI_EMBEDDED_TEMPORAL_WORKER" not in env
     assert "code-executor:127.0.0.1" not in app.get("extra_hosts", [])
     assert env["CODE_EXECUTOR_URL"] == "${CODE_EXECUTOR_URL:-http://code-executor:8060}"
-    assert app["stop_grace_period"] == "60s"
+    # Standalone app allows time for the gateway and other supervised programs to stop.
+    assert app["stop_grace_period"] == "260s"
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
     assert "app-data:/data" in app["volumes"]
@@ -957,12 +958,28 @@ STANDALONE_OWN_BACKEND_ENV = {
     "FUTURE_AGI_VERSION": (
         "Standalone pins its default tag to the release manifest version"
     ),
+    "SECRET_KEY": (
+        "Standalone uses its local default; Distributed leaves SECRET_KEY "
+        "unset and generates a persistent key on secrets-data via SECRET_KEY_FILE"
+    ),
 }
 
 
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
+    "AGENTCC_BILLING_REDIS_REQUIRED": (
+        "Distributed-only dedicated billing Redis enforcement; Standalone runs a single "
+        "co-located gateway against the bundled Redis"
+    ),
+    "AGENTCC_BILLING_REDIS_URL": (
+        "Distributed-only billing/gateway Redis URL for settlement drain and revocation "
+        "checks; Standalone runs a single co-located gateway on the bundled Redis"
+    ),
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
+    "SECRET_KEY_FILE": (
+        "Distributed shares a generated SECRET_KEY across backend/worker "
+        "containers via the secrets-data volume"
+    ),
 }
 
 
@@ -1015,7 +1032,8 @@ def test_every_distributed_backend_probes_the_collector_on_the_network() -> None
         for name, service in services.items()
         if "env_file" in service and "PG_HOST" in (service.get("environment") or {})
     ]
-    assert {"backend", "worker", "worker-default", "serving"} <= set(backends)
+    assert {"backend", "worker", "worker-default"} <= set(backends)
+    assert "serving" not in backends
     for name in backends:
         env = services[name]["environment"]
         assert env["FI_COLLECTOR_HOST"] == "fi-collector", name
@@ -1035,6 +1053,28 @@ def test_the_ui_calls_the_api_on_backend_port_by_default() -> None:
         text = re.sub(r"!(override|reset)\b", "", (ROOT / overlay).read_text("utf-8"))
         frontend = yaml.safe_load(text)["services"]["frontend"]
         assert frontend["environment"]["VITE_HOST_API"] == default, overlay
+
+
+def test_distributed_passes_the_omega_console_switches_to_the_ui() -> None:
+    """The service has no env_file: a switch it does not name stays in .env."""
+    frontend = _compose(DISTRIBUTED_COMPOSE)["services"]["frontend"]
+    assert "env_file" not in frontend
+    for name in (
+        "VITE_OMEGA_CONSOLE",
+        "VITE_OMEGA_CONSOLE_URL",
+        "VITE_OMEGA_CONSOLE_SKILLS",
+    ):
+        assert frontend["environment"][name] == f"${{{name}:-}}"
+
+
+@pytest.mark.parametrize(
+    "file", ["docker-compose.distributed.yml", "docker-compose.frontend.yml"]
+)
+def test_the_ui_container_listens_on_the_port_compose_publishes(file) -> None:
+    """A UI image v1.60 to v1.68 selected by FRONTEND_VERSION listens on 80."""
+    frontend = _compose(ROOT / file)["services"]["frontend"]
+    published = [str(port).rsplit(":", 1)[1] for port in frontend["ports"]]
+    assert published == [frontend["environment"]["FRONTEND_HTTP_PORT"]]
 
 
 @pytest.mark.parametrize(

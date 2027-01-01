@@ -1,8 +1,7 @@
-"""The Insights hub's server switch. A self-hosted install reads the
-INSIGHTS_HUB setting and never asks PostHog; a hosted one reads the
-insightsHub flag for the organization's group and ignores the setting.
-Anything that cannot be decided reads as off: no organization, PostHog not
-configured, a flag call that fails or a flag with no value.
+"""The Insights hub's server switch.
+
+On by default everywhere (Cloud and self-hosted), independent of PostHog.
+Set ``INSIGHTS_HUB=off`` to disable it; missing organizations always read off.
 """
 
 import json
@@ -18,7 +17,6 @@ from tracer.services.insights_hub import gate
 
 ORGANIZATION = SimpleNamespace(pk="org-1")
 USER = SimpleNamespace(pk="user-1")
-GROUP = {"organization": "org-1"}
 
 
 def _flag(monkeypatch, answer):
@@ -33,62 +31,34 @@ def _flag(monkeypatch, answer):
     return asked
 
 
+@pytest.mark.parametrize("deployment", ["", "DEV", "US", " eu "])
 @pytest.mark.parametrize("on", [True, False])
-def test_a_self_hosted_install_reads_the_setting_and_never_asks(
-    on, settings, monkeypatch
+def test_every_deployment_follows_the_setting_and_never_asks_posthog(
+    deployment, on, settings, monkeypatch
 ):
-    settings.CLOUD_DEPLOYMENT = ""
+    settings.CLOUD_DEPLOYMENT = deployment
     settings.INSIGHTS_HUB = on
-    # The flag says the opposite, so only the setting can decide.
     asked = _flag(monkeypatch, not on)
     assert gate.enabled_for(ORGANIZATION, USER) is on
     assert asked == []
 
 
-@pytest.mark.parametrize("deployment", ["DEV", "US", " eu "])
-def test_a_hosted_deployment_asks_for_the_organizations_group(
-    deployment, settings, monkeypatch
-):
-    settings.CLOUD_DEPLOYMENT = deployment
-    settings.INSIGHTS_HUB = False
-    asked = _flag(monkeypatch, True)
+def test_without_the_setting_it_defaults_to_on(settings):
+    del settings.INSIGHTS_HUB
     assert gate.enabled_for(ORGANIZATION, USER) is True
-    assert asked == [("insightsHub", "user-1", GROUP)]
 
 
-def test_without_a_user_the_flag_is_asked_for_the_organization(settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.INSIGHTS_HUB = False
-    asked = _flag(monkeypatch, True)
-    assert gate.enabled_for(ORGANIZATION) is True
-    assert asked == [("insightsHub", "org-1", GROUP)]
-
-
-@pytest.mark.parametrize("answer", [False, None])
-def test_a_hosted_deployment_ignores_the_setting(answer, settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.INSIGHTS_HUB = True
-    asked = _flag(monkeypatch, answer)
-    assert gate.enabled_for(ORGANIZATION, USER) is False
-    assert asked
-
-
-def test_a_hosted_deployment_without_posthog_is_off(settings, monkeypatch):
+def test_hosted_stays_on_without_posthog_or_when_posthog_raises(settings, monkeypatch):
     settings.CLOUD_DEPLOYMENT = "DEV"
     settings.INSIGHTS_HUB = True
     monkeypatch.setattr(posthog_tracker, "client", None)
-    assert gate.enabled_for(ORGANIZATION, USER) is False
-
-
-def test_a_flag_call_that_fails_is_off(settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.INSIGHTS_HUB = True
+    assert gate.enabled_for(ORGANIZATION, USER) is True
 
     def unreachable(*args, **kwargs):
         raise RuntimeError("flag service unreachable")
 
     monkeypatch.setattr(posthog_tracker, "is_feature_enabled", unreachable)
-    assert gate.enabled_for(ORGANIZATION, USER) is False
+    assert gate.enabled_for(ORGANIZATION, USER) is True
 
 
 @pytest.mark.parametrize("deployment", ["", "DEV"])
@@ -133,7 +103,9 @@ def _setting_with(value):
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def test_the_setting_is_off_unless_turned_on():
-    assert _setting_with(None) is False
+def test_the_setting_is_on_by_default_unless_turned_off():
+    assert _setting_with(None) is True
+    assert _setting_with("") is True
     assert _setting_with(" On ") is True
+    assert _setting_with("off") is False
     assert _setting_with("yes") is False

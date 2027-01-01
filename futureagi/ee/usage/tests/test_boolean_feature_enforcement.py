@@ -451,37 +451,34 @@ class TestBooleanFeatureEnforcement:
         assert response.status_code == 403
         mock_check.assert_called_once_with("org-1", "has_agreement_metrics")
 
+    @pytest.mark.django_db
     @patch("tfc.ee_gating.check_ee_feature")
-    def test_data_masking_blocked_when_not_allowed(self, mock_check):
+    def test_data_masking_blocked_when_not_allowed(
+        self, mock_check, organization, user
+    ):
         mock_check.side_effect = FeatureUnavailable(
             "data_masking", detail="Data masking requires Enterprise plan"
         )
 
+        from agentcc.models import AgentccOrgConfig
         from agentcc.views.org_config import AgentccOrgConfigViewSet
 
-        view = AgentccOrgConfigViewSet()
-        view._gm = MagicMock()
-        view._gm.forbidden_response.return_value = MagicMock(status_code=403)
-        view._gm.bad_request.return_value = MagicMock(status_code=400)
-
+        # The gate reads the version about to become active, so the save is real.
         request = MagicMock()
-        request.user.organization.id = "org-1"
-        request.organization = request.user.organization
-        request.data = {"privacy": {"masking": {"enabled": True}}}
+        request.user = user
+        request.organization = organization
+        request.data = {"privacy": {"enabled": True, "mode": "full"}}
 
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {
-                "privacy": {"masking": {"enabled": True}}
-            }
-            with pytest.raises(FeatureUnavailable, match="Data masking"):
-                view.create(request)
+        with pytest.raises(FeatureUnavailable, match="Data masking"):
+            AgentccOrgConfigViewSet().create(request)
 
+        mock_check.assert_called_once()
         feature_arg = mock_check.call_args.args[0]
         assert getattr(feature_arg, "value", feature_arg) == "data_masking"
-        assert mock_check.call_args.kwargs["org_id"] == "org-1"
+        assert mock_check.call_args.kwargs["org_id"] == str(organization.id)
+        assert not AgentccOrgConfig.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
 
     @patch("tfc.ee_gating.check_ee_can_create")
     def test_gateway_webhooks_blocked_when_limit_reached(self, mock_can_create):

@@ -218,11 +218,33 @@ describe("useEnvironmentStatusSocket", () => {
     act(() => socket.open());
     expect(result.current.connected).toBe(true);
 
-    // Socket up => no polling even while active.
+    // Socket up => no polling even while active (default, no connectedPollMs).
     expect(
       result.current.fallbackRefetchInterval(
         { state: { dataUpdateCount: 1, data: { stage: "running" } } },
         { active: true, baseMs: 5000 },
+      ),
+    ).toBe(false);
+
+    // Optional connectedPollMs enables low-frequency safety polling only while active and visible.
+    expect(
+      result.current.fallbackRefetchInterval(
+        { state: { dataUpdateCount: 1, data: { stage: "running" } } },
+        { active: true, baseMs: 5000, connectedPollMs: 10_000 },
+      ),
+    ).toBe(10_000);
+    // Floor enforced at MIN_FALLBACK_POLL_MS.
+    expect(
+      result.current.fallbackRefetchInterval(
+        { state: { dataUpdateCount: 1, data: { stage: "running" } } },
+        { active: true, baseMs: 5000, connectedPollMs: 1_000 },
+      ),
+    ).toBe(MIN_FALLBACK_POLL_MS);
+    // Stops immediately when inactive.
+    expect(
+      result.current.fallbackRefetchInterval(
+        { state: { dataUpdateCount: 2, data: { stage: "completed" } } },
+        { active: false, baseMs: 5000, connectedPollMs: 10_000 },
       ),
     ).toBe(false);
 
@@ -280,6 +302,76 @@ describe("useEnvironmentStatusSocket", () => {
         state: "completed",
       }),
     });
+  });
+
+  it("invalidates a shared key once per event however many hooks hold it", () => {
+    const jobEvent = {
+      type: "environment_update",
+      data: {
+        resource: ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB,
+        organization_id: "org-1",
+        workspace_id: "ws-1",
+        job_id: "job-1",
+        environment_id: "job-1",
+        state: "running",
+      },
+    };
+    const first = vi.fn();
+    const second = vi.fn();
+    const other = vi.fn();
+    const hold = (onInvalidate: () => void, key: string) =>
+      renderHook(() =>
+        useEnvironmentStatusSocket({
+          dedupeKey: ["harness-job", key],
+          onInvalidate,
+        }),
+      );
+    const leader = hold(first, "job-1");
+    hold(second, "job-1");
+    hold(other, "job-2");
+    act(() => FakeWebSocket.instances[0].open());
+
+    act(() => {
+      FakeWebSocket.instances[0].emitMessage(jobEvent);
+      vi.advanceTimersByTime(250);
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledTimes(1);
+
+    leader.unmount();
+    act(() => {
+      FakeWebSocket.instances[0].emitMessage(jobEvent);
+      vi.advanceTimersByTime(250);
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(other).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps every hook invalidating when none passes a shared key", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    renderHook(() => useEnvironmentStatusSocket({ onInvalidate: first }));
+    renderHook(() => useEnvironmentStatusSocket({ onInvalidate: second }));
+    act(() => FakeWebSocket.instances[0].open());
+
+    act(() => {
+      FakeWebSocket.instances[0].emitMessage({
+        type: "environment_update",
+        data: {
+          resource: ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB,
+          organization_id: "org-1",
+          workspace_id: "ws-1",
+          job_id: "job-1",
+          environment_id: "job-1",
+          state: "running",
+        },
+      });
+      vi.advanceTimersByTime(250);
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to >= 5s polling with backoff while socket is disconnected", () => {

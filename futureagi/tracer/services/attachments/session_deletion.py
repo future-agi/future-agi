@@ -7,12 +7,13 @@ No PG Trace is synthesized for collector data.
 
 from uuid import UUID
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F
 from django.utils import timezone
 
 from tracer.models.attachment import AttachmentOccurrence, AttachmentScope
 from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+from tracer.services.postgres_read_policy import application_postgres_reads
 
 BATCH = 100
 # Deleted-session ids one read may exclude. The driver inlines a bound list
@@ -61,6 +62,54 @@ def recent_deleted_overlay_session_ids(project_id, limit=EXCLUDED_SESSIONS_LIMIT
         F("deleted_at").desc(nulls_last=True), "trace_session_id"
     ).values_list("trace_session_id", flat=True)
     return [str(UUID(str(value))) for value in newest[: max(0, int(limit))]]
+
+
+def recent_deleted_pg_session_ids(project_id, limit=EXCLUDED_SESSIONS_LIMIT):
+    """The project's deleted Postgres session ids, newest deletion first.
+
+    The other half of ``recent_deleted_overlay_session_ids``, for the same
+    read: a session with a Postgres row is marked there, not in the overlay.
+    At most ``limit`` ids; no remap group is widened.
+    """
+    markers = TraceSession._base_manager.using("default").filter(
+        project_id=project_id, deleted=True
+    )
+    newest = markers.order_by(F("deleted_at").desc(nulls_last=True), "id")
+    ids = newest.values_list("id", flat=True)[: max(0, int(limit))]
+    return [str(value) for value in ids]
+
+
+def deleted_survivor_ids(project_ids, session_ids, *, deadline=None) -> set[str]:
+    """The ids among ``session_ids`` whose session was deleted.
+
+    For a picker over the curated ``trace_sessions`` rows, which cannot tell:
+    a Postgres session delete never marks its row there, and a collector
+    session that gets one more span is written live again. ``session_ids`` are
+    survivor ids, as the pickers return them. Both deletion markers are kept
+    under that id, so no remap group is read. ``deadline`` is checked before
+    each read.
+    """
+    ids = {str(UUID(str(value))) for value in session_ids if value}
+    if not ids:
+        return set()
+    projects = list(project_ids)
+    with application_postgres_reads(
+        connection=connection,
+        atomic=transaction.atomic,
+        check_request=deadline.remaining_ms if deadline is not None else None,
+        read_only=True,
+    ):
+        overlays = list(
+            TraceSessionOverlay._base_manager.using("default")
+            .filter(trace_session_id__in=ids, project_id__in=projects, deleted=True)
+            .values_list("trace_session_id", flat=True)
+        )
+        sessions = list(
+            TraceSession._base_manager.using("default")
+            .filter(id__in=ids, project_id__in=projects, deleted=True)
+            .values_list("id", flat=True)
+        )
+    return {str(value) for value in (*overlays, *sessions)}
 
 
 def session_deleted(project_id, session_id):

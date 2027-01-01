@@ -50,10 +50,6 @@ from simulate.types import (
 from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_TEXT,
-    unavailable_sides,
-)
 
 logger = structlog.get_logger(__name__)
 
@@ -73,14 +69,6 @@ SPAN_READ_CAP_MS = 30_000
 
 
 def _span_dict(span: CHSpan) -> WorkerSpan:
-    # A side whose full content could not be read holds a preview: the record
-    # keeps a fixed marker in its place (shown and summarised as such), never
-    # the preview, and names the side.
-    unavailable = unavailable_sides(span)
-    content = {
-        side: CONTENT_UNAVAILABLE_TEXT if side in unavailable else getattr(span, side)
-        for side in ("input", "output")
-    }
     one: WorkerSpan = {
         "span_id": str(span.id),
         "parent_span_id": span.parent_span_id or None,
@@ -89,16 +77,14 @@ def _span_dict(span: CHSpan) -> WorkerSpan:
         "start_time": span.start_time.isoformat() if span.start_time else None,
         "end_time": span.end_time.isoformat() if span.end_time else None,
         "status": span.status,
-        "input": content["input"],
-        "output": content["output"],
+        "input": span.input,
+        "output": span.output,
         "attributes": dict(span.attrs_string or {}),
         "trace_id": str(span.trace_id or ""),
         "model": span.model or "",
         # The collector writes 0 when the span reported none: unreported, not zero.
         "tokens": int(span.total_tokens) if span.total_tokens else None,
     }
-    if unavailable:
-        one["content_unavailable"] = unavailable
     return one
 
 
@@ -122,12 +108,21 @@ def _clock_start(
 ) -> float | None:
     """Epoch seconds the call's `start_time_ms` offsets count from: a sealed tool call's, else the call's start."""
     for one in sealed:
-        at, offset = one.get("at"), one.get("start_time_ms")
+        # A text call's display offset is bounded to the call; `at` is when it ran.
+        at, offset = one.get("at"), _observed_ms(one)
         if isinstance(at, (int, float)) and isinstance(offset, (int, float)):
             start = float(at) - offset / 1000
             if utc_iso(start) is not None:
                 return start
     return call.started_at.timestamp() if call.started_at else None
+
+
+def _observed_ms(row: Mapping[str, Any]) -> Any:
+    """A row's delivery offset: the one observed before display bounding, if kept."""
+    observed = row.get("observed_start_time_ms")
+    if isinstance(observed, (int, float)) and not isinstance(observed, bool):
+        return observed
+    return row.get("start_time_ms")
 
 
 def _call_start(
@@ -156,16 +151,24 @@ def _call_turns(call: CallExecution, sealed: list[SealedToolCall]) -> list[CallT
     return _timed(start, said)
 
 
+def _timed_row(role: str, item: Mapping[str, Any]) -> dict[str, Any]:
+    """A timed chat item as a transcript row, with when a bounded one was said."""
+    row = {
+        "speaker_role": role,
+        "content": item.get("content"),
+        "start_time_ms": item["start_time_ms"],
+    }
+    if "observed_start_time_ms" in item:
+        row["observed_start_time_ms"] = item["observed_start_time_ms"]
+    return row
+
+
 def _timed_rows(message: ChatMessageModel) -> list[dict[str, Any]]:
     """One chat message's timed items as transcript rows; none unless the caller or the agent said it."""
     if message.role not in _ROLES:
         return []
     return [
-        {
-            "speaker_role": message.role,
-            "content": item.get("content"),
-            "start_time_ms": item["start_time_ms"],
-        }
+        _timed_row(message.role, item)
         for item in (message.content if isinstance(message.content, list) else [])
         if isinstance(item, dict)
         and isinstance(item.get("start_time_ms"), (int, float))
@@ -178,7 +181,7 @@ def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
     return [
         row
         for message in ChatMessageModel.objects.filter(call_execution=call).order_by(
-            "created_at"
+            *ChatMessageModel.TRANSCRIPT_ORDER
         )
         for row in _timed_rows(message)
     ]
@@ -195,7 +198,7 @@ def timed_messages_by_call(
         return by_call
     messages = ChatMessageModel.objects.filter(
         call_execution_id__in=ids, role__in=list(_ROLES)
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     for message in messages:
         by_call.setdefault(message.call_execution_id, []).extend(_timed_rows(message))
     return by_call
@@ -206,7 +209,7 @@ def _transcript_said(
 ) -> list[tuple[float, Literal["user", "agent"], Any]]:
     """Transcript rows (the call's, or the ones a rerun snapshot kept) as (offset, role, text), caller and agent only."""
     return [
-        (row["start_time_ms"], _ROLES[row["speaker_role"]], row.get("content"))
+        (_observed_ms(row), _ROLES[row["speaker_role"]], row.get("content"))
         for row in rows
         if isinstance(row, Mapping)
         and isinstance(row.get("start_time_ms"), (int, float))
@@ -403,14 +406,20 @@ def recorded_worker_names(metadata: Mapping[str, Any] | None) -> dict[str, str]:
     }
 
 
-def attempt_reset(call_execution_id: UUID | str) -> datetime | None:
-    """When the call was last reset for a rerun of the call itself; None when it never was."""
-    return (
-        CallExecutionSnapshot.objects.filter(
-            call_execution_id=UUID(str(call_execution_id)),
-            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+def attempt_reset(
+    call_execution_id: UUID | str, *, non_hosted_only: bool = False
+) -> datetime | None:
+    """The latest call-and-eval reset. A tokenless worker read may bind only to a non-hosted reset."""
+    snapshots = CallExecutionSnapshot.objects.using("default").filter(
+        call_execution_id=UUID(str(call_execution_id)),
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+    )
+    if non_hosted_only:
+        snapshots = snapshots.filter(
+            call_execution__test_execution__hosted_harness_job__isnull=True
         )
-        .order_by("-snapshot_timestamp")
+    return (
+        snapshots.order_by("-snapshot_timestamp")
         .values_list("snapshot_timestamp", flat=True)
         .first()
     )

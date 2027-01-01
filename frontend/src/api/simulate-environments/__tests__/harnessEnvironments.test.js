@@ -49,6 +49,13 @@ describe("listHarnessEnvironments", () => {
     });
   });
 
+  it("caps a search longer than the server accepts", async () => {
+    await listHarnessEnvironments({ search: "a".repeat(300) });
+    expect(axios.get).toHaveBeenCalledWith(BASE, {
+      params: { search: "a".repeat(255) },
+    });
+  });
+
   it("filters to one agent's environments when asked", async () => {
     await listHarnessEnvironments({
       page: 1,
@@ -95,7 +102,9 @@ describe("getHarnessEnvironment", () => {
 
   it("GETs the environment detail by id (path already contracted)", async () => {
     await getHarnessEnvironment("env-6");
-    expect(axios.get).toHaveBeenCalledWith(`${BASE}env-6/`);
+    expect(axios.get).toHaveBeenCalledWith(`${BASE}env-6/`, {
+      signal: undefined,
+    });
   });
 });
 

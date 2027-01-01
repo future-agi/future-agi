@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestLicenseAuthAcceptsScopedManagedToken(t *testing.T) {
@@ -478,5 +479,64 @@ func TestUsageMeterResponseWriter_CarriesTheWriteDeadline(t *testing.T) {
 	}
 	if !inner.deadline.Equal(want) {
 		t.Errorf("deadline = %v, want %v", inner.deadline, want)
+	}
+}
+
+// The native Google API gets a license refusal in Google's error shape.
+func TestLicenseAuthRefusesInGoogleShapeOnTheNativeGoogleAPI(t *testing.T) {
+	_, publicPEM := testRSAKeyPair(t)
+	handler := LicenseAuth(config.LicenseAuthConfig{Enabled: true, PublicKey: publicPEM}, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("handler should not be called")
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-x:generateContent", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized || !strings.Contains(rr.Body.String(), `"status":"UNAUTHENTICATED"`) || rr.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("status %d, WWW-Authenticate %q, body %s; want Google's 401", rr.Code, rr.Header().Get("WWW-Authenticate"), rr.Body)
+	}
+}
+
+// The model checked must be the one served. The chat handler reads only the
+// exact key "model", so a key that differs from it in case is refused, whichever
+// of the two comes first.
+func TestLicenseAuthChecksTheModelTheHandlerReads(t *testing.T) {
+	privateKey, publicPEM := testRSAKeyPair(t)
+	token := signTestLicenseToken(t, privateKey, licenseClaims{
+		LicenseID: "lic_test", InstanceID: "inst_test", Scope: "enterprise",
+		Services: []string{"turing"}, Models: []string{"turing_small"},
+		ExpiresAt: time.Now().Add(time.Hour).Unix(), JTI: "tok_test",
+	})
+	for body, want := range map[string]int{
+		`{"model":"turing_small"}`:                         http.StatusNoContent,
+		`{"model":"turing_small","user":"u"}`:              http.StatusNoContent,
+		`{"mod\u0065l":"turing_small"}`:                    http.StatusNoContent,
+		`{"model":"gpt-4o"}`:                               http.StatusForbidden,
+		`{"model":"gpt-4o","MODEL":"turing_small"}`:        http.StatusForbidden,
+		`{"MODEL":"turing_small","model":"gpt-4o"}`:        http.StatusForbidden,
+		`{"Model":"turing_small"}`:                         http.StatusForbidden,
+		`{"model":"turing_small","model":"gpt-4o"}`:        http.StatusForbidden,
+		`{"model":"gpt-4o","mod\u0065l":"gpt-4o-mini"}`:    http.StatusForbidden,
+		`{"model":"turing_small","M\u004fDEL":"whatever"}`: http.StatusForbidden,
+	} {
+		served := ""
+		handler := LicenseAuth(config.LicenseAuthConfig{Enabled: true, PublicKey: publicPEM}, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req models.ChatCompletionRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("%s: the handler cannot read the body: %v", body, err)
+			}
+			served = req.Model
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != want {
+			t.Errorf("%s: status = %d, want %d", body, rr.Code, want)
+		}
+		if served != "" && served != "turing_small" {
+			t.Errorf("%s: the handler was given model %q, outside the token's scope", body, served)
+		}
 	}
 }

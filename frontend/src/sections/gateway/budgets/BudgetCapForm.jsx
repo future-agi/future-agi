@@ -56,10 +56,13 @@ export default function BudgetCapForm({
             <CopyReference value={target.id} label={target.title} />
           </Typography>
           <Alert severity="info">{target.notice}</Alert>
-          <Typography variant="body2" color="text.secondary">
-            Raise-only: to turn caps on or off, use Org config &gt; Budgets &gt;
-            Admission cap activation.
-          </Typography>
+          {target.mode !== "workspace" && (
+            <Typography variant="body2" color="text.secondary">
+              Raise-only: this form does not activate admission caps. To turn
+              caps on or off, use Org config &gt; Budgets &gt; Admission cap
+              activation.
+            </Typography>
+          )}
           {target.inactive && (
             <Alert severity="warning">
               This policy is not enabled. Raising its limit does not turn

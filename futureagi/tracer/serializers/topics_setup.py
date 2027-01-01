@@ -75,6 +75,9 @@ class TopicUnitLabelSerializer(serializers.Serializer):
 class TopicBackfillSerializer(serializers.Serializer):
     done = serializers.IntegerField()
     total = serializers.IntegerField(allow_null=True)
+    # Whether the first sort stops at the most sessions it reads, this week's
+    # first, rather than at the end of the 30 days.
+    capped = serializers.BooleanField()
     started_at = serializers.CharField(allow_null=True, allow_blank=True)
 
 
@@ -90,7 +93,12 @@ class TopicConfigV2Serializer(TopicConfigSerializer):
     unit_label = TopicUnitLabelSerializer()
     environment = serializers.CharField(allow_blank=True)
     reading_model = serializers.ChoiceField(choices=READING_MODELS)
+    # How the newest sessions were read. basic_only is the saved choice: with
+    # it off they are still read without a model while none can be used.
     reading_mode = serializers.ChoiceField(choices=READING_MODES)
+    basic_only = serializers.BooleanField()
+    # What the project says its agent does; empty when it was not said.
+    agent_description = serializers.CharField(allow_blank=True)
     backfill = TopicBackfillSerializer(allow_null=True)
     topics_per_lens = serializers.DictField(child=serializers.IntegerField())
     pipeline = TopicPipelineSerializer()
@@ -131,6 +139,11 @@ class TopicConfigUpdateV2Serializer(TopicConfigUpdateSerializer):
     environment = serializers.CharField(max_length=32, required=False, allow_blank=True)
     reading_model = serializers.ChoiceField(choices=READING_MODELS, required=False)
     reading_mode = serializers.ChoiceField(choices=READING_MODES, required=False)
+    # What the agent does, as long as a report's: given with each session the
+    # model reads. Empty: not said.
+    agent_description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
     # Monthly Topics credits for this project; null: no Topics-only cap.
     credit_cap = serializers.FloatField(required=False, allow_null=True, min_value=0)
 
@@ -174,8 +187,15 @@ class TopicSetupPreviewV2Serializer(TopicSetupPreviewSerializer):
     kind = serializers.ChoiceField(choices=PREVIEW_KINDS)
     # Units per day over the last 30 days, oldest first; [] until filled.
     daily = TopicDailyCountSerializer(many=True)
+    # False when the sample was read without a model (the free preview): the
+    # outcomes then say nothing of how a session ended.
+    judged = serializers.BooleanField()
     first_finding = TopicFirstFindingSerializer(allow_null=True)
     estimate = TopicEstimateV2Serializer()
+    # On a failed preview only, why as a code: "no_model" when the models
+    # refuse this install, "no_values" when no unit read holds the
+    # attribute a grouping splits by: trying again won't help either.
+    error_code = serializers.CharField(required=False, allow_blank=True)
 
 
 class TopicSetupPreviewV2ResponseSerializer(serializers.Serializer):
@@ -242,17 +262,46 @@ class TopicLensFromSerializer(serializers.Serializer):
         }
 
 
+def lens_attribute(attrs) -> str:
+    """The attribute a grouping is split by, checked: one Split by can split
+    whose values are read back, on a grouping that finds its own groups (a
+    list grouping sorts by its labels instead). "" for none."""
+    from tracer.services.topics import lens_attribute as attribute_lens
+
+    key = (attrs.get("attribute") or "").strip()
+    if not key:
+        return ""
+    if not attribute_lens.readable(key):
+        raise serializers.ValidationError(
+            {"attribute": "This attribute can't split a grouping."}
+        )
+    if (attrs.get("mode") or "auto") != "auto":
+        raise serializers.ValidationError(
+            {"attribute": "A grouping by your list isn't split by an attribute."}
+        )
+    return key
+
+
+# The attribute key a grouping is split by (New grouping's attribute picks).
+def _attribute_field():
+    return serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
 class TopicLensCreateV2RequestSerializer(TopicLensCreateRequestSerializer):
     def get_fields(self):
         # "from" is a Python keyword, so it can't be declared on the class.
         fields = super().get_fields()
         fields["from"] = TopicLensFromSerializer(required=False, allow_null=True)
+        fields["attribute"] = _attribute_field()
         return fields
 
     def validate(self, attrs):
         result = super().validate(attrs)
         if attrs.get("from"):
             result["from"] = attrs["from"]
+        attribute = lens_attribute(attrs)
+        if attribute:
+            result["attribute"] = attribute
         return result
 
 
@@ -273,15 +322,22 @@ class TopicLensGroupsPreviewRequestSerializer(serializers.Serializer):
         default=SETUP_SAMPLE_SIZE,
     )
 
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["attribute"] = _attribute_field()
+        return fields
+
     def validate(self, attrs):
         name = attrs["name"].strip()
         if not name:
             raise serializers.ValidationError({"name": "Name the grouping."})
+        attribute = lens_attribute(attrs)
         return {
             "project_id": attrs["project_id"],
             "name": name,
             "sample_size": attrs["sample_size"],
             **custom_lens_answers(attrs),
+            **({"attribute": attribute} if attribute else {}),
         }
 
 

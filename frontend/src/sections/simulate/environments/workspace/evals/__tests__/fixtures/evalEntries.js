@@ -19,7 +19,7 @@ export const NO_MISSELLING = {
   required_keys: ["agent_prompt", "conversation"],
   agent_type: "voice",
   modality: "voice",
-  credits_per_run: 0.5,
+  credits_per_run: 0.001,
   charges_judge_tokens: true,
   inputs: [
     { key: "agent_prompt", source: "agent_prompt", label: "Agent instructions" },
@@ -45,13 +45,15 @@ export const CUSTOM_EVAL = {
   required_keys: ["conversation"],
   agent_type: "chat",
   modality: "text",
-  credits_per_run: 0.5,
+  credits_per_run: 0.001,
   charges_judge_tokens: true,
   inputs: [{ key: "conversation", source: "transcript", label: "Transcript" }],
 };
 
-// A code eval — 0.5 credits per run, no judge tokens (charges_judge_tokens
-// is false for a code template; nothing is ever free).
+// A code eval — 0.0005 credits ($0.0005) per run, no judge tokens
+// (charges_judge_tokens is false for a code template; nothing is ever free).
+// A judged one is 0.001 (harness_evals.py EVAL_RUN_CREDITS and
+// JUDGED_EVAL_RUN_CREDITS).
 export const CODE_EVAL = {
   name: "json_is_valid",
   description: "A code check — no judge, no extra charge",
@@ -60,7 +62,7 @@ export const CODE_EVAL = {
   required_keys: ["input"],
   agent_type: "chat",
   modality: "text",
-  credits_per_run: 0.5,
+  credits_per_run: 0.0005,
   charges_judge_tokens: false,
   inputs: [
     { key: "input", source: "scenario_columns.situation.value", label: "Scenario situation" },
@@ -80,7 +82,7 @@ export const LIBRARY_TEXT_EVAL = {
   required_keys: ["conversation"],
   agent_type: "chat",
   modality: "text",
-  credits_per_run: 0.5,
+  credits_per_run: 0.001,
   charges_judge_tokens: true,
   inputs: [{ key: "conversation", source: "transcript", label: "Transcript" }],
 };
@@ -97,7 +99,7 @@ export const LIBRARY_VOICE_EVAL = {
   required_keys: ["conversation"],
   agent_type: "voice",
   modality: "voice",
-  credits_per_run: 0.5,
+  credits_per_run: 0.001,
   charges_judge_tokens: true,
   inputs: [{ key: "conversation", source: "voice_recording", label: "Call recording" }],
 };

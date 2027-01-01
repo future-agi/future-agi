@@ -16,6 +16,9 @@ engine) are left to budget enforcement.
 
 from __future__ import annotations
 
+from django.db import DatabaseError
+from redis.exceptions import RedisError
+
 from ee.usage.schemas.events import CheckResult
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import get_redis
@@ -32,15 +35,54 @@ def _left(result: CheckResult) -> float:
     return max(0.0, float(result.limit or 0) - float(result.current_usage or 0))
 
 
+def _ai_feature_budget_refusal(
+    org_id: str, amount_credits: float
+) -> CheckResult | None:
+    """Check the V2 USD budget even when the legacy billing catalog omits it."""
+    from ee.usage.models.usage import UsageBudget
+
+    thresholds = list(
+        UsageBudget.objects.filter(
+            organization_id=org_id,
+            scope="ai_feature_usd",
+            action="pause",
+            is_active=True,
+        ).values_list("threshold_value", flat=True)
+    )
+    if not thresholds:
+        return None
+    usage_key = f"usage:{org_id}:ai_feature_usd:{_get_current_period()}"
+    current_usd = float(get_redis().get(usage_key) or 0)
+    limit_usd = float(min(thresholds))
+    amount_usd = amount_credits * 0.01
+    if current_usd + amount_usd <= limit_usd + 1e-9:
+        return None
+    # Tracer-facing AI quotes are expressed in credit-cents. Keep the Redis
+    # counter and configured threshold in USD, then convert only the refusal
+    # payload so callers can render the same unit as ``ai_credits``.
+    return CheckResult(
+        allowed=False,
+        error_code=BUDGET_LIMIT,
+        reason="Your AI feature budget limit doesn't cover this. Raise or remove it to continue.",
+        dimension="ai_credits",
+        current_usage=current_usd * 100,
+        limit=limit_usd * 100,
+    )
+
+
 def pause_budget_refusal(
     org_id: str, dimension: str, amount: float
 ) -> CheckResult | None:
     """BUDGET_LIMIT when ``amount`` (native units of ``dimension``) would take
     this period's usage past the lowest active pause budget on it, else None.
-    Reads the budgets from the database and the usage from the counter
-    ``check_usage`` reads. Raises when either can't be read."""
+    For ``ai_feature_usd`` the amount is in AI credits, as every caller
+    quotes it, and so is the refusal. Reads the budgets from the database and
+    the usage from the counter ``check_usage`` reads. Raises when either
+    can't be read."""
     if not dimension or not amount or amount <= 0:
         return None
+    if dimension == "ai_feature_usd":
+        return _ai_feature_budget_refusal(org_id, amount)
     from ee.usage.models.usage import UsageBudget
 
     thresholds = list(
@@ -49,7 +91,6 @@ def pause_budget_refusal(
             scope=dimension,
             action="pause",
             is_active=True,
-            deleted=False,
         ).values_list("threshold_value", flat=True)
     )
     if not thresholds:
@@ -59,6 +100,9 @@ def pause_budget_refusal(
     limit = float(min(thresholds)) * dim_config.native_to_display_divisor
     usage_key = f"usage:{org_id}:{dimension}:{_get_current_period()}"
     current = float(get_redis().get(usage_key) or 0)
+    # An organization counted under the Pricing V2 names keeps this meter for its
+    # budgets alone (budget_enforcement.kept_meter_usage_key).
+    current += float(get_redis().get(f"budget_{usage_key}") or 0)
     # Budget enforcement pauses once usage is past the budget, not at it.
     if current + amount <= limit + 1e-9:
         return None
@@ -75,7 +119,13 @@ def pause_budget_refusal(
     )
 
 
-def with_pause_budgets(org_id: str, result: CheckResult, amount: float):
+def with_pause_budgets(
+    org_id: str,
+    result: CheckResult,
+    amount: float,
+    *,
+    event_type: str | None = None,
+):
     """``check_usage``'s ``result`` for ``amount``, with the organization's
     pause budgets applied: a step it allows that would cross a pause budget
     is refused with BUDGET_LIMIT. Where the free tier refuses too, the
@@ -84,9 +134,36 @@ def with_pause_budgets(org_id: str, result: CheckResult, amount: float):
     read."""
     if not (result.allowed or result.error_code == FREE_TIER_LIMIT):
         return result
-    budget = pause_budget_refusal(org_id, getattr(result, "dimension", ""), amount)
+    dimension = getattr(result, "dimension", "")
+    # Jev is counted as eval-judge runs: an AI feature budget never blocks it,
+    # even where a mixed legacy/V2 catalog gives its event that dimension.
+    if event_type == "jev_evaluator" and dimension == "ai_feature_usd":
+        return result
+    budget = pause_budget_refusal(org_id, dimension, amount)
+    # Pricing V2 AI feature budgets are denominated in USD while callers of
+    # this helper commonly pass AI credits (one credit is one cent). Check the
+    # USD dimension too so an AI feature cannot run past its configured pause
+    # budget merely because the legacy ai_credits dimension allowed it.
+    if budget is None and dimension == "ai_credits" and event_type != "jev_evaluator":
+        try:
+            budget = _ai_feature_budget_refusal(org_id, amount)
+        except (
+            AttributeError,
+            DatabaseError,
+            OverflowError,
+            RedisError,
+            TypeError,
+            ValueError,
+        ):
+            budget = None
     if budget is None:
         return result
-    if result.allowed or _left(budget) < _left(result):
+    if result.allowed:
+        return budget
+    left = _left(result)
+    if dimension == "ai_feature_usd":
+        # That budget's refusal is in credits, billing's own answer in USD.
+        left *= 100
+    if _left(budget) < left:
         return budget
     return result

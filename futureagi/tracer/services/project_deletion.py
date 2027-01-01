@@ -21,18 +21,27 @@ from django.utils import timezone
 from simulate.models.agent_definition import AgentDefinition
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
+from tracer.models.export_schedule import ExportSchedule
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
+from tracer.models.observability_provider import ObservabilityProvider
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.models.trace_investigation import (
+    TraceInvestigationJob,
+    TraceInvestigationJobState,
+)
+from tracer.models.trace_scan import TraceScanConfig
 from tracer.models.trace_session import TraceSession
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.utils.media_offload import soft_delete_media
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 
 logger = structlog.get_logger(__name__)
@@ -187,11 +196,29 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             EvalLogger.objects.filter(custom_eval_config__in=eval_configs)
         )
         eval_configs.update(deleted=True, deleted_at=now)
+        ExportSchedule.objects.filter(project__in=projects, enabled=True).update(
+            enabled=False, updated_at=now
+        )
+        TraceScanConfig.no_workspace_objects.filter(
+            project__in=projects, enabled=True
+        ).update(enabled=False, updated_at=now)
+        TraceInvestigationJob.no_workspace_objects.filter(
+            project__in=projects, state=TraceInvestigationJobState.WAITING
+        ).update(state=TraceInvestigationJobState.CANCELLED, updated_at=now)
+        soft_delete_media(
+            ObserveMedia.no_workspace_objects.filter(project__in=projects), now
+        )
         projects.update(deleted=True, deleted_at=now)
         if deleted_ids:
             AgentDefinition.no_workspace_objects.filter(
                 production_project_id__in=deleted_ids
             ).update(production_project=None, updated_at=now)
+            # A provider left on would import by project name and so create the
+            # project again. Lock order Project -> AgentDefinition -> ObservabilityProvider,
+            # matching the observability switch and agent-link paths to prevent deadlocks.
+            ObservabilityProvider.no_workspace_objects.filter(
+                project_id__in=deleted_ids, enabled=True
+            ).update(enabled=False, updated_at=now)
 
     if invalidation_groups:
         batches = [
@@ -284,8 +311,12 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         TopicAssignment,
         TopicCentroid,
         TopicConfig,
+        TopicHourCount,
+        TopicHourCountState,
+        TopicHourMark,
         TopicMapLayout,
         TopicMapPoint,
+        TopicReadingVerdict,
         TopicReviewItem,
         TopicSessionFact,
     )
@@ -302,12 +333,18 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
     )
     # Derived data has no value once its project is retired. Remove the
     # vectors, text extracts and map points, including previously hidden rows.
+    # The hour counts go with them: their state row first, which a recount of
+    # the project holds, and the hours these deletes mark last.
     for model in (
+        TopicHourCountState,
         TopicMapPoint,
         TopicMapLayout,
         TopicAssignment,
         TopicCentroid,
+        TopicReadingVerdict,
         TopicSessionFact,
+        TopicHourCount,
+        TopicHourMark,
     ):
         model._base_manager.filter(project__in=projects).delete()
 

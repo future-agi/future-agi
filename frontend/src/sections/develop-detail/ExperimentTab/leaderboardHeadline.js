@@ -25,9 +25,12 @@ import {
   fmtPts,
 } from "src/sections/common/format/fmt";
 import {
+  SUCCESS_NEEDS_PASS_FAIL,
+  bothRanWords,
   diffRange95,
   extraCostPerSolved,
   ptsDelta,
+  unscoredText,
 } from "src/sections/common/Runs/runNumbers";
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { waitNounOf } from "src/sections/common/Runs/runLedger";
@@ -69,7 +72,8 @@ function scoredMetricSuccess(run, metricKey = null) {
         ? m.mean
         : null;
     if (isNum(rateVal) && rateVal >= 0 && rateVal <= 1) {
-      const denom = isNum(total) && total > 0 ? total : run?.success_rate?.total;
+      const denom =
+        isNum(total) && total > 0 ? total : run?.success_rate?.total;
       if (isNum(denom) && denom > 0) {
         return {
           passed: Math.round(rateVal * denom),
@@ -317,7 +321,11 @@ export function headlineRank(run, baseline, scored) {
  *   `No task got worse.`
  * A partial candidate (another dataset version, fewer tasks) never reads
  * `ship`: `No task got worse on the 24 it ran: run it on all 30 before you
- * ship.` Null while either run is still going.
+ * ship.` Rows that ran and wait for a score are counted as that, and with no
+ * worse row the line then gives no ship advice: `Not fully scored yet: 4 of
+ * 4 rows for #3.` Null while either run is still going. When a run of the pair
+ * has no Pass/fail evaluation (`noPassFail`), no score still to come makes a
+ * row comparable: the line says only that no row has a result in both runs.
  * @param {object} compare  runNumbers.compareRuns()
  * @param {{cand: string, base: string, rowLabel: (n: number) => string,
  *   noun?: string, partial?: boolean, total?: number|null}} o
@@ -338,7 +346,20 @@ export function shipLine(
   },
 ) {
   if (!compare || compare.partial) return null;
+  if (compare.noPassFail)
+    return {
+      text: `No ${noun} has a Pass/fail result in both runs.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
   const worse = (compare.rows ?? []).filter((r) => r.change === "worse");
+  const waiting = unscoredText(compare, {
+    candidate: cand,
+    baseline: base,
+    noun,
+  });
+  const waitingTail = waiting ? ` ${waiting}.` : "";
   // IT-R4 G2 P8 (additive options): 3+ worse rows read as a count, with
   // what they share — `Don't ship #1B yet: 4 calls got worse (all with
   // Mike), which #1A handled.` [Open Mike · corrects order id]
@@ -349,7 +370,7 @@ export function shipLine(
     const shared =
       groups.length === 1 && groups[0] ? ` (all with ${groups[0]})` : "";
     return {
-      text: `Don't ship ${candLabel ?? cand} yet: ${worse.length} ${noun}s got worse${shared}, which ${base} handled.`,
+      text: `Don't ship ${candLabel ?? cand} yet: ${worse.length} ${noun}s got worse${shared}, which ${base} handled.${waitingTail}`,
       tone: "worse",
       rowId: worse[0].id,
       rowText: `Open ${rowLabel(worse[0].n)}`,
@@ -373,11 +394,11 @@ export function shipLine(
       ...(refs[1] ? [{ t: "text", text: more ? ", " : " and " }, refs[1]] : []),
       {
         t: "text",
-        text: `${more ? ` and ${more} more` : ""}, which ${base} passes.`,
+        text: `${more ? ` and ${more} more` : ""}, which ${base} passes.${waitingTail}`,
       },
     ];
     return {
-      text: `Don't ship ${cand} yet: it fails ${which}, which ${base} passes.`,
+      text: `Don't ship ${cand} yet: it fails ${which}, which ${base} passes.${waitingTail}`,
       tone: "worse",
       rowId: worse[0].id,
       rowText: `Open ${named[0]}`,
@@ -385,14 +406,39 @@ export function shipLine(
     };
   }
   const both = (compare.rows ?? []).filter((r) => r.change !== "not_run");
+  if (waiting)
+    return {
+      text: `${both.length ? `No ${noun} got worse on the ${both.length} with scores in both runs. ` : ""}${waiting}.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
+  // Rows that ran, and none with a Pass/fail result in both runs: nothing is
+  // compared, so nothing "got worse" or did not.
+  const unrated = (compare.rows ?? []).some((r) => r.unrated);
+  if (unrated && !both.length)
+    return {
+      text: `No ${noun} has a Pass/fail result in both runs.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
   if (partial)
     return {
-      text: `No ${noun} got worse on the ${both.length} it ran: run it on all ${total ?? compare.rows.length} before you ship.`,
+      text: `No ${noun} got worse on the ${both.length} ${unrated ? "with a Pass/fail result in both runs" : "it ran"}: run it on all ${total ?? compare.rows.length} before you ship.`,
       tone: "tie",
       rowId: null,
       rowText: null,
     };
   if ((compare.deltaPts ?? 0) < 0) return null;
+  // A row left out ran and has no result: say what the line covers.
+  if (unrated)
+    return {
+      text: `No ${noun} got worse on the ${both.length} with a Pass/fail result in both runs.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
   return {
     text: `No ${noun} got worse.`,
     tone: "better",
@@ -765,7 +811,7 @@ export function answerLines({
   };
   const both = compare.rows.filter((r) => r.change !== "not_run").length;
   const scope = compare.notRun
-    ? `on the ${plainCount(both, noun)} both ran`
+    ? `on the ${plainCount(both, noun)} ${bothRanWords(compare)}`
     : `on all ${plainCount(both, noun)}`;
   // IT-R3 G2 P1: a partial candidate says so in the first sentence —
   // `#1D Claude Code passes more than #2B (91.5% vs 66.7%), but it ran
@@ -809,7 +855,7 @@ export function answerLines({
           },
           {
             t: "text",
-            text: ` pass ${fmtPct(compare.candidate.rate)} vs ${fmtPct(compare.baseline.rate)} of ${compare.notRun ? `the ${plainCount(both, noun)} both ran` : plainCount(both, noun)} (`,
+            text: ` pass ${fmtPct(compare.candidate.rate)} vs ${fmtPct(compare.baseline.rate)} of ${compare.notRun ? `the ${plainCount(both, noun)} ${bothRanWords(compare)}` : plainCount(both, noun)} (`,
           },
           {
             t: "term",
@@ -850,7 +896,42 @@ export function answerLines({
           ...(partialWords ? [{ t: "text", text: ` ${partialWords}` }] : []),
         ]
       : null;
-  const parts = partialParts ??
+  // Rows that wait for a score, and none scored in both runs: there is
+  // nothing to compare, so neither run passes more, fewer or `about as many`.
+  // The same when a run has no success rate for any other reason: no
+  // evaluation with a Pass/fail result, or no row both runs have one on.
+  const noRate =
+    !isNum(compare.candidate.rate) || !isNum(compare.baseline.rate);
+  const noRateParts = !noRate
+    ? null
+    : compare.noPassFail
+      ? [{ t: "text", text: SUCCESS_NEEDS_PASS_FAIL }]
+      : [
+          { t: "run", text: short(cand) },
+          { t: "text", text: " and " },
+          { t: "run", text: short(base) },
+          {
+            t: "text",
+            text: ` can't be compared${compare.partial ? " yet" : ""}: no ${noun} has a Pass/fail result in both runs${notRun ? ` (${notRun})` : ""}.`,
+          },
+        ];
+  // Not when a run has no Pass/fail evaluation: waiting for the other run's
+  // scores never makes the two comparable, so the answer says what is needed.
+  const nothingParts =
+    !both && !compare.noPassFail && unscoredText(compare)
+      ? [
+          { t: "run", text: short(cand) },
+          { t: "text", text: " and " },
+          { t: "run", text: short(base) },
+          {
+            t: "text",
+            text: ` can't be compared yet: no ${noun} has scores in both runs.`,
+          },
+        ]
+      : null;
+  const parts = nothingParts ??
+    noRateParts ??
+    partialParts ??
     levelParts ??
     newParts ?? [
       { t: "run", text: who(cand, cand.role) },
@@ -927,14 +1008,16 @@ export function answerLines({
         ? "a gap this size could shrink with more tasks"
         : "a gap this size could be chance";
   return {
-    tone,
+    tone: noRate ? "tie" : tone,
     parts,
     tradeoff,
-    confidence: conf
-      ? {
-          level: conf.level,
-          extra: `${plainCount(both, noun)}${tries}; ${shrink}.`,
-        }
-      : null,
+    // Nothing compared: there is no gap to be confident about.
+    confidence:
+      conf && !noRate
+        ? {
+            level: conf.level,
+            extra: `${plainCount(both, noun)}${tries}; ${shrink}.`,
+          }
+        : null,
   };
 }

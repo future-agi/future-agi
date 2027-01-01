@@ -1,11 +1,14 @@
 package models
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 )
 
 const maxJSONNestingDepth = 256
@@ -55,6 +58,22 @@ type ChatCompletionRequest struct {
 	// request from ("anthropic" for /v1/messages, "google" for the GenAI
 	// routes); empty for a caller's own chat request. It is never sent.
 	TranslatedFrom string `json:"-"`
+	// FormatBefore is the response format that a translated request went out with
+	// before the gateway carried the schema of its answer over (added_parts.go).
+	FormatBefore *ResponseFormat `json:"-"`
+	// These mark the earlier form of an attempt: every adapter sends the schema of its
+	// answer, those of its functions, its messages, and these of its settings as it did
+	// before the gateway added anything to a client's request (added_parts.go).
+	SchemaAsBefore   bool  `json:"-"`
+	ToolsAsBefore    bool  `json:"-"`
+	AsBefore         bool  `json:"-"`
+	SettingsAsBefore Added `json:"-"`
+	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
+	// attempt ask it once (gemini_tool_schema.go). nil works, too.
+	ToolWords *ToolWords `json:"-"`
+	// CountDense lets billing.EstimateInputTokens count the messages by
+	// tokenizer.EstimateDenseTokens. It is set on the copy that a strict budget sizes.
+	CountDense bool `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
@@ -83,6 +102,41 @@ type ChatCompletionRequest struct {
 
 	// Extra captures unknown fields for pass-through to providers.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// HasUnknownMessageFields is set during UnmarshalJSON when any decoded
+	// message object was null or contained a key outside the canonical wire set
+	// (role, content, name, tool_calls, function_call, tool_call_id,
+	// thinking_blocks, reasoning_content, annotations), avoiding a second
+	// full-body JSON parse.
+	HasUnknownMessageFields bool `json:"-"`
+}
+
+// IsMessagesThinkingLevel reports whether level is one of the canonical
+// reasoning_effort values produced by /v1/messages translation.
+func IsMessagesThinkingLevel(level string) bool {
+	switch level {
+	case "minimal", "low", "medium", "high":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTranslatedMessagesReasoningEffort reports whether raw is a canonical
+// reasoning_effort level produced by /v1/messages translation on req.
+func IsTranslatedMessagesReasoningEffort(req *ChatCompletionRequest, raw json.RawMessage) bool {
+	if req == nil || req.TranslatedFrom != "anthropic" {
+		return false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '"' {
+		return false
+	}
+	var level string
+	if json.Unmarshal(trimmed, &level) != nil {
+		return false
+	}
+	return IsMessagesThinkingLevel(level)
 }
 
 // AudioConfig represents OpenAI's audio configuration for chat completions
@@ -94,36 +148,183 @@ type AudioConfig struct {
 
 // UnmarshalJSON implements single-pass unmarshaling to capture unknown fields
 // without parsing large payloads twice (eliminating 2x CPU/memory amplification).
+func skipJSONWS(data []byte, pos int) int {
+	for pos < len(data) {
+		switch data[pos] {
+		case ' ', '\t', '\r', '\n':
+			pos++
+		default:
+			return pos
+		}
+	}
+	return pos
+}
+
+func skipJSONString(data []byte, pos int) int {
+	pos++ // skip opening '"'
+	for pos < len(data) {
+		if data[pos] == '\\' {
+			pos += 2
+			continue
+		}
+		if data[pos] == '"' {
+			return pos + 1
+		}
+		pos++
+	}
+	return pos
+}
+
+// skipJSONValue returns the end offset of a syntactically valid JSON value
+// starting at pos (after json.Valid has already confirmed data is valid JSON).
+func skipJSONValue(data []byte, pos int) int {
+	pos = skipJSONWS(data, pos)
+	if pos >= len(data) {
+		return pos
+	}
+	switch data[pos] {
+	case '"':
+		return skipJSONString(data, pos)
+	case '{', '[':
+		depth := 1
+		pos++
+		for pos < len(data) && depth > 0 {
+			switch data[pos] {
+			case '"':
+				pos = skipJSONString(data, pos)
+			case '{', '[':
+				depth++
+				pos++
+			case '}', ']':
+				depth--
+				pos++
+			default:
+				pos++
+			}
+		}
+		return pos
+	default:
+		for pos < len(data) {
+			switch data[pos] {
+			case ' ', '\t', '\r', '\n', ',', '}', ']':
+				return pos
+			default:
+				pos++
+			}
+		}
+		return pos
+	}
+}
+
+// countJSONItems returns how many objects and nulls the list in data starts
+// with, and 0 for any other value. Any other item is an error, so it needs no
+// room. json.Valid has already confirmed data.
+func countJSONItems(data []byte) int {
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) || data[pos] != '[' {
+		return 0
+	}
+	items := 0
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && (data[pos] == '{' || data[pos] == 'n'); items++ {
+		pos = skipJSONWS(data, skipJSONValue(data, pos))
+		if pos < len(data) && data[pos] == ',' {
+			pos = skipJSONWS(data, pos+1)
+		}
+	}
+	return items
+}
+
+// unreadRoom is how many items get their room before the first one is read. A
+// longer list is read once without keeping its items: a request that ends in an
+// error at an early item must not take the memory of all the others.
+const unreadRoom = 1000
+
+// unmarshalList is json.Unmarshal into a list that gets its size first. A list
+// that grows while it is read exists twice each time it grows. checked says that
+// each item is known to be readable. Without it a list inside a list that is
+// itself read twice would be read once more each time.
+func unmarshalList[T any](data []byte, list *[]T, checked bool) error {
+	n := countJSONItems(data)
+	if n > unreadRoom && !checked && !readableItems[T](data) {
+		n = 0
+	}
+	if n > 0 && *list == nil {
+		*list = make([]T, 0, n)
+	}
+	return json.Unmarshal(data, list)
+}
+
+// checkList is the error of json.Unmarshal into a []T. A list without an error is
+// not built.
+func checkList[T any](data []byte) error {
+	if countJSONItems(data) > 0 && readableItems[T](data) {
+		return nil
+	}
+	var list []T
+	return json.Unmarshal(data, &list)
+}
+
+// readableItems says whether each item of the list in data can be read as a T.
+func readableItems[T any](data []byte) bool {
+	for pos := skipJSONWS(data, skipJSONWS(data, 0)+1); pos < len(data) && data[pos] != ']'; pos = nextJSONMember(data, pos) {
+		start := pos
+		pos = skipJSONValue(data, pos)
+		var item T
+		if json.Unmarshal(data[start:pos], &item) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	if err := checkJSONDepth(data, maxJSONNestingDepth); err != nil {
 		return err
 	}
-
-	// Validate typed routing/framing fields across every occurrence in the
-	// object before map unmarshaling overwrites earlier duplicate keys.
-	var strict struct {
-		Model  string `json:"model"`
-		Stream bool   `json:"stream"`
-	}
-	if err := json.Unmarshal(data, &strict); err != nil {
-		return err
+	if !json.Valid(data) {
+		var raw map[string]json.RawMessage
+		return json.Unmarshal(data, &raw)
 	}
 
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) {
+		var raw map[string]json.RawMessage
+		return json.Unmarshal(data, &raw)
 	}
-	if raw == nil {
+	if bytes.Equal(bytes.TrimSpace(data[pos:]), []byte("null")) {
 		return nil
 	}
+	if data[pos] != '{' {
+		var raw map[string]json.RawMessage
+		return json.Unmarshal(data, &raw)
+	}
 
-	for k, v := range raw {
+	before := *r
+	pos = skipJSONWS(data, pos+1)
+	for pos < len(data) && data[pos] != '}' {
+		keyEnd := skipJSONString(data, pos)
+		var k string
+		if err := json.Unmarshal(data[pos:keyEnd], &k); err != nil {
+			return err
+		}
+		pos = skipJSONWS(data, keyEnd)
+		pos = skipJSONWS(data, pos+1) // skip ':'
+		valStart := pos
+		valEnd := skipJSONValue(data, valStart)
+		v := data[valStart:valEnd]
+
 		var err error
 		switch k {
 		case "model":
 			err = json.Unmarshal(v, &r.Model)
 		case "messages":
-			err = json.Unmarshal(v, &r.Messages)
+			var msgs []Message
+			var hasUnknown bool
+			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v, nil, new(int))
+			if err == nil {
+				r.Messages = msgs
+				r.HasUnknownMessageFields = hasUnknown
+			}
 		case "temperature":
 			err = json.Unmarshal(v, &r.Temperature)
 		case "top_p":
@@ -145,7 +346,9 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "frequency_penalty":
 			err = json.Unmarshal(v, &r.FrequencyPenalty)
 		case "logit_bias":
-			err = json.Unmarshal(v, &r.LogitBias)
+			if err = json.Unmarshal(v, &r.LogitBias); err != nil {
+				err = logitBiasError(v, err)
+			}
 		case "logprobs":
 			err = json.Unmarshal(v, &r.Logprobs)
 		case "top_logprobs":
@@ -155,7 +358,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "seed":
 			err = json.Unmarshal(v, &r.Seed)
 		case "tools":
-			err = json.Unmarshal(v, &r.Tools)
+			err = unmarshalList(v, &r.Tools, false)
 		case "tool_choice":
 			err = json.Unmarshal(v, &r.ToolChoice)
 		case "parallel_tool_calls":
@@ -169,10 +372,37 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "audio":
 			err = json.Unmarshal(v, &r.Audio)
 		default:
-			if r.Extra == nil {
-				r.Extra = make(map[string]json.RawMessage)
+			if n, plain := chatShape.field([]byte(k)); n >= 0 && !plain {
+				// Read the body again with each of these fields under its exact
+				// name. It has no other spelling of them then.
+				*r = before
+				return r.UnmarshalJSON(ChatOneKey(data))
 			}
-			r.Extra[k] = v
+			// Validate case-insensitive duplicates of typed routing/framing
+			// fields so they fail identically to struct unmarshaling.
+			send := true
+			switch {
+			case strings.EqualFold(k, "model"):
+				var tmp string
+				err = json.Unmarshal(v, &tmp)
+				send = false
+			case strings.EqualFold(k, "stream"):
+				var tmp bool
+				err = json.Unmarshal(v, &tmp)
+				send = false
+			case strings.EqualFold(k, "messages"):
+				send = false // the messages are sent once, as they were read
+			case strings.EqualFold(k, "background"):
+				send = k == "background"
+			case strings.EqualFold(k, "session_id"):
+				send = k == "session_id"
+			}
+			if err == nil && send {
+				if r.Extra == nil {
+					r.Extra = make(map[string]json.RawMessage)
+				}
+				r.Extra[k] = bytes.Clone(v)
+			}
 		}
 		if err != nil {
 			var ue *json.UnmarshalTypeError
@@ -181,12 +411,210 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 			}
 			return err
 		}
+
+		pos = skipJSONWS(data, valEnd)
+		if pos < len(data) && data[pos] == ',' {
+			pos = skipJSONWS(data, pos+1)
+		}
 	}
 
 	return nil
 }
 
-// MarshalJSON implements custom marshaling to include extra fields.
+// decodeMessagesWithWireCheck adds the messages of raw to msgs, or to a new list
+// of their number when msgs is nil, as it is for a body. Clone gives it the list
+// that it fills. entries counts the messages of the request that have an entry
+// (maxRequestEntries). The bool is for HasUnknownMessageFields.
+func decodeMessagesWithWireCheck(raw json.RawMessage, msgs []Message, entries *int) ([]Message, bool, error) {
+	return decodeMessages(raw, msgs, entries, true)
+}
+
+// decodeMessages is decodeMessagesWithWireCheck. Without keep it only reads: it
+// gives no messages, and the error if there is one.
+func decodeMessages(raw json.RawMessage, msgs []Message, entries *int, keep bool) ([]Message, bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, false, nil
+	}
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		var msgs []Message
+		return nil, false, json.Unmarshal(trimmed, &msgs)
+	}
+
+	checked := msgs != nil // Clone wrote raw itself
+	if msgs == nil && keep {
+		n := countJSONItems(trimmed)
+		if n > unreadRoom {
+			if _, _, err := decodeMessages(trimmed, nil, nil, false); err != nil {
+				return nil, false, err
+			}
+			checked = true
+		}
+		msgs = make([]Message, 0, n)
+	}
+	var walk keyWalk
+	hasUnknown := false
+	pos := skipJSONWS(trimmed, 1)
+	for pos < len(trimmed) && trimmed[pos] != ']' {
+		elemEnd := skipJSONValue(trimmed, pos)
+		elem := trimmed[pos:elemEnd]
+		if bytes.Equal(elem, []byte("null")) {
+			hasUnknown = true
+			if keep {
+				msgs = append(msgs, Message{})
+			}
+		} else if len(elem) == 0 || elem[0] != '{' {
+			var fallback []Message
+			return nil, false, json.Unmarshal(trimmed, &fallback)
+		} else {
+			var msg Message
+			needFallback := false
+			fpos := skipJSONWS(elem, 1)
+			for fpos < len(elem) && elem[fpos] != '}' {
+				keyEnd := skipJSONString(elem, fpos)
+				var k string
+				if err := json.Unmarshal(elem[fpos:keyEnd], &k); err != nil {
+					var fallback []Message
+					return nil, false, json.Unmarshal(trimmed, &fallback)
+				}
+				fpos = skipJSONWS(elem, keyEnd)
+				fpos = skipJSONWS(elem, fpos+1) // skip ':'
+				if !keep {
+					switch k {
+					case "content", "thinking_blocks", "annotations", "reasoning_details", "images":
+						k = "" // kept as it came: no error, and nothing to copy
+					}
+				}
+				var valEnd int
+				if k == "content" {
+					walk.edits = walk.edits[:0]
+					valEnd = walk.value(elem, fpos, ContentPartShape)
+				} else {
+					valEnd = skipJSONValue(elem, fpos)
+				}
+				val := elem[fpos:valEnd]
+
+				var err error
+				switch k {
+				case "role":
+					err = json.Unmarshal(val, &msg.Role)
+				case "content":
+					if msg.Content = bytes.Clone(val); len(walk.edits) > 0 {
+						msg.Content = walk.apply(elem[:valEnd], fpos)
+					}
+				case "name":
+					err = json.Unmarshal(val, &msg.Name)
+				case "tool_calls":
+					if keep {
+						err = unmarshalList(val, &msg.ToolCalls, checked)
+					} else {
+						err = checkList[ToolCall](val)
+					}
+				case "function_call":
+					err = json.Unmarshal(val, &msg.FunctionCall)
+				case "tool_call_id":
+					err = json.Unmarshal(val, &msg.ToolCallID)
+				case "thinking_blocks":
+					msg.ThinkingBlocks = bytes.Clone(val)
+				case "reasoning_content":
+					err = json.Unmarshal(val, &msg.ReasoningContent)
+				case "annotations":
+					msg.Annotations = bytes.Clone(val)
+				case "is_error":
+					hasUnknown = true
+					// No field of the chat API: another value than true or
+					// false is passed over, as every unknown field is.
+					_ = json.Unmarshal(val, &msg.IsError)
+				case "prefix":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Prefix)
+				case "audio":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Audio)
+				case "refusal":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Refusal)
+				case "reasoning":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Reasoning)
+				case "reasoning_details":
+					hasUnknown = true
+					msg.ReasoningDetails = bytes.Clone(val)
+				case "images":
+					hasUnknown = true
+					msg.Images = bytes.Clone(val)
+				default:
+					hasUnknown = true
+					if isFoldedMessageField(k) {
+						needFallback = true
+					}
+				}
+				if err != nil {
+					return nil, false, err
+				}
+
+				fpos = skipJSONWS(elem, valEnd)
+				if fpos < len(elem) && elem[fpos] == ',' {
+					fpos = skipJSONWS(elem, fpos+1)
+				}
+			}
+			if needFallback {
+				msg = Message{}
+				if err := json.Unmarshal(elem, &msg); err != nil {
+					return nil, false, err
+				}
+				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
+			}
+			if keep {
+				if *entries < maxRequestEntries && registerContentCache(msg.Content) {
+					*entries++
+				}
+				msgs = append(msgs, msg)
+			}
+		}
+
+		pos = skipJSONWS(trimmed, elemEnd)
+		if pos < len(trimmed) && trimmed[pos] == ',' {
+			pos = skipJSONWS(trimmed, pos+1)
+		}
+	}
+	return msgs, hasUnknown, nil
+}
+
+func isFoldedMessageField(k string) bool {
+	for _, name := range [...]string{
+		"role", "content", "name", "tool_calls", "function_call", "tool_call_id",
+		"prefix", "audio", "refusal", "thinking_blocks",
+		"reasoning_content", "reasoning", "reasoning_details",
+		"annotations", "images",
+	} {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// logitBiasError names the first logit_bias entry that does not decode, by its
+// token id; err, from decoding the whole map, names only the map.
+func logitBiasError(raw json.RawMessage, err error) error {
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return err
+	}
+	for _, token := range slices.Sorted(maps.Keys(entries)) {
+		var bias int
+		var ue *json.UnmarshalTypeError
+		if errors.As(json.Unmarshal(entries[token], &bias), &ue) {
+			ue.Field = "logit_bias." + token
+			return ue
+		}
+	}
+	return err
+}
+
+// MarshalJSON implements custom marshaling to include extra fields. The provider
+// adapters call it directly: json.Marshal would check and copy the result once more.
 func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
 	type Alias ChatCompletionRequest
 	data, err := json.Marshal((*Alias)(&r))
@@ -216,6 +644,18 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// IsError marks the result of a tool that failed. The chat completions API
+	// has no field for it, so an OpenAI-compatible upstream is not sent it.
+	IsError bool `json:"is_error,omitempty"`
+	// CacheMarks are the marks of a Messages client on blocks of this message
+	// (cache_marks.go).
+	CacheMarks []CacheMark `json:"-"`
+	// FunctionCall is the legacy form of one call. Read calls with
+	// FunctionCalls, which lists both forms.
+	FunctionCall *FunctionCall `json:"function_call,omitempty"`
+	// Prefix marks a last assistant message for the model to continue (Mistral,
+	// DeepSeek beta). Only an upstream that documents it is sent it.
+	Prefix bool `json:"prefix,omitempty"`
 	// Audio is also used on follow-up requests with only its reusable ID.
 	Audio   *MessageAudio `json:"audio,omitempty"`
 	Refusal *string       `json:"refusal,omitempty"`
@@ -242,6 +682,14 @@ type Message struct {
 	// on OpenAI-compatible responses. Managed requests refuse this response-only
 	// field: priced input images must use the bounded content-part shape.
 	Images json.RawMessage `json:"images,omitempty"`
+	// Option marks the text of an option of a picture or sound call in the view that the
+	// checks read (requestview). A provider reads it beside what the caller says, so the
+	// rules on the length, the language and the topic of that do not count it.
+	Option bool `json:"-"`
+	// Sample marks an Option that has numbers of persons in it by chance: a picture or a
+	// sound in base64, which is long too, or an identifier of a user. The checks on personal
+	// data and on injected instructions pass it over.
+	Sample bool `json:"-"`
 }
 
 // MessageAudio is generated chat audio (or an ID-only reference to prior audio).
@@ -255,8 +703,10 @@ type MessageAudio struct {
 }
 
 type ToolCall struct {
-	ID       string       `json:"id"`
-	Type     string       `json:"type"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// Function has the name and the input of a custom tool's call as well
+	// (ToolTypeCustom).
 	Function FunctionCall `json:"function"`
 	// Native Gemini uses the ID marker; OpenRouter keeps signatures here.
 	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
@@ -289,6 +739,11 @@ type Tool struct {
 	// as it was written, and lets a provider that does not support it answer
 	// with its own error instead of the gateway inventing one.
 	Raw json.RawMessage `json:"-"`
+	// CacheMark is the mark of a Messages client on this tool (cache_marks.go).
+	CacheMark *CacheMark `json:"-"`
+	// DeclaredName is the name that the client gave a function whose Function.Name was
+	// shortened for the provider, "" for any other. A policy goes by it; nobody is sent it.
+	DeclaredName string `json:"-"`
 }
 
 // UnmarshalJSON keeps the original bytes of a non-function tool.  New server
@@ -381,7 +836,7 @@ func CanonicalCapabilities(names []string) []string {
 }
 
 // Capability reports the one thing a tools entry asks the provider to do: the
-// function it declares, or the provider-executed tool it names.
+// function or the custom tool it declares, or the provider-executed tool it names.
 //
 // Policy and provider must read a tool's identity from here, and only from
 // here. They used to disagree: the tool-policy plugin read Function.Name while
@@ -393,7 +848,12 @@ func CanonicalCapabilities(names []string) []string {
 //
 // A declared type that is not "function" wins, because that is what a provider
 // forwards. ContradictsItsType reports the entry that declares both.
-func (t Tool) Capability() string {
+func (t ToolReading) Capability() string {
+	if t.Type == ToolTypeCustom {
+		if name := t.OwnName(); name != "" {
+			return name // the application's own, as a function's
+		}
+	}
 	if t.Type != "" && t.Type != "function" {
 		return CanonicalCapability(t.Type)
 	}
@@ -404,8 +864,11 @@ func (t Tool) Capability() string {
 		// and a policy naming either would then cover both.
 		return t.Function.Name
 	}
-	return CanonicalCapability(t.rawKey())
+	return CanonicalCapability(t.only)
 }
+
+// Capability is that of the entry under the exact names of its members.
+func (t Tool) Capability() string { return t.reading().Capability() }
 
 // NamesBuiltinCapability reports whether this entry asks for a tool the
 // provider runs itself, rather than an application function.
@@ -413,17 +876,20 @@ func (t Tool) Capability() string {
 // Alias equivalence applies to those and only to those: two spellings of
 // google_search are one capability, while two spellings of a function name are
 // two different functions.
-func (t Tool) NamesBuiltinCapability() bool {
+func (t ToolReading) NamesBuiltinCapability() bool {
 	if t.IsFunction() {
 		return false
 	}
 	name := t.Type
 	if name == "" || name == "function" {
-		name = t.rawKey()
+		name = t.only
 	}
 	_, known := builtinCapabilityAliases[name]
 	return known
 }
+
+// NamesBuiltinCapability is that of the entry under the exact names of its members.
+func (t Tool) NamesBuiltinCapability() bool { return t.reading().NamesBuiltinCapability() }
 
 // IsBuiltinCapability reports whether a name is a recognized spelling of a
 // tool the provider runs itself.
@@ -438,32 +904,11 @@ func (t Tool) IsFunction() bool {
 	return (t.Type == "function" || t.Type == "") && t.Function.Name != ""
 }
 
-// rawKey reads the capability out of an entry that names it as its only key,
-// which is how Gemini's own tools are written.
-func (t Tool) rawKey() string {
-	if len(t.Raw) == 0 {
-		return ""
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(t.Raw, &fields) != nil {
-		return ""
-	}
-	// A single-key object names its capability. More than one key, and there
-	// is nothing to pick, so the entry has no identity to enforce against.
-	if len(fields) != 1 {
-		return ""
-	}
-	for name := range fields {
-		return name
-	}
-	return ""
-}
-
 // ContradictsItsType reports an entry that declares a non-function capability
-// and a function name at the same time. Such an entry asks for two different
+// and a function name at the same time, or two names for one custom tool. Such an entry asks for two different
 // things, and whichever one a reader picks, the other is silently ignored.
-func (t Tool) ContradictsItsType() bool {
-	return t.Type != "" && t.Type != "function" && t.Function.Name != ""
+func (t ToolReading) ContradictsItsType() bool {
+	return t.Type != "" && t.Type != "function" && t.Function.Name != "" || t.twoNames()
 }
 
 // MarshalJSON replays those bytes, so a server tool survives the round trip

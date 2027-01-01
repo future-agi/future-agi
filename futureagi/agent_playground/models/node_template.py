@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 
 from agent_playground.models.choices import PortMode
+from agent_playground.utils.jsonschema import check_schema
 from tfc.utils.base_model import BaseModel
 
 
@@ -84,13 +85,21 @@ class NodeTemplate(BaseModel):
                 raise ValidationError(
                     f"Each {field_name} entry must have 'key' and 'data_schema'"
                 )
+            try:
+                check_schema(port_spec["data_schema"], jsonschema.Draft7Validator)
+            except (jsonschema.SchemaError, RecursionError) as e:
+                message = getattr(e, "message", str(e))
+                raise ValidationError(
+                    f"Invalid {field_name} data_schema: {message}"
+                ) from e
 
     def _validate_config_schema(self) -> None:
         """Validate the config schema is a valid JSON Schema."""
         try:
-            jsonschema.Draft7Validator.check_schema(self.config_schema)
-        except jsonschema.SchemaError as e:
-            raise ValidationError(f"Invalid config_schema: {e.message}")
+            check_schema(self.config_schema, jsonschema.Draft7Validator)
+        except (jsonschema.SchemaError, RecursionError) as e:
+            message = getattr(e, "message", str(e))
+            raise ValidationError(f"Invalid config_schema: {message}") from e
 
     def _validate_no_duplicate_definition_keys(self, field_name: str) -> None:
         """Validate no duplicate keys within a port definition list."""

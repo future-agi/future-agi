@@ -19,7 +19,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { useDashboardList } from "src/hooks/useDashboards";
-import { useAuthContext } from "src/auth/hooks";
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { errorMessage, sqlApi } from "./api";
 import useSQLExecution from "./useSQLExecution";
@@ -60,7 +60,6 @@ const INITIAL_SQL =
 
 export default function SQLQueryView() {
   const { observeId } = useParams();
-  const { user } = useAuthContext();
   const [search] = useSearchParams();
   const theme = useTheme();
   const editor = useRef(null);
@@ -256,10 +255,9 @@ export default function SQLQueryView() {
     setSaving(true);
     setError("");
     try {
-      const persist =
-        selected && selected.created_by_id === user?.id
-          ? (data) => sqlApi.update(selected.id, data)
-          : sqlApi.save;
+      const persist = selected?.is_owner
+        ? (data) => sqlApi.update(selected.id, data)
+        : sqlApi.save;
       const value = await persist({
         project_id: observeId,
         name,
@@ -307,9 +305,7 @@ export default function SQLQueryView() {
     }
   };
   // Saving an opened query you own replaces it, so the dialog says so.
-  const updatingSaved = Boolean(
-    selected && selected.created_by_id === user?.id,
-  );
+  const updatingSaved = Boolean(selected?.is_owner);
   const addToDashboardDisabled =
     !catalog?.can_save ||
     selected?.visibility !== "project" ||
@@ -336,13 +332,16 @@ export default function SQLQueryView() {
               Read-only ClickHouse SQL · Project scoped
             </Typography>
           </Box>
-          <MetaLine
-            role="group"
-            aria-label="Query limits"
-            icon="solar:info-circle-linear"
-            title="Each run stops after 30 seconds and returns at most 10,000 rows or 8 MB of results."
-            parts={["30 s timeout", "10,000-row limit", "8 MB result limit"]}
-          />
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <MetaLine
+              role="group"
+              aria-label="Query limits"
+              icon="solar:info-circle-linear"
+              title="Each run stops after 30 seconds and returns at most 10,000 rows or 8 MB of results."
+              parts={["30 s timeout", "10,000-row limit", "8 MB result limit"]}
+            />
+            <OpenTopicsButton projectId={observeId} />
+          </Stack>
         </Stack>
         {catalog?.identity_semantics && (
           <Stack
@@ -820,7 +819,9 @@ export default function SQLQueryView() {
                 aria-keyshortcuts={
                   shortcut === "⌘" ? "Meta+Enter" : "Control+Enter"
                 }
-                disabled={busy || !catalog || executionUnavailable || !sql.trim()}
+                disabled={
+                  busy || !catalog || executionUnavailable || !sql.trim()
+                }
               >
                 Run query
               </Button>
@@ -1169,7 +1170,7 @@ export default function SQLQueryView() {
                     Copy query link
                   </Button>
                 )}
-                {selected.created_by_id === user?.id && catalog?.can_save && (
+                {selected.can_manage && (
                   <Button
                     {...ACTION_BUTTON_PROPS}
                     color="error"

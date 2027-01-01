@@ -66,7 +66,7 @@ func TestAnthropicOAuth_CatalogBuiltinAndNormalization(t *testing.T) {
 		!spec.SupportsPKCE || spec.SupportsDevice {
 		t.Fatalf("unexpected anthropic-oauth spec: %+v", spec)
 	}
-	wantScopes := []string{"org:create_api_key", "user:profile", "user:inference"}
+	wantScopes := []string{"org:create_api_key", "user:profile", "user:inference", "user:mcp_servers", "user:sessions:claude_code", "user:file_upload"}
 	if strings.Join(spec.DefaultScopes, ",") != strings.Join(wantScopes, ",") {
 		t.Fatalf("scopes = %v, want %v", spec.DefaultScopes, wantScopes)
 	}
@@ -122,7 +122,7 @@ func TestAnthropicOAuth_StartAuthorization(t *testing.T) {
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
 		t.Fatal("missing PKCE S256 challenge")
 	}
-	if q.Get("scope") != "org:create_api_key user:profile user:inference" {
+	if q.Get("scope") != "org:create_api_key user:profile user:inference user:mcp_servers user:sessions:claude_code user:file_upload" {
 		t.Fatalf("unexpected scope: %q", q.Get("scope"))
 	}
 
@@ -454,7 +454,7 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 		}
 	}
 
-	// fetchLiveProviderModels sends Authorization: Bearer, anthropic-version, and anthropic-beta.
+	// discoverModels sends Authorization: Bearer, anthropic-version, and anthropic-beta.
 	var gotHeaders http.Header
 	var gotURL string
 	modelsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -472,9 +472,9 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 	mgr.providerBaseOverrides = map[string]string{"anthropic": modelsSrv.URL}
 	mgr.mu.Unlock()
 
-	modelsList, isFallback, err := mgr.fetchLiveProviderModels(context.Background(), storedPool, "sk-ant-oat01-team-pool")
-	if err != nil || isFallback {
-		t.Fatalf("fetchLiveProviderModels err=%v fallback=%v", err, isFallback)
+	res, err := mgr.discoverModels(context.Background(), storedPool, CredentialMaterial{AccessToken: "sk-ant-oat01-team-pool"})
+	if err != nil || res.Static {
+		t.Fatalf("discoverModels = %+v, %v", res, err)
 	}
 	if gotURL != "/models" {
 		t.Fatalf("models path = %q, want /models", gotURL)
@@ -488,7 +488,7 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 	if gotHeaders.Get("anthropic-beta") != AnthropicOAuthBetaHeader {
 		t.Fatalf("anthropic-beta = %q, want %q", gotHeaders.Get("anthropic-beta"), AnthropicOAuthBetaHeader)
 	}
-	if len(modelsList) != 2 {
-		t.Fatalf("unexpected modelsList: %v", modelsList)
+	if len(res.Models) != 2 {
+		t.Fatalf("unexpected models: %v", res.Models)
 	}
 }

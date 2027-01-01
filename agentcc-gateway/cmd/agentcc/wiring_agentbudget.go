@@ -3,8 +3,10 @@ package main
 import (
 	"log/slog"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -23,7 +25,7 @@ func initAgentBudget(d *wiringDeps) error {
 	if d.redis != nil {
 		store = redisstate.NewAgentBudgetStore(d.redis, redisKeyPrefix(d.cfg))
 	} else {
-		slog.Warn("run budgets have no Redis: a call that sends a run budget is refused (503 budget_state_unavailable) unless its org sets budgets.fail_mode=open")
+		slog.Warn("run budgets have no Redis: this gateway counts them in its own memory, not together with other replicas, and they start again when it restarts")
 	}
 	m := d.cfg.Managed
 	plugin := agentbudget.New(agentbudget.Deps{
@@ -39,6 +41,12 @@ func initAgentBudget(d *wiringDeps) error {
 			}
 			return d.handlers.Deps().Prices(providerID, model, endpointID)
 		},
+		OwnKeyPrices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
+			if d.handlers == nil {
+				return models.PriceCard{}, false
+			}
+			return d.handlers.OwnKeyPrice(providerID, model, endpointID)
+		},
 		MaxOutput: func(providerID, model string) int {
 			if d.handlers == nil {
 				return 0
@@ -52,6 +60,14 @@ func initAgentBudget(d *wiringDeps) error {
 			}
 			_, out, _ := db.GetLimits(model)
 			return out
+		},
+		OwnKeyHop: func(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) (admission.Hop, bool) {
+			cost := costPluginIn(d.plugins)
+			if cost == nil {
+				return admission.Hop{}, false
+			}
+			priced := cost.AdmissionPrice(rc, kind, providerID, model)
+			return admission.Hop{Cards: []models.PriceCard{priced.Card}, Tiered: priced.Tiered, Written: priced.Written}, priced.Basis == costplugin.PerToken
 		},
 		OrgConfig: func(orgID string) *tenant.OrgConfig {
 			if d.server == nil || d.server.TenantStore == nil {

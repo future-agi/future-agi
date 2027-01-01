@@ -11,10 +11,14 @@ counts per bucket.
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from accounts.models import Organization
 from agentcc.models.request_log import AgentccRequestLog
+from agentcc.services import analytics
+from agentcc.services.request_log_facts import entry_facts, with_facts
 
 URL = "/agentcc/request-logs/volume/"
 T0 = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
@@ -26,13 +30,12 @@ WINDOW = {
 
 
 def _log(organization, request_id, at, **fields):
-    if "error_category" in fields and not any(
-        f.name == "error_category" for f in AgentccRequestLog._meta.get_fields()
-    ):
-        cat = fields.pop("error_category")
-        meta = dict(fields.pop("metadata", None) or {})
-        meta["error_category"] = cat
-        fields["metadata"] = meta
+    if "error_category" in fields:
+        # Stored as ingestion stores the category the gateway sends.
+        fields["metadata"] = with_facts(
+            fields.pop("metadata", None) or {},
+            entry_facts({"error_category": fields.pop("error_category")}),
+        )
     return AgentccRequestLog.no_workspace_objects.create(
         organization=organization,
         request_id=request_id,
@@ -134,6 +137,26 @@ class TestRequestVolume:
     def test_refuses_an_unknown_bucket_size(self, auth_client, logs):
         response = auth_client.get(URL, {**WINDOW, "granularity": "fortnight"})
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_never_counts_a_window_with_too_many_requests(
+        self, auth_client, logs, monkeypatch
+    ):
+        # The organization has 5 requests in the window; the other one's is
+        # not among them.
+        monkeypatch.setattr(analytics, "MAX_CHART_REQUESTS", 5)
+        assert _totals(_series(auth_client.get(URL, WINDOW))) == (5, 2)
+
+        monkeypatch.setattr(analytics, "MAX_CHART_REQUESTS", 4)
+        with CaptureQueriesContext(connection) as queries:
+            # A filter reads the whole window all the same.
+            response = auth_client.get(URL, {**WINDOW, "model": "mistral/small"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Choose a shorter time range" in response.json()["message"]
+        reads = [q["sql"] for q in queries if "agentcc_request_log" in q["sql"]]
+        assert len(reads) == 1 and "LIMIT 1 OFFSET 4" in reads[0], reads
+
+        shorter = {**WINDOW, "end": (T0 + timedelta(hours=1)).isoformat()}
+        assert _totals(_series(auth_client.get(URL, shorter))) == (2, 1)
 
 
 @pytest.mark.integration
@@ -340,6 +363,41 @@ class TestCalendarVolumeBuckets:
             datetime(2026, 11, 3, 5, 0, tzinfo=UTC),
             datetime(2026, 11, 7, 5, 0, tzinfo=UTC),
         ]
+
+    @pytest.mark.parametrize(
+        ("sent", "current", "midnight"),
+        [
+            ("Asia/Calcutta", "Asia/Kolkata", "18:30"),
+            ("Asia/Saigon", "Asia/Ho_Chi_Minh", "17:00"),
+            ("Asia/Katmandu", "Asia/Kathmandu", "18:15"),
+            ("Europe/Kiev", "Europe/Kyiv", "22:00"),
+            ("America/Buenos_Aires", "America/Argentina/Buenos_Aires", "03:00"),
+        ],
+    )
+    def test_the_database_gets_the_current_name_of_an_old_zone(
+        self, auth_client, user, sent, current, midnight
+    ):
+        # Browsers send old names, and not every database knows them.
+        _log(user.organization, "old-zone", datetime(2026, 11, 10, 12, 0, tzinfo=UTC))
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.get(
+                URL,
+                {
+                    "start": "2026-11-01T00:00:00Z",
+                    "end": "2026-11-20T00:00:00Z",
+                    "granularity": "day",
+                    "tz": sent,
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        result = response.json()["result"]
+        assert result["time_zone"] == current
+        counted = [p["bucket"] for p in result["series"] if p["request_count"]]
+        assert len(counted) == 1
+        assert f"T{midnight}:00" in counted[0]
+        sql = "\n".join(query["sql"] for query in queries)
+        assert current in sql
+        assert f"'{sent}'" not in sql
 
     def test_month_buckets_in_utc_jan_to_jun_return_all_six_buckets(
         self, auth_client, user

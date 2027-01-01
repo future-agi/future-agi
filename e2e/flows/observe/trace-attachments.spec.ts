@@ -8,7 +8,7 @@ import type { TestActor } from '../../lib/provisioning';
 import { sendOtlpExport, type OtlpKeyValue, type OtlpSpan } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
 import { assertReadyAttachmentOccurrences, assertImmutableAttachmentFacts, readAttachmentOccurrences,
-  readAttachmentRefs, readAttachmentRoots, readAttachmentMessages, readAttachmentSessions,
+  readAttachmentAttributeKeys, readAttachmentRoots, readAttachmentMessages, readAttachmentSessions,
   type AttachmentSeedFacts, type AttachmentRow } from '../../lib/attachment-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -297,17 +297,17 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       'create a voice project and an observe project (SDK source, not simulator) and opt both into attachments (operator step, test-image endpoint)',
       'with the org API key, bootstrap an F01 capture session per trace and upload a LiveKit and a Pipecat Ogg/Opus call recording, a WAV, a placed PNG and a PDF (initialize, PUT, complete)',
       'send through the collector a 7 s LiveKit call (untyped job_entrypoint root with lk.job_id and three timed turns, agent_session child carrying the recording, a nested lookup_order tool span), a Pipecat call (CONVERSATION root carrying the recording, a check_inventory tool span, no transcript) and the model trace',
-      'on the https app origin, open the LiveKit trace, select agent_session and open Conversation: see lookup_order between the turns around it, seek by clicking turns while paused, select lookup_order to open its span on the right without moving the recording, and play to the native end',
-      'open the Pipecat trace and play the root\'s recording to the end with peaks unavailable, with check_inventory listed under it as background activity',
+      'on the https app origin, open the LiveKit trace on its full-page route, select agent_session and open Conversation: see lookup_order between the turns around it, seek by clicking turns while paused, select lookup_order to open its span on the right without moving the recording, and play to the native end',
+      'open the Pipecat trace the same way and play the root\'s recording to the end with peaks unavailable, with check_inventory listed under it as background activity',
       'revisit the LiveKit recording after its derivative is ready: see tall waveform bars for the tones and none for silence, move the paused media by clicking turns, and watch the waveform while real audio plays',
-      'open the model trace, select the model span, switch to Chat and see the PNG inside user message 2',
+      'open the model trace from its project\'s trace list, select the model span, switch to Chat and see the PNG inside user message 2',
       'play the WAV beside turn.audio in Attributes, and download the PDF, which has no inline preview',
       'open each call on the dedicated Voice full-page route and play its Attachment recording to the end',
       'delete only the LiveKit CH session through the supported session API',
     ],
     backendChecks: [
       'PG: exactly the five seeded occurrences have their own scope, capture binding, trace/span and placement, ready Attachment-owned verified MIME/length/sha256 equal to the pre-upload ledger, and complete immutable version and storage binding',
-      'CH spans FINAL: each parent carries exactly the seeded refs, both voice roots remain parentless conversation roots, and stored input plus trace-detail input retain image/PDF fi-attachment occurrence URIs independently of placement and carrier construction',
+      'CH spans FINAL: every seeded span is stored and none holds a fi.attachment.* attribute in any attribute column, both voice roots remain parentless conversation roots, and stored input plus trace-detail input retain image/PDF fi-attachment occurrence URIs independently of placement and carrier construction',
       'API: voice detail projects each call\'s recording as ready on its own parent span with a mixed Ogg/Opus manifest of 7,000 ms (LiveKit) and 200 ms (Pipecat), and the trace detail projects exactly the seeded attachments as ready and carries the tool span\'s seeded input and output, which Conversation never renders',
       'API: the viewer gateway serves all five originals with fixture length/MIME/sha256, recording Range/HEAD and renewal preserve exact bytes, anonymous media is denied and resolve without credentials is 401; a known authorized attachment UUID used as an occurrence is not_found',
       'API: the waveform uses the selected peaks grant, its actual gateway bytes and their dimension header; the unavailable-peaks slider remains keyboard operable',
@@ -328,7 +328,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
   page.on('request', r => { if (r.resourceType() === 'media') media.push(new URL(r.url()).pathname); });
   try {
     const { suffix, voiceProject, traceProject, livekitTraceId, pipecatTraceId, traceId,
-      livekitRoot, livekitSession, pipecatRoot, llmSpan, livekitRecording, pipecatRecording,
+      livekitRoot, livekitSession, pipecatRoot, traceRoot, llmSpan, livekitRecording, pipecatRecording,
       image, audio, document, traced, userText, expectedMessageInput,
       lookupSpan, inventorySpan, toolCanaries } = await test.step('seed: original synthetic F01 media and SDK-shaped trees', async () => {
       const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -438,7 +438,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       }) });
 
       return { suffix, voiceProject, traceProject, livekitTraceId, pipecatTraceId, traceId,
-        livekitRoot, livekitSession, pipecatRoot, llmSpan, livekitRecording, pipecatRecording,
+        livekitRoot, livekitSession, pipecatRoot, traceRoot, llmSpan, livekitRecording, pipecatRecording,
         image, audio, document, traced, userText, expectedMessageInput, lookupSpan, inventorySpan, toolCanaries };
     }, { timeout: 90_000 });
     const allSeeded = [livekitRecording, pipecatRecording, ...traced.seeded];
@@ -469,20 +469,22 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       }))) });
     });
 
-    await test.step('storage: CH spans FINAL carry the refs; both voice roots are conversation roots', async () => {
-      const refs = async (projectId: string, traceKey: string) => (await readAttachmentRefs(probe, projectId, traceKey))
-        .map(row => ({ id: row.id, occurrences: (JSON.parse(row.refs) as { occurrence_id: string }[]).map(r => r.occurrence_id).sort() }));
+    await test.step('storage: CH spans FINAL hold no attachment attribute; both voice roots are conversation roots', async () => {
+      // carriers() sent all four keys on three of these spans; each span is listed, so a missing one fails.
+      const withoutKeys = (...spanIds: string[]) => [...spanIds].sort().map(id => ({ id, keys: [] as string[] }));
       const roots = (traceKey: string) => readAttachmentRoots(probe, voiceProject, traceKey);
       const storedMessages = async () => (await readAttachmentMessages(probe, traceProject, traceId, llmSpan))
         .map(row => ({ id: row.id, input: JSON.parse(row.input), input_attribute: JSON.parse(row.input_attribute) }));
-      // Collector refs and roots share one SPAN_VISIBLE budget, retaining exact sets.
+      // Attribute keys and roots share one SPAN_VISIBLE budget, retaining exact sets.
       await expect.poll(async () => [
-        await refs(voiceProject, livekitTraceId), await refs(voiceProject, pipecatTraceId), await refs(traceProject, traceId),
+        await readAttachmentAttributeKeys(probe, voiceProject, livekitTraceId),
+        await readAttachmentAttributeKeys(probe, voiceProject, pipecatTraceId),
+        await readAttachmentAttributeKeys(probe, traceProject, traceId),
         [...await roots(livekitTraceId), ...await roots(pipecatTraceId)], await storedMessages(),
       ], POLL.SPAN_VISIBLE).toStrictEqual([
-        [{ id: livekitSession, occurrences: [livekitRecording.occurrenceId] }],
-        [{ id: pipecatRoot, occurrences: [pipecatRecording.occurrenceId] }],
-        [{ id: llmSpan, occurrences: traced.seeded.map(item => item.occurrenceId).sort() }],
+        withoutKeys(livekitRoot, livekitSession, lookupSpan),
+        withoutKeys(pipecatRoot, inventorySpan),
+        withoutKeys(traceRoot, llmSpan),
         [{ id: livekitRoot, name: LIVEKIT_ROOT, observation_type: CONVERSATION },
           { id: pipecatRoot, name: PIPECAT_ROOT, observation_type: CONVERSATION }],
         [{ id: llmSpan, input: expectedMessageInput, input_attribute: expectedMessageInput }],
@@ -503,11 +505,19 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
     });
 
     const tracesTab = (projectId: string) => `${E2E.attachmentsAppUrl}/dashboard/observe/${projectId}/llm-tracing?tab=traces`;
+    // LLMTracingView lists calls, not traces, for a project whose recent roots are all
+    // conversations (project detail has_voice_calls). A call's trace opens on its own page
+    // (dashboard.jsx TraceFullPage), which renders the same TraceDetailDrawerV2.
+    const tracePage = (projectId: string, id: string) => `${E2E.attachmentsAppUrl}/dashboard/observe/${projectId}/trace/${id}`;
     const openTrace = async (projectId: string, id: string) => {
       const detail = page.waitForResponse(r => new URL(r.url()).pathname === TRACE_DETAIL(id)
         && r.request().method() === 'GET', { timeout: UI_READY });
-      await page.goto(tracesTab(projectId));
-      await page.locator(`.clean-data-table:visible .ag-row[row-id="${id}"] [col-id="trace_name"]`).click({ timeout: UI_READY });
+      if (projectId === voiceProject) {
+        await page.goto(tracePage(projectId, id));
+      } else {
+        await page.goto(tracesTab(projectId));
+        await page.locator(`.clean-data-table:visible .ag-row[row-id="${id}"] [col-id="trace_name"]`).click({ timeout: UI_READY });
+      }
       const body = await (await detail).json() as { result: { observation_spans: DetailEntry[] } };
       return { spans: flatten(body.result.observation_spans),
         drawer: page.locator('.MuiDrawer-paper:visible').filter({ has: page.getByText(id, { exact: true }) }) };
@@ -824,7 +834,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
 
     // dashboard.jsx VoiceFullPage -> VoiceDetailDrawerV2 -> AudioPlayerCustom
     // selects RecordingAttachmentPlayer from the authorized recording_attachment.
-    // SDK projects do not need a simulator-only Voice list to open this route.
+    // The route opens a call by its trace id, without the project's call list.
     const voiceHeaders: Record<string, Record<string, string>> = {};
     for (const [callId, item, label] of [
       [livekitTraceId, livekitRecording, 'livekit'], [pipecatTraceId, pipecatRecording, 'pipecat'],

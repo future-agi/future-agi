@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tracer.services.topics import measures
 from tracer.services.topics.explore import hurt_grid
 from tracer.services.topics.explore.hurt_grid import (
     OTHER,
@@ -220,6 +221,24 @@ def test_a_fact_value_never_holds_skill_file_read_evidence():
     cleaned = hurt_grid.raw_value(prop_of("agent.fi.skill"), attrs, {})
     assert cleaned == '{"name": "pdf-tools"}'
     assert hurt_grid.hit_of("attr:fi.skill.files_read.used", "", {}, {}, attrs) is None
+
+
+def test_hit_of_outcome_measures_follow_the_measure_catalogue():
+    outcomes = (
+        "resolved",
+        "partially_resolved",
+        "escalated",
+        "unresolved",
+        "abandoned",
+        "unclear",
+        "",
+    )
+    for measure in measures.RATE_OUTCOMES:
+        for outcome in outcomes:
+            assert hurt_grid.hit_of(measure, outcome, {}, {}, {}) == (
+                outcome in measures.RATE_OUTCOMES[measure]
+            ), (measure, outcome)
+    assert hurt_grid.hit_of("ended_badly", "partially_resolved", {}, {}, {}) is False
 
 
 # ---------------------------------------------------------------- the grid
@@ -529,3 +548,244 @@ def test_grid_for_works_with_the_contract_keywords_only(observe_project):
         measure_id="cost_per_session",
     )
     assert fallback["measure"]["id"] == "resolution_rate"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("measure", ["resolution_rate", "ended_badly", "error_share"])
+def test_grid_for_counts_every_fact_as_each_fact_read_on_its_own(
+    observe_project, measure
+):
+    """The grouped read gives the grid the facts read one by one give: every
+    fact, its topic (or none), whether it counts and each attribute's value
+    (text, empty, yes/no, numbers, missing)."""
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicConfig,
+        TopicSessionFact,
+    )
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    track = Topic.objects.create(project=project, lens="want", name="Track")
+    at = END - timedelta(days=2)
+    outcomes = [
+        "resolved",
+        "unresolved",
+        "escalated",
+        "abandoned",
+        "unclear",
+        "partially_resolved",
+    ]
+    for i in range(260):
+        attrs = {
+            "prompt_version": "v2.4" if i % 3 else "v2.3",
+            "plan": ["free", "team", "", True][i % 4],
+            "retries": (i % 7) * 1.5,
+        }
+        if i % 11 == 0:
+            del attrs["plan"]
+        fact = _fact(project, at, outcomes[i % len(outcomes)], attrs)
+        TopicSessionFact.objects.filter(id=fact.id).update(
+            metrics={"error_count": i % 3}
+        )
+        if i % 13:
+            TopicAssignment.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=at,
+                topic=refund if i % 2 else track,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+    attributes = [
+        prop_of("prompt_version"),
+        {"key": "plan", "type": "attribute", "value_type": None, "label": "Plan"},
+        {
+            "key": "retries",
+            "type": "attribute",
+            "value_type": "number",
+            "label": "Retries",
+        },
+    ]
+    placed = {
+        a.fact_id: str(a.topic_id)
+        for a in TopicAssignment.objects.filter(project=project, lens="want")
+    }
+    facts = [
+        {
+            "topic_id": placed.get(f.id),
+            "hit": hurt_grid.hit_of(measure, f.outcome, f.metrics, f.evals, f.attrs),
+            "values": {
+                p["key"]: hurt_grid.raw_value(p, f.attrs, f.evals) for p in attributes
+            },
+        }
+        for f in TopicSessionFact.objects.filter(project=project)
+    ]
+    sizes = {
+        tid: sum(1 for f in facts if f["topic_id"] == tid)
+        for tid in (str(refund.id), str(track.id))
+    }
+    topics = sorted(
+        (
+            {"topic_id": str(t.id), "name": t.name}
+            for t in (refund, track)
+            if sizes[str(t.id)]
+        ),
+        key=lambda t: (-sizes[t["topic_id"]], t["name"].lower()),
+    )
+    expected = build_grid(
+        facts,
+        topics,
+        attributes,
+        mode="gap",
+        measure_id=measure,
+        hib=hurt_grid.higher_is_better(measure),
+        units=UNITS,
+    )
+
+    grid = grid_for(
+        project,
+        lens="want",
+        window=WINDOW,
+        unit_ids=None,
+        attributes=attributes,
+        measure_id=measure,
+    )
+
+    assert grid == expected
+    assert sum(row["sessions"] for row in grid["rows"]) == sum(sizes.values())
+
+
+@pytest.mark.django_db
+def test_grid_for_reads_no_skill_file_read_evidence(observe_project):
+    """The grouped read never reads a key whose values are never read back
+    (no column), and reads each value without the evidence, as each fact
+    read on its own reads it: a value that reads as nothing is not set."""
+    from tracer.models.topics import Topic, TopicAssignment, TopicConfig
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    at = END - timedelta(days=2)
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    # Cut short, so nothing of it can be shown free of evidence.
+    cut_short = '{"files_read": {"path": "' + path + '"'
+    named = json.dumps({"name": "pdf-tools", "files_read": {"path": path}})
+    stored = []
+    for i in range(120):
+        attrs = {"fi.skill": "pdf-tools", "agent.fi.skill": [cut_short, named][i % 2]}
+        if i % 3 == 0:
+            attrs["agent.fi.skill"] = "csv-tools"
+        outcome = "unresolved" if attrs["agent.fi.skill"] == named else "resolved"
+        fact = _fact(project, at, outcome, attrs)
+        stored.append(fact)
+        TopicAssignment.objects.create(
+            project=project,
+            lens="want",
+            fact=fact,
+            unit_id=fact.unit_id,
+            started_at=at,
+            topic=refund,
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    readable = [prop_of("agent.fi.skill")]
+    facts = [
+        {
+            "topic_id": str(refund.id),
+            "hit": hurt_grid.hit_of("resolution_rate", f.outcome, {}, {}, f.attrs),
+            "values": {p["key"]: hurt_grid.raw_value(p, f.attrs, {}) for p in readable},
+        }
+        for f in stored
+    ]
+    expected = build_grid(
+        facts,
+        [{"topic_id": str(refund.id), "name": refund.name}],
+        readable,
+        mode="gap",
+        measure_id="resolution_rate",
+        hib=True,
+        units=UNITS,
+    )
+
+    grid = grid_for(
+        project,
+        lens="want",
+        window=WINDOW,
+        unit_ids=None,
+        attributes=[prop_of("fi.skill"), *readable],
+    )
+
+    assert grid == expected
+    assert [a["key"] for a in grid["attributes"]] == ["agent.fi.skill"]
+    assert '{"name": "pdf-tools"}' in [c["v"] for c in grid["columns"]]
+    assert path not in json.dumps(grid)
+
+
+@pytest.mark.django_db
+def test_grid_for_ended_badly_does_not_count_partially_resolved(observe_project):
+    """Ended badly counts the outcomes the measure catalogue counts, so a
+    partially resolved group is not called out and the topic's value is the
+    ranked rows'."""
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicConfig,
+        TopicSessionFact,
+    )
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    at = END - timedelta(days=2)
+    for plan, outcome in (("free", "partially_resolved"), ("pro", "escalated")):
+        for _ in range(30):
+            fact = _fact(project, at, outcome, {"plan": plan})
+            TopicAssignment.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=at,
+                topic=refund,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+
+    grid = grid_for(
+        project,
+        lens="want",
+        window=WINDOW,
+        unit_ids=None,
+        attributes=[
+            {"key": "plan", "type": "attribute", "value_type": None, "label": "Plan"}
+        ],
+        measure_id="ended_badly",
+    )
+
+    assert grid["mode"] == "gap"
+    assert grid["project_value"] == pytest.approx(0.5)
+    assert [c["v"] for c in grid["columns"]] == ["pro"]
+    row = grid["rows"][0]
+    assert row["topic_id"] == str(refund.id)
+    assert row["quiet"] is False
+    assert [cell["v"] for cell in row["cells"]] == ["pro"]
+    pro = row["cells"][0]
+    assert pro["worse"] is True
+    assert pro["value"] == pytest.approx(1.0)
+    assert pro["rest"] == pytest.approx(0.0)
+    assert pro["sessions"] == 30
+
+    # The topic's value is the ranked rows' (the measure catalogue's count).
+    in_topic = TopicSessionFact.objects.filter(
+        project=project,
+        id__in=TopicAssignment.objects.filter(
+            project=project, lens="want", topic=refund
+        ).values("fact_id"),
+    )
+    assert row["all"] == pytest.approx(measures.value("ended_badly", in_topic))
+    assert row["all"] == pytest.approx(0.5)

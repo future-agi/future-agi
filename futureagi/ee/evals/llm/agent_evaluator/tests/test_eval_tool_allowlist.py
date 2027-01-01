@@ -215,10 +215,12 @@ def test_eval_connector_tools_offer_only_read_only_tools():
         output_type="Pass/Fail",
         agent_mode="auto",
         organization_id="00000000-0000-4000-8000-000000000010",
-        tools={"connectors": [connector_id]},
+        tools={"connectors": [connector_id, "not-open-here"]},
     )
-    context = ToolContext(user=None, organization=None, workspace=None)
     fake_org = SimpleNamespace(id="00000000-0000-4000-8000-000000000010")
+    fake_ws = SimpleNamespace(id="00000000-0000-4000-8000-000000000020")
+    fake_user = SimpleNamespace(id="00000000-0000-4000-8000-000000000030")
+    context = ToolContext(user=fake_user, organization=fake_org, workspace=fake_ws)
     with (
         patch.object(FalconLLMClient, "stream_completion", model_pass),
         patch.object(evaluator, "_build_tool_context", return_value=context),
@@ -229,20 +231,33 @@ def test_eval_connector_tools_offer_only_read_only_tools():
         ),
         patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch(
-            "accounts.models.organization.Organization.objects.get",
-            return_value=fake_org,
-        ),
-        patch(
             "ee.falcon_ai.mcp_tools.load_mcp_tools",
             return_value=[read_only, write_tool, unannotated, destructive_ro],
-        ),
+        ) as mock_load_mcp,
+        patch(
+            "ee.falcon_ai.mcp_tools.load_gateway_mcp_tools",
+            return_value=[],
+        ) as mock_load_gw,
+        patch("ee.evals.llm.agent_evaluator.evaluator.logger") as log,
     ):
         result = evaluator.run()
 
     assert result.eval_results[0]["data"]["result"] == "Pass"
+    mock_load_mcp.assert_called_once_with(
+        organization=fake_org, workspace=fake_ws, user=fake_user
+    )
+    mock_load_gw.assert_called_once_with(
+        organization=fake_org, workspace=fake_ws, user=fake_user, shared_run=True
+    )
     (_, tools) = turns[0]
     offered = {tool["function"]["name"] for tool in tools or []}
     assert offered == {"mcp_jira_get_issue"}
+    # An evaluation belongs to its workspace, not to the person who added it.
+    assert mock_load_gw.call_args.kwargs["shared_run"] is True
+    # The log names the chosen connectors the run went without.
+    log.warning.assert_called_once_with(
+        "agent_eval_connectors_not_available", connector_ids=["not-open-here"]
+    )
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ import {
   useRemoveSharedLinkAccess,
 } from "src/api/shared-links";
 import useDialogGeneration from "./useDialogGeneration";
+import { createGuardKey } from "./createGuard";
 import useShareLink from "./useShareLink";
 import useShareAccess from "./useShareAccess";
 import useShareExpiry, {
@@ -31,6 +32,7 @@ import useShareExpiry, {
 } from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
 import { ShareDialogFrame } from "./ShareDialogFrame";
+import OtherPublicLinks from "./OtherPublicLinks";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -129,9 +131,22 @@ const isGrant = (entry) =>
   Boolean(entry.email.trim());
 const normalizedEmail = (email) => email.trim().toLowerCase();
 
+const linkPlaceholderText = ({ permissionDenied, generating, verifying }) => {
+  if (permissionDenied) return "Share link not available";
+  if (generating) return "Generating share link...";
+  if (verifying) return "Checking share link...";
+  return "Share link not available";
+};
+
 /* ── ShareDialog ──────────────────────────────── */
 
-const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
+const TracerShareDialog = ({
+  open,
+  onClose,
+  resourceType,
+  resourceId,
+  projectId,
+}) => {
   const [emailInput, setEmailInput] = useState("");
   const [pendingInvite, setPendingInvite] = useState(null);
   const [removingId, setRemovingId] = useState(null);
@@ -140,9 +155,19 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
 
   const generation = useDialogGeneration(
     open,
-    `${resourceType ?? ""}|${resourceId ?? ""}`,
+    createGuardKey(
+      resourceType ?? "",
+      resourceId ?? "",
+      resourceType === "trace" ? projectId : undefined,
+    ),
   );
-  const link = useShareLink({ open, resourceType, resourceId, generation });
+  const link = useShareLink({
+    open,
+    resourceType,
+    resourceId,
+    projectId,
+    generation,
+  });
   const access = useShareAccess({
     shareLink: link.shareLink,
     linksUpdatedAt: link.linksUpdatedAt,
@@ -158,7 +183,8 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     generation,
   });
   const { shareLink, loading } = link;
-  const shareLinkReady = access.ready;
+  // Every control that changes the link; copying it needs no write access.
+  const shareLinkReady = access.ready && link.canWrite;
   const linkId = shareLink?.id;
   const detail = useGetSharedLinkDetail(open ? linkId || null : null);
 
@@ -452,13 +478,9 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             />
             {loading || !shareUrl ? (
               <Typography
-                sx={{ flex: 1, fontSize: 11, color: "text.disabled" }}
+                sx={{ flex: 1, typography: "s3", color: "text.disabled" }}
               >
-                {link.generating
-                  ? "Generating share link..."
-                  : link.verifying
-                    ? "Checking share link..."
-                    : "Share link not available"}
+                {linkPlaceholderText(link)}
               </Typography>
             ) : (
               // The link names its share token, so replay records it as a
@@ -510,11 +532,20 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               direction="row"
               alignItems="center"
               spacing={1}
-              role="status"
+              role={notice.severity === "error" ? "alert" : "status"}
               aria-live="polite"
               sx={{ mt: -1, mb: 2 }}
             >
-              <Typography sx={{ flex: 1, fontSize: 11, color: "warning.dark" }}>
+              <Typography
+                sx={{
+                  flex: 1,
+                  typography: "s3",
+                  color:
+                    notice.severity === "error"
+                      ? "status.danger.fg"
+                      : "warning.dark",
+                }}
+              >
                 {notice.message}
               </Typography>
               {notice.action && (
@@ -654,6 +685,11 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onClick={() => access.changeMode("restricted")}
             />
           </Stack>
+          <OtherPublicLinks
+            open={open}
+            resourceType={resourceType}
+            resourceId={resourceId}
+          />
 
           {/* ── Link Expiration ───────────────── */}
           <Stack
@@ -935,6 +971,7 @@ TracerShareDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   resourceType: PropTypes.string.isRequired,
   resourceId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
 };
 
 // A caller that manages its own link (linkState) gets the plain frame; resources
@@ -944,6 +981,7 @@ const ShareDialog = ({
   onClose,
   resourceType,
   resourceId,
+  projectId,
   linkState,
   title,
   subtitle,
@@ -975,6 +1013,7 @@ const ShareDialog = ({
       onClose={onClose}
       resourceType={resourceType}
       resourceId={resourceId}
+      projectId={projectId}
     />
   );
 };
@@ -984,6 +1023,7 @@ ShareDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   resourceType: PropTypes.string,
   resourceId: PropTypes.string,
+  projectId: PropTypes.string,
   linkState: PropTypes.shape({
     url: PropTypes.string,
     loading: PropTypes.bool,

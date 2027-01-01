@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: artil
+version: 1.0.0
+name: Artil — Email, SMS & Messaging for AI Agents
+description: Give AI agents own email inbox, SMS numbers, and workspace accounts to receive and send messages.
+vendor:
+  name: Artil — Email, SMS & Messaging for AI Agents
+  domains:
+  - artil.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://artil.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://artil.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

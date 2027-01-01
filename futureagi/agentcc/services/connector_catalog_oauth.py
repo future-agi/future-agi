@@ -21,6 +21,7 @@ from urllib.parse import quote, urlsplit
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import connector_oauth_clients as oauth_clients
+from agentcc.services.connector_catalog_parts import bundle_path
 
 APP_NOT_FOUND = "connector_app_not_found"
 PROVIDER_NOT_FOUND = "connector_provider_not_found"
@@ -38,7 +39,6 @@ _DNS_HOST_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
-_BUNDLE_DIR = Path(__file__).resolve().parents[1] / "connector_catalog"
 
 
 class ConnectorCatalogError(Exception):
@@ -125,13 +125,6 @@ class CatalogBundle:
     providers_by_app: Mapping[str, tuple[Mapping[str, object], ...]]
 
 
-def _bundle_file_path() -> Path:
-    uncompressed = _BUNDLE_DIR / "catalog.json"
-    if uncompressed.is_file():
-        return uncompressed
-    return _BUNDLE_DIR / "catalog.json.gz"
-
-
 @lru_cache(maxsize=4)
 def _load_bundle_cached(path_str: str, mtime_ns: int) -> CatalogBundle:
     del mtime_ns
@@ -188,7 +181,7 @@ def _load_bundle_cached(path_str: str, mtime_ns: int) -> CatalogBundle:
 
 def load_bundle() -> CatalogBundle:
     """Load the connector catalog bundle from disk with mtime-aware caching."""
-    path = _bundle_file_path()
+    path = bundle_path()
     try:
         stat = path.stat()
     except OSError as exc:
@@ -304,6 +297,21 @@ def oauth2_by_org_app(record: Mapping[str, object] | None) -> bool:
         and spec.get("clientAuth") in ("basic", "body")
         and revokes
     )
+
+
+def record_sets_host(template: str, raw_variables: object) -> bool:
+    """Return True when the catalog record itself decides the host of template.
+
+    The host is fixed, or the record declares each variable in it with a
+    pattern of its own. A host variable without one takes any value.
+    """
+    declared = raw_variables if isinstance(raw_variables, Mapping) else {}
+    for name in _TEMPLATE_VAR_RE.findall(urlsplit(template).netloc):
+        spec = declared.get(name)
+        pattern = spec.get("pattern") if isinstance(spec, Mapping) else None
+        if not isinstance(pattern, str) or not pattern:
+            return False
+    return True
 
 
 def parse_url_variables(
@@ -877,8 +885,11 @@ def decorate_servers(
     The lifecycle service lists OAuth grants only. Absence from that list must
     not disconnect an active personal bearer, API-key or header credential.
     The caller derives the exceptions from its org/user-scoped active rows.
+    The organization's one account starts here only for an Owner or Admin, and
+    only when its sign-in is ready.
     """
     oauth_servers = []
+    shared_servers = []
     for rows in servers.values():
         for server in rows:
             personal = (
@@ -901,6 +912,14 @@ def decorate_servers(
                 )
             elif personal:
                 oauth_servers.append(server)
+            elif shared:
+                shared_servers.append(server)
+    starts = mcp_connections.shared_starts(
+        org, user, [server["server_id"] for server in shared_servers]
+    )
+    for server in shared_servers:
+        server["start_url"] = None
+        server.update(starts.get(server["server_id"], {}))
     if not oauth_servers:
         return
     own = {row["server_id"]: row for row in _own_connections(org, user)}

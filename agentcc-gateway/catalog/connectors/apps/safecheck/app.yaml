@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: safecheck
+version: 1.0.0
+name: Checksmith SafeCheck — Base Mainnet Transaction Pre-Flight.
+description: Base ERC-20 honeypot/tax sim, tx pre-flight, Safe CREATE2 & EIP-7702 auditor (metered.01 USDC via.
+vendor:
+  name: Checksmith SafeCheck — Base Mainnet Transaction Pre-Flight.
+  domains:
+  - checksmith.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://safecheck.checksmith.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://safecheck.checksmith.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

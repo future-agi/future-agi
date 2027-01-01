@@ -22,7 +22,6 @@ from django.db.models import NOT_PROVIDED
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APIClient
-from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -65,16 +64,17 @@ OLD = str(uuid.UUID(int=7002))
 W = datetime(2026, 10, 2, tzinfo=UTC)
 EPOCH = datetime(1970, 1, 1)
 
-# The facet reads as they were before the split by version, frozen here so a
-# change to them shows up as a failing test, not as a test that follows it.
+# The facet reads without the split by version, frozen here so a change to them
+# shows up as a failing test, not as a test that follows it.
 BASE_FACET_SQL = {
     "sessions": (
+        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
         "SELECT toString(trace_session_id) AS rid, min(start_time) AS t, min(created_at) AS source_created_at, "
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, "
         "uniqExactIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS turns, "
         "dateDiff('millisecond', min(start_time), max(coalesce(end_time, start_time))) AS dur, "
         "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
+        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
         "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name, "
         "max(coalesce(end_time, start_time)) AS t_end, "
         "groupUniqArrayIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS traces, "
@@ -82,27 +82,52 @@ BASE_FACET_SQL = {
         "minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw_at "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_session_id) IN %(ids)s {window} GROUP BY trace_session_id"
+        "AND (observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id, max(_version) "
+        "FROM spans WHERE project_id = %(pid)s "
+        "AND trace_id IN (SELECT trace_id FROM spans WHERE project_id = %(pid)s "
+        "AND toString(trace_session_id) IN (SELECT rid FROM asked) {hours}) {hours} "
+        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
+        "AND toString(trace_session_id) IN (SELECT rid FROM asked) {window} "
+        "GROUP BY trace_session_id"
     ),
     "traces": (
+        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
         "SELECT trace_id AS rid, minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS t, min(created_at) AS source_created_at, "
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, toUInt64(0) AS turns, "
         "maxIf(latency_ms, parent_span_id = '' OR parent_span_id IS NULL) AS dur, "
         "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
+        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
         "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND trace_id IN %(ids)s {window} GROUP BY trace_id"
+        "AND (observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id, max(_version) "
+        "FROM spans WHERE project_id = %(pid)s "
+        "AND trace_id IN (SELECT rid FROM asked) {hours} "
+        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
+        "AND trace_id IN (SELECT rid FROM asked) {window} GROUP BY trace_id"
     ),
     "spans": (
+        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
         "SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
         "any(latency_ms) AS dur, max(status = 'ERROR') AS err, any(model) AS m, "
-        "any(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
+        "any(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
         "any(trace_id) AS tid, any(observation_type) AS kind, any(name) AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND id IN %(ids)s {window} GROUP BY id"
+        "AND (observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id, max(_version) "
+        "FROM spans WHERE project_id = %(pid)s "
+        "AND id IN (SELECT rid FROM asked) {hours} "
+        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
+        "AND id IN (SELECT rid FROM asked) {window} GROUP BY id"
     ),
 }
 # The columns a run's rows were written with before the split by version.
@@ -334,7 +359,7 @@ def test_switched_off_read_facets_sends_only_the_base_read_and_gives_no_version(
     reads = _fake_ch(monkeypatch, _trace_rows)
     ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
     got = rows_service.read_facets("p", "traces", ids)
-    assert reads == [BASE_FACET_SQL["traces"].format(window="")]
+    assert reads == [BASE_FACET_SQL["traces"].format(window="", hours="")]
     assert len(got) == 4
     assert all("prompt_version" not in facets for facets in got.values())
 
@@ -346,7 +371,7 @@ def test_switched_on_read_facets_adds_a_version_read_after_the_base_one(
     ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
     got = rows_service.read_facets("p", "traces", ids, versions=True)
     assert reads == [
-        BASE_FACET_SQL["traces"].format(window=""),
+        BASE_FACET_SQL["traces"].format(window="", hours=""),
         rows_service._version_sql("traces"),
     ]
     assert {rid: f["prompt_version"] for rid, f in got.items()} == {
@@ -901,7 +926,7 @@ def test_a_run_keeps_a_bounded_number_of_splits(
     ask(3)
     assert len(counted) == 4
     run = InstantEvalRun.objects.get(eval_task_id=task.id)
-    index = f"ie-split-keys:{task.id}:{run.answers_version}"
+    index = instant_eval_scale._split_index(task, run)
     assert len(cache.get(index)) == 2
     # A split no longer kept frees its place.
     cache.delete(cache.get(index)[0])
@@ -971,6 +996,7 @@ def test_rows_stored_before_the_switch_give_no_prompt_version_split(
     auth_client, observe_project, answered_run, settings
 ):
     task, _ = answered_run
+    InstantEvalRow.objects.filter(task_id=task.id).update(prompt_version=None)
     stored = InstantEvalRow.objects.filter(task_id=task.id)
     assert set(stored.values_list("prompt_version", flat=True)) == {None}
     _switch_on(settings)
@@ -1217,8 +1243,8 @@ def test_a_member_seated_in_another_workspace_reads_no_summary_or_split(
 
 
 # ─── The switch ──────────────────────────────────────────────────────────────
-OFF = ("self_hosted_off", "hosted_not_in_group", "hosted_posthog_off", "hosted_raises")
-ON = ("self_hosted_on", "hosted_in_group")
+OFF = ("self_hosted_off", "hosted_off")
+ON = ("self_hosted_on", "hosted_on", "hosted_posthog_off", "hosted_raises")
 ORG = str(uuid.UUID(int=4242))
 
 
@@ -1227,20 +1253,12 @@ def _deploy(mode, settings, monkeypatch):
     asked: list = []
     hosted = mode.startswith("hosted")
     settings.CLOUD_DEPLOYMENT = "DEV" if hosted else ""
-    # A hosted deployment ignores the setting, so it is on where it must not
-    # matter.
-    settings.ASK_VERSION_SPLIT = mode != "self_hosted_off"
-    if mode in ("hosted_in_group", "hosted_not_in_group"):
-
-        def flag(name, distinct_id, groups=None):
-            asked.append((name, groups))
-            return mode == "hosted_in_group" and groups == {"organization": ORG}
-
-        monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    elif mode == "self_hosted_off":
-        # The flag is on, so off shows a self-hosted install never asks.
+    settings.ASK_VERSION_SPLIT = mode not in OFF
+    if mode in ("self_hosted_off", "hosted_off", "self_hosted_on", "hosted_on"):
         monkeypatch.setattr(
-            posthog_tracker, "is_feature_enabled", lambda *_, **__: True
+            posthog_tracker,
+            "is_feature_enabled",
+            lambda *args, **kwargs: asked.append(args) or (mode in OFF),
         )
     elif mode == "hosted_posthog_off":
         monkeypatch.setattr(posthog_tracker, "client", None)
@@ -1257,47 +1275,22 @@ def _deploy(mode, settings, monkeypatch):
 
 
 @pytest.mark.parametrize("mode", OFF)
-def test_the_switch_fails_closed(mode, settings, monkeypatch):
+def test_the_switch_turns_off_when_setting_is_off(mode, settings, monkeypatch):
     asked = _deploy(mode, settings, monkeypatch)
     assert version_split.enabled_for_id(ORG) is False
-    if mode == "hosted_not_in_group":
-        assert asked == [("askVersionSplit", {"organization": ORG})]
+    assert asked == []
 
 
 @pytest.mark.parametrize("mode", ON)
-def test_the_switch_is_on_for_the_organization(mode, settings, monkeypatch):
-    _deploy(mode, settings, monkeypatch)
+def test_the_switch_is_on_for_the_organization_without_posthog(
+    mode, settings, monkeypatch
+):
+    asked = _deploy(mode, settings, monkeypatch)
     assert version_split.enabled_for_id(ORG) is True
+    assert asked == []
 
 
 def test_the_switch_is_off_without_an_organization(settings):
     _switch_on(settings)
     assert version_split.enabled_for(None) is False
     assert version_split.enabled_for_id(None) is False
-
-
-def test_a_failing_flag_lookup_reads_as_off(settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-
-    def broken(*args, **kwargs):
-        raise RuntimeError("flag service unreachable")
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", broken)
-    assert version_split.enabled_for_id(ORG) is False
-
-
-def test_a_failing_flag_lookup_is_logged_with_its_traceback(settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-
-    def broken(*args, **kwargs):
-        raise RuntimeError("flag service unreachable")
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", broken)
-    with capture_logs() as logged:
-        assert version_split.enabled_for_id(ORG) is False
-    [failed] = [
-        row for row in logged if row["event"] == "ask_version_split_flag_unavailable"
-    ]
-    assert failed["log_level"] == "error"
-    assert failed["exc_info"]
-    assert failed["organization_id"] == ORG

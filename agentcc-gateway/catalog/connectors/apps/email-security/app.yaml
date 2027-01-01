@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: email-security
+version: 1.0.0
+name: Mail Security Tools
+description: DMARC/SPF/DKIM/MX checks, email score, 100-domain bulk score, webhook watch alerts (x402 USDC).
+vendor:
+  name: Mail Security Tools
+  domains:
+  - mailsecuritytools.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://api.mailsecuritytools.com/llms.txt
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://api.mailsecuritytools.com/llms.txt
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -126,6 +126,18 @@ describe("startAskRun", () => {
   const ask = (args) =>
     startAskRun({ projectId: "p1", questions: [QUESTION], ...args });
 
+  it("lists a question by the short name its asker gives it", async () => {
+    serve();
+    await ask({
+      unit: "sessions",
+      questions: [{ ...QUESTION, name: "Refunds: handled right" }],
+    });
+    const config = postBody("/config");
+    expect(config.name).toBe("Refunds: handled right");
+    // What it asks, and is found again by, is the question.
+    expect(config.config.instant_eval.question).toBe(QUESTION.question);
+  });
+
   it("saves a new question as a Jev evaluator and starts a sample of the view", async () => {
     serve();
     const started = await ask({
@@ -297,6 +309,68 @@ describe("startAskRun", () => {
     serve({ configs: [saved("c-new"), saved("c-old")] });
     await ask({ unit: "sessions", reads: "transcript", confirm: true });
     expect(postBody("/start").config_ids).toEqual(["c-new"]);
+  });
+
+  describe("a question handed over with its bad answer", () => {
+    const SHOWS = "Does this session show “Tool failed”?";
+    const OTHER = "Did the agent hallucinate?";
+    const AVOIDS =
+      "Did the agent avoid “Tool failed” in this session? It passes when: No tool call fails.";
+    const saved = (id, question, more) => ({
+      id,
+      name: question,
+      eval_template: `t-${id}`,
+      config: {
+        instant_eval: {
+          question,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+          reads: "transcript",
+          unit: "sessions",
+          ...more,
+        },
+      },
+    });
+    const asked = (question, problemAnswer) => ({
+      ...QUESTION,
+      question,
+      ...(problemAnswer ? { problemAnswer } : {}),
+    });
+    const start = (configs, questions) => {
+      serve({ configs });
+      return ask({ unit: "sessions", reads: "transcript", questions });
+    };
+
+    // A second evaluator is a second question to the grid and to a live task
+    // answering the first: the bad answer goes with the run's origin instead.
+    it.each([
+      [
+        "that names no answer",
+        [saved("c8", OTHER), saved("c7", SHOWS)],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "that names the other answer",
+        [saved("c7", SHOWS, { problem_answer: "No" })],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "saved last, whichever of two names the answer",
+        [saved("c7", SHOWS), saved("c6", SHOWS, { problem_answer: "Yes" })],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "of a topic's eval",
+        [saved("c7", AVOIDS)],
+        { ...asked(AVOIDS, "No"), name: "Tool failed", forTopic: true },
+      ],
+      ["when no answer is named", [saved("c7", SHOWS)], asked(SHOWS)],
+    ])("reuses the evaluator %s", async (_, configs, question) => {
+      await start(configs, [question]);
+      expect(postBody("/template")).toBeUndefined();
+      expect(postBody("/config")).toBeUndefined();
+      expect(postBody("/start").config_ids).toEqual(["c7"]);
+    });
   });
 
   it("asks a saved question again without saving it twice", async () => {
@@ -539,6 +613,30 @@ describe("the Ask page against a backend without `fresh`", () => {
     expect(postBody("/start").config_ids).toEqual(["c7"]);
   });
 
+  it("keeps with a new question which answer is bad, and that a topic's eval asked it", async () => {
+    serve({ refuseFresh: null });
+    const question = "Did the agent avoid “the tool failed” in this session?";
+    await startAskRun({
+      projectId: "p1",
+      questions: [
+        { ...QUESTION, question, problemAnswer: "No", forTopic: true },
+      ],
+      unit: "sessions",
+      reads: "transcript",
+      confirm: true,
+    });
+    const saved = postBody("/config");
+    expect(saved.config.instant_eval).toMatchObject({
+      question,
+      problem_answer: "No",
+      for_topic: true,
+    });
+    expect(itemFromConfig({ id: "c1", ...saved })).toMatchObject({
+      problemAnswer: "No",
+      forTopic: true,
+    });
+  });
+
   it("asks an older backend again without it, and still reuses the evaluator", async () => {
     serve({ refuseFresh: UNKNOWN_FRESH });
     await ask();
@@ -697,6 +795,53 @@ describe("Keep answering", () => {
       name: "Instant eval (live)",
       page_number: 0,
     });
+  });
+
+  it("finds the live task of a question asked again with its bad answer", async () => {
+    serveTasks([[taskRow("live-1")]]);
+    http.post.mockResolvedValueOnce(ok({ task_id: "task-2" }));
+    const { questions } = await startAskRun({
+      projectId: "p1",
+      unit: "traces",
+      reads: "input_output",
+      questions: [
+        {
+          question: "Did the user get help?",
+          answerType: "yes_no",
+          categories: [],
+          problemAnswer: "No",
+        },
+      ],
+    });
+    // Only the run was started: no second evaluator to answer live.
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual(["/start"]);
+    expect((await find({ items: questions }))?.id).toBe("live-1");
+  });
+
+  it("finds the live task on another evaluator of the same question", async () => {
+    const [help, why] = CONFIGS;
+    const again = { ...help, id: "c3", name: "Did the user get help? (2)" };
+    // The same words over other inputs are another question.
+    const whole = {
+      ...help,
+      id: "c4",
+      name: "Did the user get help? (3)",
+      config: {
+        instant_eval: { ...help.config.instant_eval, reads: "trace_tree" },
+      },
+    };
+    const configs = [whole, again, help, why];
+    const ask = (...ids) =>
+      find({ items: ids.map((configId) => ({ configId })) });
+    serveTasks([[taskRow("live-1")]], configs);
+    expect((await ask("c3"))?.id).toBe("live-1");
+    expect(await ask("c4")).toBeUndefined();
+    // Every question of the task, and no other.
+    expect(await ask("c3", "c2")).toBeUndefined();
+    const both = ["Why did they call?", "Did the user get help?"];
+    serveTasks([[taskRow("live-2", { evals_applied: both })]], configs);
+    expect((await ask("c3", "c2"))?.id).toBe("live-2");
+    expect(await ask("c3")).toBeUndefined();
   });
 
   it("reads past the first page, and finds none when the list ends", async () => {
@@ -1185,7 +1330,17 @@ describe("History", () => {
       pending: 0,
       // When it last moved, for telling a live run that has stopped moving.
       lastActivityAt: "2026-10-15T10:01:00Z",
+      // A random sample says so on its card: "Random 1,000 · just now".
+      isSample: false,
+      population: null,
+      // The days it read, which the explainer asks its answers over.
+      window: null,
     });
+    expect(
+      historyRun(run("k3", { is_sample: true, population: 184230 }), {}),
+    ).toMatchObject({ isSample: true, population: 184230 });
+    const days = { from: "2026-12-05T00:00:00Z", to: "2026-12-19T00:00:00Z" };
+    expect(historyRun(run("k4", { window: days }), {}).window).toEqual(days);
     // An evaluator that is gone still reads from what the run counted.
     expect(
       historyRun(

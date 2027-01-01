@@ -503,6 +503,22 @@ func TestControlPlaneConfig_EffectiveKeySyncGrace(t *testing.T) {
 	}
 }
 
+func TestControlPlaneConfig_EffectiveOrgSyncMaxBytes(t *testing.T) {
+	for set, want := range map[int]int{0: 500 << 20, -1: 500 << 20, 1 << 30: 1 << 30} {
+		if got := (ControlPlaneConfig{OrgSyncMaxBytes: set}).EffectiveOrgSyncMaxBytes(); got != want {
+			t.Errorf("org_sync_max_bytes %d: the limit is %d, want %d", set, got, want)
+		}
+	}
+	t.Setenv("AGENTCC_ORG_SYNC_MAX_BYTES", "1073741824")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ControlPlane.EffectiveOrgSyncMaxBytes(); got != 1<<30 {
+		t.Errorf("the limit from the environment = %d, want 1 GiB", got)
+	}
+}
+
 func testLicensePublicKey(t *testing.T) string {
 	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)

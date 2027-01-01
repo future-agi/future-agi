@@ -46,8 +46,8 @@ func TestR7fJSONFormatsAndThinkingThisAdapterSends(t *testing.T) {
 			req: &models.ChatCompletionRequest{Model: "gemini-2.5-flash", Messages: msgs, Extra: map[string]json.RawMessage{
 				"reasoning_effort": json.RawMessage(`"HIGH"`),
 			}},
-			want: []string{`"thinkingConfig":{"includeThoughts":true,`, `"thinkingLevel":"high"`},
-			not:  []string{"thinkingBudget"},
+			want: []string{`"thinkingConfig":{"includeThoughts":true,`, `"thinkingBudget":24576`},
+			not:  []string{"thinkingLevel"},
 		},
 		{
 			name: "neither",

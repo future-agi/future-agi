@@ -43,7 +43,8 @@ vi.mock("src/sections/topics/explore/api/topicsKeys", () => ({
 vi.mock("src/sections/topics/topicsTabFlag", () => ({
   useTopicsTabEnabled: () => state.topicsTab,
 }));
-vi.mock("src/sections/projects/runPermission", () => ({
+vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
+  ...(await importOriginal()),
   useCanStartRuns: () => state.canRun,
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
@@ -51,8 +52,8 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 
 const BUILTINS = [
   { id: "want", name: "What users want", builtin: true, enabled: true },
-  { id: "short", name: "Where it falls short", builtin: true, enabled: true },
-  { id: "feel", name: "How it feels", builtin: true, enabled: true },
+  { id: "short", name: "Where AI falls short", builtin: true, enabled: true },
+  { id: "feel", name: "How users feel", builtin: true, enabled: true },
 ];
 const CONFIG = {
   status: "live",
@@ -83,7 +84,7 @@ const TRACK_LINE = `Track the “No” sessions as “${NAME}”`;
 const CAPTION =
   "Only the problem answer (“No”) becomes a topic. Topics then counts it on every session, not only these 120.";
 const ADDED_TOAST =
-  "Added to Topics › Where it falls short. It sorts the last 30 days first, so the topic has a trend from day one; the page still shows Past 7D.";
+  "Added to Topics › Where AI falls short. It sorts the last 30 days first, so the topic has a trend from day one; the page still shows Past 7D.";
 const EXISTING = {
   topic_id: "t9",
   name: "Issue not resolved",
@@ -189,7 +190,7 @@ describe("Yes/No: the problem answer as a topic", () => {
     renderItem();
     expect(topItem("Track as topic")).toHaveAttribute(
       "title",
-      `Adds the “No” sessions (the problem answer) as “${NAME}” in Where it falls short.`,
+      `Adds the “No” sessions (the problem answer) as “${NAME}” in Where AI falls short.`,
     );
   });
 
@@ -206,7 +207,7 @@ describe("Yes/No: the problem answer as a topic", () => {
     fireEvent.click(topItem("Track as topic"));
     expect(await screen.findByText(CAPTION)).toBeInTheDocument();
     expect(
-      screen.getByText("40 here answered “No” · Where it falls short."),
+      screen.getByText("40 here answered “No” · Where AI falls short."),
     ).toBeInTheDocument();
     expect(track.mutateAsync).not.toHaveBeenCalled();
 
@@ -237,7 +238,7 @@ describe("Yes/No: the problem answer as a topic", () => {
     const done = topItem("Open topic");
     expect(done).toHaveAttribute(
       "title",
-      `Topics › Where it falls short · “${NAME}” · sorting the last 30 days`,
+      `Topics › Where AI falls short · “${NAME}” · sorting the last 30 days`,
     );
     // A host's button reads the same once it renders again.
     expect(screen.getByTestId("done")).toHaveTextContent("Open topic");
@@ -294,11 +295,11 @@ describe("Yes/No: the problem answer as a topic", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("80 here answered “Yes” · Where it falls short."),
+      screen.getByText("80 here answered “Yes” · Where AI falls short."),
     ).toBeInTheDocument();
   });
 
-  it("falls back to What users want without Where it falls short", () => {
+  it("falls back to What users want without Where AI falls short", () => {
     state.config = {
       ...CONFIG,
       lenses: [BUILTINS[0], { ...BUILTINS[1], enabled: false }, BUILTINS[2]],
@@ -319,7 +320,7 @@ describe("Yes/No: the problem answer as a topic", () => {
     });
     expect(topItem("Track as topic")).toHaveAttribute(
       "title",
-      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where it falls short.",
+      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where AI falls short.",
     );
     unmount();
     renderItem({
@@ -330,7 +331,22 @@ describe("Yes/No: the problem answer as a topic", () => {
     });
     expect(topItem("Track as topic")).toHaveAttribute(
       "title",
-      "Adds the “No” sessions (the problem answer) as “Frustrated: answered No” in How it feels.",
+      "Adds the “No” sessions (the problem answer) as “Frustrated: answered No” in How users feel.",
+    );
+  });
+
+  // ask.js:657: a topic's question names its Yes and No conversations.
+  it("names it with the topic's own name for that answer", () => {
+    renderItem({
+      task: {
+        ...YES_NO,
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        trackNames: ["said done while pending", "status reported correctly"],
+      },
+    });
+    expect(topItem("Track as topic")).toHaveAttribute(
+      "title",
+      "Adds the “No” sessions (the problem answer) as “Refund status: status reported correctly” in Where AI falls short.",
     );
   });
 
@@ -436,7 +452,7 @@ describe("Yes/No: a topic Topics already counts", () => {
     const { onDone } = await openDuplicate();
     expect(
       screen.getByText(
-        "Topics already counts this: 3,410 sessions this week in Where it falls short. Recommended.",
+        "Topics already counts this: 3,410 sessions this week in Where AI falls short. Recommended.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(`Add anyway: ${TRACK_LINE}`)).toBeInTheDocument();

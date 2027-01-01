@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from accounts.permissions import RefusesSupportSession
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.services.gateway_client import GatewayClient, GatewayClientError
@@ -67,6 +69,7 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
     with (
         patch.object(view, "_current_org", return_value=org),
         patch.object(view, "_is_org_admin_or_owner", return_value=True),
+        patch("agentcc.views.gateway.mcp_admin.item_virtual_server", return_value=None),
     ):
         with patch(
             "agentcc.views.gateway.get_gateway_client", return_value=mock_client
@@ -75,7 +78,7 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
         assert resp.status_code == 200
         assert resp.data["result"]["contents"][0]["text"] == "hello"
         mock_client.mcp_read_resource.assert_called_once_with(
-            "org-42", "file:///readme.md"
+            "org-42", "file:///readme.md", None
         )
 
         with patch(
@@ -85,17 +88,32 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
         assert resp.status_code == 200
         assert resp.data["result"]["messages"][0]["content"]["text"] == "Hi Bob"
         mock_client.mcp_get_prompt.assert_called_once_with(
-            "org-42", "greet", {"who": "Bob"}
+            "org-42", "greet", {"who": "Bob"}, None
         )
 
-        mock_client.mcp_read_resource.side_effect = GatewayClientError(
-            "resource not found"
-        )
-        with patch(
-            "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+        # As the lists answer: no internal address, and the status says what it is.
+        away = "Cannot connect to gateway at http://gateway-host:8080/-/mcp: refused"
+        for error, status in (
+            (GatewayClientError(away), 503),
+            (GatewayClientError(away, status_code=500), 503),
+            (GatewayClientError(away, status_code=400), 502),
+            (GatewayClientError(away, status_code=404), 404),
+            (
+                GatewayClientError(away, status_code=404, error_code="org_not_found"),
+                404,
+            ),
         ):
-            err_resp = view.read_mcp_resource(req_read, pk="gw-1")
-        assert err_resp.status_code == 400
+            mock_client.mcp_read_resource.side_effect = error
+            mock_client.mcp_get_prompt.side_effect = error
+            with patch(
+                "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+            ):
+                for answer in (
+                    view.read_mcp_resource(req_read, pk="gw-1"),
+                    view.get_mcp_prompt(req_prompt, pk="gw-1"),
+                ):
+                    assert answer.status_code == status
+                    assert "gateway-host" not in str(answer.data)
 
         with patch("agentcc.views.gateway.get_gateway_client") as mock_get_client:
             assert view.read_mcp_resource(blank_uri_req, pk="gw-1").status_code == 400
@@ -148,3 +166,55 @@ def test_mcp_resource_read_and_prompt_get_enforce_admin_and_refuse_support_and_w
             assert r_read.status_code == 403, f"{label} read_mcp_resource"
             assert r_prompt.status_code == 403, f"{label} get_mcp_prompt"
             mock_get_client.assert_not_called()
+
+
+def _listed(kind, mcp, answer):
+    view = AgentccGatewayViewSet()
+    asked = MagicMock(side_effect=[answer])
+    gateway = SimpleNamespace(**{f"mcp_{kind}": asked})
+    config = SimpleNamespace(mcp=mcp) if mcp is not None else None
+    with (
+        patch.object(view, "_current_org", return_value=SimpleNamespace(id="org-1")),
+        patch(
+            "agentcc.views.gateway.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=SimpleNamespace(first=lambda: config),
+        ),
+        patch("agentcc.views.gateway.get_gateway_client", return_value=gateway),
+    ):
+        return getattr(view, f"mcp_{kind}")(SimpleNamespace(), pk="default"), asked
+
+
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+def test_resources_and_prompts_are_the_gateways_for_this_organization(kind):
+    mine, theirs = (
+        {"name": "one", "server_id": "docs"},
+        {"name": "two", "server_id": "of-the-operator"},
+    )
+    mcp = {"enabled": True, "servers": {"docs": {}}}
+    response, asked = _listed(kind, mcp, {kind: [mine, theirs]})
+    assert response.status_code == 200
+    assert response.data["result"] == [mine]
+    asked.assert_called_once_with("org-1")
+
+
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+@pytest.mark.parametrize(
+    "mcp",
+    [
+        None,
+        {"enabled": False, "servers": {"docs": {}}},
+        {"enabled": True, "servers": {}},
+    ],
+    ids=["not configured", "off", "no server"],
+)
+def test_without_mcp_there_is_an_empty_list_and_no_request(kind, mcp):
+    response, asked = _listed(kind, mcp, {kind: []})
+    assert (response.status_code, response.data["result"]) == (200, [])
+    asked.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+def test_a_gateway_that_fails_is_not_an_empty_list(kind):
+    mcp = {"enabled": True, "servers": {"docs": {}}}
+    response, _ = _listed(kind, mcp, GatewayClientError("down", status_code=500))
+    assert response.status_code == 503

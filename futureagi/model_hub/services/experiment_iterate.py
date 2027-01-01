@@ -11,6 +11,7 @@ from model_hub.models.develop_dataset import Column
 from model_hub.models.experiments import ExperimentDatasetTable, ExperimentPromptConfig
 from model_hub.models.native_experiment_runs import NativeRunBinding
 from model_hub.models.run_prompt import PromptVersion
+from model_hub.services.experiment_run_read import plan_identities
 from model_hub.services.experiment_submit import stage_subset_submission
 from model_hub.services.native_run_binding import (
     snapshot_examples,
@@ -18,7 +19,8 @@ from model_hub.services.native_run_binding import (
 )
 
 
-def stage_iteration(experiment, parent, data, workspace):
+def stage_iteration(experiment, parent, data, workspace, *, actor=None):
+    """``actor`` is the person who asked for the run (see stage_submission)."""
     binding = get_object_or_404(
         NativeRunBinding.objects.select_related("snapshot", "variant", "output_column"),
         run=parent,
@@ -69,8 +71,12 @@ def stage_iteration(experiment, parent, data, workspace):
         for link in examples
     }
     scope = data["scope"]
+    # "All" is every row the parent ran, as the page counts and prices it: the
+    # parent may itself be a run on some of the rows.
     selected = (
-        set(by_example) if scope["type"] == "all" else set(map(str, scope["row_ids"]))
+        {str(entry["example_id"]) for entry in plan_identities(parent)}
+        if scope["type"] == "all"
+        else set(map(str, scope["row_ids"]))
     )
     if selected - set(by_example):
         # A foreign example must not disclose whether it exists in another tenant.
@@ -137,7 +143,7 @@ def stage_iteration(experiment, parent, data, workspace):
     selection = {
         "cells": [{"column_id": str(output.pk), "row_id": row} for row in sorted(rows)]
     }
-    state = stage_subset_submission(experiment, selection, workspace)
+    state = stage_subset_submission(experiment, selection, workspace, actor=actor)
     if state is None:
         raise ValidationError("This run does not support native iteration.")
     child = NativeRunBinding.objects.get(

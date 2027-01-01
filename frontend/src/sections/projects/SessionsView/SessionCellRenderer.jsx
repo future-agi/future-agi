@@ -8,8 +8,7 @@ import CustomJsonViewer, {
 } from "src/components/custom-json-viewer/CustomJsonViewer";
 import { isJson } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import CustomTooltip from "src/components/tooltip";
-import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { formatDuration } from "src/utils/format-time";
 import { formatCost } from "../LLMTracing/formatters";
 import ObservedUsageValue from "../LLMTracing/Renderers/ObservedUsageValue";
 
@@ -39,13 +38,33 @@ const formatDate = (date) => {
   }
 };
 
+/** "2h 26m", "28m 23s"; under a minute to the tenth, "12.5s", and under a
+ * second to the millisecond. */
+const durationText = (value) => {
+  if (value == null) return "-";
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return `${value}s`;
+  const short = Number(seconds.toFixed(seconds < 1 ? 3 : 1));
+  if (short < 60) return `${short}s`;
+  if (seconds < 60) return "1m";
+  return formatDuration(
+    seconds < 3600 ? Math.floor(seconds) : seconds - (seconds % 60),
+  );
+};
+
+/** A cost to three digits below a dollar and to the cent above; the whole
+ * amount is on hover. */
+const shortCost = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return formatCost(value);
+  return formatCost(
+    Number(Math.abs(value) < 1 ? value.toPrecision(3) : value.toFixed(2)),
+  );
+};
+
 const SessionCellRenderer = (params) => {
   const { column, value, data } = params;
   const colId = column?.colId;
-  // The first / last message text is only the stored preview when the row
-  // lists this column's own side in `content_unavailable`.
-  const messageUnavailable =
-    SHOW_TOOLTIPS.includes(colId) && isSideUnavailable(data, colId);
 
   const renderValue = (fromCell) => {
     if (
@@ -80,7 +99,11 @@ const SessionCellRenderer = (params) => {
             gap: 0.5,
             typography: "s2",
             fontWeight: 500,
-            color: pass ? "success.main" : n <= 0 ? "error.main" : "text.primary",
+            color: pass
+              ? "success.main"
+              : n <= 0
+                ? "error.main"
+                : "text.primary",
           }}
         >
           <Iconify
@@ -131,7 +154,7 @@ const SessionCellRenderer = (params) => {
             marginRight="7px"
             sx={{ flexShrink: 0 }}
           />
-          {value}s
+          {durationText(value)}
         </Box>
       );
     }
@@ -148,7 +171,7 @@ const SessionCellRenderer = (params) => {
     if (colId === "total_cost") {
       return (
         <Box display="flex" alignItems="center" justifyContent={VALUE_JUSTIFY}>
-          {formatCost(value)}
+          {fromCell ? shortCost(value) : formatCost(value)}
         </Box>
       );
     }
@@ -223,14 +246,12 @@ const SessionCellRenderer = (params) => {
 
   return (
     <CustomTooltip
-      show={SHOW_TOOLTIPS.includes(colId)}
+      show={
+        SHOW_TOOLTIPS.includes(colId) ||
+        (colId === "total_cost" && shortCost(value) !== formatCost(value))
+      }
       title={
         <Box sx={{ maxHeight: 200, minWidth: "200px", overflowY: "auto" }}>
-          {messageUnavailable && (
-            <Box sx={{ mb: 1 }}>
-              <ContentUnavailableChip sides={[colId]} subject="session" />
-            </Box>
-          )}
           {renderValue()}
         </Box>
       }
@@ -241,34 +262,9 @@ const SessionCellRenderer = (params) => {
           height: "100%",
           display: "flex",
           justifyContent: VALUE_JUSTIFY,
-          ...(messageUnavailable && { alignItems: "center", gap: 0.5 }),
         }}
         className="session-cell-text"
       >
-        {messageUnavailable && (
-          // The text div gets its inset from clean-data-table.css
-          // (`.session-cell-text > div`); this span matches that inset so the
-          // chip sits right before the text, and stays above it for hover.
-          <Box
-            component="span"
-            sx={{
-              display: "inline-flex",
-              flexShrink: 0,
-              pl: "14px",
-              mr: "-14px",
-              position: "relative",
-              zIndex: 1,
-              ".cell-wrap &": {
-                alignSelf: "flex-start",
-                pt: "8px",
-                pl: "12px",
-                mr: "-12px",
-              },
-            }}
-          >
-            <ContentUnavailableChip sides={[colId]} subject="session" compact />
-          </Box>
-        )}
         {renderValue(true)}
       </Box>
     </CustomTooltip>

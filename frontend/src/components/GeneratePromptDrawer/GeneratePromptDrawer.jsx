@@ -1,4 +1,5 @@
 import {
+  Alert,
   IconButton,
   Stack,
   Typography,
@@ -7,7 +8,7 @@ import {
   Button,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import SvgColor from "../svg-color";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { LoadingButton } from "@mui/lab";
@@ -22,8 +23,9 @@ import { enqueueSnackbar } from "notistack";
 import { GENERATE_PROMPT_BUTTONS } from "src/utils/constants";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import {
+  authFailMessage,
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
@@ -44,6 +46,19 @@ export default function GeneratePromptDrawer({
   const theme = useTheme();
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
   const promptStreamUrl = usePromptStreamUrl();
+  // Identifies the run that owns the drawer. Starting a run, closing the drawer,
+  // or unmounting moves it on, so late events from an older run change nothing.
+  const activeRunRef = useRef(0);
+  // Ends the run under way without a message.
+  const cancelRunRef = useRef(null);
+  // Registered before useActiveSocket so that on unmount the run ends before its
+  // socket closes, and a stream URL that arrives later opens no socket.
+  useEffect(() => {
+    return () => {
+      activeRunRef.current += 1;
+      cancelRunRef.current?.();
+    };
+  }, []);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const [streamedText, setStreamedText] = useState("");
 
@@ -62,6 +77,13 @@ export default function GeneratePromptDrawer({
   const [generatedPrompt, setGeneratedPrompt] = useState("");
   const [loadingStage, setLoadingStage] = useState("");
   const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
+  // Why the last run gave no prompt. Stays in the drawer until the next run.
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const reportFailure = (message) => {
+    setErrorMessage(message);
+    enqueueSnackbar(message, { variant: "error" });
+  };
 
   const handleButtonClick = (label) => {
     trackEvent(Events.samplePromptSelected);
@@ -72,7 +94,8 @@ export default function GeneratePromptDrawer({
   };
 
   const { mutate: generatePrompt } = useMutation({
-    mutationFn: async (prompt) => {
+    mutationFn: async ({ prompt, runId = activeRunRef.current }) => {
+      const isActiveRun = () => activeRunRef.current === runId;
       let resolvedUrl;
       try {
         resolvedUrl =
@@ -80,22 +103,20 @@ export default function GeneratePromptDrawer({
             ? await promptStreamUrl()
             : promptStreamUrl;
       } catch (err) {
+        if (!isActiveRun()) throw err;
         setIsGeneratingPrompt(false);
         setLoadingStage("");
         setGeneratedPrompt("");
-        enqueueSnackbar("Failed to connect. Please try again.", {
-          variant: "error",
-        });
+        reportFailure("Failed to connect. Please try again.");
         throw err;
       }
+      if (!isActiveRun()) throw new Error("Prompt generation cancelled");
       if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
         setIsGeneratingPrompt(false);
         setLoadingStage("");
         setGeneratedPrompt("");
         const err = new Error("Prompt stream WebSocket URL is unavailable");
-        enqueueSnackbar("Failed to connect. Please try again.", {
-          variant: "error",
-        });
+        reportFailure("Failed to connect. Please try again.");
         throw err;
       }
 
@@ -108,7 +129,13 @@ export default function GeneratePromptDrawer({
         const markSettled = () => {
           settled = true;
         };
+        cancelRunRef.current = () => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("Prompt generation cancelled"));
+        };
         const resetGenerationState = () => {
+          setStreamedText("");
           setIsGeneratingPrompt(false);
           setLoadingStage("");
           setGeneratedPrompt("");
@@ -130,14 +157,25 @@ export default function GeneratePromptDrawer({
             type: "generate_prompt",
           },
           onMessage: (data) => {
+            if (!isActiveRun()) return;
             const wsData = data;
             // Surface top-level BE error frames (permission, workspace, etc.)
             // before the type filter so the spinner doesn't hang on 4003/4004.
-            const handled = handleWsErrorFrame({
+            const handled = handleDirectPromptTerminal({
               wsData,
+              expectedType: "generate_prompt",
               isSettled,
               markSettled,
-              cleanup: resetGenerationState,
+              cleanup: () => {
+                resetGenerationState();
+                if (wsData?.status !== "stopped") {
+                  setErrorMessage(
+                    wsData?.message ||
+                      wsData?.error ||
+                      "Failed to generate prompt",
+                  );
+                }
+              },
               reject,
               defaultMessage: "Failed to generate prompt",
             });
@@ -149,18 +187,6 @@ export default function GeneratePromptDrawer({
               setLoadingStage(current_activity);
             }
             const status = generatePromptData?.status;
-            if (status === "error") {
-              enqueueSnackbar(
-                generatePromptData?.error || "Failed to generate prompt",
-                {
-                  variant: "error",
-                },
-              );
-              setIsGeneratingPrompt(false);
-              setLoadingStage("");
-              setGeneratedPrompt("");
-              return;
-            }
             if (
               status === "running" &&
               current_activity === "generate_initial_prompt"
@@ -182,9 +208,8 @@ export default function GeneratePromptDrawer({
                 if (!settled) {
                   settled = true;
                   resetGenerationState();
-                  enqueueSnackbar(
+                  reportFailure(
                     "No prompt text was generated. Please try again.",
-                    { variant: "error" },
                   );
                   reject(new Error("No prompt text was generated"));
                 }
@@ -194,28 +219,43 @@ export default function GeneratePromptDrawer({
             }
           },
           onError: (err) => {
-            enqueueSnackbar(
+            if (settled) return;
+            markSettled();
+            if (!isActiveRun()) {
+              reject(err);
+              return;
+            }
+            resetGenerationState();
+            reportFailure(
               typeof err === "string"
                 ? err
                 : "Failed to connect. Please try again.",
-              {
-                variant: "error",
-              },
             );
             reject(err);
           },
           onClose: (event) => {
+            if (!isActiveRun()) {
+              markSettled();
+              reject(new Error("Prompt generation cancelled"));
+              return;
+            }
             const handled = handleAuthFailClose({
               event,
               isSettled,
               markSettled,
-              cleanup: () => setIsGeneratingPrompt(false),
+              cleanup: () => {
+                resetGenerationState();
+                setErrorMessage(authFailMessage(event));
+              },
               reject,
             });
             if (handled) return;
             if (settled) return;
             settled = true;
-            setIsGeneratingPrompt(false);
+            resetGenerationState();
+            reportFailure(
+              "Connection closed before the prompt was generated. Please try again.",
+            );
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );
@@ -225,8 +265,8 @@ export default function GeneratePromptDrawer({
       });
     },
     onSuccess: () => {},
-    onError: () => {
-      setIsGeneratingPrompt(false);
+    onError: (_error, { runId }) => {
+      if (activeRunRef.current === runId) setIsGeneratingPrompt(false);
     },
   });
 
@@ -234,10 +274,13 @@ export default function GeneratePromptDrawer({
   const promptGeneratingMode = isGeneratingPrompt || hasGeneratedPrompt;
 
   const handleGeneratePrompt = (data) => {
+    setErrorMessage("");
     setLoadingStage("UNDERSTANDING");
     setIsGeneratingPrompt(true);
     setGeneratedPrompt("");
-    generatePrompt(data?.prompt);
+    setStreamedText("");
+    activeRunRef.current += 1;
+    generatePrompt({ prompt: data?.prompt, runId: activeRunRef.current });
   };
 
   const handleClose = (force = false) => {
@@ -245,10 +288,13 @@ export default function GeneratePromptDrawer({
     if (!forceOrEvent && (isDirty || promptGeneratingMode)) {
       setIsConfirmDialogOpen(true);
     } else {
+      activeRunRef.current += 1;
+      cancelRunRef.current?.();
       closeActiveSocket();
       reset();
       onClose();
       setGeneratedPrompt("");
+      setErrorMessage("");
       setIsConfirmDialogOpen(false);
       setIsGeneratingPrompt(false);
       setLoadingStage("");
@@ -339,6 +385,9 @@ export default function GeneratePromptDrawer({
               />
             </IconButton>
           </Stack>
+          {errorMessage && !promptGeneratingMode && (
+            <Alert severity="error">{errorMessage}</Alert>
+          )}
           {promptGeneratingMode ? (
             <GeneratedPromptField
               loadingStage={loadingStage}

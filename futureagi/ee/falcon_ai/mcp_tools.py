@@ -102,19 +102,12 @@ def _json_type_to_python(spec: dict) -> type:
 
 def _enabled_tool_schemas(connector):
     # An empty selection means all currently discovered tools are enabled.
-    enabled = set(connector.enabled_tool_names or [])
-    for schema in connector.discovered_tools or []:
+    enabled = set(getattr(connector, "enabled_tool_names", None) or [])
+    for schema in getattr(connector, "discovered_tools", None) or []:
         if isinstance(schema, dict) and (
             not enabled or schema.get("name", "") in enabled
         ):
             yield schema
-
-
-def _find_enabled_tool_schema(connector, tool_name: str) -> dict | None:
-    for schema in _enabled_tool_schemas(connector):
-        if isinstance(schema, dict) and schema.get("name") == tool_name:
-            return schema
-    return None
 
 
 def _is_read_only_tool(tool_schema: object) -> bool:
@@ -128,6 +121,20 @@ def _is_read_only_tool(tool_schema: object) -> bool:
         annotations.get("readOnlyHint") is True
         and annotations.get("destructiveHint") is not True
     )
+
+
+def _tool_name_is_read_only(connector: Any, tool_name: str) -> bool:
+    """Whether ``tool_name`` on ``connector`` is unambiguously read-only.
+
+    A server can list one name more than once; the name is read-only only when
+    every enabled schema with it is, and not at all when none is enabled.
+    """
+    schemas = [
+        schema
+        for schema in _enabled_tool_schemas(connector)
+        if schema.get("name") == tool_name
+    ]
+    return bool(schemas) and all(_is_read_only_tool(schema) for schema in schemas)
 
 
 def _caller_connector_permissions(
@@ -167,22 +174,25 @@ def _caller_connector_permissions(
 
 
 def _caller_may_run_tool(
-    connector: Any, tool_name: str, caller: Any, workspace: Any = None
+    connector: Any,
+    tool_name: str,
+    caller: Any,
+    workspace: Any = None,
+    *,
+    permissions: tuple[bool, bool] | None = None,
 ) -> bool:
     """Whether ``caller``'s role allows ``tool_name`` on ``connector`` now.
 
     A caller who cannot write to the workspace runs only read-only tools.
+    A tool name listed more than once counts as read-only only when every
+    enabled listing for it is read-only.
     """
-    schemas = [
-        schema
-        for schema in connector.discovered_tools or []
-        if isinstance(schema, dict) and schema.get("name") == tool_name
-    ]
-    can_access, can_write = _caller_connector_permissions(connector, caller, workspace)
-    return can_access and (
-        can_write
-        or (bool(schemas) and all(_is_read_only_tool(schema) for schema in schemas))
+    can_access, can_write = (
+        permissions
+        if permissions is not None
+        else _caller_connector_permissions(connector, caller, workspace)
     )
+    return can_access and (can_write or _tool_name_is_read_only(connector, tool_name))
 
 
 def _caller_has_connector_access(
@@ -349,16 +359,11 @@ class MCPToolWrapper(BaseTool):
             raise AttemptRefused(
                 f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
             )
-        can_access, can_write = _caller_connector_permissions(
+        if not _caller_may_run_tool(
             connector,
+            self._remote_tool_name,
             getattr(context, "user", None),
             getattr(context, "workspace", None),
-        )
-        if not can_access or (
-            not can_write
-            and not _is_read_only_tool(
-                _find_enabled_tool_schema(connector, self._remote_tool_name)
-            )
         ):
             MCPConnectorProxy.evict_sessions(self._connector.pk)
             raise AttemptRefused(
@@ -513,18 +518,28 @@ def load_mcp_tools(organization, workspace=None, user=_UNSET) -> list[MCPToolWra
 
         tools = []
         for connector in connectors:
+            permissions: tuple[bool, bool] | None = None
             if effective_user is not None:
-                can_access, can_write = _caller_connector_permissions(
+                permissions = _caller_connector_permissions(
                     connector, effective_user, workspace
                 )
-                if not can_access:
+                if not permissions[0]:
                     continue
-            else:
-                can_write = True
+            seen_tool_names: set[str] = set()
             for tool_schema in _enabled_tool_schemas(connector):
-                if not can_write and not _is_read_only_tool(tool_schema):
-                    continue
                 tool_name = tool_schema.get("name", "")
+                if tool_name:
+                    if tool_name in seen_tool_names:
+                        continue
+                    seen_tool_names.add(tool_name)
+                if effective_user is not None and not _caller_may_run_tool(
+                    connector,
+                    tool_name,
+                    effective_user,
+                    workspace,
+                    permissions=permissions,
+                ):
+                    continue
 
                 try:
                     wrapper = MCPToolWrapper(connector, tool_schema)
@@ -763,6 +778,147 @@ def _resolve_catalog_server_vs(
     return None
 
 
+def _serves_organization(access: object) -> bool:
+    """Whether ``access`` makes a virtual server the organization's default.
+
+    Settings are stored as they were sent, so this and the checks below read a
+    name in both spellings the gateway accepts.
+    """
+    return (
+        isinstance(access, Mapping)
+        and access.get("default_for_org", access.get("defaultForOrg")) is True
+    )
+
+
+def _virtual_server_open_to(
+    vs_cfg: Mapping[str, object], principals: set[str], *, shared_run: bool = False
+) -> bool:
+    """Whether the gateway would serve this virtual server to the person's key.
+
+    ``principals`` is the user id and ``group:<workspace id>`` of each of their
+    workspaces, as ``access`` names people. A rule that names the person keeps
+    the whole server from them: the gateway cannot apply it to Falcon's call.
+    A run the workspace shares is nobody's own, so there a rule that names
+    anybody does the same.
+    """
+    access = vs_cfg.get("access")
+    if not isinstance(access, Mapping):
+        return True
+
+    def names_person(entries: object) -> bool:
+        return isinstance(entries, list) and any(
+            isinstance(entry, str) and entry.strip() in principals for entry in entries
+        )
+
+    rules = access.get("rules")
+    for rule in rules if isinstance(rules, list) else []:
+        match = rule.get("match") if isinstance(rule, Mapping) else None
+        named = (
+            match.get("user_ids", match.get("userIds"))
+            if isinstance(match, Mapping)
+            else None
+        )
+        if names_person(named) or (shared_run and named):
+            return False
+    if _serves_organization(access):
+        return True
+    if not any(access.get(kind) for kind in ("keys", "agents", "users")):
+        return True
+    return names_person(access.get("users"))
+
+
+def _gateway_tools_of_person(
+    tools: Sequence[GatewayMCPToolWrapper],
+    organization: Any,
+    user: object,
+    workspace: Any = None,
+    *,
+    shared_run: bool = False,
+) -> list[GatewayMCPToolWrapper]:
+    """The tools ``user``'s own role allows now, read from live rows.
+
+    The gateway runs Falcon's calls as its admin, so the limits it puts on a
+    person's own key are applied here. Organization Owners and Admins run every
+    tool, as in the gateway console. Everyone else uses only the servers the
+    organization opened to its keys and to them, and only tools marked
+    read-only unless they are a Member of the organization who can write to
+    the workspace.
+
+    A ``shared_run`` (an evaluation) belongs to its workspace, whoever added
+    it: it uses the servers open to every key or to that workspace.
+    """
+    from accounts.models import Workspace
+    from accounts.models.user import User
+    from agentcc.permissions import may_change_gateway
+    from agentcc.services.connector_virtual_bundles import active_user_group_ids
+    from tfc.constants.levels import Level
+
+    # Without a pk nobody matches.
+    person = User.objects.filter(pk=getattr(user, "pk", None), is_active=True).first()  # type: ignore[misc]
+    if person is None:
+        return []
+    if not shared_run and may_change_gateway(person, organization):
+        return list(tools)
+
+    org_id = _organization_id_value(organization)
+    level = person.get_membership_level(organization)
+    live_workspace = (
+        Workspace.no_workspace_objects.filter(
+            id=workspace.id, organization_id=org_id, is_active=True
+        ).first()
+        if workspace is not None
+        else None
+    )
+    can_write = (
+        level is not None
+        and level >= Level.MEMBER
+        and live_workspace is not None
+        and person.can_write_to_workspace(live_workspace)
+    )
+    if shared_run:
+        principals = {f"group:{live_workspace.id}"} if live_workspace else set()
+    else:
+        principals = {
+            str(person.pk),
+            *(f"group:{group}" for group in active_user_group_ids(org_id, person.pk)),
+        }
+    mcp_cfg = _active_gateway_mcp_config(org_id) or {}
+    raw_vservers = mcp_cfg.get("virtual_servers", mcp_cfg.get("virtualServers"))
+    virtual_servers = raw_vservers if isinstance(raw_vservers, Mapping) else {}
+    org_access = mcp_cfg.get("access")
+    open_to_keys = (
+        isinstance(org_access, Mapping) and org_access.get("default") == "allow"
+    )
+
+    def served_by(tool: GatewayMCPToolWrapper) -> Mapping[str, object] | None:
+        """The virtual server the call goes through: the tool's, else the default."""
+        for slug in sorted(virtual_servers):
+            cfg = virtual_servers[slug]
+            if not isinstance(cfg, Mapping):
+                continue
+            if tool._virtual_server:
+                if _virtual_server_identifier(slug, cfg) == tool._virtual_server:
+                    return cfg
+                continue
+            if _serves_organization(cfg.get("access")):
+                return cfg
+        return None
+
+    allowed: list[GatewayMCPToolWrapper] = []
+    for tool in tools:
+        vs_cfg = served_by(tool)
+        if vs_cfg is not None and not _virtual_server_open_to(
+            vs_cfg, principals, shared_run=shared_run
+        ):
+            continue
+        if vs_cfg is None and not open_to_keys:
+            # No key of the organization may use this server, not even to read.
+            continue
+        if can_write or _is_read_only_tool({"annotations": tool.annotations}):
+            allowed.append(tool)
+    return allowed
+
+
 def _format_gateway_tool_result(payload: Mapping[str, object]) -> ToolResult:
     """Convert a gateway MCP tool execution response into a ToolResult."""
     error_text = str(payload.get("error") or "").strip()
@@ -886,6 +1042,12 @@ class GatewayMCPToolWrapper(MCPToolWrapper):
                 return ToolResult.permission_denied(
                     f"Tool '{self._remote_tool_name}' is no longer available in this organization."
                 )
+        if ctx_user is not None and not _gateway_tools_of_person(
+            [self], ctx_org, ctx_user, ctx_workspace
+        ):
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
         return None
 
     def _call_gateway_sync(self, raw_params: dict[str, object]) -> ToolResult:
@@ -1085,7 +1247,11 @@ def _fetch_gateway_tools_for_scope(
 
 
 def load_gateway_mcp_tools(
-    organization: object, workspace: object = None, *, user: object = None
+    organization: object,
+    workspace: object = None,
+    *,
+    user: object = None,
+    shared_run: bool = False,
 ) -> list[GatewayMCPToolWrapper]:
     """Load enabled Gateway MCP connector tools for the given organization.
 
@@ -1094,6 +1260,9 @@ def load_gateway_mcp_tools(
     their active virtual server and skipping unattached catalog connectors
     fail-closed), skips quarantined or disabled servers, and returns
     MCPToolWrapper-compatible wrappers that execute via the Gateway.
+
+    Pass ``shared_run`` for a run that belongs to its workspace, not to
+    ``user``: see ``_gateway_tools_of_person``.
     """
     from tfc.middleware.workspace_context import (
         get_current_organization,
@@ -1144,6 +1313,22 @@ def load_gateway_mcp_tools(
         tools.extend(
             _fetch_gateway_tools_for_scope(org_id, vs_servers, virtual_server=vs_id)
         )
+    if (effective_user is not None or shared_run) and tools:
+        try:
+            tools = _gateway_tools_of_person(
+                tools,
+                organization,
+                effective_user,
+                workspace,
+                shared_run=shared_run,
+            )
+        except (ValueError, TypeError, DatabaseError, RuntimeError) as exc:
+            # Falcon's own connectors load beside these and must stay usable.
+            logger.warning(
+                "Failed to check Gateway MCP tool access for org (%s)",
+                type(exc).__name__,
+            )
+            return []
 
     disambiguate_mcp_tool_names(tools)
     logger.info(

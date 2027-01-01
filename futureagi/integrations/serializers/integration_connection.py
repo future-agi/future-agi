@@ -66,11 +66,28 @@ class HostInputMixin:
         return value
 
 
+# Left out of the answer: who still gets the error email is internal to its retry,
+# and the page an import goes on from and the traces it tries again to the import
+# (temporal/activities.py PENDING_ERROR_ALERT_RECIPIENTS_KEY, IMPORT_RESUME_KEY,
+# IMPORT_FAILED_TRACES_KEY).
+_INTERNAL_CURSOR_KEYS = (
+    "pending_error_alert_recipients",
+    "import_resume",
+    "import_failed_traces",
+)
+
+
 class PublicConnectionMixin:
     def to_representation(self, instance):
         data = super().to_representation(instance)  # type: ignore[misc]
         data["host_url"] = public_host(instance.host_url)
         data["status_message"] = public_status_message(instance)
+        if isinstance(data.get("sync_cursor"), dict):
+            data["sync_cursor"] = {
+                key: value
+                for key, value in data["sync_cursor"].items()
+                if key not in _INTERNAL_CURSOR_KEYS
+            }
         # Saved credentials that cannot be read: the connection says so, and
         # how to use it again, in place of any earlier diagnostic. Reading it
         # changes nothing stored.

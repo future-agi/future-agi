@@ -8,6 +8,7 @@ import {
   sharesMark,
 } from "src/sections/common/RunSources/brandLogos";
 import SourceLogo from "src/sections/common/RunSources/SourceLogo";
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
 import { kindLabel, runKindOf } from "./runKind";
 import { runShortName } from "./runLabel";
 
@@ -31,8 +32,10 @@ const join = (parts) => parts.filter(Boolean).join(" · ");
  * `Support Reply V5 × gpt-4o-mini · 6 tools (mock)`.
  */
 export function runSourceLine(run) {
-  const c = run?.config ?? {};
-  const kind = runKindOf(run);
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
+  const t = r?.target ?? {};
+  const kind = runKindOf(r);
   switch (kind) {
     case "harness": {
       const h = c.harness ?? {};
@@ -52,11 +55,18 @@ export function runSourceLine(run) {
     }
     case "prompt": {
       const tools = c.tools ?? [];
-      const modes = [...new Set(tools.map((t) => t.mode).filter(Boolean))];
+      const modes = [
+        ...new Set(tools.map((item) => item.mode).filter(Boolean)),
+      ];
       return join([
         [
-          [c.prompt?.name, c.prompt?.version].filter(Boolean).join(" "),
-          c.model?.id,
+          [
+            c.prompt?.name ?? t.prompt_name,
+            c.prompt?.version ?? t.prompt_version_name,
+          ]
+            .filter(Boolean)
+            .join(" "),
+          c.model?.id ?? c.model?.name ?? t.model,
         ]
           .filter(Boolean)
           .join(" × "),
@@ -68,7 +78,9 @@ export function runSourceLine(run) {
     case "agent": {
       const a = c.agent ?? {};
       return join([
-        [a.name, a.version].filter(Boolean).join(" "),
+        [a.name ?? t.graph_name, a.version ?? t.version_name]
+          .filter(Boolean)
+          .join(" "),
         a.status === "draft" ? "draft" : null,
       ]);
     }

@@ -5,9 +5,11 @@ import React, {
   useSyncExternalStore,
   useId,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import {
@@ -40,7 +42,11 @@ import {
   defaultStyles,
 } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import CodeBlock, {
+  MAX_HIGHLIGHT,
+  PREVIEW_CHARS,
+} from "src/sections/common/Values/CodeBlock";
+import { useDebounce } from "src/hooks/use-debounce";
 import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
@@ -89,6 +95,10 @@ import ScoresListSection from "src/components/ScoresListSection/ScoresListSectio
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
 import ProjectTagInput from "./ProjectTagInput";
+import AddEvalsButton from "./AddEvalsButton";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
 import EvalRollupBreakdown from "./EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
@@ -101,8 +111,6 @@ import {
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { resolveSpanUsageMetrics } from "./traceUsageTotals";
 
 /* ── helpers ──────────────────────────────────────────── */
@@ -176,7 +184,16 @@ Highlight.propTypes = { text: PropTypes.string, query: PropTypes.string };
 
 /* ── ContentCard (collapsible I/O card) ───────────────── */
 
-const ContentCard = ({ title, content, viewMode = "markdown" }) => {
+const collapseLargeNodes = (level) => level < 1;
+
+const ContentCard = ({
+  title,
+  content,
+  viewMode = "markdown",
+  previewLimit,
+  showAll = false,
+  onShowAll,
+}) => {
   const [expanded, setExpanded] = useState(true);
   const [localViewMode, setLocalViewMode] = useState(null); // null = use parent viewMode
   const effectiveViewMode = localViewMode || viewMode;
@@ -188,15 +205,27 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
 
     // Already an object/array
     if (typeof content === "object") {
+      const serialized = JSON.stringify(content, null, 2);
       return {
         isJson: true,
-        jsonPretty: JSON.stringify(content, null, 2),
-        textContent: JSON.stringify(content, null, 2),
+        jsonPretty: serialized,
+        textContent: serialized,
       };
     }
 
-    // String — try to parse as JSON
+    // String — skip full parse/re-stringify above the highlight cap so huge
+    // JSON payloads (e.g. batched embeddings) do not double memory or stall
+    // the main thread before CodeBlock clamps the preview.
     if (typeof content === "string") {
+      if (content.length > MAX_HIGHLIGHT) {
+        const trimmed = content.trimStart();
+        const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
+        return {
+          isJson: looksJson,
+          jsonPretty: content,
+          textContent: content,
+        };
+      }
       try {
         const parsed = JSON.parse(content);
         if (typeof parsed === "object" && parsed !== null) {
@@ -221,6 +250,8 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
 
   const displayText = isJson ? jsonPretty : textContent;
   if (!displayText) return null;
+  const isTruncated =
+    previewLimit != null && displayText.length > previewLimit && !showAll;
 
   return (
     <Box
@@ -300,7 +331,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
         <Box
           sx={{
             mx: 1.5,
-            mb: 1.5,
+            mb: isTruncated && onShowAll ? 0.5 : 1.5,
             p: 1,
             bgcolor: "background.neutral",
             border: "1px solid",
@@ -316,23 +347,18 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             lineHeight: "16px",
           }}
         >
-          {effectiveViewMode === "json" ||
-          (isJson && effectiveViewMode !== "markdown") ? (
-            /* JSON/Raw — syntax highlighted like a code editor */
-            <SyntaxHighlighter
+          {isTruncated ? (
+            `${displayText.slice(0, previewLimit)}…`
+          ) : effectiveViewMode === "json" ||
+            (isJson && effectiveViewMode !== "markdown") ? (
+            /* JSON/Raw — clamped preview + plain-text fallback above MAX_HIGHLIGHT */
+            <CodeBlock
+              text={jsonPretty}
               language="json"
-              customStyle={{
-                margin: 0,
-                padding: 0,
-                background: "transparent",
-                fontSize: "11px",
-                lineHeight: "16px",
-                fontFamily: "'IBM Plex Mono', 'Fira Code', monospace",
-              }}
-              wrapLongLines
-            >
-              {jsonPretty}
-            </SyntaxHighlighter>
+              bare
+              maxHeight={0}
+              showAll={previewLimit != null ? showAll : undefined}
+            />
           ) : (
             /* Plain text / Markdown (GFM table support) */
             <Box
@@ -365,6 +391,18 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             </Box>
           )}
         </Box>
+        {isTruncated && onShowAll && (
+          <Box sx={{ px: 1.5, pb: 1 }}>
+            <Button
+              size="small"
+              variant="text"
+              onClick={onShowAll}
+              sx={{ px: 0, minWidth: 0 }}
+            >
+              {`Show all (${displayText.length.toLocaleString("en-US")} chars)`}
+            </Button>
+          </Box>
+        )}
       </Collapse>
     </Box>
   );
@@ -374,6 +412,9 @@ ContentCard.propTypes = {
   title: PropTypes.string.isRequired,
   content: PropTypes.any,
   viewMode: PropTypes.string,
+  previewLimit: PropTypes.number,
+  showAll: PropTypes.bool,
+  onShowAll: PropTypes.func,
 };
 
 /* ── FormatToggle (Markdown/JSON pill) ────────────────── */
@@ -439,13 +480,29 @@ const JsonPreviewBlock = ({
     () => JSON.stringify(jsonData, null, 2),
     [jsonData],
   );
+  const isLargePayload = jsonString.length > MAX_HIGHLIGHT;
 
-  // Search: find matching line numbers
-  const activeSearch = (jsonSearch || searchQuery || "").trim().toLowerCase();
+  // Debounced search: scan matching lines without splitting huge payloads on every keystroke.
+  const debouncedJsonSearch = useDebounce(jsonSearch, 200);
+  const activeSearch = (debouncedJsonSearch || searchQuery || "")
+    .trim()
+    .toLowerCase();
   const matchCount = useMemo(() => {
     if (!activeSearch) return 0;
-    const lines = jsonString.split("\n");
-    return lines.filter((l) => l.toLowerCase().includes(activeSearch)).length;
+    const lower = jsonString.toLowerCase();
+    let count = 0;
+    let start = 0;
+    while (start <= lower.length) {
+      const nl = lower.indexOf("\n", start);
+      const end = nl === -1 ? lower.length : nl;
+      const found = lower.indexOf(activeSearch, start);
+      if (found !== -1 && found < end) {
+        count += 1;
+      }
+      if (nl === -1) break;
+      start = nl + 1;
+    }
+    return count;
   }, [jsonString, activeSearch]);
 
   return (
@@ -551,7 +608,7 @@ const JsonPreviewBlock = ({
       >
         <JsonView
           data={jsonData}
-          shouldExpandNode={allExpanded}
+          shouldExpandNode={isLargePayload ? collapseLargeNodes : allExpanded}
           clickToExpandNode
           // Class names, not style objects — the objects previously here
           // became `class="[object Object]"` and applied nothing. Blank
@@ -630,6 +687,8 @@ const LogViewRow = ({
   onToggle,
   viewMode = "markdown",
   drawerOpen = true,
+  expandedCards,
+  onShowAllCard,
 }) => {
   const { span, depth, entry } = item;
   const type = (span.observation_type || "unknown").toLowerCase();
@@ -739,7 +798,6 @@ const LogViewRow = ({
           >
             {name}
           </Typography>
-          <ContentUnavailableChip sides={span?.content_unavailable} compact />
           {childCount > 0 && (
             <Typography
               sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}
@@ -857,11 +915,29 @@ const LogViewRow = ({
 
           {hasAnyContent ? (
             <Stack spacing={1}>
-              <ContentCard title="Input" content={input} viewMode={viewMode} />
+              <ContentCard
+                title="Input"
+                content={input}
+                viewMode={viewMode}
+                previewLimit={PREVIEW_CHARS}
+                showAll={Boolean(expandedCards?.has(`${span?.id}:input`))}
+                onShowAll={
+                  onShowAllCard
+                    ? () => onShowAllCard(`${span?.id}:input`)
+                    : undefined
+                }
+              />
               <ContentCard
                 title="Output"
                 content={output}
                 viewMode={viewMode}
+                previewLimit={PREVIEW_CHARS}
+                showAll={Boolean(expandedCards?.has(`${span?.id}:output`))}
+                onShowAll={
+                  onShowAllCard
+                    ? () => onShowAllCard(`${span?.id}:output`)
+                    : undefined
+                }
               />
               {Object.keys(attributes).length > 0 && (
                 <AttributesCard
@@ -897,7 +973,14 @@ LogViewRow.propTypes = {
   onToggle: PropTypes.func,
   viewMode: PropTypes.string,
   drawerOpen: PropTypes.bool,
+  expandedCards: PropTypes.instanceOf(Set),
+  onShowAllCard: PropTypes.func,
 };
+
+const LOG_ROW_HEIGHT = 32; // collapsed row
+const LOG_EXPANDED_ROW_HEIGHT = 420; // estimate; measured after mount
+const LOG_VIRTUAL_OVERSCAN = 6;
+const LOG_INITIAL_VIEWPORT = { width: 600, height: 600 };
 
 const LOG_COLUMNS = [
   { key: "observation", label: "Observation", flex: 1 },
@@ -911,7 +994,11 @@ const LOG_COLUMNS = [
 const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
   const [logSearch, setLogSearch] = useState("");
   const [expandedRows, setExpandedRows] = useState(new Set());
+  const [expandedCards, setExpandedCards] = useState(() => new Set());
   const [logViewMode, setLogViewMode] = useState("markdown"); // "markdown" | "json"
+  const [remeasureEpoch, setRemeasureEpoch] = useState(0);
+  const rowsRef = useRef(null);
+  const pendingRemeasureRef = useRef(false);
 
   const flatList = useMemo(
     () => flattenSpansChronological(allSpans),
@@ -941,19 +1028,94 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
     });
   }, []);
 
+  const handleShowAllCard = useCallback((cardKey) => {
+    setExpandedCards((prev) => {
+      if (prev.has(cardKey)) return prev;
+      const next = new Set(prev);
+      next.add(cardKey);
+      return next;
+    });
+  }, []);
+
   const handleExpandAll = useCallback(() => {
     if (allExpanded) {
       setExpandedRows(new Set());
     } else {
       setExpandedRows(new Set(filtered.map((item) => item.span.id)));
     }
+    setRemeasureEpoch((n) => n + 1);
   }, [allExpanded, filtered]);
+
+  const estimateRowSize = useCallback(
+    (i) =>
+      expandedRows.has(filtered[i]?.span.id)
+        ? LOG_EXPANDED_ROW_HEIGHT
+        : LOG_ROW_HEIGHT,
+    [expandedRows, filtered],
+  );
+
+  // Never cache a 0 height (e.g. hidden/animating drawer or jsdom).
+  const measureRowElement = useCallback(
+    (el) => {
+      const h = el.getBoundingClientRect().height;
+      return h > 0 ? h : estimateRowSize(Number(el.getAttribute("data-index")));
+    },
+    [estimateRowSize],
+  );
+
+  // Never report a 0 viewport so virtualization stays active without layout.
+  const observeRowsRect = useCallback((instance, cb) => {
+    const el = instance.scrollElement;
+    if (!el) return undefined;
+    const notify = () => {
+      const r = el.getBoundingClientRect();
+      cb({
+        width: r.width > 0 ? r.width : LOG_INITIAL_VIEWPORT.width,
+        height: r.height > 0 ? r.height : LOG_INITIAL_VIEWPORT.height,
+      });
+    };
+    notify();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(notify);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const virtualizer = useVirtualizer({
+    count: filtered.length,
+    getScrollElement: () => rowsRef.current,
+    getItemKey: (i) => filtered[i].span.id,
+    estimateSize: estimateRowSize,
+    measureElement: measureRowElement,
+    observeElementRect: observeRowsRect,
+    overscan: LOG_VIRTUAL_OVERSCAN,
+    initialRect: LOG_INITIAL_VIEWPORT,
+  });
+
+  const remeasureMounted = () =>
+    rowsRef.current
+      ?.querySelectorAll("[data-index]")
+      .forEach((el) => virtualizer.measureElement(el));
+
+  useLayoutEffect(() => {
+    if (!remeasureEpoch) return;
+    virtualizer.measure();
+    // Rebuild measurementsCache from estimates so unchanged-height rows are
+    // still re-cached by measureElement instead of skipping with delta 0.
+    virtualizer.getMeasurements();
+    if (virtualizer.isScrolling) pendingRemeasureRef.current = true;
+    else remeasureMounted();
+  }, [remeasureEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    if (virtualizer.isScrolling || !pendingRemeasureRef.current) return;
+    pendingRemeasureRef.current = false;
+    remeasureMounted();
+  }, [virtualizer.isScrolling]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCopyAll = useCallback(() => {
     const data = filtered.map((item) => {
       const s = item.span;
-      // Mark copied previews so they are never mistaken for full content.
-      const isMarked = knownUnavailableSides(s.content_unavailable).length > 0;
       return {
         name: s.name,
         type: s.observation_type,
@@ -962,7 +1124,6 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         cost: s.cost,
         input: s.input,
         output: s.output,
-        ...(isMarked && { content_unavailable: s.content_unavailable }),
       };
     });
     navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(() => {
@@ -1041,7 +1202,12 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
           {["markdown", "json"].map((mode) => (
             <Box
               key={mode}
-              onClick={() => setLogViewMode(mode)}
+              onClick={() => {
+                if (logViewMode !== mode) {
+                  setLogViewMode(mode);
+                  setRemeasureEpoch((n) => n + 1);
+                }
+              }}
               sx={{
                 px: 1,
                 py: 0.25,
@@ -1220,7 +1386,11 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
       </Box>
 
       {/* Rows */}
-      <Box sx={{ flex: 1, overflow: "auto" }}>
+      <Box
+        ref={rowsRef}
+        data-testid="log-view-rows"
+        sx={{ flex: 1, minHeight: 0, overflow: "auto" }}
+      >
         {filtered.length === 0 ? (
           <Box sx={{ p: 3, textAlign: "center" }}>
             <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
@@ -1228,17 +1398,42 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
             </Typography>
           </Box>
         ) : (
-          filtered.map((item) => (
-            <LogViewRow
-              key={item.span.id}
-              item={item}
-              traceStartTime={traceStartTime}
-              isExpanded={expandedRows.has(item.span.id)}
-              onToggle={() => handleToggle(item.span.id)}
-              viewMode={logViewMode}
-              drawerOpen={drawerOpen}
-            />
-          ))
+          <Box
+            data-testid="log-view-rows-inner"
+            sx={{ position: "relative" }}
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {virtualizer.getVirtualItems().map((v) => {
+              const item = filtered[v.index];
+              return (
+                <Box
+                  key={v.key}
+                  data-index={v.index}
+                  ref={virtualizer.measureElement}
+                  sx={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                  }}
+                  style={{
+                    transform: `translateY(${v.start}px)`,
+                  }}
+                >
+                  <LogViewRow
+                    item={item}
+                    traceStartTime={traceStartTime}
+                    isExpanded={expandedRows.has(item.span.id)}
+                    onToggle={() => handleToggle(item.span.id)}
+                    viewMode={logViewMode}
+                    drawerOpen={drawerOpen}
+                    expandedCards={expandedCards}
+                    onShowAllCard={handleShowAllCard}
+                  />
+                </Box>
+              );
+            })}
+          </Box>
         )}
       </Box>
     </Box>
@@ -1262,6 +1457,8 @@ const InlineTagsRow = ({
 }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -1304,7 +1501,7 @@ const InlineTagsRow = ({
           name={tag.name}
           color={tag.color}
           size="small"
-          readOnly={readOnly}
+          readOnly={readOnly || isViewer}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             persist(
@@ -1342,14 +1539,17 @@ const InlineTagsRow = ({
             />
           </Box>
         ) : (
-          <Button
-            size="small"
-            variant="text"
-            startIcon={<Iconify icon="solar:add-linear" width={11} />}
-            onClick={() => setIsAdding(true)}
-          >
-            tag
-          </Button>
+          <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+            <Button
+              size="small"
+              variant="text"
+              startIcon={<Iconify icon="solar:add-linear" width={11} />}
+              disabled={isViewer}
+              onClick={() => setIsAdding(true)}
+            >
+              tag
+            </Button>
+          </ViewerLock>
         ))}
     </Stack>
   );
@@ -1495,19 +1695,26 @@ EvalCard.propTypes = { ev: PropTypes.object, spanLabel: PropTypes.string };
 
 /* ── AnnotationsTabContent — uses ScoresListSection ── */
 
-const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
+const AnnotationsTabContent = ({
+  spanId,
+  traceId,
+  isRootSpan = true,
+  projectId,
+  onAction,
+  canEdit = true,
+}) => (
   <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
     <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
       <ScoresListSection
         sourceType="observation_span"
         sourceId={spanId}
-        secondarySourceType="trace"
-        secondarySourceId={traceId}
+        secondarySourceType={isRootSpan ? "trace" : undefined}
+        secondarySourceId={isRootSpan ? traceId : undefined}
         projectId={projectId}
         title=""
         openQueueItemOnRowClick
         renderActions={
-          onAction ? (
+          onAction && canEdit ? (
             <Button
               size="small"
               variant="outlined"
@@ -1530,8 +1737,10 @@ const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
 AnnotationsTabContent.propTypes = {
   spanId: PropTypes.string,
   traceId: PropTypes.string,
+  isRootSpan: PropTypes.bool,
   projectId: PropTypes.string,
   onAction: PropTypes.func,
+  canEdit: PropTypes.bool,
 };
 
 /* ── EventCard — formatted event display ── */
@@ -2035,6 +2244,7 @@ const SpanDetailPane = ({
   initialEvalFocus = false,
   drawerOpen = true,
   readOnly = false,
+  canEdit = true,
   skillCoverage = null,
 }) => {
   const [activeTab, setActiveTab] = useState("preview");
@@ -2076,10 +2286,15 @@ const SpanDetailPane = ({
   );
 
   const span = getSpan(entry);
-  const spanAttributes = span?.span_attributes || span?.eval_attributes || {};
-  const metadata = span?.metadata || {};
-  // Merge span_attributes + metadata for the Attributes table
-  const attributes = { ...metadata, ...spanAttributes };
+  // Merge span_attributes + metadata for the Attributes table. The object stays
+  // the same for a span, so the preview reads its messages once.
+  const attributes = useMemo(
+    () => ({
+      ...(span?.metadata || {}),
+      ...(span?.span_attributes || span?.eval_attributes || {}),
+    }),
+    [span],
+  );
   const input = span?.input;
   const output = span?.output;
   const spanEvents = span?.span_events || [];
@@ -2328,7 +2543,6 @@ const SpanDetailPane = ({
           {chips.map((c) => (
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
-          <ContentUnavailableChip sides={span?.content_unavailable} />
         </Stack>
 
         {/* Tags — span-level, inline add/remove */}
@@ -2337,7 +2551,7 @@ const SpanDetailPane = ({
           traceId={span?.trace}
           spanId={span?.id}
           projectId={projectId}
-          readOnly={readOnly}
+          readOnly={readOnly || !canEdit}
         />
       </Box>
 
@@ -2385,7 +2599,10 @@ const SpanDetailPane = ({
         aria-labelledby={`${tabId}-${activeTab}`}
         sx={{
           flex: 1,
-          overflow: "auto",
+          minHeight: 0,
+          ...(activeTab === "log"
+            ? { display: "flex", flexDirection: "column", overflow: "hidden" }
+            : { overflow: "auto" }),
           // The Preview tab's sticky search bar overlaps the top of this
           // scroll container. Reserve that space so scroll-to-match
           // (useSearchHighlight) doesn't park an active match behind it.
@@ -2588,6 +2805,11 @@ const SpanDetailPane = ({
             emptyMessage="No evaluations for this span or its children"
             showErrorLocalization={!readOnly}
             showFixWithFalcon={!readOnly}
+            addEvalsAction={
+              readOnly ? null : (
+                <AddEvalsButton projectId={projectId} span={span} />
+              )
+            }
             onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
               const traceId = span?.trace;
               if (level === "eval" && ev) {
@@ -2638,8 +2860,10 @@ const SpanDetailPane = ({
           <AnnotationsTabContent
             spanId={span?.id}
             traceId={span?.trace}
+            isRootSpan={isRootSpan}
             projectId={projectId}
             onAction={onAction}
+            canEdit={canEdit}
           />
         )}
 
@@ -2703,30 +2927,9 @@ const AttrValueCell = ({
 }) => {
   const clips = useSpanClips();
   const matches = clips?.paths.get(JSON.stringify(parts));
-  const carrier = parts.length === 1 && parts[0] === "fi.attachment.refs";
-  // The reference carrier as stored text: show the text, then its decoded
-  // references as a list whose entries can hold their placed clips.
-  if (carrier && clips?.refs && typeof value === "string")
-    return (
-      <>
-        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
-          {value}
-        </Typography>
-        <AttrValueCell
-          value={clips.refs}
-          expanded={expanded}
-          onToggle={onToggle}
-          path={path}
-          parts={parts}
-        />
-      </>
-    );
   // A value that names an attachment is plain text, never a media element;
   // clips placed at this path play beside it.
-  if (
-    matches ||
-    (reservedClipValue(parts, value) && !(carrier && Array.isArray(value)))
-  )
+  if (matches || reservedClipValue(parts, value))
     return (
       <Box sx={{ overflowWrap: "anywhere" }}>
         <Typography variant="caption">
@@ -3317,6 +3520,7 @@ SpanDetailPane.propTypes = {
   initialEvalFocus: PropTypes.bool,
   drawerOpen: PropTypes.bool,
   readOnly: PropTypes.bool,
+  canEdit: PropTypes.bool,
   // From the trace's skills read (SKILL-TRACES §6.6 endpoint 7): the ids of
   // spans that started before the first load, and that skill's name.
   skillCoverage: PropTypes.shape({
@@ -3325,4 +3529,5 @@ SpanDetailPane.propTypes = {
   }),
 };
 
+export { ContentCard, JsonPreviewBlock, collapseLargeNodes };
 export default React.memo(SpanDetailPane);

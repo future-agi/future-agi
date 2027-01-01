@@ -12,7 +12,7 @@ import { COPIED, codingAgentBrief, copiedPrompt, type Ids } from './coding-agent
 // calls and reliability, its launch options, its debug-analysis route and the
 // brief. The brief comes from coding-agent-attempt.payload.ts, which the frontend
 // suite parses with the generated contract, so it cannot drift from the API. The
-// run header, its button, the brief drawer and the requests they send are the
+// run header, its More actions menu, the brief drawer and the requests they send are the
 // product's own. Debug failures offers no coding-agent button: it charges for a
 // diagnosis, and the brief needs none. The drawer's states are also covered by
 // frontend/src/sections/simulate/environments/workspace/runs/detail/fixmyagent/__tests__/CodingAgentBriefDrawer.test.tsx
@@ -30,7 +30,8 @@ const ENV_NAME = 'Customer Support Line';
 const AGENT_NAME = 'Customer Support Line agent';
 const RUN_TEST_ID = 'e2e-sim53-run-test';
 
-const BUTTON = 'Fix with your coding agent';
+const MORE = 'More actions';
+const ITEM = 'Fix with your coding agent';
 // attemptsLine() in runs/detail/fixmyagent/codingAgentBrief.ts, for the brief's
 // attempts {used: 2, max: 4}.
 const ATTEMPTS_LINE =
@@ -91,7 +92,7 @@ function launchOptions(executionId: string): Json {
 // GET /simulate/v3/test-executions/<id>/calls/: the run's execution, the part
 // the run page reads (fetchRunCalls and useRunDetail in api/simulate-environments).
 // Fifteen connected calls, six of them failing: the run Debug failures accepts
-// (frontend/src/sections/test-detail/debugFailuresRule.ts).
+// (frontend/src/api/simulate-environments/debugFailuresRule.ts).
 function runCalls(executionId: string): Json {
   return {
     count: 0,
@@ -166,12 +167,12 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
     userGoal: 'From a finished run, a developer opens Fix with your coding agent without starting a diagnosis, reads the brief and copies it',
     steps: [
       'open a finished run: 15 connected calls, 6 failing, failing cases in its launch options',
-      'click Fix with your coding agent in the run header',
+      'open More actions in the run header and click Fix with your coding agent',
       'read the brief drawer',
       'click Copy brief',
     ],
     browserChecks: [
-      'the header click opens the brief drawer and reads the brief once, for this run; it sends no debug-analysis request, and the Diagnosis tab never appears',
+      'the menu item opens the brief drawer and reads the brief once, for this run; it sends no debug-analysis request, and the Diagnosis tab never appears',
       'the drawer shows exactly the prompt to be copied, with the attempts line below it',
       'Copy brief puts exactly that text on the clipboard with no second brief read; the snackbar says "Copied. Paste it into your coding agent." and the button reads Copied',
     ],
@@ -194,7 +195,8 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
   const seen = await stubApi(page, ids, executionId);
   const runPath = `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${executionId}`;
 
-  const codingAgent = page.getByRole('button', { name: BUTTON });
+  const moreActions = page.getByRole('button', { name: MORE });
+  const codingAgent = page.getByRole('menuitem', { name: ITEM });
   // includeHidden: a Debug failures drawer opened under the brief drawer is
   // aria-hidden behind it, but it is still a diagnosis started.
   const diagnosisTab = page.getByRole('tab', { name: 'Diagnosis', includeHidden: true });
@@ -203,12 +205,14 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
 
   await test.step('ui: the finished run offers Fix with your coding agent', async () => {
     await page.goto(runPath);
+    // The menu reads the launch options once they load, so it lists the item while open.
+    await moreActions.click({ timeout: UI_READY });
     await expect(codingAgent).toBeVisible({ timeout: UI_READY });
     await expect(codingAgent).toBeEnabled({ timeout: UI_READY });
     prompt = copiedPrompt(ids, await page.evaluate(() => window.location.origin));
   }, { timeout: UI_READY });
 
-  await test.step('ui: check 1, the header click reads the brief once and starts no diagnosis', async () => {
+  await test.step('ui: check 1, the menu item reads the brief once and starts no diagnosis', async () => {
     await codingAgent.click();
     await expect(brief).toBeVisible({ timeout: UI_READY });
     expect(seen.briefRuns).toEqual([executionId]);

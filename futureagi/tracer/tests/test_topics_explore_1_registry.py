@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 import types
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 
 from tracer.models.topics import (
@@ -22,7 +24,8 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import explore
+from tracer.services.topics import explore, freshness
+from tracer.services.topics.scope import UnitIds
 from tracer.tests._topics import topic
 
 pytestmark = pytest.mark.django_db
@@ -76,6 +79,52 @@ class Recorder:
         return self._record(level)
 
 
+@pytest.mark.parametrize(
+    "short,age,units_age,kept_for",
+    [
+        (False, 0, 0, explore.RESULT_TTL_S),
+        # Drawn from numbers read a while ago, or of units its filters kept
+        # then: for what is left of them, all of it, as no last build follows.
+        (False, 600, 0, 300),
+        (False, 0, 400, 500),
+        # Short of a part: read again soon, as a shared read is.
+        (True, 0, 0, freshness.DEGRADED_CACHE_S),
+        (True, 600, 0, freshness.DEGRADED_CACHE_S),
+        # Nothing is left of it: not kept.
+        (False, 1200, 0, None),
+    ],
+)
+def test_explores_copy_lives_as_the_numbers_in_it_and_as_whole_as_they_are(
+    monkeypatch, observe_project, short, age, units_age, kept_for
+):
+    module = fake_view(monkeypatch, "moved")
+    now = time.time()
+
+    def compute(project, **kwargs):
+        freshness.note(now - age)
+        if short:
+            freshness.mark_degraded("part")
+        return {"items": [{"kind": "topic"}]}
+
+    module.compute = compute
+    kept = []
+    monkeypatch.setattr(cache, "set", lambda *entry: kept.append(entry))
+    unit_ids = None
+    if units_age:
+        unit_ids = UnitIds({"s1"})
+        unit_ids.read_at = now - units_age
+    found = run(observe_project, "moved", keep_as="a-card", unit_ids=unit_ids)
+    assert found["state"] == "ok"
+    if kept_for is None:
+        assert kept == []
+        return
+    [(key, copy, ttl)] = kept
+    assert (key, ttl) == ("a-card", pytest.approx(kept_for, abs=2))
+    # It says when the oldest of it was read, and that it is short of a part.
+    assert copy["at"] == pytest.approx(now - max(age, units_age), abs=2)
+    assert copy["answer"] == found and ("degraded" in copy) is short
+
+
 def test_views_are_exactly_the_contract_tuple():
     assert explore.VIEWS == (
         "moved",
@@ -121,7 +170,7 @@ def test_the_scope_tag_follows_the_rows_lens_and_the_measure(
     fake_view(monkeypatch, "trends")
 
     short = run(observe_project, "moved", lens="short", measure="ended_badly")
-    assert short["scope_tag"] == "Where it falls short · Ended badly"
+    assert short["scope_tag"] == "Where AI falls short · Ended badly"
     # A view that ignores the measure names only the rows' grouping.
     trends = run(observe_project, "trends", lens="feel")
     assert trends["scope_tag"] == "What users want"
@@ -194,7 +243,7 @@ def test_a_missing_view_module_cannot_draw(monkeypatch, observe_project):
     result = run(observe_project, "silent")
 
     assert result["state"] == "cannot_draw"
-    assert result["title"] == "Struggles with no error"
+    assert result["title"] == "Struggles with few errors"
     assert result["items"] == []
     assert ("warning", "topics_explore_view_missing", {"view": "silent"}) in (
         recorder.calls
@@ -231,6 +280,34 @@ def test_filtered_items_without_sessions_drop_out(monkeypatch, observe_project):
 
     assert [item["topic_id"] for item in unfiltered["items"]] == ["a", "b", "c", "d"]
     assert [item["topic_id"] for item in filtered["items"]] == ["a", "d"]
+
+
+@pytest.mark.parametrize("view", explore.VIEWS)
+def test_filters_that_keep_nothing_say_so_without_reading(
+    monkeypatch, observe_project, view
+):
+    # A filter no unit matches (an attribute nothing carries) is an empty
+    # filter, not a card that could not be drawn.
+    module = fake_view(monkeypatch, view, raises=AssertionError("read"))
+
+    result = run(observe_project, view, unit_ids=set(), params={"unit": "sessions"})
+
+    assert module.calls == []
+    assert result["state"] == "ok"
+    assert result["items"] == []
+    assert result["answer"] is None
+    assert result["note"] == "No sessions match these filters"
+    assert result["title"] == explore.VIEW_TITLES[view]
+
+
+def test_an_empty_filter_names_the_projects_units(observe_project):
+    voice = types.SimpleNamespace(source="simulator")
+    calls = explore.no_match_note(voice, {"unit": "sessions"})
+    runs = explore.no_match_note(observe_project, {"unit": "traces"})
+    sessions = explore.no_match_note(observe_project, None)
+    assert calls == "No calls match these filters"
+    assert runs == "No runs match these filters"
+    assert sessions == "No sessions match these filters"
 
 
 def test_a_custom_lens_without_a_version_is_sorting(monkeypatch, observe_project):

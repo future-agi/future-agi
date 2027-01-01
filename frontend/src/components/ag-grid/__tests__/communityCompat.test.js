@@ -57,6 +57,18 @@ describe("toInfiniteDatasource", () => {
     expect(params.successCallback).toHaveBeenCalledWith([{ id: 1 }], 1234);
   });
 
+  it("never requests the block before row 1", () => {
+    const getRows = vi.fn();
+    const beforeLoad = vi.fn();
+    const params = infiniteParams({ startRow: -30, endRow: 0 });
+    toInfiniteDatasource({ getRows }, { beforeLoad }).getRows(params);
+    expect(getRows).not.toHaveBeenCalled();
+    expect(beforeLoad).not.toHaveBeenCalled();
+    // No last row: the count of the real rows is left alone.
+    expect(params.successCallback).toHaveBeenCalledWith([], undefined);
+    expect(params.failCallback).not.toHaveBeenCalled();
+  });
+
   it("ends the rows at a short block when the count is unknown", () => {
     const params = infiniteParams({ startRow: 50, endRow: 100 });
     toInfiniteDatasource({
@@ -79,10 +91,17 @@ describe("toInfiniteDatasource", () => {
     );
   });
 
-  it("reports a failed load", () => {
-    const params = infiniteParams();
-    toInfiniteDatasource({ getRows: (p) => p.fail() }).getRows(params);
+  it("reports a failed load and forwards loadToken to onFail", () => {
+    const onLoadStart = vi.fn(() => 7);
+    const onFail = vi.fn();
+    const params = infiniteParams({ startRow: 20, endRow: 40 });
+    toInfiniteDatasource(
+      { getRows: (p) => p.fail() },
+      { onLoadStart, onFail },
+    ).getRows(params);
+    expect(onLoadStart).toHaveBeenCalledWith(params.api, 20, 40);
     expect(params.failCallback).toHaveBeenCalledTimes(1);
+    expect(onFail).toHaveBeenCalledWith(params.api, 20, 40, 7);
     expect(params.successCallback).not.toHaveBeenCalled();
   });
 
@@ -251,6 +270,35 @@ describe("toCommunityColDef", () => {
     const out = toCommunityColDef({ field: "a" }, { infinite: true });
     expect(out.cellRendererSelector).toBeUndefined();
   });
+
+  it("renders failedCell on failed rows and skips selection cols", () => {
+    const FailedCell = () => null;
+    const state = createGridState({ serverSide: true });
+    state.markFailedRange(0, 20);
+    const opts = {
+      infinite: true,
+      loadingCell: "agSkeletonCellRenderer",
+      failedCell: FailedCell,
+      isFailedRow: state.isFailedRow,
+      applyFailedToPlainCells: true,
+    };
+
+    const plain = toCommunityColDef({ field: "name" }, opts);
+    expect(
+      plain.cellRendererSelector({ node: { rowIndex: 0, data: undefined } }),
+    ).toEqual({ component: FailedCell });
+    expect(
+      plain.cellRendererSelector({ node: { rowIndex: 25, data: undefined } }),
+    ).toEqual({ component: "agSkeletonCellRenderer" });
+    expect(
+      plain.cellRendererSelector({
+        node: { rowIndex: 0, data: { name: "x" } },
+      }),
+    ).toBeUndefined();
+
+    const sel = toCommunityColDef({ colId: "ag-Grid-SelectionColumn" }, opts);
+    expect(sel.cellRendererSelector).toBeUndefined();
+  });
 });
 
 describe("isUnloadedRow", () => {
@@ -336,6 +384,28 @@ describe("installServerSideApi", () => {
     expect(api.purgeInfiniteCache).toHaveBeenCalledTimes(1);
     api.retryServerSideLoads();
     expect(api.refreshInfiniteCache).toHaveBeenCalledTimes(2);
+  });
+
+  it("purges failed infinite blocks on retry and clears failed ranges", () => {
+    const api = fakeApi([]);
+    const state = install(api);
+    state.markFailedRange(0, 20);
+    expect(state.isFailedRow({ rowIndex: 5, data: undefined })).toBe(true);
+
+    api.retryServerSideLoads();
+    expect(api.purgeInfiniteCache).toHaveBeenCalledTimes(1);
+    expect(state.isFailedRow({ rowIndex: 5, data: undefined })).toBe(false);
+  });
+
+  it("has no row before the first one and never asks the grid for it", () => {
+    const api = fakeApi([{ id: 1 }]);
+    const displayed = vi.fn((index) => api.nodes[index]);
+    api.getDisplayedRowAtIndex = displayed;
+    install(api);
+    expect(api.getDisplayedRowAtIndex(-1)).toBeUndefined();
+    expect(displayed).not.toHaveBeenCalled();
+    expect(api.getDisplayedRowAtIndex(0)).toBe(api.nodes[0]);
+    expect(api.getDisplayedRowAtIndex(1)).toBeUndefined();
   });
 
   it("applies update transactions to the loaded rows by row id", () => {

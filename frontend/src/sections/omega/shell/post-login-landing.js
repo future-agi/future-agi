@@ -5,14 +5,14 @@
 // lands on Console Chat. Everyone else lands where Future AGI always sent
 // them. The decision needs the signed-in workspace's capabilities, which are
 // not known on the sign-in page, so sign-in goes to one landing route
-// (OMEGA_LANDING_PATH, registered only when the switch is on) that waits for
+// (OMEGA_LANDING_PATH, registered unless the switch is off) that waits for
 // the answer and then moves on. It fails closed: loading waits; paused, hidden
 // or an unreadable answer go to the default page, never to the Console.
 
 import { paths } from "src/routes/paths";
 
 import { CONSOLE_BASE_PATH } from "../console/console-config";
-import { CONSOLE_ACCESS } from "./omega-access";
+import { isConsoleClosed } from "./omega-access";
 import { PRODUCT_STATUS } from "./rollout";
 
 export const OMEGA_LANDING_PATH = paths.dashboard.omegaLanding;
@@ -23,8 +23,8 @@ export const defaultLandingPath = (isOSS) =>
   isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 
 /**
- * Where a Viewer (who cannot open Omega Console) lands after sign-in: Observe
- * is readable by Viewers in both self-hosted and cloud deployments.
+ * Where a Viewer or an Operator (who cannot open Omega Console) lands after
+ * sign-in: both can read Observe, in self-hosted and cloud deployments.
  */
 export const viewerLandingPath = () => paths.dashboard.observe;
 
@@ -36,7 +36,7 @@ export const viewerLandingPath = () => paths.dashboard.observe;
  */
 export function landingTarget(consoleStatus, isOSS, options = {}) {
   if (consoleStatus === PRODUCT_STATUS.LOADING) return null;
-  if (options.consoleAccess === CONSOLE_ACCESS.VIEWER) {
+  if (isConsoleClosed(options.consoleAccess)) {
     return viewerLandingPath();
   }
   return consoleStatus === PRODUCT_STATUS.ADMITTED

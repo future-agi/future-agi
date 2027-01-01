@@ -25,7 +25,12 @@ import ExperimentBarDataRightSection from "../ExperimentBarRightSection/Experime
 import logger from "src/utils/logger";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
-import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
+import {
+  runLetterIndexes,
+  shouldShowDiffModeButton,
+  toExcelLetters,
+} from "./Common";
+import { isReasonColumn } from "./experimentRowModel";
 
 import {
   useShowSummaryStore,
@@ -282,7 +287,7 @@ function ExperimentDataView() {
     return columnsInGroup
       .filter((col) => {
         // Skip reason columns unless they should be shown
-        if (col?.col?.name?.includes("-reason")) {
+        if (isReasonColumn(col?.col)) {
           const findInShowSummary = summaryState?.find(
             (v) => v === col?.col?.group?.id,
           );
@@ -344,8 +349,8 @@ function ExperimentDataView() {
           const nameA = a?.headerName ?? "";
           const nameB = b?.headerName ?? "";
 
-          const baseA = nameA.replace(/-reason.*/, "");
-          const baseB = nameB.replace(/-reason.*/, "");
+          const baseA = nameA.replace(/-reason$/, "");
+          const baseB = nameB.replace(/-reason$/, "");
 
           if (baseA !== baseB) {
             return baseA.localeCompare(baseB);
@@ -418,6 +423,7 @@ function ExperimentDataView() {
         columnMap.push(...singleNonBaseColumns);
       }
 
+      const runIndexes = runLetterIndexes(groupedColumns);
       const columnWithHeadAndIndex = columnMap.map((col) => {
         if (col?.children?.length > 0) {
           let letterIndex = 0;
@@ -425,25 +431,25 @@ function ExperimentDataView() {
           for (let i = 0; i < col.children.length; i++) {
             const child = col.children[i];
             const colOrigin = child?.col?.group?.origin;
-            const colOriginType = child?.col?.origin_type;
-            const childName = child?.col?.name ?? child?.headerName ?? "";
-            const isReasonColumn =
-              childName.includes("-reason") ||
-              colOriginType === "evaluation_reason";
+            const isReasonCol = isReasonColumn(child?.col);
             const isBaseEvalColumn =
               colOrigin === "Evaluation" && !child?.col?.source_id;
 
             const skipLetter =
               colOrigin === "Dataset" ||
-              isReasonColumn ||
+              isReasonCol ||
               isBaseEvalColumn ||
               (colOrigin === "Evaluation" && col.children.length === 1);
-            const letter = skipLetter ? "" : toExcelLetters(letterIndex++);
+            const runIndex =
+              runIndexes.get(child?.col?.dataset_id) ?? letterIndex;
+            const letter = skipLetter ? "" : toExcelLetters(runIndex);
+            if (!skipLetter) letterIndex += 1;
 
             child.headerComponentParams = {
               ...child.headerComponentParams,
               head: letter,
-              index: letterIndex,
+              // The badge's color goes with its letter (1 = A).
+              index: skipLetter ? 0 : runIndex + 1,
             };
           }
         }
@@ -746,7 +752,7 @@ function ExperimentDataView() {
       if (
         target?.closest(".audio-control-btn") ||
         target?.closest(".wrapper") ||
-        target?.closest(".render-meta")
+        target?.closest(".render-meta-copy")
       ) {
         return;
       }

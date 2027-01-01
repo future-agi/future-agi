@@ -24,13 +24,13 @@ from agentcc.services.console_models import (
     list_console_models,
 )
 from agentcc.services.console_run_signer_keys import registered_deployment
+from agentcc.services.console_session import signed_in_for_console
 from agentcc.services.delegated_availability import console_run_enabled
 from tfc.service_envelope import CONSOLE_RUN_MODELS_MAX, EnvelopeRejected
 
 audit = structlog.get_logger("agentcc.console_run.audit")
 
 RUN_AUTHORIZATION_TTL = 8 * 3600
-INTERACTIVE_SESSION = "interactive_session"
 
 
 class ConsoleRunAuthorizationResult(TypedDict):
@@ -74,7 +74,7 @@ def authorize_console_run(
             "console_run_disabled",
             "Console model calls are turned off on this deployment.",
         )
-    if getattr(request, "credential_provenance", None) != INTERACTIVE_SESSION:
+    if not signed_in_for_console(request):
         raise ConsoleRunRefused(
             403,
             "console_run_session_required",
@@ -99,7 +99,9 @@ def authorize_console_run(
             "Console model calls are not set up on this deployment yet.",
         )
     try:
-        listed = list_console_models(organization, workspace)["models"]
+        listed = list_console_models(organization, workspace, user=request.user)[
+            "models"
+        ]
     except ConsoleModelsUnavailable as unavailable:
         raise ConsoleRunRefused(
             unavailable.status,

@@ -11,7 +11,6 @@ have no legacy counterpart for the boolean map — are declared here.
 
 from __future__ import annotations
 
-import weakref
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
@@ -32,19 +31,10 @@ from tracer.services.clickhouse.query_builders.trace_usage import (
     source_summary_sql,
     usage_coverage_sql,
 )
+from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
-)
-
-# The page hydration's per-root content refs, parallel to the attribute arrays
-# (only while the page selects content refs); consumed and removed by
-# ``hydrate_session_page_rows``.
-SESSION_ATTRIBUTE_REF_LIST = "session_attribute_ref_list"
-# Per-builder trajectory decisions, kept off the builder's own attributes
-# (callers compare a builder's bindings before and after a render).
-_TRAJECTORY_DECISIONS: weakref.WeakKeyDictionary[Any, dict[str, bool]] = (
-    weakref.WeakKeyDictionary()
 )
 
 # Current facts hold no resource attributes, so a page hydrated from them has no
@@ -53,6 +43,9 @@ _TRAJECTORY_DECISIONS: weakref.WeakKeyDictionary[Any, dict[str, bool]] = (
 # page, whatever the read itself permits. Set this True only together with that
 # probe.
 CURRENT_FACTS_RESOURCE_MARK_SOURCE = False
+
+# Most page sessions one member-span attribute read takes.
+SESSION_ATTRIBUTE_PAGE_LIMIT = 200
 
 
 class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
@@ -82,91 +75,6 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         ("session_resource_mark_list", "has_resource_mark"),
     )
 
-    def _reads_message_content(self) -> bool:
-        """Whether a filter compares, or a sort orders, ``first_message`` /
-        ``last_message`` text (emptiness checks read a preview exactly)."""
-        content_ops = {
-            (f.get("filter_config") or f.get("filterConfig") or {}).get("filter_op")
-            or (f.get("filter_config") or f.get("filterConfig") or {}).get("filterOp")
-            for f in self._native_session_filters()
-            if (f.get("column_id") or f.get("columnId")) in self.MESSAGE_FILTER_MAP
-        } - {"is_null", "is_not_null"}
-        sorted_on_message = any(
-            (s.get("column_id") or s.get("columnId")) in self.MESSAGE_FILTER_MAP
-            for s in self.sort_params
-        )
-        return bool(content_ops or sorted_on_message)
-
-    def _refuse_logical_messages(self) -> None:
-        """``first_message`` / ``last_message`` aggregate a span's stored
-        ``input``, which is a preview on a compacted side. They have no logical
-        rewrite yet, so a non-emptiness filter or a sort on them refuses while
-        the trajectory store is readable (503) in a project scope that can
-        hold compacted rows, instead of comparing previews. NOT_READY keeps
-        the dev SQL; a scope without compacted rows keeps it too, with the
-        inline-scope guard on the input it aggregates
-        (``_message_input_sql``)."""
-        from tracer.services.clickhouse.v2 import trajectory_sql
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        if self._reads_message_content() and (
-            trajectory_sql.require_logical_reads_for(
-                trajectory_sql.builder_project_ids(self)
-            )
-        ):
-            raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
-
-    def _guards_message_input(self) -> bool:
-        """Whether the message aggregates read the stored input under the
-        inline-scope guard: while the pointer columns exist (READY or KILLED)
-        and a filter or sort reads the message text. A compacted scope has
-        refused by then (``_refuse_logical_messages``), so the guard runs in
-        a scope the item gate found without items, where a compacted root it
-        could not see fails the statement instead of supplying its preview:
-        ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` (retried) when the root was
-        written within the fresh window and can be replica lag, else
-        ``LOGICAL_CONTENT_UNAVAILABLE``. The roots it reads therefore carry
-        their ``created_at`` (``_message_scan_columns``). Emptiness-only
-        filters keep the dev SQL in every state."""
-        if not self._reads_message_content():
-            return False
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            trajectory_read_state,
-        )
-
-        return trajectory_read_state().projects_pointers
-
-    def _message_input_sql(self) -> str:
-        if not self._guards_message_input():
-            return super()._message_input_sql()
-        from tracer.services.clickhouse.v2 import trajectory_sql
-
-        return trajectory_sql.inline_scope_guard_text_sql(trajectory_sql.INPUT_SIDE)
-
-    def _message_scan_columns(self) -> tuple[str, ...]:
-        columns = super()._message_scan_columns()
-        if self._guards_message_input():
-            columns += ("payload_encoding", "payload_envelope", "created_at")
-        return columns
-
-    def _has_message_filters(self) -> bool:
-        used = super()._has_message_filters()
-        if used:
-            self._refuse_logical_messages()
-        return used
-
-    def _has_message_sort(self) -> bool:
-        used = super()._has_message_sort()
-        if used:
-            self._refuse_logical_messages()
-        return used
-
-    def _build_having_clauses(self, *, params: dict[str, Any] | None = None) -> str:
-        self._refuse_logical_messages()
-        return super()._build_having_clauses(params=params)
-
     def bind_current_facts(self, read):
         """Borrow a source-qualified publication pin for this builder only.
 
@@ -179,89 +87,23 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         if read is not None and not isinstance(read, CurrentFactsRead):
             raise TypeError("expected a qualified current-fact read")
         self._current_facts = read
-        # The content-ref choice follows the source; the scope answer stays.
-        _TRAJECTORY_DECISIONS.get(self, {}).pop("refs", None)
 
     def _current_facts_available(self):
         """Whether the qualified current-fact relation answers this read.
 
-        The relation copies each span's stored ``input`` and
-        ``attributes_extra`` and none of the trajectory pointers, so on a
-        compacted span it holds a preview and the sentinel keys. A project
-        that can hold compacted rows (``scope_has_compacted_content``) is
-        therefore always read natively, where the page carries content refs
-        and is hydrated. That answer is decided once per builder (kept off
-        the builder's own attributes), so every statement of one request
-        reads the same source; the pin's own conditions are checked on every
-        call, as before. No pin serves a page while
-        ``CURRENT_FACTS_RESOURCE_MARK_SOURCE`` is False.
+        No pin serves a page while ``CURRENT_FACTS_RESOURCE_MARK_SOURCE`` is
+        False.
         """
         if not CURRENT_FACTS_RESOURCE_MARK_SOURCE:
             return False
         read = getattr(self, "_current_facts", None)
-        available = bool(
+        return bool(
             read is not None
             and self.project_ids is None
             and not self.user_id
             and self._is_default_date_only_shape()
             and read.permits(self.project_id)
         )
-        return available and not self._compacted_scope()
-
-    def _compacted_scope(self) -> bool:
-        """Whether this builder's project can hold compacted rows while the
-        store projects pointers. Decided once per builder."""
-        decisions = _TRAJECTORY_DECISIONS.setdefault(self, {})
-        if "compacted" not in decisions:
-            from tracer.services.clickhouse.v2 import trajectory_sql
-
-            state = trajectory_sql.trajectory_read_state()
-            decisions["compacted"] = bool(
-                state.projects_pointers
-                and trajectory_sql.scope_has_compacted_content(
-                    self.project_id, state=state
-                )
-            )
-        return decisions["compacted"]
-
-    def _page_message_refs(self) -> bool:
-        """Whether the page hydration selects content refs for messages.
-
-        Only while the read state projects pointers, and only on the native
-        source (the current-fact relation has no pointers). Decided once per
-        builder, when the page hydration is built."""
-        decisions = _TRAJECTORY_DECISIONS.setdefault(self, {})
-        if "refs" not in decisions:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                trajectory_read_state,
-            )
-
-            decisions["refs"] = bool(
-                trajectory_read_state().projects_pointers
-                and not self._current_facts_available()
-            )
-        return decisions["refs"]
-
-    def _page_attribute_output_columns(self) -> tuple[str, ...]:
-        columns = super()._page_attribute_output_columns()
-        if self._page_message_refs():
-            columns += (SESSION_ATTRIBUTE_REF_LIST,)
-        return columns
-
-    def _page_message_value_sql(self) -> str:
-        if not self._page_message_refs():
-            return super()._page_message_value_sql()
-        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
-
-        return content_ref_sql("input")
-
-    def _page_message_present_sql(self, expression: str) -> str:
-        if not self._page_message_refs():
-            return super()._page_message_present_sql(expression)
-        # A ref's first element is the stored input. A compacted side's
-        # preview is empty exactly when its content is (the collector never
-        # compacts an empty side), so emptiness reads the same either way.
-        return f"tupleElement({expression}, 1) != ''"
 
     def _candidate_session_ctes(self, params, **kwargs):
         if self._current_facts_available() and not any(
@@ -396,6 +238,137 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         # Native discovery already rounds out to complete storage-hour keys.
         return discovery_time_scope
 
+    def build_session_span_attributes_query(
+        self,
+        session_identities: Iterable[tuple[str, str]],
+        attribute_keys: Iterable[str],
+    ) -> tuple[str, dict[str, Any]]:
+        """The latest live member-span value of each requested key per session.
+
+        One row per ``(project_id, session_id, attribute_key)`` that some live
+        member span of a page session carries; the winner is chosen as the
+        trace list chooses it (``requested_attribute_values_sql``). Membership
+        is the page hydration's: candidate member versions of the exact page
+        pairs (survivor aliases included) inside the physical time scope, then
+        the session and time filters on the latest version after the collapse,
+        so a span moved to another session or deleted feeds none. Each row
+        also carries ``member_resource_mark``: whether any live member span of
+        its session has a simulation mark among its resource paths, for the
+        page's recording gate (never served).
+        """
+        from tracer.services.clickhouse.v2.query_builders.trace_list import (
+            requested_attribute_values_sql,
+        )
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
+        identities = tuple(
+            dict.fromkeys(
+                (str(project_id), str(session_id))
+                for project_id, session_id in session_identities
+                if project_id and session_id
+            )
+        )
+        requested_keys = tuple(dict.fromkeys(str(key) for key in attribute_keys if key))
+        if not identities or not requested_keys:
+            return "", {}
+        if len(identities) > SESSION_ATTRIBUTE_PAGE_LIMIT:
+            raise ValueError("session attribute page exceeds bounded limit")
+        allowed_project_ids = (
+            {str(value) for value in self.project_ids}
+            if self.project_ids is not None
+            else {str(self.project_id)}
+        )
+        if any(project_id not in allowed_project_ids for project_id, _ in identities):
+            raise ValueError("session attribute identities escaped request scope")
+
+        session_ids = tuple(dict.fromkeys(session_id for _, session_id in identities))
+        params: dict[str, Any] = {
+            **self.params,
+            "attr_session_identities": list(identities),
+            # A list, so ARRAY JOIN gets an Array for a single key too.
+            "requested_attribute_keys": list(requested_keys),
+        }
+        ts_map_ctes = self._candidate_survivor_map_ctes(params, session_ids)
+        physical_time_scope = self._physical_time_scope_sql()
+        latest_time_scope = self._latest_time_scope_sql(
+            params, param_prefix="build_session_span_attributes_query_latest_time"
+        )
+        member_identities = self._candidate_member_identities_ctes(
+            session_source="attr_session_scope",
+            physical_time_scope=physical_time_scope,
+        )
+        identity_select = self._physical_identity_select_sql()
+        identity_names = self._physical_identity_names_sql()
+        group_by = self._physical_group_by_sql()
+        resolved_session = resolved_id_expr("latest_trace_session_id", "ts_remap")
+        # Version collapse first; session, tombstone and time on the winner.
+        latest_members = f"""
+            SELECT
+                latest_spans.project_id AS project_id,
+                {resolved_session} AS session_id,
+                id,
+                observation_type,
+                service_name,
+                latest_start_time,
+                latest_attributes_extra,
+                latest_attrs_string,
+                latest_attrs_number,
+                latest_attrs_bool,
+                latest_is_deleted,
+                max(latest_resource_mark) OVER (
+                    PARTITION BY latest_spans.project_id, {resolved_session}
+                ) AS session_resource_mark
+            FROM (
+                SELECT
+                    {identity_select},
+                    argMax(tuple(start_time, trace_session_id, attributes_extra,
+                        attrs_string, attrs_number, attrs_bool, is_deleted),
+                        _version) AS latest_span,
+                    latest_span.1 AS latest_start_time,
+                    latest_span.2 AS latest_trace_session_id,
+                    latest_span.3 AS latest_attributes_extra,
+                    latest_span.4 AS latest_attrs_string,
+                    latest_span.5 AS latest_attrs_number,
+                    latest_span.6 AS latest_attrs_bool,
+                    latest_span.7 AS latest_is_deleted,
+                    max({recording_resource_path_sql()}) AS latest_resource_mark
+                FROM {self.TABLE}
+                PREWHERE {self.project_filter_sql()}{self._replay_time_scope_sql(physical_time_scope)}
+                  AND ({group_by}) IN (
+                      SELECT {identity_names} FROM candidate_member_identities
+                  )
+                GROUP BY {group_by}
+            ) AS latest_spans
+            LEFT JOIN ts_survivor_map AS ts_remap
+                ON latest_trace_session_id = ts_remap.any_id
+            WHERE latest_is_deleted = 0{latest_time_scope}
+              AND (latest_spans.project_id, {resolved_session}) IN (
+                  SELECT project_id, session_id FROM member_session_scope
+              )
+        """  # noqa: S608 - fragments built in code; values are bound
+        values = requested_attribute_values_sql(
+            latest_members,
+            group_select=(
+                "toString(project_id) AS project_id, toString(session_id) AS session_id"
+            ),
+            group_columns="project_id, session_id, session_resource_mark",
+            group_by="project_id, session_id",
+            extra_aggregates=",\n            max(session_resource_mark) AS member_resource_mark",
+        )
+        query = f"""
+        WITH
+        {ts_map_ctes},
+        attr_session_scope AS (
+            SELECT
+                toUUID(tupleElement(scope_pair, 1)) AS project_id,
+                toUUID(tupleElement(scope_pair, 2)) AS session_id
+            FROM (SELECT arrayJoin(%(attr_session_identities)s) AS scope_pair)
+        ),
+        {member_identities}
+        {values}
+        """  # noqa: S608 - fragments built in code; values are bound
+        return query, params
+
     def build_candidate_slice_density_probe_query(
         self, *, slice_start: datetime, slice_end: datetime
     ) -> tuple[str, dict[str, Any]]:
@@ -525,30 +498,8 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         has a resource path that is a simulation mark or link key. The flag
         is read from the resource paths only (never the resource values), so
         the page can start its trace evidence read for a mark held there.
-
-        With content refs, each attributed root also carries its input and
-        output refs (``session_attribute_ref_list``, parallel to the
-        attribute arrays), so a compacted root's sentinels are replaced by
-        the promoted attribute rebuilt from its content.
         """
-        fragments = self._native_page_attribute_fragments()
-        if not self._page_message_refs():
-            return fragments
-        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
-
-        fragments["latest"] += (
-            f"\n                argMax(tuple({content_ref_sql('output')}), _version).1"
-            " AS latest_output_ref,"
-        )
-        fragments["projection"] += (
-            "\n                tuple(latest_input, latest_output_ref)"
-            " AS session_attribute_ref,"
-        )
-        fragments["arrays"] += (
-            ",\n            groupArrayIf(session_attribute_ref, has_span_attributes)"
-            f" AS {SESSION_ATTRIBUTE_REF_LIST}"
-        )
-        return fragments
+        return self._native_page_attribute_fragments()
 
     def _native_page_attribute_fragments(self) -> dict[str, str]:
         from tracer.services.simulation_recordings import recording_resource_path_sql
@@ -586,119 +537,9 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
 
 
 SESSION_MESSAGE_COLUMNS = ("first_message", "last_message")
-# Row key listing the page messages whose full content could not be read.
-SESSION_MESSAGES_UNAVAILABLE_KEY = "_messages_content_unavailable"
-
-
-def hydrate_session_page_rows(
-    rows: list[dict[str, Any]],
-    query_fn: Any,
-    *,
-    state: Any,
-    surface: str,
-    csv: bool = False,
-    project_id: str | None = None,
-    project_ids: Any = None,
-) -> list[dict[str, Any]]:
-    """Turn a page hydration's content refs back into content, in place.
-
-    ``first_message`` / ``last_message`` become the hydrated input of the
-    span they were selected from; a missing one keeps its preview (marked
-    for a CSV) and is listed under ``SESSION_MESSAGES_UNAVAILABLE_KEY``.
-    Each attributed root of ``SESSION_ATTRIBUTE_REF_LIST`` whose stored
-    attributes carry the promoted sentinels gets them replaced by the
-    promoted attribute rebuilt from its hydrated content (absent when that
-    content is missing), as the span detail does. Plain values are left as
-    they are, so a page read without refs is unchanged. At most two items
-    reads (inputs, then outputs).
-    """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CSV_UNAVAILABLE_PREFIX,
-        ENCODING_ITEMS_V1,
-        restore_promoted_in_attributes_extra,
-    )
-    from tracer.services.clickhouse.v2.trajectory_refs import (
-        hydrate_refs,
-        is_content_ref,
-    )
-
-    inputs: list[Any] = []
-    outputs: list[Any] = []
-    message_slots: list[tuple[dict[str, Any], str, int]] = []
-    attribute_slots: list[tuple[list[Any], int, int, int]] = []
-    for row in rows:
-        for column in SESSION_MESSAGE_COLUMNS:
-            if is_content_ref(row.get(column)):
-                message_slots.append((row, column, len(inputs)))
-                inputs.append(row[column])
-        refs = row.pop(SESSION_ATTRIBUTE_REF_LIST, None) or []
-        attributes = row.get("session_attribute_json_list")
-        if not refs or not isinstance(attributes, list):
-            continue
-        attributes = list(attributes)
-        row["session_attribute_json_list"] = attributes
-        for index, pair in enumerate(refs[: len(attributes)]):
-            in_ref, out_ref = pair
-            stored = attributes[index]
-            if not (
-                is_content_ref(in_ref)
-                and in_ref[2] == ENCODING_ITEMS_V1
-                and isinstance(stored, str)
-                and "__fi_promoted_" in stored
-            ):
-                continue
-            attribute_slots.append((attributes, index, len(inputs), len(outputs)))
-            inputs.append(in_ref)
-            outputs.append(out_ref)
-    if not inputs:
-        return rows
-    hydrated_in = hydrate_refs(
-        inputs,
-        column="input",
-        query_fn=query_fn,
-        state=state,
-        surface=surface,
-        project_id=project_id,
-        project_ids=project_ids,
-    )
-    hydrated_out = (
-        hydrate_refs(
-            outputs,
-            column="output",
-            query_fn=query_fn,
-            state=state,
-            surface=surface,
-            project_id=project_id,
-            project_ids=project_ids,
-        )
-        if outputs
-        else []
-    )
-    for row, column, position in message_slots:
-        side = hydrated_in[position]
-        text = side.text if side.text is not None else ""
-        if side.missing:
-            row.setdefault(SESSION_MESSAGES_UNAVAILABLE_KEY, []).append(column)
-            if csv and not str(text).startswith(CSV_UNAVAILABLE_PREFIX):
-                text = CSV_UNAVAILABLE_PREFIX + str(text)
-        row[column] = text
-    for attributes, index, in_position, out_position in attribute_slots:
-        side_in = hydrated_in[in_position]
-        side_out = hydrated_out[out_position]
-        attributes[index] = restore_promoted_in_attributes_extra(
-            attributes[index],
-            span_input=None if side_in.missing else side_in.text,
-            span_output=None if side_out.missing else side_out.text,
-            enabled=True,
-            payload_encoding=ENCODING_ITEMS_V1,
-        )
-    return rows
 
 
 __all__ = [
-    "SESSION_ATTRIBUTE_REF_LIST",
-    "SESSION_MESSAGES_UNAVAILABLE_KEY",
     "SESSION_MESSAGE_COLUMNS",
     "SessionListQueryBuilderV2",
-    "hydrate_session_page_rows",
 ]

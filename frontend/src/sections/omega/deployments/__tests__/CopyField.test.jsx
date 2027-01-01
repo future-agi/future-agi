@@ -9,9 +9,19 @@ import {
   keepAccessToken,
   resetAccessTokensForTests,
 } from "../lib/accessTokens";
-import { ID, detailView, renderDeployments } from "./helpers";
+import {
+  ID,
+  TOKEN_OWNER,
+  clearSignIn,
+  detailView,
+  renderDeployments,
+  signInAs,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ user: { id: "user-1" }, authenticated: true }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
 }));
@@ -68,10 +78,13 @@ function expectSilentFailure(field) {
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
   resetAccessTokensForTests();
+  signInAs();
   vi.stubGlobal("isSecureContext", true);
 });
 
 afterEach(() => {
+  resetAccessTokensForTests();
+  clearSignIn();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   if (clipboardDescriptor) {
@@ -81,13 +94,36 @@ afterEach(() => {
   }
 });
 
+describe("CopyField in session replay", () => {
+  it("leaves out a secret, not a URL", () => {
+    renderDeployments(
+      <>
+        <CopyField value={token} label="access token" secret testId="secret" />
+        <CopyField value="https://app.example.test" label="URL" testId="url" />
+      </>,
+    );
+    const secret = screen.getByTestId("secret");
+    fireEvent.click(within(secret).getByRole("button", { name: "Show" }));
+    expect(
+      within(secret)
+        .getByText(token)
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
+    expect(
+      within(screen.getByTestId("url"))
+        .getByText("https://app.example.test")
+        .closest("[data-sentry-block], .ph-no-capture"),
+    ).toBeNull();
+  });
+});
+
 describe.each(["missing clipboard", "rejected write"])(
   "Copy failure scope with %s (C-FA09.failure)",
   (failure) => {
     it("keeps the overview URL silent but shows recovery for the access token", async () => {
       const writeText = installClipboard(failure);
       const deployment = detailView();
-      keepAccessToken({ id: ID, accessToken: token });
+      keepAccessToken({ id: ID, accessToken: token }, TOKEN_OWNER);
       renderDeployments(<OverviewTab deployment={deployment} />);
       const field = await screen.findByTestId("overview-url");
       const accessToken = screen.getByTestId("access-token");

@@ -1,6 +1,21 @@
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { createPortal } from "react-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+// A portal, as the real drawer: its clicks bubble to the row in React.
+vi.mock(
+  "src/sections/develop/DerivedDatasetsDrawer/DerivedDatasetsDrawer",
+  () => ({
+    default: ({ id, datasetName, datasetCount }) =>
+      createPortal(
+        <p>{`drawer ${id} ${datasetName} ${datasetCount}`}</p>,
+        document.body,
+      ),
+  }),
+);
+
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { SURFACE_BY_ID } from "src/launch/launchSurfaces";
 import { datasetListColumns } from "../datasetListColumns";
@@ -14,7 +29,11 @@ import {
   realDatasetListParams,
   realDatasetListResult,
 } from "../hooks/useDatasetListQuery";
-import { OwnerCell, SourceCell } from "../DatasetListCells";
+import {
+  DerivedDatasetsCell,
+  OwnerCell,
+  SourceCell,
+} from "../DatasetListCells";
 
 const state = (enabled) =>
   setLaunchOverrideForTest({
@@ -24,6 +43,7 @@ const state = (enabled) =>
     madeReal: enabled ? ["dataset.list.columns"] : [],
   });
 const extras = ["owner", "source", "updatedAt"];
+// No list read carries a version, baseline or run.
 const deferred = ["version", "baseline", "bestRun", "lastExperiment"];
 afterEach(() => setLaunchOverrideForTest(null));
 
@@ -129,6 +149,40 @@ describe("real dataset list metadata columns", () => {
       "title",
       "Dataset owner",
     );
+  });
+
+  it("offers Derived, whose count opens the results without opening the dataset", async () => {
+    state(false);
+    expect(
+      datasetListCatalog([], true).find((c) => c.id === "derivedDatasets"),
+    ).toMatchObject({ label: "Derived", defaultVisible: false });
+    const column = datasetListColumns(
+      /** @type {Parameters<typeof datasetListColumns>[0]} */ ({
+        real: true,
+        rowActions: {},
+      }),
+    ).find((c) => c.id === "derivedDatasets");
+    const [row] = realDatasetListResult({
+      datasets: [{ id: "dataset", name: "QA", derived_datasets: 2 }],
+    }).items;
+    const openDataset = vi.fn();
+    render(
+      <div onClick={openDataset}>
+        {column.cell({ row: { original: row } })}
+      </div>,
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "QA: 2 derived" }),
+    );
+    await userEvent.click(screen.getByText("drawer dataset QA 2"));
+    expect(openDataset).not.toHaveBeenCalled();
+  });
+
+  it("shows a dash when a dataset has no derived results", () => {
+    render(<DerivedDatasetsCell row={{ id: "d", name: "QA" }} />);
+    expect(screen.getByText("—")).toBeVisible();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("labels the stored build origin without pretending every dataset was uploaded", () => {

@@ -16,6 +16,7 @@ import {
   extractRepoSkillFolders,
   isLibrarySkillsSupported,
   matchRuntimeSkillObserved,
+  selectRepoSkillFiles,
 } from "../agentSkillsUtils";
 import AgentSkillsTab from "../AgentSkillsTab";
 
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   version: vi.fn(),
   changeMutate: vi.fn(),
   codeTree: vi.fn(),
+  archiveSkillFiles: vi.fn(),
   runtimeAgent: vi.fn(),
   skillsList: vi.fn(),
   skillLabels: vi.fn(),
@@ -51,6 +53,11 @@ vi.mock("src/api/agents/agentDetail", () => ({
   useCodeTree: (...args: unknown[]) => mocks.codeTree(...args),
 }));
 
+vi.mock("src/api/agents/archiveSkillFiles", () => ({
+  useArchiveSkillFiles: (...args: unknown[]) =>
+    mocks.archiveSkillFiles(...args),
+}));
+
 vi.mock("src/api/skills/runtime", () => ({
   useProjectRuntimeSkills: (...args: unknown[]) => mocks.runtimeAgent(...args),
 }));
@@ -65,7 +72,7 @@ vi.mock("../useAgentRoute", () => ({
   default: () => mocks.route(),
 }));
 
-vi.mock("../usePinnedVersions", () => ({
+vi.mock("src/sections/common/agents/usePinnedVersions", () => ({
   default: () => mocks.pinned(),
 }));
 
@@ -89,10 +96,22 @@ vi.mock("../AgentTracingProjectNote", () => ({
 vi.mock("src/sections/skills/library/ImportSkillsDialog", () => ({
   default: (props: Record<string, unknown>) => {
     mocks.importProps(props);
+    const seed = props.initialUploadSeed as
+      | {
+          sourceLabel?: string;
+          files?: File[];
+          isLoading?: boolean;
+          error?: string | null;
+        }
+      | undefined;
     return props.open ? (
       <div data-testid="import-skills-dialog">
         {String((props.initialGithubSource as { url?: string })?.url || "")}|
-        {String((props.initialGithubSource as { path?: string })?.path || "")}
+        {String((props.initialGithubSource as { path?: string })?.path || "")}|
+        {String(props.initialTab || "")}|
+        {seed
+          ? `${seed.sourceLabel}:${seed.files?.length ?? 0}:${Boolean(seed.isLoading)}:${seed.error || ""}`
+          : ""}
       </div>
     ) : null;
   },
@@ -200,6 +219,62 @@ describe("agentSkillsUtils", () => {
       path: "apps/bot/skills/refund",
       ref: "main",
     });
+    expect(
+      buildGithubImportSource(
+        {
+          kind: "github",
+          repository: "acme/agent",
+          ref: "main",
+          subfolder: "apps/bot",
+        },
+        "apps/bot/skills/refund",
+      ),
+    ).toEqual({
+      url: "https://github.com/acme/agent",
+      path: "apps/bot/skills/refund",
+      ref: "main",
+    });
+  });
+
+  it("selects archive skill folder files while skipping nested skills, binary, and oversized files", () => {
+    const selection = selectRepoSkillFiles(
+      [
+        { path: "agent.py", kind: "text" },
+        { path: "skills/refund/notes.md", kind: "text" },
+        { path: "skills/refund/SKILL.md", kind: "text" },
+        { path: "skills/refund/references/policy.md", kind: "text" },
+        { path: "skills/refund/diagram.png", kind: "binary" },
+        { path: "skills/refund/huge.txt", kind: "too_large" },
+        { path: "skills/refund/.DS_Store", kind: "text" },
+        { path: "skills/refund/sub/SKILL.md", kind: "text" },
+        { path: "skills/refund/sub/extra.md", kind: "text" },
+      ],
+      "skills/refund",
+    );
+    expect(selection.entries).toEqual([
+      {
+        sourcePath: "skills/refund/SKILL.md",
+        relativePath: "refund/SKILL.md",
+      },
+      {
+        sourcePath: "skills/refund/notes.md",
+        relativePath: "refund/notes.md",
+      },
+      {
+        sourcePath: "skills/refund/references/policy.md",
+        relativePath: "refund/references/policy.md",
+      },
+    ]);
+    expect(selection.skipped).toEqual([
+      {
+        path: "skills/refund/diagram.png",
+        reason: "Binary files can't be imported as skills.",
+      },
+      {
+        path: "skills/refund/huge.txt",
+        reason: "File exceeds the maximum readable size.",
+      },
+    ]);
   });
 
   it("matches runtime observed skill rows", () => {
@@ -287,6 +362,12 @@ describe("AgentSkillsTab", () => {
         files: [{ path: "skills/triage/SKILL.md" }],
       },
     });
+    mocks.archiveSkillFiles.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: undefined,
+      refetch: vi.fn(),
+    });
     mocks.runtimeAgent.mockReturnValue({
       isPending: false,
       data: { rows: [] },
@@ -331,7 +412,157 @@ describe("AgentSkillsTab", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add to library" }));
     expect(screen.getByTestId("import-skills-dialog")).toHaveTextContent(
-      "https://github.com/acme/support|skills/triage",
+      "https://github.com/acme/support|skills/triage|github|",
+    );
+  });
+
+  it("pre-populates ImportSkillsDialog upload seed from the uploaded archive for archive agents", () => {
+    const skillFile = new File(
+      ["---\nname: refund-policy\ndescription: Handle refunds carefully.\n---\n# Refund"],
+      "SKILL.md",
+      { type: "text/plain" },
+    );
+    Object.defineProperty(skillFile, "path", {
+      value: "refund-policy/SKILL.md",
+    });
+    const notesFile = new File(["Notes"], "notes.md", { type: "text/plain" });
+    Object.defineProperty(notesFile, "path", {
+      value: "refund-policy/notes.md",
+    });
+
+    mocks.route.mockReturnValue({
+      agentId: "agent-upload",
+      agent: {
+        id: "agent-upload",
+        name: "uploaded-billing-agent",
+        agentKind: "source",
+        source: "archive",
+        activeVersionId: "ver-archive-1",
+        observeProject: null,
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: "ver-archive-1",
+      selectVersion,
+    });
+    mocks.version.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        id: "ver-archive-1",
+        number: 1,
+        source: { kind: "archive", archive_artifact_id: "art-1" },
+        librarySkills: [],
+      },
+    });
+    mocks.codeTree.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        files: [
+          { path: "agent.py", kind: "text" },
+          { path: "skills/refund-policy/SKILL.md", kind: "text" },
+          { path: "skills/refund-policy/notes.md", kind: "text" },
+          { path: "skills/refund-policy/chart.png", kind: "binary" },
+        ],
+      },
+    });
+    mocks.archiveSkillFiles.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: { files: [skillFile, notesFile], skipped: [] },
+      refetch: vi.fn(),
+    });
+
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: "Add to library" }));
+
+    expect(mocks.archiveSkillFiles).toHaveBeenCalledWith(
+      "agent-upload",
+      "ver-archive-1",
+      "skills/refund-policy",
+      [
+        {
+          sourcePath: "skills/refund-policy/SKILL.md",
+          relativePath: "refund-policy/SKILL.md",
+        },
+        {
+          sourcePath: "skills/refund-policy/notes.md",
+          relativePath: "refund-policy/notes.md",
+        },
+      ],
+      { enabled: true },
+    );
+
+    expect(screen.getByTestId("import-skills-dialog")).toHaveTextContent(
+      "||upload|skills/refund-policy:2:false:",
+    );
+    const lastCall = mocks.importProps.mock.calls.at(-1)?.[0] as {
+      initialTab: string;
+      initialGithubSource?: unknown;
+      initialUploadSeed?: {
+        sourceLabel: string;
+        files: File[];
+        skipped: Array<{ path: string; reason: string }>;
+        isLoading: boolean;
+        error: string | null;
+      };
+    };
+    expect(lastCall.initialTab).toBe("upload");
+    expect(lastCall.initialGithubSource).toBeUndefined();
+    expect(lastCall.initialUploadSeed?.files).toEqual([skillFile, notesFile]);
+    expect(lastCall.initialUploadSeed?.skipped).toEqual([
+      {
+        path: "skills/refund-policy/chart.png",
+        reason: "Binary files can't be imported as skills.",
+      },
+    ]);
+  });
+
+  it("shows loading and clears error while retrying an errored archive skill fetch", () => {
+    mocks.route.mockReturnValue({
+      agentId: "agent-upload",
+      agent: {
+        id: "agent-upload",
+        name: "uploaded-billing-agent",
+        agentKind: "source",
+        source: "archive",
+        activeVersionId: "ver-archive-1",
+        observeProject: null,
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: "ver-archive-1",
+      selectVersion,
+    });
+    mocks.version.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        id: "ver-archive-1",
+        number: 1,
+        source: { kind: "archive", archive_artifact_id: "art-1" },
+        librarySkills: [],
+      },
+    });
+    mocks.codeTree.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        files: [{ path: "skills/refund-policy/SKILL.md", kind: "text" }],
+      },
+    });
+    // TanStack Query v5 keeps isPending=false and isError=true during error refetch.
+    mocks.archiveSkillFiles.mockReturnValue({
+      isPending: false,
+      isFetching: true,
+      isError: true,
+      data: undefined,
+      refetch: vi.fn(),
+    });
+
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: "Add to library" }));
+    expect(screen.getByTestId("import-skills-dialog")).toHaveTextContent(
+      "||upload|skills/refund-policy:0:true:",
     );
   });
 
@@ -440,7 +671,9 @@ describe("AgentSkillsTab", () => {
     // The card stays and says traces are off; no runtime evidence or read status shows.
     expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
     expect(
-      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+      screen.getByText(
+        /Skill traces are off, so observed status is not shown\./,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Observed · v1")).toBeNull();
     expect(screen.queryByText("Observed")).toBeNull();
@@ -602,7 +835,9 @@ describe("AgentSkillsTab", () => {
     // The card stays, reads no traces and shows no observed status.
     expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
     expect(
-      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+      screen.getByText(
+        /Skill traces are off, so observed status is not shown\./,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Checking traces…")).toBeNull();
     expect(screen.queryByText("Observed")).toBeNull();

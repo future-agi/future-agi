@@ -3,9 +3,10 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.port import Port
@@ -36,6 +37,14 @@ class PortCrudViewSet(ModelViewSet):
     permission_classes = [IsAuthenticated]
     lookup_url_kwarg = "port_id"
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read ports, not change them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         return Port.no_workspace_objects.select_related(

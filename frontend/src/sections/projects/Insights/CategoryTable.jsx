@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
   Button,
   Checkbox,
   Chip,
   IconButton,
+  Link,
   ListItemText,
   Menu,
   MenuItem,
@@ -24,7 +26,9 @@ import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { UNITS } from "src/sections/projects/observePopulation";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import { UNITS, unitWord } from "src/sections/projects/observePopulation";
+import { topicLens } from "src/sections/topics/explore/topicsFromInsights";
 import {
   CategoryTracking,
   InTopicsChip,
@@ -49,8 +53,11 @@ import {
   formatLatency,
   formatPercent,
   formatSentiment,
+  keptWhy,
+  unitsRead,
 } from "./insightsFormat";
 import { sortNotable } from "./insightsNotable";
+import { sameTopicsDays } from "./insightsScope";
 import { useReport } from "./reportContext";
 import { NotableChip, Swatch } from "./parts";
 
@@ -599,9 +606,11 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             key={column.key}
             role="menuitemcheckbox"
             aria-checked={shown.has(column.key)}
-            disabled={column.disabled}
+            disabled={column.disabled || column.locked}
+            // A locked column (Share) stays checked and on, as Category.
+            sx={column.locked ? { opacity: "1 !important" } : undefined}
             onClick={
-              column.disabled
+              column.disabled || column.locked
                 ? undefined
                 : () => onChange(toggleColumn(columns, prefs, column.key))
             }
@@ -613,7 +622,7 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             <Checkbox
               size="small"
               checked={shown.has(column.key)}
-              disabled={column.disabled}
+              disabled={column.disabled || column.locked}
               tabIndex={-1}
               sx={{ p: 0.5, mr: 1 }}
             />
@@ -636,6 +645,53 @@ ColumnsMenu.propTypes = {
   columns: PropTypes.array.isRequired,
   prefs: PropTypes.object,
   onChange: PropTypes.func.isRequired,
+};
+
+/**
+ * Why a report's categories are not the topics of the Topics lens that groups
+ * the same thing, with the way to it when it shows the days the report read.
+ */
+function OwnCategoriesNote({ projectId, run, lensId, lensName }) {
+  const days = sameTopicsDays(run);
+  const read = unitsRead(run);
+  const from =
+    run.taxonomy_mode === "classify"
+      ? "in an earlier run"
+      : `from the ${formatCount(read)} ${unitWord(run.unit, read)} it read`;
+  return (
+    <Typography
+      variant="s1"
+      component="p"
+      data-testid="own-categories"
+      sx={{ m: 0, mb: 1.25, color: "text.secondary" }}
+    >
+      The report made these categories itself, {from}, so they can differ from
+      Topics.
+      {days && (
+        <>
+          {" "}
+          <Link
+            component={RouterLink}
+            to={`${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({
+              lens: lensId,
+              days,
+            })}`}
+            color="inherit"
+            underline="always"
+          >
+            Open {lensName} in Topics
+          </Link>
+        </>
+      )}
+    </Typography>
+  );
+}
+
+OwnCategoriesNote.propTypes = {
+  projectId: PropTypes.string,
+  run: PropTypes.object.isRequired,
+  lensId: PropTypes.string.isRequired,
+  lensName: PropTypes.string.isRequired,
 };
 
 /**
@@ -690,6 +746,7 @@ export default function CategoryTable({
   const allOpen =
     expandable.length > 0 && expandable.every((id) => expanded.has(id));
   const plural = (UNITS[unit] || UNITS.traces).plural;
+  const hint = `Click a category to explore its ${plural}`;
 
   // Open the picked category (or the parent of a subcategory), then flash it.
   useEffect(() => {
@@ -744,9 +801,12 @@ export default function CategoryTable({
     writeColumnPrefs(reportId, next);
   };
 
+  // The totals are of the ones the report is about: where its lens left some
+  // of those it read out (they had no failure), it is not all of them.
+  const partial = unitsRead(run) > (totals.count ?? 0);
   const totalsRow = {
     id: "__all__",
-    name: `All ${plural} analysed`,
+    name: `All ${plural} ${partial ? keptWhy(reportLens) : "analysed"}`,
     stats: {
       ...totals,
       share: 1,
@@ -904,9 +964,26 @@ export default function CategoryTable({
         >
           Categories
         </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-          Click a category to explore its {plural}
-        </Typography>
+        {inHub ? (
+          // The hub keeps its hints in an ⓘ beside the title, not a caption.
+          <Box sx={{ flex: 1, display: "flex" }}>
+            <Tooltip title={hint} arrow>
+              <Iconify
+                icon="solar:info-circle-linear"
+                width={13}
+                role="img"
+                tabIndex={0}
+                aria-label={hint}
+                data-testid="categories-hint"
+                sx={{ color: "text.tertiary" }}
+              />
+            </Tooltip>
+          </Box>
+        ) : (
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+            {hint}
+          </Typography>
+        )}
         {expandable.length > 0 && (
           <Button
             size="small"
@@ -926,7 +1003,20 @@ export default function CategoryTable({
         configId={reportId}
         reportLens={reportLens}
       >
-        {renderTable}
+        {(tracking) => (
+          <>
+            {/* Topics groups the same thing where its lens is this report's. */}
+            {topicLens(tracking?.lensId)?.insightsLens === reportLens && (
+              <OwnCategoriesNote
+                projectId={report.projectId}
+                run={run}
+                lensId={tracking.lensId}
+                lensName={tracking.lensName}
+              />
+            )}
+            {renderTable(tracking)}
+          </>
+        )}
       </CategoryTracking>
     </Box>
   );

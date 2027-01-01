@@ -49,7 +49,7 @@ func MapStatusToGoogleStatus(statusCode int) string {
 		return "UNAUTHENTICATED"
 	case 403:
 		return "PERMISSION_DENIED"
-	case 404:
+	case 404, 410:
 		return "NOT_FOUND"
 	case 408, 504:
 		return "DEADLINE_EXCEEDED"
@@ -118,7 +118,11 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 	resp.Error.Code = apiErr.Status
 	resp.Error.Message = models.RedactForCaller(apiErr.Message)
 	resp.Error.Status = status
-	resp.Error.Details = []map[string]any{ErrorInfo(apiErr.Code)}
+	info := ErrorInfo(apiErr.Code)
+	if meta, ok := apiErr.Metadata.(map[string]string); ok && meta["reason"] != "" {
+		info["metadata"] = map[string]string{"reason": models.RedactForCaller(meta["reason"])}
+	}
+	resp.Error.Details = []map[string]any{info}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(apiErr.Status)
 	json.NewEncoder(w).Encode(resp)

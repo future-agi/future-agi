@@ -41,6 +41,7 @@ import {
   useUpdateWidget,
   useDeleteWidget,
   useDeleteDashboard,
+  useExportDashboard,
   useReorderWidgets,
   useDuplicateWidget,
   useCreateWidget,
@@ -61,7 +62,9 @@ import { ShareDialog } from "src/components/share-dialog";
 import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
+import TopicsWidget from "./TopicsWidget";
 import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import {
   dashboardCustomDates,
   dashboardDisplayDates,
@@ -76,6 +79,8 @@ import {
   buildWidgetAlertCreateUrl,
   canCreateAlertFromWidget,
 } from "./widgetAlertPrefill";
+import { downloadDashboardJson } from "./dashboardExportImport";
+import { getAddToRowPlacement } from "./dashboardRows";
 import {
   DndContext,
   DragOverlay,
@@ -115,10 +120,16 @@ function computeRows(widgets) {
 const widgetEditorPath = (dashboardId, widgetId, timeQuery = "") =>
   `/dashboard/dashboards/${dashboardId}/widget/${widgetId}${timeQuery}`;
 
-const widgetEditPath = (widget, dashboardId, timeQuery) =>
-  widget.query_config?.source === "sql"
+// A Topics view (added from Insights) is changed where it came from.
+const TOPICS_SOURCE = "topics";
+
+const widgetEditPath = (widget, dashboardId, timeQuery) => {
+  if (widget.query_config?.source === TOPICS_SOURCE)
+    return hubPath(widget.query_config.project_id ?? null, HUB_TABS.TOPICS);
+  return widget.query_config?.source === "sql"
     ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
     : widgetEditorPath(dashboardId, widget.id, timeQuery);
+};
 
 const widgetPropType = PropTypes.shape({
   id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
@@ -685,7 +696,9 @@ function DraggableWidgetCard({
 
           {/* Chart */}
           <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            {widget.query_config?.source === "sql" ? (
+            {widget.query_config?.source === TOPICS_SOURCE ? (
+              <TopicsWidget widget={widget} />
+            ) : widget.query_config?.source === "sql" ? (
               <SQLQueryWidget
                 widget={widget}
                 dashboardId={dashboardId}
@@ -830,6 +843,7 @@ export default function DashboardDetailView() {
   const updateWidget = useUpdateWidget();
   const deleteWidget = useDeleteWidget();
   const deleteDashboard = useDeleteDashboard();
+  const exportDashboard = useExportDashboard();
   const reorderWidgets = useReorderWidgets();
   const duplicateWidget = useDuplicateWidget();
   const createWidget = useCreateWidget();
@@ -837,7 +851,7 @@ export default function DashboardDetailView() {
   // Global date filter — restore from URL so returning from widget editor
   // preserves the previously selected preset and, for a custom range, its
   // exact bounds.
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [datePreset, setDatePreset] = useState(
     () => searchParams.get("timePreset") || null,
   );
@@ -846,6 +860,27 @@ export default function DashboardDetailView() {
   const [customDateRange, setCustomDateRange] = useState(() =>
     dashboardCustomDates(searchParams),
   );
+  const datePresetRef = useRef(datePreset);
+  const customDateRangeRef = useRef(customDateRange);
+  datePresetRef.current = datePreset;
+  customDateRangeRef.current = customDateRange;
+
+  const syncTimeSearchParams = (preset, range = customDateRangeRef.current) => {
+    const nextTimeParams = new URLSearchParams(
+      dashboardTimeSearch(preset, range),
+    );
+    setSearchParams?.(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("timePreset");
+        next.delete("custom_start");
+        next.delete("custom_end");
+        nextTimeParams.forEach((value, key) => next.set(key, value));
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const calendarDates = useMemo(
     () => dashboardDisplayDates(customDateRange),
     [customDateRange],
@@ -870,7 +905,9 @@ export default function DashboardDetailView() {
   useEffect(() => () => clearTimeout(presetTimerRef.current), []);
 
   const selectDatePreset = (preset) => {
+    datePresetRef.current = preset;
     setDatePreset(preset);
+    syncTimeSearchParams(preset);
     clearTimeout(presetTimerRef.current);
     presetTimerRef.current = setTimeout(
       () => setAppliedDatePreset(preset),
@@ -880,14 +917,18 @@ export default function DashboardDetailView() {
 
   const restoreSavedWindow = () => {
     clearTimeout(presetTimerRef.current);
+    datePresetRef.current = null;
     setDatePreset(null);
     setAppliedDatePreset(null);
+    syncTimeSearchParams(null);
   };
 
   const applyCustomDatePreset = () => {
     clearTimeout(presetTimerRef.current);
+    datePresetRef.current = "custom";
     setDatePreset("custom");
     setAppliedDatePreset("custom");
+    syncTimeSearchParams("custom", customDateRangeRef.current);
   };
 
   const globalDateRange = useMemo(
@@ -961,6 +1002,21 @@ export default function DashboardDetailView() {
   // The time filter only acts on widgets — hide the bar until one exists
   // (an interactive-but-inert bar on an empty dashboard reads as broken).
   const hasWidgets = widgets.length > 0;
+
+  const handleExportDashboard = useCallback(async () => {
+    if (exportDashboard.isPending || !dashboardId) return;
+    try {
+      const res = await exportDashboard.mutateAsync(dashboardId);
+      const payload = res?.data?.result;
+      if (!payload) {
+        throw new Error("Empty export payload");
+      }
+      downloadDashboardJson(payload, dashboard?.name);
+      enqueueSnackbar("Dashboard exported as JSON", { variant: "success" });
+    } catch {
+      enqueueSnackbar("Failed to export dashboard", { variant: "error" });
+    }
+  }, [dashboard?.name, dashboardId, enqueueSnackbar, exportDashboard]);
 
   const handleRefreshDashboard = useCallback(() => {
     const queryableWidgetIds = widgets
@@ -1194,9 +1250,13 @@ export default function DashboardDetailView() {
         width: w.width || 12,
       }));
 
-      reorderWidgets.mutate({ dashboardId, order: newOrder });
+      reorderWidgets.mutate({
+        dashboardId,
+        order: newOrder,
+        expectedUpdatedAt: dashboard?.updated_at,
+      });
     },
-    [dashboardId, widgets, rows, reorderWidgets],
+    [dashboardId, dashboard?.updated_at, widgets, rows, reorderWidgets],
   );
 
   const handleWidgetMenuOpen = useCallback((e, widget) => {
@@ -1287,30 +1347,45 @@ export default function DashboardDetailView() {
 
   const handleWidthResize = useCallback(
     (leftId, leftWidth, rightId, rightWidth) => {
-      // Update both widgets' widths via reorder (preserves positions)
-      const newOrder = widgets.map((w) => {
-        if (w.id === leftId) return { id: w.id, width: leftWidth };
-        if (w.id === rightId) return { id: w.id, width: rightWidth };
-        return { id: w.id, width: w.width || 12 };
-      });
-      reorderWidgets.mutate({ dashboardId, order: newOrder });
+      // Patch only the two resized widgets so concurrent edits to other
+      // widgets are not overwritten from this tab's cached layout.
+      if (leftId) {
+        updateWidget.mutate({
+          dashboardId,
+          widgetId: leftId,
+          data: { width: leftWidth },
+        });
+      }
+      if (rightId && rightId !== leftId) {
+        updateWidget.mutate({
+          dashboardId,
+          widgetId: rightId,
+          data: { width: rightWidth },
+        });
+      }
     },
-    [dashboardId, widgets, reorderWidgets],
+    [dashboardId, updateWidget],
   );
+
+  const addingToRowRef = useRef(false);
+  const [isAddingRow, setIsAddingRow] = useState(false);
 
   const handleAddToRow = useCallback(
     async (rowIdx) => {
+      if (
+        addingToRowRef.current ||
+        createWidget.isPending ||
+        reorderWidgets.isPending
+      ) {
+        return;
+      }
       const row = rows[rowIdx];
-      if (!row || row.length >= 4) return;
+      const anchorWidgetId = row?.[row.length - 1]?.id;
+      const placement = getAddToRowPlacement(widgets, anchorWidgetId);
+      if (!placement) return;
 
-      // Compute new widget width — redistribute evenly
-      const newCount = row.length + 1;
-      const perWidget = Math.floor(12 / newCount);
-      const remainder = 12 - perWidget * newCount;
-
-      // Compute position: just after the last widget in this row
-      const lastInRow = row[row.length - 1];
-      const lastPos = lastInRow?.position ?? 0;
+      addingToRowRef.current = true;
+      setIsAddingRow(true);
 
       try {
         // Create a blank widget placed into this row
@@ -1320,48 +1395,53 @@ export default function DashboardDetailView() {
             name: "Untitled widget",
             query_config: {},
             chart_config: {},
-            width: perWidget,
-            height: row[0]?.height || DEFAULT_WIDGET_HEIGHT,
-            position: lastPos + 1,
+            ...placement.layout,
           },
         });
 
         const newWidgetId = res.data?.result?.id;
         if (!newWidgetId) return;
 
-        // Build updated order: redistribute widths for this row
-        const newOrder = [];
-        for (let ri = 0; ri < rows.length; ri++) {
-          for (let wi = 0; wi < rows[ri].length; wi++) {
-            const w = rows[ri][wi];
-            if (ri === rowIdx) {
-              const idx = wi;
-              newOrder.push({
-                id: w.id,
-                width: perWidget + (idx < remainder ? 1 : 0),
-              });
-            } else {
-              newOrder.push({ id: w.id, width: w.width || 12 });
-            }
-          }
-          // Insert new widget at end of target row
-          if (ri === rowIdx) {
-            newOrder.push({
-              id: newWidgetId,
-              width: perWidget + (row.length < remainder ? 1 : 0),
-            });
-          }
-        }
+        // Creating a widget advances the dashboard's updated_at, so the row is
+        // laid out from a fresh read: it holds the timestamp the reorder is
+        // checked against and any layout change made in another session.
+        const latest = await refetch();
+        const latestPlacement = latest.isSuccess
+          ? getAddToRowPlacement(
+              latest.data?.widgets?.filter((w) => w.id !== newWidgetId),
+              anchorWidgetId,
+            )
+          : null;
 
-        await reorderWidgets.mutateAsync({ dashboardId, order: newOrder });
+        // Without a fresh read, or when the row is gone or full, the widget
+        // stays where it was created and no other widget is written.
+        if (latestPlacement) {
+          await reorderWidgets.mutateAsync({
+            dashboardId,
+            order: latestPlacement.orderWith(newWidgetId),
+            expectedUpdatedAt: latest.data.updated_at,
+          });
+        }
 
         // Navigate to edit the new widget
         navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
       } catch (err) {
         // error handled silently
+      } finally {
+        addingToRowRef.current = false;
+        setIsAddingRow(false);
       }
     },
-    [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
+    [
+      dashboardId,
+      widgets,
+      rows,
+      createWidget,
+      reorderWidgets,
+      refetch,
+      navigate,
+      timeQuery,
+    ],
   );
 
   // --- Render ---
@@ -1520,16 +1600,35 @@ export default function DashboardDetailView() {
               {isRefreshing ? "Refreshing" : "Refresh"}
             </Button>
           )}
-          <Tooltip title="Share dashboard">
-            <IconButton
-              size="small"
-              aria-label="Share dashboard"
-              onClick={() => setShareDialogOpen(true)}
-              sx={{ color: "text.secondary" }}
-            >
-              <Iconify icon="solar:share-linear" width={18} />
-            </IconButton>
+          <Tooltip title="Export dashboard as JSON">
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Export dashboard as JSON"
+                onClick={handleExportDashboard}
+                disabled={exportDashboard.isPending}
+                sx={{ color: "text.secondary" }}
+              >
+                {exportDashboard.isPending ? (
+                  <CircularProgress size={16} color="inherit" />
+                ) : (
+                  <Iconify icon="solar:download-minimalistic-linear" width={18} />
+                )}
+              </IconButton>
+            </span>
           </Tooltip>
+          {!isReadOnly && (
+            <Tooltip title="Share dashboard">
+              <IconButton
+                size="small"
+                aria-label="Share dashboard"
+                onClick={() => setShareDialogOpen(true)}
+                sx={{ color: "text.secondary" }}
+              >
+                <Iconify icon="solar:share-linear" width={18} />
+              </IconButton>
+            </Tooltip>
+          )}
           {!isReadOnly && (
             <Tooltip title="More options">
               <IconButton
@@ -1615,7 +1714,12 @@ export default function DashboardDetailView() {
               // Store the bounds as given, not as Dates: an unchanged
               // selection comes back with its exact wire bounds.
               if (filter?.[0] && filter?.[1]) {
-                setCustomDateRange([filter[0], filter[1]]);
+                const nextRange = [filter[0], filter[1]];
+                customDateRangeRef.current = nextRange;
+                setCustomDateRange(nextRange);
+                if (datePresetRef.current === "custom") {
+                  syncTimeSearchParams("custom", nextRange);
+                }
               }
             }}
             setDateOption={applyCustomDatePreset}
@@ -1811,11 +1915,18 @@ export default function DashboardDetailView() {
                       {/* Add-to-row button */}
                       {!activeWidget && row.length < 4 && !isReadOnly && (
                         <Tooltip title="Add widget to row" placement="left">
-                          <IconButton
-                            className="row-add-btn"
-                            size="small"
-                            onClick={() => handleAddToRow(rowIdx)}
-                            sx={{
+                          <span>
+                            <IconButton
+                              aria-label="Add widget to row"
+                              className="row-add-btn"
+                              size="small"
+                              disabled={Boolean(
+                                isAddingRow ||
+                                  createWidget.isPending ||
+                                  reorderWidgets.isPending,
+                              )}
+                              onClick={() => handleAddToRow(rowIdx)}
+                              sx={{
                               position: "absolute",
                               left: 6,
                               top: "50%",
@@ -1833,8 +1944,9 @@ export default function DashboardDetailView() {
                               },
                             }}
                           >
-                            <Iconify icon="solar:add-linear" width={13} />
-                          </IconButton>
+                              <Iconify icon="solar:add-linear" width={13} />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       )}
 

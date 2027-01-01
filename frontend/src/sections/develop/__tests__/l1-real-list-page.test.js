@@ -90,7 +90,7 @@ describe("L1 a production build is the real set by default", () => {
 });
 
 describe("L1 the list's columns on the real backend", () => {
-  it("lists the get-datasets columns plus owner, source and updated, with Name · Rows · Created · Updated shown by default", async () => {
+  it("lists the served columns, owner, source and updated included, with Name · Rows · Created · Updated shown by default", async () => {
     const { datasetListCatalog } = await import(
       "src/sections/develop/datasetList"
     );
@@ -109,6 +109,7 @@ describe("L1 the list's columns on the real backend", () => {
       "numberOfExperiments",
       "createdAt",
       "numberOfOptimisations",
+      "derivedDatasets",
       "owner",
       "source",
       "updatedAt",
@@ -160,6 +161,7 @@ describe("L1 the list's columns on the real backend", () => {
       "createdAt",
       "owner",
       "numberOfOptimisations",
+      "derivedDatasets",
       "source",
       "actions",
     ]);
@@ -196,6 +198,29 @@ describe("L1 the list's columns on the real backend", () => {
     expect(folderCell.props.draggable).toBe(true);
     expect(folderCell.props.star).toBe(true);
     setLaunchOverrideForTest(null);
+  });
+
+  it("offers stars, metadata, folders and agents in a production build", async () => {
+    const { datasetCaps } = await asProductionBuild(
+      "src/sections/develop/realBackendCaps",
+    );
+    expect(datasetCaps()).toMatchObject({
+      real: true,
+      listStars: true,
+      listMetadata: true,
+      listOrganize: true,
+      listFolders: true,
+      listFilters: true,
+      searchScope: "full",
+    });
+    const { offeredOrganizeItems } = await import(
+      "src/sections/develop/organize/organizeItems"
+    );
+    expect(offeredOrganizeItems().map((item) => item.kind)).toEqual([
+      "metadata",
+      "folder",
+      "agents",
+    ]);
   });
 });
 

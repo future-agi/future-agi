@@ -8,7 +8,10 @@ from unittest.mock import patch
 
 import pytest
 
+from model_hub.models.develop_dataset import Row
+from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.services import experiment_run_read
+from model_hub.tests.recorded_experiments import make_code_eval, make_dataset
 
 
 class _FakeQuerySet:
@@ -160,3 +163,139 @@ def test_result_summaries_separates_quality_pass_rate_from_completion_rate():
     assert summary["completion_rate"] == pytest.approx(1.0)
     assert summary["scored"] is True
     assert summary["median_latency_ms"] == 200.0
+
+
+def _uploaded_run_summary(client, dataset, *, metric=None, items):
+    """The summary the run page reads after ``items`` are uploaded to a new run."""
+    row_ids = (
+        Row.no_workspace_objects.filter(dataset=dataset)
+        .order_by("order")
+        .values_list("id", flat=True)
+    )
+    run_id = str(uuid.uuid4())
+    created = client.post(
+        "/model-hub/experiment-runs/",
+        {
+            "run_id": run_id,
+            "dataset_id": str(dataset.id),
+            "expected_items": [{"example_id": str(row_id)} for row_id in row_ids],
+            "evaluator_metric_ids": [str(metric.id)] if metric else [],
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.data
+    results = []
+    for row_id, (item, score) in zip(row_ids, items, strict=True):
+        result = {"example_id": str(row_id), "receipt_key": f"row-{row_id}", **item}
+        if score is not None:
+            (pin,) = created.data["result"]["evaluator_bindings"]
+            result["score_refs"] = [
+                {
+                    "metric_id": str(pin["metric_id"]),
+                    "evaluator_version_id": str(pin["evaluator_version_id"]),
+                    "status": "assessed",
+                    "value": score,
+                }
+            ]
+        results.append(result)
+    uploaded = client.post(
+        f"/model-hub/experiment-runs/{run_id}/results/",
+        {"items": results},
+        format="json",
+    )
+    assert uploaded.status_code == 200, uploaded.data
+
+    response = client.get(f"/model-hub/experiment-runs/{run_id}/")
+    assert response.status_code == 200, response.data
+    return response.json()["result"]["summary"]
+
+
+@pytest.mark.django_db
+def test_run_read_says_an_uploaded_run_without_evals_is_unscored(
+    auth_client, organization, workspace, user
+):
+    summary = _uploaded_run_summary(
+        auth_client,
+        make_dataset(organization, workspace, user),
+        items=[
+            ({"status": "completed", "output": "a1", "latency_ms": 100}, None),
+            ({"status": "failed", "error": {"message": "boom"}}, None),
+        ],
+    )
+    assert summary == {
+        "passed": 1,
+        "completed": 1,
+        "total": 2,
+        "pass_rate": 0.5,
+        "completion_rate": 0.5,
+        "scored": False,
+        "median_latency_ms": 100.0,
+    }
+
+
+@pytest.mark.django_db
+def test_run_read_separates_the_pass_rate_of_a_scored_run_from_its_completion(
+    auth_client, organization, workspace, user
+):
+    dataset = make_dataset(organization, workspace, user)
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name="Correct",
+        template=make_code_eval(
+            organization, workspace, output_type_normalized="pass_fail"
+        ),
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        config={"mapping": {"output": "output", "expected": dataset.column_order[1]}},
+    )
+    summary = _uploaded_run_summary(
+        auth_client,
+        dataset,
+        metric=metric,
+        items=[
+            ({"status": "completed", "output": "a1"}, 1),
+            ({"status": "completed", "output": "wrong"}, 0),
+        ],
+    )
+    assert summary == {
+        "passed": 1,
+        "completed": 2,
+        "total": 2,
+        "pass_rate": 0.5,
+        "completion_rate": 1.0,
+        "scored": True,
+        "median_latency_ms": None,
+    }
+
+
+@pytest.mark.django_db
+def test_run_read_has_null_rates_before_any_result(
+    auth_client, organization, workspace, user
+):
+    dataset = make_dataset(organization, workspace, user)
+    row = Row.no_workspace_objects.filter(dataset=dataset).first()
+    run_id = str(uuid.uuid4())
+    created = auth_client.post(
+        "/model-hub/experiment-runs/",
+        {
+            "run_id": run_id,
+            "dataset_id": str(dataset.id),
+            "expected_items": [{"example_id": str(row.id)}],
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.data
+
+    response = auth_client.get(f"/model-hub/experiment-runs/{run_id}/")
+
+    assert response.status_code == 200, response.data
+    assert response.json()["result"]["summary"] == {
+        "passed": 0,
+        "completed": 0,
+        "total": 0,
+        "pass_rate": None,
+        "completion_rate": None,
+        "scored": False,
+        "median_latency_ms": None,
+    }

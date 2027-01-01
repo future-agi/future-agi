@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -8,6 +8,7 @@ import {
   userEvent,
   waitFor,
 } from "src/utils/test-utils";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import EvalCreatePage from "../EvalCreatePage";
 
 const mocks = vi.hoisted(() => ({
@@ -21,8 +22,28 @@ const mocks = vi.hoisted(() => ({
   updateMutateAsync: vi.fn(),
   publishNewMutateAsync: vi.fn(),
   axiosPut: vi.fn(),
+  outputTypeConfig: vi.fn(),
   useFeatureLocked: vi.fn(() => ({ locked: false, isLoading: false })),
   useFeatureDenied: vi.fn(() => false),
+  // A decision tree that can be saved: one check, two scores.
+  tree: {
+    schema: "fi-dag-v1",
+    root: "n1",
+    output_type: "score",
+    nodes: [
+      {
+        id: "n1",
+        kind: "check",
+        check: { type: "contains", on: "output", value: "refund" },
+        answers: [
+          { label: "Pass", next: "leaf1" },
+          { label: "Fail", next: "leaf2" },
+        ],
+      },
+      { id: "leaf1", kind: "leaf", label: "Good", score: 1 },
+      { id: "leaf2", kind: "leaf", label: "Bad", score: 0 },
+    ],
+  },
 }));
 
 vi.mock("react-router", async (importActual) => {
@@ -34,8 +55,11 @@ vi.mock("react-router", async (importActual) => {
   };
 });
 
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
   useSnackbar: () => ({ enqueueSnackbar: mocks.notify }),
+  // The decision tree's editor says a refusal itself.
+  enqueueSnackbar: (...args) => mocks.notify(...args),
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -74,8 +98,23 @@ vi.mock("src/utils/axios", () => ({
         getEvalDetail: (id) => `/evals/${id}`,
         createEvalTemplateV2: "/evals/",
       },
+      w7: { createDag: "/create-dag/" },
     },
   },
+}));
+
+// The tree's outline editor, reduced to one button that builds a whole tree.
+vi.mock("../../types/DagDefinitionEditor", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ dag, onChange, asideTarget }) => (
+    <div data-testid="dag-editor">
+      {/* eslint-disable-next-line react/prop-types */}
+      <p>{`${dag.nodes.length} nodes, aside ${asideTarget?.id ?? "missing"}`}</p>
+      <button type="button" onClick={() => onChange(mocks.tree)}>
+        Build tree
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("../../hooks/useCreateEval", () => ({
@@ -122,7 +161,12 @@ vi.mock("../ModelSelector", () => ({
 vi.mock("../InstructionEditor", () => ({ default: () => null }));
 vi.mock("../LLMPromptEditor", () => ({ default: () => null }));
 vi.mock("../FewShotExamples", () => ({ default: () => null }));
-vi.mock("../OutputTypeConfig", () => ({ default: () => null }));
+vi.mock("../OutputTypeConfig", () => ({
+  default: (props) => {
+    mocks.outputTypeConfig(props);
+    return null;
+  },
+}));
 vi.mock("../CodeEvalEditor", () => ({
   default: () => null,
   PYTHON_CODE_TEMPLATE: "def evaluate():\n    return 1",
@@ -673,6 +717,118 @@ describe("Unit: EvalCreatePage save before the draft exists", () => {
 });
 
 
+describe("Unit: EvalCreatePage decision tree", () => {
+  const openTree = async (user) => {
+    render(<EvalCreatePage />);
+    await user.click(screen.getByRole("tab", { name: "Decision tree" }));
+  };
+  const saveButton = () =>
+    screen.getByRole("button", { name: "Save decision tree" });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useParams.mockReturnValue({});
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.useFeatureDenied.mockReturnValue(false);
+    mocks.axiosGet.mockResolvedValue({ data: {} });
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "tree-1" } } });
+  });
+
+  afterEach(() => setLaunchOverrideForTest(null));
+
+  it("offers a Decision tree tab, and no tab for a type that is not released", async () => {
+    // What a deployed build shows (a unit test shows every surface).
+    setLaunchOverrideForTest({ launch: true });
+    await openTree(userEvent.setup());
+    expect(screen.queryByRole("tab", { name: "Remote scorer" })).toBeNull();
+    // Its graph and test have a place, and the fields its route takes none of
+    // are gone.
+    expect(
+      screen.getByText("1 nodes, aside typed-eval-aside"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: "Add custom tag" }),
+    ).toBeNull();
+    expect(screen.queryByText("Error Localization")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Test Evaluation" }),
+    ).toBeNull();
+  });
+
+  it("saves the tree through its own route and never as a draft", async () => {
+    const user = userEvent.setup();
+    await openTree(user);
+    fireEvent.change(
+      screen.getByPlaceholderText("Eg: Hallucination detector"),
+      { target: { value: "refund-tree" } },
+    );
+    expect(saveButton()).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Build tree" }));
+    // Past the 800 ms draft autosave of the other types.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+    expect(mocks.axiosPost).not.toHaveBeenCalled();
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+
+    await user.click(saveButton());
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        "/dashboard/evaluations/tree-1",
+      ),
+    );
+    expect(mocks.axiosPost.mock.calls).toEqual([
+      [
+        "/create-dag/",
+        { name: "refund-tree", output_type: "score", dag: mocks.tree },
+      ],
+    ]);
+  });
+
+  it("says why the server refused the tree and stays on the page", async () => {
+    const user = userEvent.setup();
+    const message = "An evaluation with this name already exists.";
+    mocks.axiosPost.mockRejectedValueOnce({ errors: [message] });
+    await openTree(user);
+    fireEvent.change(
+      screen.getByPlaceholderText("Eg: Hallucination detector"),
+      { target: { value: "taken" } },
+    );
+    await user.click(screen.getByRole("button", { name: "Build tree" }));
+    await user.click(saveButton());
+    await waitFor(() =>
+      expect(mocks.notify).toHaveBeenCalledWith(message, { variant: "error" }),
+    );
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("keeps the tree on a look at another tab, and Composite its own buttons", async () => {
+    const user = userEvent.setup();
+    await openTree(user);
+    await user.click(screen.getByRole("button", { name: "Build tree" }));
+
+    await user.click(screen.getByRole("tab", { name: "Code" }));
+    expect(screen.queryByTestId("dag-editor")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Save Evaluation" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Decision tree" }));
+    expect(
+      screen.getByText("3 nodes, aside typed-eval-aside"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save Evaluation" }),
+    ).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Composite" }));
+    expect(screen.queryByTestId("dag-editor")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Save Evaluation" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("Unit: EvalCreatePage lazy draft when Turing models are denied", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -708,5 +864,72 @@ describe("Unit: EvalCreatePage lazy draft when Turing models are denied", () => 
     expect(mocks.axiosPost.mock.calls[0][1]).toMatchObject({
       is_draft: true,
     });
+  });
+});
+
+describe("Unit: EvalCreatePage autosave while Choices is incomplete", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.useFeatureDenied.mockReturnValue(false);
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "new-1" } } });
+    mocks.axiosGet.mockResolvedValue({
+      data: {
+        result: {
+          id: "draft-1",
+          name: "tone",
+          eval_type: "llm",
+          model: "gpt-4o",
+          output_type_normalized: "pass_fail",
+          config: {},
+        },
+      },
+    });
+  });
+
+  const field = () => mocks.outputTypeConfig.mock.calls.at(-1)[0];
+  const choose = (scores) =>
+    act(async () => {
+      field().onOutputTypeChange("deterministic");
+      field().onChoiceScoresChange(scores);
+    });
+  const autosave = () => act(() => new Promise((r) => setTimeout(r, 1000)));
+
+  it("holds the output type back until there are two choices, then saves it", async () => {
+    mocks.useParams.mockReturnValue({ draftId: "draft-1" });
+    render(<EvalCreatePage />);
+    await waitFor(() => expect(mocks.outputTypeConfig).toHaveBeenCalled());
+    await autosave();
+    mocks.updateMutate.mockClear();
+
+    await choose({ "Choice 1": 0.5 });
+    await autosave();
+    for (const [payload] of mocks.updateMutate.mock.calls) {
+      expect(payload).not.toHaveProperty("output_type");
+      expect(payload).not.toHaveProperty("choice_scores");
+      expect(payload).toHaveProperty("pass_threshold");
+    }
+
+    await choose({ "Choice 1": 0.5, "Choice 2": 1 });
+    await autosave();
+    expect(mocks.updateMutate.mock.calls.at(-1)[0]).toMatchObject({
+      output_type: "deterministic",
+      choice_scores: { "Choice 1": 0.5, "Choice 2": 1 },
+    });
+  });
+
+  it("creates the draft without the incomplete choices", async () => {
+    mocks.useParams.mockReturnValue({});
+    render(<EvalCreatePage />);
+    fireEvent.change(
+      await screen.findByPlaceholderText("Eg: Hallucination detector"),
+      { target: { value: "tone" } },
+    );
+    await choose({ "Choice 1": 0.5 });
+    await autosave();
+    expect(mocks.axiosPost).toHaveBeenCalledTimes(1);
+    expect(mocks.axiosPost.mock.calls[0][1]).toMatchObject({ is_draft: true });
+    expect(mocks.axiosPost.mock.calls[0][1]).not.toHaveProperty("output_type");
   });
 });

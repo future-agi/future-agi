@@ -10,6 +10,7 @@ vi.mock("src/utils/axios", () => ({
 
 import {
   SMART_AI_FILTER_TIMEOUT_MS,
+  refusalOf,
   useAIFilter,
 } from "src/hooks/use-ai-filter";
 
@@ -100,6 +101,66 @@ describe("useAIFilter smart grounding contract", () => {
         "AI value grounding needs a more specific value.",
       ),
     );
+    // A refusal says what to change; the panel shows it instead of
+    // "AI unavailable".
+    expect(result.current.refusal).toBe(
+      "AI value grounding needs a more specific value.",
+    );
+  });
+
+  it("surfaces the server's limit sentence on a throttled 429", async () => {
+    const sentence =
+      "Your workspace used its smart filter limit. Try again in 30 seconds.";
+    mocks.post.mockRejectedValue({
+      response: {
+        status: 429,
+        data: { code: "throttled", message: sentence },
+      },
+    });
+    const { result } = renderHook(() => useAIFilter(schema));
+
+    await act(async () => {
+      try {
+        await result.current.parseQuery("model gpt", {
+          smart: true,
+          projectId: "project-1",
+          source: "traces",
+        });
+      } catch {
+        // The panel reads the hook state, not the rejection.
+      }
+    });
+
+    await waitFor(() => expect(result.current.limitMessage).toBe(sentence));
+    expect(result.current.refusal).toBeNull();
+  });
+
+  it("reads an outage, a timeout or a rate limit as no refusal", () => {
+    expect(
+      refusalOf({ response: { status: 503, data: { result: "Down" } } }),
+    ).toBeNull();
+    expect(
+      refusalOf({ response: { status: 429, data: { result: "Slow down" } } }),
+    ).toBeNull();
+    expect(refusalOf(new Error("timed out"))).toBeNull();
+    expect(
+      refusalOf({ response: { status: 422, data: { result: " Refine it " } } }),
+    ).toBe("Refine it");
+  });
+
+  // What src/utils/axios rejects with: the body, with its status code.
+  it("reads a refusal from the app's axios error too", () => {
+    expect(
+      refusalOf({
+        status: false,
+        result: "AI value grounding needs a more specific value.",
+        code: "ai_filter_grounding_too_broad",
+        statusCode: 422,
+      }),
+    ).toBe("AI value grounding needs a more specific value.");
+    expect(
+      refusalOf({ result: "AI filter is unavailable.", statusCode: 503 }),
+    ).toBeNull();
   });
 
   it("refuses smart mode without project scope before making a request", async () => {

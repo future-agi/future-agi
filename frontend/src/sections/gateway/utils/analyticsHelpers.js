@@ -22,8 +22,29 @@ export function overviewCost(overview) {
   return {
     value: val(overview?.total_cost),
     unpriced: overview?.total_cost?.unpriced_requests,
+    estimated: overview?.total_cost?.estimated_cost_requests,
     requests: val(overview?.total_requests),
   };
+}
+
+// The API rounds a rate to 2 decimals, so from this many requests on a rate
+// can stand for more than one count.
+const EXACT_RATE_REQUESTS = 10000;
+
+/**
+ * How many of `requests` a percentage stands for, or null when the rounded
+ * rate does not say exactly.
+ *
+ *   countFromRate(40, 25)        => 10
+ *   countFromRate(2000000, 0.01) => null
+ */
+export function countFromRate(requests, rate) {
+  if (requests == null || rate == null) return null;
+  const total = Number(requests);
+  const pct = Number(rate);
+  if (!Number.isFinite(total) || !Number.isFinite(pct)) return null;
+  if (total >= EXACT_RATE_REQUESTS) return null;
+  return Math.round((total * pct) / 100);
 }
 
 /**

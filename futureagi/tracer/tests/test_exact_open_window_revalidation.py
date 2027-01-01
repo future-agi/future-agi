@@ -92,6 +92,13 @@ def _identity(*, end_offset: timedelta = OPEN, metric_id: str = "latency") -> di
 
 def _payload(metric_id: str = "latency", **extra) -> dict:
     return {
+        # What a current worker writes; the graphs require it.
+        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        ),
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
+            OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        ),
         "metric_name": metric_id,
         "data": [{"timestamp": "2026-06-01T00:00:00Z", "value": _VALUE}],
         "query_complete": True,
@@ -248,6 +255,35 @@ def test_closed_window_hit_never_revalidates(queue):
     assert served["query_status"] == "complete"
     assert served["query_refreshing"] is False
     assert queue == []
+
+
+@pytest.mark.parametrize("namespace", ["observe-system-graph", SESSION_NS, AGENT_NS])
+def test_a_topics_closed_window_hit_is_refreshed_once_it_is_old(namespace, queue):
+    """Sessions of an ended window are still sorted into the topic, or out of
+    it, after its chart was drawn: the old chart is served while a newer one is
+    read, as an open window's is."""
+    identity = _identity(end_offset=CLOSED)
+    identity["filters"].append(
+        {
+            "column_id": "insights_topic",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": f"want:{uuid4()}",
+            },
+        }
+    )
+    _seed(namespace, identity, age=YOUNG)
+    assert _read(namespace, identity)["query_refreshing"] is False
+    assert queue == []
+
+    _seed(namespace, identity, age=OLD)
+    served = _read(namespace, identity)
+
+    assert served["query_status"] == "complete"
+    assert served["query_refreshing"] is True
+    (job,) = queue
+    assert job["identity"] == eac.normalize_exact_observe_identity(identity)
 
 
 def test_running_refresh_is_polled_without_a_claim_or_temporal_call(
@@ -866,6 +902,9 @@ def _agent_body() -> dict:
         "query_complete": True,
         "query_status": "complete",
         "query_sampled": False,
+        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        ),
     }
 
 

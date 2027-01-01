@@ -20,6 +20,9 @@ import rules from "../__fixtures__/rules.json";
 import official from "../__fixtures__/entry-official.json";
 import meUser from "../__fixtures__/me-user.json";
 import HubBrowsePage from "../HubBrowsePage";
+import HubPublishersPage from "../HubPublishersPage";
+import HubSettingsPage from "../HubSettingsPage";
+import HubSubmissionsPage from "../HubSubmissionsPage";
 import * as entryGrid from "../components/EntryCard";
 import * as filtersBar from "../components/FiltersBar";
 import { mondayOf } from "../lib/format";
@@ -348,7 +351,7 @@ describe("Hub home: the first screen says what you get", () => {
     // It was the only pick, so Start here is not drawn and the list holds
     // every other entry.
     expect(
-      await screen.findByRole("heading", { level: 2, name: "All entries" }),
+      await screen.findByRole("heading", { level: 2, name: "More entries" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("hub-picks")).toBeNull();
     expect(refsIn(screen.getByTestId("hub-entry-grid"))).toEqual([
@@ -370,7 +373,7 @@ describe("Hub home: the first screen says what you get", () => {
     const box = await screen.findByTestId("hub-try-one");
     const command = await within(box).findByTestId("hub-try-one-run");
     expect(command.querySelector("code").textContent).toBe(runOf("helper"));
-    expect(box).toHaveTextContent("Runs without a key");
+    expect(box).toHaveTextContent("Never needs a key");
     expect(refsIn(await screen.findByTestId("hub-entry-grid"))).toEqual([
       "future-agi/needs-key",
     ]);
@@ -598,7 +601,7 @@ describe("Hub home: Start here, then More entries", () => {
 });
 
 describe("Hub home: a card has a hierarchy and an action", () => {
-  it("puts the cover beside the title link, the reference in mono with copy, then the tagline, kind, tier and version as metadata, and Runs without a key", async () => {
+  it("puts the cover beside the title link, the reference in mono with copy, then the tagline, kind, tier and version as metadata, and Never needs a key", async () => {
     serve({
       results: [
         card("sql-analyst", { title: "A SQL analyst", noKeyNeeded: true }),
@@ -638,8 +641,8 @@ describe("Hub home: a card has a hierarchy and an action", () => {
     expect(
       within(meta).getByTestId("hub-entry-card-version"),
     ).toHaveTextContent("v1.0.0");
-    expect(first).toHaveTextContent("Runs without a key");
-    expect(other).not.toHaveTextContent("Runs without a key");
+    expect(first).toHaveTextContent("Never needs a key");
+    expect(other).not.toHaveTextContent("Never needs a key");
   });
 
   it("keeps each reference on one line, never broken inside a name: a long one ends in an ellipsis, and its title, the copy button's name and what it copies give it whole", async () => {
@@ -1042,13 +1045,40 @@ describe("Hub home: loading, errors, pages and width", () => {
     await waitFor(() => expect(address()).toHaveTextContent("page=1"));
   });
 
-  it("lets the Hub page grow to 1400 px, so four columns fit at 1440", async () => {
+  it("fills the page's width, so four columns fit at 1440 and the gutters match the other list pages", async () => {
     serve({ results: [card("a")] });
     openBrowse();
     await screen.findByTestId("hub-entry-card");
     expect(getComputedStyle(screen.getByTestId("hub-browse")).maxWidth).toBe(
-      "1400px",
+      "",
     );
+  });
+
+  it("keeps one width and padding from tab to tab, so the nav and Publish stay put", async () => {
+    const pages = [
+      [<HubBrowsePage key="browse" />, "hub", "hub-browse"],
+      [<HubPublishersPage key="pubs" />, "hub/publishers", "hub-publishers"],
+      [<HubSubmissionsPage key="subs" />, "hub/submissions", "hub-submissions"],
+      [<HubSettingsPage key="settings" />, "hub/settings", "hub-settings"],
+    ];
+    const frames = [];
+    for (const [element, path, testId] of pages) {
+      serve({ results: [card("a")] });
+      const { unmount } = renderAt(element, { at: `/dashboard/${path}` });
+      const { maxWidth, padding } = getComputedStyle(
+        await screen.findByTestId(testId),
+      );
+      frames.push({ maxWidth, padding });
+      unmount();
+    }
+    expect(frames).toEqual(pages.map(() => frames[0]));
+  });
+
+  it("lets the description use the page's width, on one line where it fits", async () => {
+    serve({ results: [card("a")] });
+    openBrowse();
+    const line = await screen.findByText(/^Ready-to-run agents, teams, apps/);
+    expect(getComputedStyle(line).maxWidth).toBe("");
   });
 
   it("draws a cover as one flat tint, with no colour blend", () => {
@@ -1386,7 +1416,7 @@ describe("Hub home: one control row at 1024 with the sidebar", () => {
     expect(declaredAt(search, "min-width", AT_1024)).toBe(`${SEARCH_MIN}px`);
     expect(declaredAt(search, "flex", AT_1024)).toBe("1 1 240px");
     // The controls as a 1024 page draws them (Any kind 91 px, Any publisher
-    // 118, Runs without a key 122, the sort at most 150) and the row's four
+    // 118, Never needs a key 122, the sort at most 150) and the row's four
     // 8 px gaps leave the search at least its least width.
     expect(SEARCH_MIN + 91 + 118 + 122 + 150 + 4 * 8).toBeLessThanOrEqual(
       AT_1024,
@@ -1402,7 +1432,7 @@ describe("Hub home: one control row at 1024 with the sidebar", () => {
       "Any publisher",
     );
     expect(screen.getByTestId("hub-filter-nokey")).toHaveTextContent(
-      "Runs without a key",
+      "Never needs a key",
     );
     await waitFor(() => expect(sort).toHaveTextContent("Sort: New"));
     expect(declaredAt(sort, "min-width", AT_1024)).not.toBe("150px");
@@ -1482,7 +1512,7 @@ describe("Hub home: one control row at 1024 with the sidebar", () => {
     }
   });
 
-  it("draws Runs without a key in the controls' own text colour while it is off, and shows it on with its pressed state and a check mark", async () => {
+  it("draws Never needs a key in the controls' own text colour while it is off, and shows it on with its pressed state and a check mark", async () => {
     await openControls();
     const { text } = palette("light");
     const toggle = screen.getByTestId("hub-filter-nokey");
@@ -1499,7 +1529,7 @@ describe("Hub home: one control row at 1024 with the sidebar", () => {
     const on = screen.getByTestId("hub-filter-nokey");
     expect(getComputedStyle(on).color).toBe(cssRgb(text.primary));
     expect(on.querySelector("svg")).not.toBeNull();
-    expect(on).toHaveTextContent("Runs without a key");
+    expect(on).toHaveTextContent("Never needs a key");
   });
 
   it("keeps the control rows of 1280 and 1440 as they are, and gives the search a line of its own on a phone", async () => {
@@ -2145,7 +2175,7 @@ describe("Hub home: a pick with no recorded demo shows how it runs", () => {
     ).toEqual(["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OMEGA_VERTEX_CREDS"]);
   });
 
-  it("for a pick that runs without a key, says where its command runs and says 'without a key' once, in its foot", async () => {
+  it("for a pick that runs without a key, says where its command runs and says 'needs a key' once, in its foot", async () => {
     const [, plainPick] = await openPicks(
       { version: "1.0.0", manifest: { run: MANIFEST.run, keys: [] } },
       200,
@@ -2154,10 +2184,10 @@ describe("Hub home: a pick with no recorded demo shows how it runs", () => {
     const runs = await within(plainPick).findByTestId("hub-entry-card-run");
     expect(runs.firstElementChild).toHaveTextContent(/^In its files, run it$/);
     expect(commandIn(runs)).toBe(COMMAND);
-    expect(plainPick.textContent.match(/without a key/g)).toHaveLength(1);
+    expect(plainPick.textContent.match(/needs a key/g)).toHaveLength(1);
     expect(
       within(plainPick).getByTestId("hub-entry-card-foot"),
-    ).toHaveTextContent("Runs without a key");
+    ).toHaveTextContent("Never needs a key");
   });
 
   it("with the command line released, shows the run command its Use offers in place of the one in its files, so the card shows one way to run it", async () => {

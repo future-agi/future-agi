@@ -399,6 +399,9 @@ const EvalPickerDrawer = ({
   extraColumns = [],
   onEvalAdded,
   existingEvals = [],
+  // Names already in use where the eval is added; the default name avoids
+  // them. Unlike existingEvals, they do not disable rows in the list.
+  takenEvalNames = [],
   drawerType = "temporary",
   width = 960,
   // When editing an existing eval, pass its template info here to skip the
@@ -460,6 +463,9 @@ const EvalPickerDrawer = ({
   hideCompositeCreate = false,
   // Opt-in: the context options a new eval starts with, ticked and untickable.
   defaultContextOptions = null,
+  // Opt-in: the caller has run its evals already, and evaluates those rows
+  // again once an eval on it runs another version.
+  hasEarlierResults = false,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
   const drawerSize =
@@ -511,6 +517,7 @@ const EvalPickerDrawer = ({
         extraColumns={extraColumns}
         sourcePreviewData={sourcePreviewData}
         existingEvals={existingEvals}
+        takenEvalNames={takenEvalNames}
         onEvalAdded={onEvalAdded}
         onClose={onClose}
         initialEval={initialEval}
@@ -530,6 +537,7 @@ const EvalPickerDrawer = ({
         requireInputs={requireInputs}
         hideCompositeCreate={hideCompositeCreate}
         defaultContextOptions={defaultContextOptions}
+        hasEarlierResults={hasEarlierResults}
       >
         <EvalPickerContent
           onStepChange={setCurrentStep}
@@ -556,6 +564,7 @@ EvalPickerDrawer.propTypes = {
   extraColumns: PropTypes.array,
   onEvalAdded: PropTypes.func,
   existingEvals: PropTypes.array,
+  takenEvalNames: PropTypes.arrayOf(PropTypes.string),
   drawerType: PropTypes.string,
   width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   initialEval: PropTypes.object,
@@ -590,6 +599,7 @@ EvalPickerDrawer.propTypes = {
   requireInputs: PropTypes.bool,
   hideCompositeCreate: PropTypes.bool,
   defaultContextOptions: PropTypes.arrayOf(PropTypes.string),
+  hasEarlierResults: PropTypes.bool,
 };
 
 export default EvalPickerDrawer;

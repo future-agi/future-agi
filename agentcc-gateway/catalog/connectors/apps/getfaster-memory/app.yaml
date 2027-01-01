@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getfaster-memory
+version: 1.0.0
+name: getfaster
+description: 'One shared memory for a team''s AI agents: read and save facts across sessions and tools.'
+vendor:
+  name: getfaster
+  domains:
+  - getfaster.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://getfaster.dev/?utm_source=mcp-registry&utm_medium=mcp-list&utm_campaign=mcp-listing
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getfaster.dev/?utm_source=mcp-registry&utm_medium=mcp-list&utm_campaign=mcp-listing
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

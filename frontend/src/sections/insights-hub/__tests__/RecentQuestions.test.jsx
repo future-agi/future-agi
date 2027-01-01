@@ -537,6 +537,21 @@ describe("RecentQuestions", () => {
     );
   });
 
+  it("says on each row which project it opens the question in", async () => {
+    serve({ recent: () => ok([row(), CATEGORY]) });
+    renderCard();
+    const list = await screen.findByRole("list", { name: "Recent questions" });
+    const links = within(list).getAllByRole("link");
+    fireEvent.mouseOver(links[1]);
+    expect(
+      await screen.findByText("Opens this question in Shop agent"),
+    ).toBeInTheDocument();
+    // The tooltip describes the row; its name stays the row's own text.
+    expect(links[1]).toHaveAccessibleDescription(
+      "Opens this question in Shop agent",
+    );
+  });
+
   it("shows a loading state while the questions are read", async () => {
     serve({ recent: () => new Promise(() => {}) });
     renderCard();

@@ -96,9 +96,11 @@ export default function LogViewer({
           >
             {state === LOG_STATE.CONNECTING
               ? "Waiting for the first line…"
-              : source === "build" && hiddenCount > 0
-                ? "No build output yet."
-                : emptyText}
+              : state === LOG_STATE.ERROR
+                ? "This log could not be read."
+                : source === "build" && hiddenCount > 0
+                  ? "No build output yet."
+                  : emptyText}
           </Typography>
         ) : (
           entries.map((entry) => (

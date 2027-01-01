@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: focusfish
+version: 1.0.0
+name: FocusFish
+description: Start with a domain or email. Verify contacts, research companies and check fit with sources.
+vendor:
+  name: FocusFish
+  domains:
+  - focusfish.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://focusfish.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://focusfish.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

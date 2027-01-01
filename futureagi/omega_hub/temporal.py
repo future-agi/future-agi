@@ -32,10 +32,13 @@ def deliver_outbox(row_id: str | None = None):
     max_retries=0,
 )
 def check_operations():
-    """Reap expired checker leases and page durable operational alerts."""
-    from omega_hub.services import ops
+    """Reap expired checker leases, page operational alerts, then mail what waits for a maintainer."""
+    from omega_hub import conf
+    from omega_hub.services import notify, ops, waiting
 
-    return ops.check_and_page()
+    result = ops.check_and_page()
+    replayed = notify.replay_unrouted_ops_alerts() if conf.profile_enabled() else 0
+    return {**result, "unroutedReplayed": replayed, "waitingMailed": waiting.mail()}
 
 
 @temporal_activity(

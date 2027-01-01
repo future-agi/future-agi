@@ -23,6 +23,9 @@ from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
 from model_hub.utils.kb_indexer import (
     KB_EMBEDDINGS_UNAVAILABLE_ERROR,
     KB_INDEX_COL_NAME,
+    KB_SEARCH_DEFAULT_RESULTS,
+    KB_SEARCH_MAX_RESULTS,
+    KB_SOURCE_DATASET_KEY,
     KB_TABLE_NAME,
     Chunk,
     KBIndexer,
@@ -246,6 +249,42 @@ class TestProcessContent:
         file_ids = {chunk.file_id for chunk in indexer.chunks}
         assert file_ids == {"file-1", "file-2"}
 
+    def test_item_ids_repeat_for_the_same_dataset_row_only(self, indexer):
+        """The upsert replaces chunks by item id, across knowledge bases."""
+        embed = indexer._test_embedding_manager.parallel_process_metadata
+
+        def item_ids(row_id, kb_id):
+            indexer.process_content(
+                "word " * 500, row_id, kb_id, "org-1", source_dataset_id="ds-1"
+            )
+            return [m["item_id"] for m in embed.call_args.kwargs["metadatas"]]
+
+        first = item_ids("row-1", "kb-1")
+
+        assert len(first) > 1
+        assert len(set(first)) == len(first)
+        assert item_ids("row-1", "kb-1") == first
+        assert set(first).isdisjoint(item_ids("row-1", "kb-2"))
+        assert set(first).isdisjoint(item_ids("row-2", "kb-1"))
+
+    def test_only_dataset_rows_carry_the_dataset_and_item_ids(self, indexer):
+        embed = indexer._test_embedding_manager.parallel_process_metadata
+
+        indexer.process_content(
+            "row text", "row-1", "kb-1", "org-1", source_dataset_id="ds-1"
+        )
+        (row_metadata,) = embed.call_args.kwargs["metadatas"]
+        indexer.process_content("file text", "file-1", "kb-1", "org-1")
+        (file_metadata,) = embed.call_args.kwargs["metadatas"]
+
+        assert row_metadata[KB_SOURCE_DATASET_KEY] == "ds-1"
+        assert file_metadata.keys() == {
+            "file_id",
+            "chunk_id",
+            KB_INDEX_COL_NAME,
+            "organization_id",
+        }
+
 
 class TestEmbeddingFailuresFailTheFile:
     """A file whose chunks were not embedded must not be reported as indexed.
@@ -434,6 +473,63 @@ class TestSearchAndDelete:
         # one input_col per query
         assert kwargs["input_cols"] == [KB_INDEX_COL_NAME] * 2
 
+    def test_search_embeds_the_whole_query_and_returns_top_k(self, indexer, mocker):
+        """Runs the real retrieval over a faked vector search, nearest first."""
+        manager = object.__new__(EmbeddingManager)
+        mocker.patch(
+            "agentic_eval.core.embeddings.embedding_manager.serving_available",
+            return_value=True,
+        )
+        nearest = [
+            (
+                f"id-{i}",
+                [0.1],
+                {"item_id": f"item-{i}", KB_INDEX_COL_NAME: f"chunk {i}"},
+                i / 10,
+            )
+            for i in range(8)
+        ]
+        vector_search = mocker.patch.object(
+            manager, "retrieve_rag_based_examples", return_value=nearest
+        )
+        indexer.embedding_manager = manager
+
+        found = indexer.search(
+            kb_id="kb-1", query="refund policy for damaged items", top_k=7
+        )
+
+        vector_search.assert_called_once()
+        assert vector_search.call_args.args[:4] == (
+            "refund policy for damaged items",
+            KB_TABLE_NAME,
+            "kb-1",
+            KB_INDEX_COL_NAME,
+        )
+        assert [chunk[KB_INDEX_COL_NAME] for chunk in found] == [
+            f"chunk {i}" for i in range(7)
+        ]
+
+    @pytest.mark.parametrize(
+        ("asked", "used"),
+        [
+            (3, 3),
+            ("4", 4),
+            (2.0, 2),
+            (0, 1),
+            (-5, 1),
+            (500, KB_SEARCH_MAX_RESULTS),
+            (None, KB_SEARCH_DEFAULT_RESULTS),
+            ("many", KB_SEARCH_DEFAULT_RESULTS),
+        ],
+    )
+    def test_search_makes_any_top_k_usable(self, indexer, asked, used):
+        indexer.search(kb_id="kb-1", query="refund policy", top_k=asked)
+
+        retrieve = indexer._test_embedding_manager.retrieve_avg_rag_based_examples
+        kwargs = retrieve.call_args.kwargs
+        assert kwargs["top_k"] == used
+        assert kwargs["inputs"] == ["refund policy"]
+
     def test_remove_chunks_returns_ids_on_success(self, indexer):
         result = indexer.remove_chunks_from_kb("file-1", "kb-1", "org-1")
 
@@ -525,3 +621,48 @@ class TestSoftDeleteFileChunks:
 
     def test_hard_delete_entry_point_is_gone(self):
         assert not hasattr(EmbeddingManager, "delete_chunks")
+
+
+class TestRemoveDatasetChunks:
+    """Chunks of dataset rows are cleared by dataset, so file chunks stay."""
+
+    @staticmethod
+    def _indexer(mocker, table_exists=True):
+        manager, client = _soft_delete_manager(mocker, table_exists=table_exists)
+        mocker.patch(f"{MODULE}.EmbeddingManager", return_value=manager)
+        mocker.patch(f"{MODULE}.get_storage_client")
+        return KBIndexer(), client
+
+    def test_issues_one_tombstone_scoped_to_the_dataset(self, mocker):
+        indexer, client = self._indexer(mocker)
+
+        indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
+
+        exists, sql = [call.args[0] for call in client.execute.call_args_list]
+        assert exists == f"EXISTS TABLE {KB_TABLE_NAME}"
+        assert sql.startswith(f"ALTER TABLE {KB_TABLE_NAME} UPDATE deleted = 1 WHERE ")
+        assert "eval_id = 'kb-1'" in sql
+        for key, value in (
+            (KB_SOURCE_DATASET_KEY, "ds-1"),
+            ("organization_id", "org-1"),
+        ):
+            assert f"metadata.value[indexOf(metadata.key, '{key}')] = '{value}'" in sql
+
+    def test_missing_table_is_a_noop(self, mocker):
+        indexer, client = self._indexer(mocker, table_exists=False)
+
+        indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
+
+        statements = [call.args[0] for call in client.execute.call_args_list]
+        assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
+
+    @pytest.mark.parametrize(
+        "ids", [("", "kb-1", "org-1"), ("ds-1", "", "org-1"), ("ds-1", "kb-1", "")]
+    )
+    def test_an_empty_id_is_refused(self, mocker, ids):
+        indexer, client = self._indexer(mocker)
+
+        with pytest.raises(ValueError, match="are required"):
+            indexer.remove_dataset_chunks_from_kb(*ids)
+
+        client.execute.assert_not_called()

@@ -5,24 +5,14 @@ Run after PG migrations, native ClickHouse initialization and PeerDB setup:
     python -m tracer.services.clickhouse.oss_cdc_install --apply
 
 For a fresh native database before starting any writers, use --phase native.
-Its default check is also read-only; --apply creates missing native objects only,
-plus the one named retained-layout upgrade (native:040_trajectory_store, see
-oss_native_bootstrap), reported separately as pending/applied upgrades.
-
-This release keeps trajectory dedup off on OSS. A downgrade to the previous
-release is safe only while no span references trajectory items. The guarantee
-is the collector's startup refusal (fi-collector Config.RequireDormant), which
-covers every deployment. The native phase also refuses FI_TRAJECTORY_DEDUP_MODE
-other than off, but only where it shares the collector's env (Standalone); the
-Distributed bootstrap service does not see the collector's settings. Remove
-both refusals together, in the release that enables dedup.
+Its default check is also read-only; --apply creates missing native objects only.
 
 Uses the existing PG_*, CH_*, SRC_PG_*, DST_CH_* connection settings. No Django
 startup hooks, source-table migration replay, mirror creation/resync, or operator
 epoch/revision. The same PG advisory lock serializes cooperating installers; the
 caller must also keep source schema/deployment changes out of this window.
-No operation is automatically retried after applying starts. Partial results are
-retained and independently re-inspected on the next explicit invocation.
+Mirror status reads can retry transient transport failures. Writes are never
+retried. Partial results are retained for the next explicit invocation.
 """
 
 from __future__ import annotations
@@ -35,6 +25,7 @@ import os
 import signal
 import sys
 import time
+import urllib.error
 import urllib.request
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -91,9 +82,6 @@ def _origin(value):
     return parsed
 
 
-_DEDUP_MODES = ("off", "canary", "on")
-
-
 @dataclass(frozen=True)
 class Config:
     source: core.PeerTarget
@@ -105,9 +93,6 @@ class Config:
     ch_password: str = field(repr=False)
     peerdb_url: str
     hosted: bool = False
-    # The collector's FI_TRAJECTORY_DEDUP_MODE, normalized as the collector
-    # does (trimmed, lower case, empty means off).
-    trajectory_dedup_mode: str = "off"
     # Match INSTALLED_APPS: usage is presence-gated even without an EE license.
     include_usage_schema: bool = field(
         default_factory=lambda: ee_loader.has_ee("ee.usage")
@@ -138,8 +123,6 @@ class Config:
             raise InstallError("invalid ClickHouse HTTP port")
         if type(self.hosted) is not bool:
             raise InstallError("invalid deployment topology")
-        if self.trajectory_dedup_mode not in _DEDUP_MODES:
-            raise InstallError("FI_TRAJECTORY_DEDUP_MODE must be off, canary or on")
         if any(
             not isinstance(v, str) or not v or "\x00" in v
             for v in (self.pg_user, self.ch_user)
@@ -224,9 +207,6 @@ class Config:
         if any(not isinstance(p, str) or "\x00" in p for p in passwords):
             raise InstallError("invalid connection password")
         pg_password, ch_password = passwords
-        dedup_mode = env.get("FI_TRAJECTORY_DEDUP_MODE", "")
-        if not isinstance(dedup_mode, str):
-            raise InstallError("FI_TRAJECTORY_DEDUP_MODE must be off, canary or on")
         return cls(
             source,
             destination,
@@ -241,7 +221,6 @@ class Config:
             )
             or str(env.get("CH_USE_REPLICATED_ENGINES", "false")).lower()
             in ("true", "1", "yes", "on"),
-            trajectory_dedup_mode=dedup_mode.strip().lower() or "off",
         )
 
 
@@ -263,6 +242,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise InstallError("PeerDB redirects are not accepted")
 
 
+def _status_failure(error):
+    """Return a safe diagnostic and whether the status read can be retried."""
+    if isinstance(error, urllib.error.HTTPError):
+        # The gateway maps CANCELLED, UNAVAILABLE and DEADLINE_EXCEEDED to
+        # 499, 503 and 504. Never inspect or log the error body.
+        return f"HTTP {error.code}", error.code in (408, 499, 502, 503, 504)
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, TimeoutError):
+        return "timeout", True
+    if isinstance(error, ConnectionError):
+        return "connection interrupted", True
+    return "request failed", False
+
+
 def peerdb_transport(origin, deadline, *, allow_create=False):
     _origin(origin)
     if type(allow_create) is not bool:
@@ -271,14 +265,14 @@ def peerdb_transport(origin, deadline, *, allow_create=False):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def request(method, path, body=None):
+        status = method == "POST" and path == "/v1/mirrors/status"
         if not (
             method == "GET"
             and (
                 path in ("/v1/mirrors/list", "/v1/peers/list")
                 or path.startswith("/v1/peers/info/")
             )
-            or method == "POST"
-            and path == "/v1/mirrors/status"
+            or status
             or allow_create
             and method == "POST"
             and path in ("/v1/peers/create", "/v1/flows/cdc/create")
@@ -290,15 +284,35 @@ def peerdb_transport(origin, deadline, *, allow_create=False):
             data=None if body is None else json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        try:
-            with opener.open(req, timeout=deadline.remaining()) as response:
-                data = response.read(1048577)
+        # Of the POST routes, only mirror status is read-only. All attempts and
+        # delays share the job deadline, including during apply.
+        attempts = 3 if status else 1
+        for attempt in range(1, attempts + 1):
+            timeout = deadline.remaining(30 if status else 10)
+            try:
+                with opener.open(req, timeout=timeout) as response:
+                    data = response.read(1048577)
                 deadline.remaining()
                 if len(data) > 1048576:
-                    raise InstallError("PeerDB response exceeds inventory bound")
+                    raise ValueError("PeerDB response exceeds inventory bound")
                 return json.loads(data)
-        except Exception:
-            raise InstallError("PeerDB inventory request failed") from None
+            except InstallError:
+                raise
+            except Exception as error:  # noqa: BLE001
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                if not status:
+                    raise InstallError("PeerDB inventory request failed") from None
+                reason, transient = _status_failure(error)
+                # Inventory validation masks transport exceptions at the CLI.
+                message = (
+                    f"PeerDB mirror status attempt {attempt}/{attempts} "
+                    f"failed ({reason})"
+                )
+                sys.stderr.write(f"{message}\n")
+                if not transient or attempt == attempts:
+                    raise InstallError(message) from None
+            time.sleep(deadline.remaining(0.5 * attempt))
 
     return request
 
@@ -365,21 +379,6 @@ def run(
         raise InstallError(
             "hosted/replicated apply requires the separately qualified deployment path"
         )
-    if (
-        phase == "native"
-        and not config.hosted
-        and config.trajectory_dedup_mode != "off"
-    ):
-        # Early check of the downgrade contract, before any connection: this
-        # release never lets a span reference trajectory items, so the previous
-        # release (which reads every span inline) stays a safe downgrade target.
-        # It only sees the collector's setting where both share an env
-        # (Standalone). The collector's Config.RequireDormant is the guard on
-        # every deployment; lift the two together.
-        raise InstallError(
-            "FI_TRAJECTORY_DEDUP_MODE must be off in this release: trajectory "
-            "dedup is not available on OSS yet. Set it to off or remove it."
-        )
     # Empty libpq parameters do NOT override environment defaults. Refuse hidden
     # routing before either client connects; TLS settings remain configurable.
     if any(os.environ.get(key) for key in ("PGHOSTADDR", "PGSERVICE")):
@@ -402,7 +401,10 @@ def run(
             user=config.pg_user,
             password=config.pg_password,
             connect_timeout=max(1, math.ceil(deadline.remaining(3))),
-            options="-c statement_timeout=10000 -c lock_timeout=2000",
+            # Its transaction holds the installer lock, idle, while ClickHouse
+            # works; the deadline above ends it, not the database's idle limit.
+            options="-c statement_timeout=10000 -c lock_timeout=2000"
+            " -c idle_in_transaction_session_timeout=0",
             autocommit=False,
         )
         stack.callback(pg.close)
@@ -478,11 +480,9 @@ def run(
         )
         if phase == "native":
             definitions = native.native_definitions(config.destination.database)
-            upgrades = native.native_upgrade_statements(config.destination.database)
             allowed = packaged(
                 (
                     *definitions.values(),
-                    *upgrades.values(),
                     *native.native_spans_upgrade_statements(
                         config.destination.database
                     ),
@@ -563,12 +563,7 @@ def run(
             if not apply:
                 return {
                     "ready": not missing,
-                    "missing_objects": [
-                        n for n in missing if n not in native.NATIVE_UPGRADES
-                    ],
-                    "pending_upgrades": [
-                        n for n in missing if n in native.NATIVE_UPGRADES
-                    ],
+                    "missing_objects": list(missing),
                     "applied": False,
                 }
             created = native.bootstrap_native(
@@ -579,10 +574,7 @@ def run(
             )
             return {
                 "ready": True,
-                "created_objects": [
-                    n for n in created if n not in native.NATIVE_UPGRADES
-                ],
-                "applied_upgrades": [n for n in created if n in native.NATIVE_UPGRADES],
+                "created_objects": list(created),
                 "applied": True,
             }
         if wait_for_mirrors:

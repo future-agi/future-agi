@@ -14,8 +14,7 @@ from tracer.utils.adapters.base import (
     set_io_value,
 )
 from tracer.utils.adapters.base import guess_provider as _guess_provider
-from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.otel import SpanAttributes, calculate_cost_from_tokens
 
 _MAX_DIMENSION_LEN = 256
 
@@ -29,6 +28,90 @@ def _format_float(value: float) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def explicit_observation_cost(
+    obs: dict[str, Any], usage: dict[str, Any]
+) -> float | int | None:
+    """The cost the event supplies itself, or ``None`` when it supplies none."""
+    cost = obs.get("calculatedTotalCost")
+    if cost is not None:
+        return cost or 0
+
+    cost_details = obs.get("costDetails")
+    if isinstance(cost_details, dict) and cost_details:
+        if cost_details.get("total") is not None:
+            return cost_details["total"] or 0
+        parts = [
+            num
+            for val in cost_details.values()
+            if (num := _finite_number(val)) is not None
+        ]
+        if parts:
+            return sum(parts)
+
+    for usage_source in (obs.get("usage"), usage):
+        if not isinstance(usage_source, dict):
+            continue
+        total_cost = _finite_number(usage_source.get("totalCost"))
+        if total_cost is not None:
+            return total_cost
+        input_cost = _finite_number(usage_source.get("inputCost"))
+        output_cost = _finite_number(usage_source.get("outputCost"))
+        if input_cost is not None or output_cost is not None:
+            return (input_cost or 0.0) + (output_cost or 0.0)
+
+    return None
+
+
+def estimated_observation_cost(
+    model_name: str | None, prompt_tokens: Any, completion_tokens: Any
+) -> float | None:
+    """The cost priced from token counts, or ``None`` when it cannot be priced."""
+    if not (model_name and (prompt_tokens or completion_tokens)):
+        return None
+    try:
+        cost: float | None = calculate_cost_from_tokens(
+            prompt_tokens,
+            completion_tokens,
+            model_name,
+            project_type="observe",
+            unavailable=None,
+        )
+    except (TypeError, ValueError, LookupError, AttributeError):
+        return None
+    return cost
+
+
+def _extract_observation_cost(
+    obs: dict[str, Any],
+    usage: dict[str, Any],
+    model_name: str | None,
+    prompt_tokens: Any,
+    completion_tokens: Any,
+) -> tuple[float | int, bool]:
+    """Resolve observation cost from explicit fields or token pricing.
+
+    Returns ``(cost, estimated)`` where ``estimated`` is True when cost was
+    computed from token counts rather than supplied on the event.
+    """
+    explicit = explicit_observation_cost(obs, usage)
+    if explicit is not None:
+        return explicit, False
+
+    estimated = estimated_observation_cost(model_name, prompt_tokens, completion_tokens)
+    if estimated is not None:
+        return estimated, True
+
+    return 0, False
 
 
 def _fallback_dimension_value(value: Any) -> str:
@@ -58,6 +141,92 @@ SPAN_KIND_MAP = {
     "SPAN": "CHAIN",
     "EVENT": "UNKNOWN",
 }
+
+# Attribute set when the cost was priced from token counts.
+COST_KIND_KEY = "fi.cost.kind"
+# Raw observation keys the cost is derived from: explicit cost fields, or the
+# model and the token counts it is priced from.
+COST_SOURCES = ("calculatedTotalCost", "costDetails", "usage", "usageDetails", "model")
+# Each span column ``transform_observations`` emits and the raw observation keys
+# it is derived from.
+OBS_COLUMN_SOURCES: dict[str, tuple[str, ...]] = {
+    "name": ("name",),
+    "observation_type": ("type",),
+    "start_time": ("startTime",),
+    "end_time": ("endTime",),
+    "input": ("input",),
+    "output": ("output",),
+    "model": ("model",),
+    "provider": ("model",),
+    "model_parameters": ("modelParameters",),
+    "metadata": ("metadata",),
+    "status": ("level",),
+    "parent_span_id": ("parentObservationId",),
+    "prompt_tokens": ("usageDetails",),
+    "completion_tokens": ("usageDetails",),
+    "total_tokens": ("usageDetails",),
+    "cost": COST_SOURCES,
+}
+# Each span attribute family ``transform_observations`` emits: the raw
+# observation keys and raw trace keys it is derived from, its attribute keys and
+# its key prefixes.
+SPAN_ATTRIBUTE_FAMILIES: tuple[
+    tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...
+] = (
+    (("type",), (), (SpanAttributes.FI_SPAN_KIND,), ()),
+    (
+        ("input",),
+        (),
+        (
+            SpanAttributes.INPUT_VALUE,
+            SpanAttributes.INPUT_MIME_TYPE,
+            SpanAttributes.QUERY,
+            SpanAttributes.RAW_INPUT,
+        ),
+        ("llm.input_messages.",),
+    ),
+    (
+        ("output",),
+        (),
+        (
+            SpanAttributes.OUTPUT_VALUE,
+            SpanAttributes.OUTPUT_MIME_TYPE,
+            SpanAttributes.RESPONSE,
+            SpanAttributes.RAW_OUTPUT,
+        ),
+        ("llm.output_messages.",),
+    ),
+    (
+        ("model",),
+        (),
+        (
+            SpanAttributes.LLM_MODEL_NAME,
+            SpanAttributes.LLM_PROVIDER,
+            SpanAttributes.LLM_SYSTEM,
+        ),
+        (),
+    ),
+    (("modelParameters",), (), (SpanAttributes.LLM_INVOCATION_PARAMETERS,), ()),
+    (
+        ("usageDetails",),
+        (),
+        (
+            SpanAttributes.LLM_TOKEN_COUNT_PROMPT,
+            SpanAttributes.LLM_TOKEN_COUNT_COMPLETION,
+            SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
+        ),
+        (),
+    ),
+    (COST_SOURCES, (), (COST_KIND_KEY,), ()),
+    ((), ("tags",), (SpanAttributes.TAG_TAGS,), ()),
+    ((), ("metadata",), (SpanAttributes.METADATA,), ()),
+    ((), ("sessionId",), (SpanAttributes.SESSION_ID,), ()),
+    ((), ("userId",), (SpanAttributes.USER_ID,), ()),
+    (("environment",), ("environment",), ("langfuse.environment",), ()),
+    (("release",), ("release",), ("langfuse.release",), ()),
+)
+# Metadata keys only the connector writes; dropped from any posted metadata.
+CONNECTOR_ATTESTATION_KEYS = ("fi.external.langfuse", "fi.external.langfuse.status")
 
 
 def _score_number(value: Any) -> float | None:
@@ -93,8 +262,8 @@ class LangfuseTransformer(BaseTraceTransformer):
         else:
             metadata = {"integration_source": "langfuse", "original_metadata": metadata}
 
-        metadata.pop("fi.external.langfuse", None)
-        metadata.pop("fi.external.langfuse.status", None)
+        for key in CONNECTOR_ATTESTATION_KEYS:
+            metadata.pop(key, None)
         tags = list(raw_trace.get("tags") or [])
         if "langfuse" not in tags:
             tags.append("langfuse")
@@ -185,12 +354,14 @@ class LangfuseTransformer(BaseTraceTransformer):
             latency_seconds = obs.get("latency") or 0
             latency_ms = int(latency_seconds * 1000) if latency_seconds else 0
 
-            # Cost: Langfuse returns calculatedTotalCost or costDetails.total
-            cost = obs.get("calculatedTotalCost")
-            if cost is None:
-                cost_details = obs.get("costDetails") or {}
-                cost = cost_details.get("total", 0)
-            cost = cost or 0
+            # Cost: calculatedTotalCost -> costDetails -> legacy usage -> tokens
+            cost, cost_estimated = _extract_observation_cost(
+                obs,
+                usage,
+                model_name,
+                prompt_tokens,
+                completion_tokens,
+            )
 
             # Build eval_attributes matching traceAI SDK convention
             eval_attrs = self._build_eval_attributes(
@@ -204,6 +375,8 @@ class LangfuseTransformer(BaseTraceTransformer):
                 trace_user_id=raw_trace.get("userId"),
                 trace_session_id=raw_trace.get("sessionId"),
             )
+            if cost_estimated:
+                eval_attrs[COST_KIND_KEY] = "estimated"
 
             # Langfuse environment / release become the hot ``environment`` /
             # ``release`` span columns (the CH adapter reads these keys first).
@@ -229,8 +402,8 @@ class LangfuseTransformer(BaseTraceTransformer):
             )
             # A posted metadata field is not a connector attestation. The real
             # connector supplies its configured host and provider-returned project ID.
-            metadata.pop("fi.external.langfuse", None)
-            metadata.pop("fi.external.langfuse.status", None)
+            for key in CONNECTOR_ATTESTATION_KEYS:
+                metadata.pop(key, None)
             if (
                 source_origin is not None
                 and source_project_id is not None
@@ -403,6 +576,9 @@ class LangfuseTransformer(BaseTraceTransformer):
 
         Delegates to the shared ``parse_langfuse_timestamp`` utility.
         """
+        # Imported here: langfuse_upsert imports this module's source tables.
+        from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
+
         return parse_langfuse_timestamp(ts)
 
     @staticmethod

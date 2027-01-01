@@ -5,13 +5,19 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from model_hub.models.choices import OwnerChoices
-from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.models.develop_dataset import Dataset
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.services.eval_template_as_of import (
     COMPOSITE,
     SAVE_ADDED_MODEL_KEY,
     counts_as_differing,
     differing_graded_fields,
 )
+from model_hub.services.eval_version_pinning import _dedup_json, maybe_pin_new_version
 from model_hub.views.separate_evals import _COMPOSITE_SINGLE_UPDATE_REFUSAL
 
 pytestmark = pytest.mark.django_db
@@ -1700,6 +1706,184 @@ class TestSaveAlignsRow:
         assert fresh_row.description == "Unchanged description"
         assert fresh_row.owner == OwnerChoices.USER.value
         assert fresh_row.eval_tags == ["llm", "keep-tag"]
+
+    def test_draft_update_then_save_makes_one_version_with_the_new_rule_prompt(
+        self, auth_client
+    ):
+        """How Improve judge saves: runs build the judge from rule_prompt, which
+        the version copies from the row and never from the request."""
+        template_id = _create_template(
+            auth_client, _published_payload("llm", messages=None)
+        )
+        draft = "Evaluate {{response}} strictly.\nRequire an answer."
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {"instructions": draft, "is_draft": True},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"criteria": draft, "model": "turing_large"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        _, v2 = _live_versions(template_id)
+        assert response.data["result"]["version_number"] == v2.version_number == 2
+        assert [v.id for v in _flagged_defaults(template_id)] == [v2.id]
+        assert v2.criteria == draft
+        assert v2.config_snapshot["rule_prompt"] == draft
+        row = EvalTemplate.objects.get(id=template_id)
+        assert row.config["rule_prompt"] == draft
+
+    def test_a_check_record_stays_on_the_version_that_was_checked(self, auth_client):
+        """The Agreement tab lists the versions that were checked before a save. A
+        later save is another definition and claims no check."""
+        template_id = _create_template(
+            auth_client, _published_payload("llm", messages=None)
+        )
+        aligned = {
+            "source_key": "a:b",
+            "before": {"draft": 0.5, "check": 0.5},
+            "after": {"draft": 1.0, "check": 0.75},
+        }
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"config_snapshot": {"rule_prompt": "ignored", "aligned_on": aligned}},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        listed = auth_client.get(f"/model-hub/eval-templates/{template_id}/versions/")
+        newest = listed.data["result"]["versions"][0]
+        assert newest["version_number"] == 2
+        assert newest["config_snapshot"]["aligned_on"] == aligned
+        assert newest["config_snapshot"]["rule_prompt"] != "ignored"
+        row = EvalTemplate.objects.get(id=template_id)
+        assert "aligned_on" not in row.config
+        # The record is no edit: the row still is what the version saved, also for
+        # a dataset binding pinned to it.
+        assert differing_graded_fields(row, _live_versions(template_id)[-1]) == []
+        assert _dedup_json(newest["config_snapshot"]) == _dedup_json(row.config)
+
+        for body in ({}, {"config_snapshot": {"checked_on": {"n": 4, "model": "m"}}}):
+            response = auth_client.post(
+                _versions_create_url(template_id), body, format="json"
+            )
+            assert response.status_code == 200, response.data
+        _, _, plain, checked = _live_versions(template_id)
+        assert "aligned_on" not in plain.config_snapshot
+        assert "aligned_on" not in checked.config_snapshot
+        assert checked.config_snapshot["checked_on"] == {"n": 4, "model": "m"}
+
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"config_snapshot": {"aligned_on": "yes"}},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert len(_live_versions(template_id)) == 4
+
+    def test_a_save_that_starts_from_a_checked_version_claims_no_check(
+        self, auth_client, organization, workspace, user
+    ):
+        """The evaluator picker sends the picked version's whole snapshot back, as a
+        new version or as the edit of an evaluation on a dataset."""
+        template_id = _create_template(
+            auth_client, _published_payload("llm", messages=None)
+        )
+        records = {
+            "aligned_on": {"before": {"check": 0.5}, "after": {"check": 1.0}},
+            "checked_on": {"n": 4, "accuracy": 1.0},
+        }
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"config_snapshot": records},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        checked = _live_versions(template_id)[-1]
+        assert records.items() <= checked.config_snapshot.items()
+        edited = {**checked.config_snapshot, "rule_prompt": "Edited {{output}}"}
+
+        def save():
+            response = auth_client.post(
+                _versions_create_url(template_id),
+                {"config_snapshot": edited},
+                format="json",
+            )
+            assert response.status_code == 200, response.data
+            return _live_versions(template_id)[-1]
+
+        assert not records.keys() & save().config_snapshot.keys()
+
+        binding = UserEvalMetric.objects.create(
+            name="On a dataset",
+            template_id=template_id,
+            dataset=Dataset.no_workspace_objects.create(
+                name="Support", organization=organization, workspace=workspace
+            ),
+            organization=organization,
+            workspace=workspace,
+            pinned_version=checked,
+            config={},
+        )
+        maybe_pin_new_version(
+            binding,
+            {"config": {"config": edited}},
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        pinned = binding.pinned_version
+        assert pinned.version_number > checked.version_number
+        assert pinned.config_snapshot["rule_prompt"] == "Edited {{output}}"
+        assert not records.keys() & pinned.config_snapshot.keys()
+
+        # An editor may still show a version that was deleted meanwhile.
+        EvalTemplateVersion.objects.filter(pk=checked.pk).update(deleted=True)
+        assert not records.keys() & save().config_snapshot.keys()
+
+    def test_improve_starts_from_the_default_version_not_the_newest(
+        self, auth_client, organization, workspace
+    ):
+        """A saved draft that was rolled back must not come back: the next
+        improvement builds on the version the judge scores with."""
+        from model_hub.services.eval_improve import _current_template
+
+        template_id = _create_template(
+            auth_client, _published_payload("llm", messages=None)
+        )
+        v1 = _live_versions(template_id)[0]
+        draft = "Evaluate {{response}} strictly.\nRequire an answer."
+        response = auth_client.put(
+            _update_url(template_id),
+            {"instructions": draft, "is_draft": True},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"criteria": draft, "model": "turing_large"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        _, instructions, current = _current_template(
+            organization, workspace, template_id
+        )
+        assert (current["version"], instructions) == (2, draft)
+
+        response = auth_client.put(
+            f"/model-hub/eval-templates/{template_id}/versions/{v1.id}/set-default/",
+            {},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        _, instructions, current = _current_template(
+            organization, workspace, template_id
+        )
+        assert (current["version"], instructions) == (1, v1.criteria)
 
     @pytest.mark.parametrize("with_existing_v1", [False, True])
     def test_save_failed_align_via_apply_rolls_back_and_leaves_no_version(

@@ -22,8 +22,15 @@ import {
   SLATE_NAME,
 } from "../__fixtures__/sign-in";
 import IntegrationsSection from "../IntegrationsSection";
-import { connected, listOf } from "../__fixtures__/my-connections";
-import { catalogSignInReturn } from "../signin-result";
+import {
+  connected,
+  connection,
+  disconnectUrl,
+  listOf,
+  notStartable,
+  revoked,
+} from "../__fixtures__/my-connections";
+import { catalogSignInReturn, markSignInResume } from "../signin-result";
 
 // Coming back from a sign-in to an app whose OAuth app is configured: the
 // drawer shows one state. Signed in, it says so, names the account where the
@@ -332,6 +339,19 @@ it("explains unknown permissions before consent without inventing named access",
   ).toBeVisible();
   expect(within(drawer).queryByText("Requested access")).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
+});
+
+it("names the server's host where the sign-in starts", async () => {
+  setup(
+    slateServer({
+      start_url: START,
+      server_host: "mcp.slate-mail.example.com",
+    }),
+  );
+  const { drawer } = await returnFrom();
+  expect(within(drawer).getByText(/^The server at/)).toHaveTextContent(
+    "The server at mcp.slate-mail.example.com gets the access. If the page that opens asks for access to something else, close it.",
+  );
 });
 
 it("reports an approved but unusable own grant separately from this unverified attempt", async () => {
@@ -760,4 +780,361 @@ it("does not follow a pending response after OAuth eligibility is withdrawn", as
   );
   expect(api.post).toHaveBeenCalledTimes(1);
   expect(opened).toEqual([]);
+});
+
+const CATALOG = "/agentcc/connectors/catalog/";
+const OWN = "/agentcc/mcp/connect/";
+const AUTHORIZE = "https://vendor.example.test/authorize";
+const TRY_SHARED = "Try signing in to the organization's account";
+const SHARED_SIGN_IN = "Sign in to the organization's account";
+const MEMBER_COPY = /^An admin (needs|can) .*organization's shared/;
+const READY = { state: "ready", reason: "platform_oauth_app" };
+const REVIEW_REMOVAL =
+  "You can review removal and set up this app again. This may not fix the sign-in.";
+
+// Back from the vendor's page: the browser restores this page as it was.
+async function pressBack() {
+  const restored = new Event("pageshow");
+  Object.defineProperty(restored, "persisted", { value: true });
+  await act(async () => window.dispatchEvent(restored));
+}
+
+async function startAndPressBack(drawer, name) {
+  api.post.mockResolvedValueOnce({
+    data: { result: { authorize_url: AUTHORIZE } },
+  });
+  const before = opened.length;
+  await userEvent.click(await within(drawer).findByRole("button", { name }));
+  await waitFor(() => expect(opened).toHaveLength(before + 1));
+  await pressBack();
+}
+
+function expectSaveUnknown(drawer) {
+  expect(within(drawer).getByText(SAVE_UNKNOWN)).toBeVisible();
+  expect(
+    within(drawer).queryByRole("button", { name: /Sign in|signing in/i }),
+  ).toBeNull();
+}
+
+function expectNothingUnknown(drawer) {
+  expect(within(drawer).queryByText(SAVE_UNKNOWN)).toBeNull();
+  expect(within(drawer).queryByText(REVIEW_REMOVAL)).toBeNull();
+  expect(
+    within(drawer).queryByText("Ask an admin to check the setup."),
+  ).toBeNull();
+}
+
+// The mark a start leaves in this history entry, for the page's own viewer.
+const markFor = (scope) =>
+  markSignInResume({
+    orgId: context.org,
+    viewerId: "viewer-a",
+    appId: SLATE,
+    methodScope: JSON.stringify(["slate-oauth", SLATE, scope]),
+  });
+
+describe("Back from an unfinished sign-in", () => {
+  it.each([
+    ["an Admin", 8],
+    ["a Member", 3],
+  ])(
+    "offers %s their own sign-in once the recheck finds no saved account",
+    async (_who, role) => {
+      context.role = role;
+      setup(slateServer({ start_url: START }), [connection(SLATE)]);
+      const recheck = deferred();
+      let returned = false;
+      addEndpoint(OWN, () =>
+        returned ? recheck.promise : { data: listOf([connection(SLATE)]) },
+      );
+      const { drawer } = await returnFrom();
+      await within(drawer).findByRole("button", { name: SIGN_IN });
+      returned = true;
+      await startAndPressBack(drawer, SIGN_IN);
+
+      // Nothing is offered or claimed while the recheck is still running.
+      expect(
+        within(drawer).getByRole("status", { name: "Checking connection" }),
+      ).toBeVisible();
+      expect(
+        within(drawer).queryByRole("button", { name: SIGN_IN }),
+      ).toBeNull();
+
+      await act(async () =>
+        recheck.resolve({ data: listOf([connection(SLATE)]) }),
+      );
+      expect(
+        await within(drawer).findByRole("button", { name: SIGN_IN }),
+      ).toBeEnabled();
+      expectNothingUnknown(drawer);
+
+      // The button works, and a second Back recovers the same way.
+      await startAndPressBack(drawer, SIGN_IN);
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(opened).toEqual([AUTHORIZE, AUTHORIZE]);
+      expect(
+        await within(drawer).findByRole("button", { name: SIGN_IN }),
+      ).toBeEnabled();
+      expectNothingUnknown(drawer);
+    },
+  );
+
+  it("offers the sign-in when Back loads the page again", async () => {
+    const navigation = vi
+      .spyOn(window.performance, "getEntriesByType")
+      .mockImplementation((type) =>
+        type === "navigation" ? [{ type: "back_forward" }] : [],
+      );
+    try {
+      setup(slateServer({ start_url: START }), [connection(SLATE)]);
+      const recheck = deferred();
+      let ownReads = 0;
+      addEndpoint(OWN, () =>
+        ++ownReads === 1
+          ? { data: listOf([connection(SLATE)]) }
+          : recheck.promise,
+      );
+      window.history.replaceState({}, "", `/?app=${SLATE}`);
+      markFor("user");
+      renderPage();
+      const drawer = await screen.findByRole("dialog");
+      expect(
+        await within(drawer).findByRole("status", {
+          name: "Checking connection",
+        }),
+      ).toBeVisible();
+      expect(
+        within(drawer).queryByRole("button", { name: SIGN_IN }),
+      ).toBeNull();
+      await act(async () =>
+        recheck.resolve({ data: listOf([connection(SLATE)]) }),
+      );
+      expect(
+        await within(drawer).findByRole("button", { name: SIGN_IN }),
+      ).toBeEnabled();
+      expectNothingUnknown(drawer);
+      expect(api.post).not.toHaveBeenCalled();
+    } finally {
+      navigation.mockRestore();
+    }
+  });
+
+  // An account that no longer works, as the API lists it: a sign-in can start.
+  const unusable = (status) =>
+    connection(SLATE, {
+      status,
+      connected_at: "2026-10-26T10:00:00Z",
+      disconnect_url: disconnectUrl(SLATE),
+    });
+  it.each([
+    ["revoked", 8, revoked(SLATE), SIGN_IN],
+    ["revoked", 3, revoked(SLATE), SIGN_IN],
+    ["expired", 8, unusable("expired"), "Sign in again"],
+    ["expired", 3, unusable("expired"), "Sign in again"],
+    ["needs_reauth", 8, unusable("needs_reauth"), "Sign in again"],
+    ["needs_reauth", 3, unusable("needs_reauth"), "Sign in again"],
+  ])(
+    "offers the sign-in again when the account is still %s (role %s)",
+    async (_status, role, row, label) => {
+      context.role = role;
+      setup(slateServer({ start_url: START }), [row]);
+      const { drawer } = await returnFrom();
+      await startAndPressBack(drawer, label);
+      expect(
+        await within(drawer).findByRole("button", { name: label }),
+      ).toBeEnabled();
+      expectNothingUnknown(drawer);
+      await startAndPressBack(drawer, label);
+      expect(opened).toEqual([AUTHORIZE, AUTHORIZE]);
+    },
+  );
+
+  // A ready shared server names where its sign-in starts and why it can. An
+  // API that sends neither leaves an Admin the explicit attempt.
+  it.each([
+    ["no start", null, undefined, TRY_SHARED],
+    ["platform_oauth_app", START, "platform_oauth_app", SHARED_SIGN_IN],
+    ["org_oauth_app", START, "org_oauth_app", SHARED_SIGN_IN],
+    ["registers_by_itself", START, "registers_by_itself", SHARED_SIGN_IN],
+  ])(
+    "offers an Admin the shared sign-in again (server with %s)",
+    async (_offer, start_url, reason, label) => {
+      setup(
+        slateServer({
+          credential_mode: "shared",
+          start_url,
+          accounts: [],
+          ...(reason && { start: { state: "ready", reason } }),
+        }),
+        [],
+        "shared",
+      );
+      const { drawer } = await returnFrom();
+      await startAndPressBack(drawer, label);
+      expect(
+        await within(drawer).findByRole("button", { name: label }),
+      ).toBeEnabled();
+      expectNothingUnknown(drawer);
+      await startAndPressBack(drawer, label);
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(api.post).toHaveBeenLastCalledWith(
+        expect.stringContaining(START),
+        { mode: "shared" },
+        { withCredentials: true, timeout: 30000, _retry: true },
+      );
+    },
+  );
+
+  // The API sends a Member no shared start; a start_url alone offers none either.
+  it.each([null, START])(
+    "never offers a Member the shared sign-in (start_url %s)",
+    async (start_url) => {
+      context.role = 3;
+      setup(
+        slateServer({ credential_mode: "shared", start_url, accounts: [] }),
+        [],
+        "shared",
+      );
+      const { drawer } = await returnFrom();
+      const before = await within(drawer).findByText(MEMBER_COPY);
+      expect(before).toBeVisible();
+      markFor("shared");
+      await pressBack();
+      expect(await within(drawer).findByText(SAVE_UNKNOWN)).toBeVisible();
+      expectSaveUnknown(drawer);
+      expect(within(drawer).getByText(MEMBER_COPY)).toBeVisible();
+      expect(within(drawer).queryByText(REVIEW_REMOVAL)).toBeNull();
+      expect(api.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["own accounts", OWN, "per_user", SIGN_IN],
+    ["catalog", CATALOG, "per_user", SIGN_IN],
+    ["catalog", CATALOG, "shared", TRY_SHARED],
+  ])(
+    "keeps the save unknown when the %s recheck fails (%s, %s)",
+    async (_read, url, mode, label) => {
+      const ownRows = mode === "shared" ? [] : [connection(SLATE)];
+      setup(
+        slateServer({
+          credential_mode: mode,
+          start_url: mode === "shared" ? null : START,
+        }),
+        ownRows,
+        mode,
+      );
+      let failing = false;
+      const answer = { data: url === OWN ? listOf(ownRows) : api.catalog };
+      addEndpoint(url, async () => {
+        if (failing) throw new Error("synthetic read failure");
+        return answer;
+      });
+      const { drawer } = await returnFrom();
+      await within(drawer).findByRole("button", { name: label });
+      failing = true;
+      await startAndPressBack(drawer, label);
+      expect(await within(drawer).findByText(SAVE_UNKNOWN)).toBeVisible();
+      expectSaveUnknown(drawer);
+      expect(within(drawer).getByText(REVIEW_REMOVAL)).toBeVisible();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("offers no sign-in when the recheck finds the account saved", async () => {
+    setup(slateServer({ start_url: START }), [connection(SLATE)]);
+    let row = connection(SLATE);
+    addEndpoint(OWN, async () => ({ data: listOf([row]) }));
+    const { drawer } = await returnFrom();
+    await within(drawer).findByRole("button", { name: SIGN_IN });
+    row = connected(SLATE);
+    await startAndPressBack(drawer, SIGN_IN);
+    expect(await within(drawer).findByText(ACCESS_UNCHECKED)).toBeVisible();
+    expect(within(drawer).getAllByText("Account saved").length).toBeGreaterThan(
+      0,
+    );
+    expect(within(drawer).queryByRole("button", { name: SIGN_IN })).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no shared sign-in when the recheck finds the organization connected", async () => {
+    const shared = {
+      credential_mode: "shared",
+      start_url: START,
+      start: READY,
+    };
+    setup(slateServer({ ...shared, accounts: [] }), [], "shared");
+    const { drawer } = await returnFrom();
+    await within(drawer).findByRole("button", { name: SHARED_SIGN_IN });
+    const signedIn = catalogWith(
+      slateApp({
+        providers: api.catalog.results.find(({ id }) => id === SLATE).providers,
+        servers: [
+          slateServer({
+            ...shared,
+            connected: true,
+            accounts: [slateAccount({ scope: "shared", mine: false })],
+          }),
+        ],
+      }),
+    );
+    addEndpoint(CATALOG, async () => ({ data: signedIn }));
+    await startAndPressBack(drawer, SHARED_SIGN_IN);
+    expect(
+      (await within(drawer).findAllByText("Account saved")).length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(drawer).queryByRole("button", { name: /Sign in|signing in/i }),
+    ).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["needs_admin", "org_oauth_app_required"],
+    ["unknown", "client_not_confirmed"],
+    ["unavailable", "per_user_channel_off"],
+    ["not_ready", "not_ready"],
+  ])(
+    "keeps the save unknown when the shared sign-in is %s",
+    async (state, reason) => {
+      const shared = { credential_mode: "shared", accounts: [] };
+      setup(
+        slateServer({ ...shared, start_url: START, start: READY }),
+        [],
+        "shared",
+      );
+      const { drawer } = await returnFrom();
+      await within(drawer).findByRole("button", { name: SHARED_SIGN_IN });
+      const { providers } = api.catalog.results.find(({ id }) => id === SLATE);
+      const notReady = catalogWith(
+        slateApp({
+          providers,
+          servers: [
+            slateServer({
+              ...shared,
+              start_url: null,
+              start: { state, reason },
+            }),
+          ],
+        }),
+      );
+      addEndpoint(CATALOG, async () => ({ data: notReady }));
+      await startAndPressBack(drawer, SHARED_SIGN_IN);
+      expect(await within(drawer).findByText(SAVE_UNKNOWN)).toBeVisible();
+      expectSaveUnknown(drawer);
+      expect(api.post).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps the save unknown when no sign-in is ready", async () => {
+    let row = connection(SLATE);
+    setup(slateServer({ start_url: START }), [row]);
+    addEndpoint(OWN, async () => ({ data: listOf([row]) }));
+    const { drawer } = await returnFrom();
+    await within(drawer).findByRole("button", { name: SIGN_IN });
+    row = notStartable(SLATE, "needs_admin", "org_oauth_app_required");
+    await startAndPressBack(drawer, SIGN_IN);
+    expect(await within(drawer).findByText(SAVE_UNKNOWN)).toBeVisible();
+    expectSaveUnknown(drawer);
+  });
 });

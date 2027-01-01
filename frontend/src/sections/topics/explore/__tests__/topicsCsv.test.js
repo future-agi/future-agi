@@ -145,6 +145,18 @@ describe("topicsCsvName", () => {
     );
     expect(topicsCsvName("日本", "p1", "feel")).toBe("topics-p1-feel.csv");
   });
+
+  it("names the grouping by its name when it has one", () => {
+    expect(
+      topicsCsvName("support-agent", "p1", "want", "What users want"),
+    ).toBe("topics-support-agent-what-users-want.csv");
+  });
+
+  it("names a live grouping by its id when its name has no letters", () => {
+    expect(topicsCsvName("support-agent", "p1", "lens-9", "日本")).toBe(
+      "topics-support-agent-lens-9.csv",
+    );
+  });
 });
 
 describe("saveCsv", () => {

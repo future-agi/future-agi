@@ -7,19 +7,28 @@ from django.db.models import Count, Q
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
-from common.utils.page_limits import PageSizeIntegerField
 from model_hub.models.develop_dataset import Row
 from model_hub.services.error_localizer_service import error_localizer_enabled
 from simulate.models import (
     CallExecution,
     CallExecutionSnapshot,
     CallTranscript,
+    ChatMessageModel,
     TestExecution,
 )
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
-from simulate.services.call_provider import call_agent_provider
+from simulate.services.call_provider import (
+    call_agent_provider,
+    call_provider_label,
+    public_provider_call_data,
+)
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+from simulate.utils.chat_timeline import (
+    ALK_REPORTED_DURATION_MS,
+    text_timeline_source,
+    wall_window_ms,
+)
 from simulate.utils.ended_reason import call_metadata_for_answer
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.owned_relations import (
@@ -36,6 +45,7 @@ from simulate.utils.recording_visibility import (
     without_urls,
 )
 from simulate.utils.scenario_rows import org_cells, org_columns, org_rows
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
 from tracer.serializers.filters import (
@@ -208,8 +218,8 @@ class TestExecutionListQuerySerializer(serializers.Serializer):
     search = serializers.CharField(required=False, allow_blank=True, default="")
     status = serializers.CharField(required=False, allow_blank=True, default="")
     page = serializers.IntegerField(required=False, min_value=1)
-    # Keep historical >100 pages supported, up to the shared read ceiling.
-    limit = PageSizeIntegerField(required=False, min_value=1)
+    # A large `limit` is accepted; the paginator clamps it to its own cap.
+    limit = serializers.IntegerField(required=False, min_value=1)
 
 
 class ExecutionDetailQuerySerializer(StrictInputSerializer):
@@ -218,7 +228,7 @@ class ExecutionDetailQuerySerializer(StrictInputSerializer):
     row_groups = JsonArrayQueryParamField(required=False, default=list)
     group_keys = JsonArrayQueryParamField(required=False, default=list)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = PageSizeIntegerField(required=False, default=30, min_value=1)
+    limit = serializers.IntegerField(required=False, default=30, min_value=1)
 
 
 class CallTranscriptSerializer(serializers.ModelSerializer):
@@ -309,7 +319,17 @@ class CallBranchDeviationCreateResponseSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
 
 
-class CallExecutionSnapshotSerializer(serializers.ModelSerializer):
+class _PublicCallDataSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        if "provider_call_data" in result:
+            result["provider_call_data"] = public_provider_call_data(
+                result["provider_call_data"]
+            )
+        return result
+
+
+class CallExecutionSnapshotSerializer(_PublicCallDataSerializer):
     """Serializer for CallExecutionSnapshot model"""
 
     # Return customer_call_id from parent CallExecution for frontend compatibility
@@ -506,6 +526,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     timestamp = serializers.DateTimeField(source="updated_at", read_only=True)
     call_type = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
+    reported_duration_ms = serializers.SerializerMethodField()
+    text_timeline_source = serializers.SerializerMethodField()
     start_time = serializers.SerializerMethodField()
     transcript = serializers.SerializerMethodField()
     scenario = serializers.SerializerMethodField(allow_null=True)
@@ -552,6 +574,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     # Provider used for this call (e.g. "vapi", "retell", "livekit_bridge")
     provider = serializers.SerializerMethodField()
+    provider_label = serializers.SerializerMethodField(
+        help_text="The provider's display name, on a single call's detail only."
+    )
 
     # Conversation metrics fields
     avg_agent_latency = serializers.IntegerField(
@@ -595,6 +620,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "status",
             "duration",
             "duration_seconds",
+            "reported_duration_ms",
+            "text_timeline_source",
             "start_time",
             "transcript",
             "scenario",
@@ -660,6 +687,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "customer_call_id",
             "simulation_call_type",
             "provider",
+            "provider_label",
             "phone_number",
         ]
         read_only_fields = ["id", "timestamp"]
@@ -847,6 +875,12 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     def get_provider(self, obj):
         return call_agent_provider(obj)
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_provider_label(self, obj) -> str | None:
+        return call_provider_label(obj) if self.context.get("detail_mode") else None
+
     def get_call_type(self, obj):
         """
         Determines the call type ('Inbound' or 'Outbound') from the call_metadata.
@@ -872,7 +906,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             and "chat_messages" in obj._prefetched_objects_cache
         ):
             return list(obj._prefetched_objects_cache["chat_messages"])
-        return list(obj.chat_messages.all().order_by("created_at"))
+        return list(obj.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER))
 
     def _get_first_last_chat_message_times(self, obj):
         """
@@ -918,6 +952,28 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         visual = meta.get("alk_visual_artifacts")
         return isinstance(visual, dict) and bool(visual)
 
+    def get_text_timeline_source(self, obj) -> str | None:
+        return text_timeline_source(obj)
+
+    def get_reported_duration_ms(self, obj) -> int | None:
+        metadata = getattr(obj, "call_metadata", None)
+        if not isinstance(metadata, dict):
+            return None
+        if text_timeline_source(obj) == "alk_result":
+            duration = metadata.get(ALK_REPORTED_DURATION_MS)
+        else:
+            receipt = metadata.get("hosted_harness_receipt")
+            call = receipt.get("call") if isinstance(receipt, dict) else None
+            duration = call.get("duration_ms") if isinstance(call, dict) else None
+        if isinstance(duration, str):
+            try:
+                duration = int(duration)
+            except ValueError:
+                return None
+        if isinstance(duration, bool) or not isinstance(duration, int):
+            return None
+        return duration if duration >= 0 else None
+
     def get_duration(self, obj):
         """Calculate duration in seconds from duration_seconds / timestamps, or chat messages for chat agents."""
         # Handle grouped/flattened data
@@ -939,6 +995,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         # For chat/prompt-based agents, calculate duration from chat messages (last msg time - first msg time)
         if self._is_chat_simulation(obj):
+            direct = text_timeline_source(obj) == "alk_result"
+            if direct and self.get_reported_duration_ms(obj) is None:
+                elapsed = wall_window_ms(obj.started_at, obj.ended_at)
+                if elapsed is not None:
+                    return elapsed / 1000
             first_time, last_time = self._get_first_last_chat_message_times(obj)
             if first_time and last_time:
                 duration_delta = last_time - first_time
@@ -985,7 +1046,13 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             if hasattr(obj, "chat_messages"):
                 chat_messages = sorted(
                     self._get_chat_messages_prefetch_aware(obj),
-                    key=lambda m: (m.created_at is None, m.created_at),
+                    key=lambda m: (
+                        m.created_at is None,
+                        m.created_at,
+                        m.receipt_ordinal is None,
+                        m.receipt_ordinal,
+                        str(m.pk),
+                    ),
                 )
                 return ChatMessageSerializer(chat_messages, many=True).data
             return []
@@ -1276,7 +1343,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             return {}
 
         # Reconciled external calls must never leak unrelated template row cells.
-        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+        if is_detached_from_template_row(call_metadata, obj):
             row_data = call_metadata.get("row_data")
             if not isinstance(row_data, dict):
                 return {}
@@ -1953,7 +2020,7 @@ class OptimiserAnalysisRefreshResponseSerializer(serializers.Serializer):
     result = OptimiserAnalysisRefreshResultSerializer()
 
 
-class CallExecutionSerializer(serializers.ModelSerializer):
+class CallExecutionSerializer(_PublicCallDataSerializer):
     """Serializer for CallExecution model"""
 
     transcripts = serializers.SerializerMethodField()

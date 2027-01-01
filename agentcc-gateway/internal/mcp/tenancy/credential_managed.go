@@ -21,6 +21,7 @@ func bindManagedCredential(sp spec, cfg *tenant.OrgConfig) (spec, error) {
 		return sp, nil
 	}
 	sp.credentialRequired = true
+	sp.credentialKnown = c.CredentialID != "" || c.Secret != nil
 	sp.credentialGrant = pushedGrantIdentity(c.CredentialID, c.Secret, nil)
 	sp.credentialRevision = c.Revision
 	sp.credentialState = orDefault(c.State, "active")

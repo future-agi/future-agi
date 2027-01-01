@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: calcupedia
+version: 1.0.0
+name: Calcupedia
+description: 2,500+ calculators and unit converters with exact results and a live calculator card in the chat.
+vendor:
+  name: Calcupedia
+  domains:
+  - calcupedia.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://calcupedia.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://calcupedia.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

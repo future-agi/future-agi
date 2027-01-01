@@ -14,7 +14,8 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
-//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, FI_PII_PHONE_MATCHER, ID_TOKEN_SECRET,
+//     FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -35,7 +36,6 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
-	"runtime/metrics"
 	"strconv"
 	"strings"
 	"syscall"
@@ -47,18 +47,17 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer     chwriter.Config               `yaml:"writer"`
-	Server     server.Config                 `yaml:"server"`
-	Auth       auth.Config                   `yaml:"auth"`
-	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Trajectory trajectory.Config             `yaml:"trajectory"`
-	Catalog    struct {
+	Writer   chwriter.Config               `yaml:"writer"`
+	Server   server.Config                 `yaml:"server"`
+	Auth     auth.Config                   `yaml:"auth"`
+	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Catalog  struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
@@ -138,21 +137,27 @@ func main() {
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
-		metering = auth.NewMetering(rdb, authenticator.PGRead(), log)
+		if m := buildMetering(cfg.Auth, rdb, authenticator.PGRead(), log); m != nil {
+			metering = m
+		}
 	}
 
 	priceTable := loadPriceTable(log, os.Getenv("FI_PRICING_JSON"))
 	var pricer *pricing.Pricer
+	var custom *pricing.CustomPricing
 	if priceTable != nil {
-		var custom *pricing.CustomPricing
 		if authenticator != nil && authenticator.PGRead() != nil {
-			custom = pricing.NewCustomPricing(authenticator.PGRead(), 24*time.Hour, log)
+			custom = pricing.NewCustomPricing(authenticator.PGRead(), 10*time.Minute, log)
 		}
 		pricer = pricing.New(priceTable, custom)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if custom != nil && rdb != nil {
+		go custom.WatchInvalidations(ctx, rdb)
+	}
 
 	// Sync a newer price table in the background; boot never waits on it.
 	if pricer != nil {
@@ -168,7 +173,6 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
-	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -216,6 +220,11 @@ func main() {
 			os.Exit(1)
 		}
 		opts = append(opts, server.WithTraceNotifier(traceNotifications))
+	}
+	if deletedTraceFilterEnabled(os.Getenv) {
+		opts = append(opts, server.WithDeletedTraceLookup(writer))
+	} else {
+		log.Warn("deleted-trace lookup disabled via FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED")
 	}
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
@@ -339,8 +348,6 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 		"http_addr", cfg.Server.HTTPAddr,
 		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
-		"trajectory_mode", cfg.Trajectory.Mode,
-		"bill_deduped_bytes", cfg.Trajectory.BillsDedupedBytes(),
 	)
 }
 
@@ -364,6 +371,16 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	}
 	if v := os.Getenv("FI_CH_TOKEN_FILE"); v != "" {
 		c.Writer.TokenFile = v
+	}
+	if v := os.Getenv("FI_CH_CA_CERT_FILE"); v != "" {
+		c.Writer.CACertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_CH_ALLOW_INSECURE_HTTP")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Writer.AllowInsecureHTTP = b
+		} else {
+			log.Warn("ignoring invalid FI_CH_ALLOW_INSECURE_HTTP", "value", v)
+		}
 	}
 	for _, o := range []struct {
 		env    string
@@ -485,6 +502,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.UsageEvents = &on
 	}
+	if v, ok := os.LookupEnv("CLOUD_DEPLOYMENT"); ok {
+		c.Auth.CloudDeployment = v
+	}
 	if v := strings.TrimSpace(os.Getenv("USAGE_EVENTS_MAX_LEN")); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n <= 0 {
@@ -519,19 +539,23 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
-	if err != nil {
-		return err
+	return nil
+}
+
+// buildMetering creates the collector's Metering instance and gates Cloud
+// free/developer hard-cap enforcement on CLOUD_DEPLOYMENT (US|EU|DEV) so
+// self-hosted installs never hit Cloud free-tier trace caps.
+func buildMetering(cfg auth.Config, rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *auth.Metering {
+	m := auth.NewMetering(rdb, pgRead, log)
+	if m == nil {
+		return nil
 	}
-	if c.Trajectory.Mode != trajectory.ModeOff && c.Writer.AsyncInsert {
-		// Pointer rows must be confirmed (and refused synchronously when a
-		// column is missing); async_insert without wait gives neither.
-		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
+	hardCaps := cfg.CloudDeploymentOn()
+	m.SetEnforceHardCaps(hardCaps)
+	if !hardCaps {
+		log.Info("cloud free-tier hard caps off (CLOUD_DEPLOYMENT not set to a Cloud region)")
 	}
-	// The store ships dormant: every enable setting stops the collector. The
-	// gate and the rest of the enable path stay wired (trajectoryOptions) for
-	// the release that lifts this.
-	return c.Trajectory.RequireDormant()
+	return m
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
@@ -589,7 +613,9 @@ func degradedReasons(stats chwriter.Stats) []string {
 // healthStatus is the /healthz status code and status: 503 "unhealthy" once
 // more than 100 span batches finished and more than half of them failed, else
 // 200 "ok". Lost rows do not make it 503: that would take the pod out of
-// service during a ClickHouse outage and refuse more data, not less.
+// service during a ClickHouse outage and refuse more data, not less. Callers
+// pass Writer.HealthSnapshot, which excludes batches whose dead-letter writes
+// failed from this readiness ratio while the full Snapshot remains observable.
 func healthStatus(s chwriter.Stats) (int, string) {
 	denom := s.BatchesInserted + s.BatchesFailed
 	if denom > 100 && s.BatchesFailed*2 > denom {
@@ -610,6 +636,21 @@ func withIngest(body map[string]any, ingest ingestReporter) map[string]any {
 		body["ingest"] = ingest.IngestStats()
 	}
 	return body
+}
+
+// deletedTraceFilterEnabled reads FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED: the
+// deleted-trace lookup is on unless the value is 0, false, no or off.
+func deletedTraceFilterEnabled(getenv func(string) string) bool {
+	raw := strings.TrimSpace(strings.ToLower(getenv("FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED")))
+	if raw == "" {
+		return true
+	}
+	switch raw {
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
 }
 
 // buildInfo identifies the running binary so a benchmark report can name the
@@ -660,48 +701,6 @@ type admissionReporter interface {
 	Admission() server.Admission
 }
 
-// trajectoryReporter is the part of the server the /healthz trajectory
-// section reads.
-type trajectoryReporter interface {
-	TrajectoryStats() (server.TrajectoryStats, bool)
-}
-
-// trajectoryHealth is the /healthz "trajectory" section: the store's
-// cumulative counters, the Go runtime's mapped memory next to its limit, and
-// the dead-letter file's size. wired is false while the store is not wired
-// (dedup off), and the section is then left out, so the body is unchanged.
-func trajectoryHealth(traj trajectoryReporter, w *chwriter.Writer) (section map[string]any, wired bool) {
-	stats, ok := traj.TrajectoryStats()
-	if !ok {
-		return nil, false
-	}
-	section = map[string]any{
-		"stats":                 stats,
-		"process_start_unix":    processStart.Unix(),
-		"go_memory_total_bytes": goMappedMemoryBytes(),
-		"dead_letter_bytes":     w.DeadLetterBytes(),
-	}
-	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
-		section["go_memory_limit_bytes"] = limit
-	}
-	return section, true
-}
-
-// goMappedMemoryBytes is the memory the Go runtime has mapped and not
-// returned to the OS: what GOMEMLIMIT bounds, and close to the RSS of a
-// collector, which has no cgo.
-func goMappedMemoryBytes() int64 {
-	samples := []metrics.Sample{
-		{Name: "/memory/classes/total:bytes"},
-		{Name: "/memory/classes/heap/released:bytes"},
-	}
-	metrics.Read(samples)
-	if samples[0].Value.Kind() != metrics.KindUint64 || samples[1].Value.Kind() != metrics.KindUint64 {
-		return -1
-	}
-	return int64(samples[0].Value.Uint64() - samples[1].Value.Uint64())
-}
-
 type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
@@ -715,7 +714,7 @@ type authReporter interface {
 
 func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
 	s := w.Snapshot()
-	code, status := healthStatus(s)
+	code, status := healthStatus(w.HealthSnapshot())
 	body := withIngest(healthBody(status, s, router), admission)
 	body["build"] = buildInfo(os.Getenv)
 	body["runtime"] = runtimeInfo()
@@ -726,11 +725,6 @@ func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routing
 	if admission != nil {
 		body["limits"] = admission.Limits()
 		body["admission"] = admission.Admission()
-	}
-	if traj, ok := admission.(trajectoryReporter); ok {
-		if section, wired := trajectoryHealth(traj, w); wired {
-			body["trajectory"] = section
-		}
 	}
 	rw.WriteHeader(code)
 	_ = json.NewEncoder(rw).Encode(body)
@@ -747,8 +741,7 @@ func newAdminMux(w *chwriter.Writer, router routingReporter, admission admission
 			writeFullHealthz(rw, w, router, admission, usage)
 			return
 		}
-		s := w.Snapshot()
-		code, status := healthStatus(s)
+		code, status := healthStatus(w.HealthSnapshot())
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})

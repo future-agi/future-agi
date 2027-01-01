@@ -2030,7 +2030,6 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     serverNow: snapshot?.server_now ?? null,
     isTerminal,
     isLoading: snapshotQuery.isLoading,
-    isFetching: snapshotQuery.isFetching,
     error: snapshotQuery.error ?? null,
     socketStatus: socket.status,
     isConnected: socket.isConnected,
@@ -2071,6 +2070,10 @@ export function useLiveTrialEvidence(
         callExecutionId,
         { signal },
       );
+      // A cancelled fetch must not read again with its aborted signal, or record
+      // an attempt for evidence that never reaches the cache. Whatever cancelled
+      // it starts a new fetch when one is needed.
+      signal.throwIfAborted();
       const currentEpoch = getTrialRetryEpoch(
         queryClient,
         executionId,
@@ -2092,6 +2095,7 @@ export function useLiveTrialEvidence(
           callExecutionId,
           { signal },
         );
+        signal.throwIfAborted();
         setTrialEvidenceEpoch(
           queryClient,
           executionId,
@@ -2174,7 +2178,7 @@ export function useLiveTrialEvidence(
     listen: evidence?.listen ?? null,
     isFinal: Boolean(evidence?.final),
     isLoading: query.isLoading,
-    isFetching: query.isFetching,
+    isRetrying: query.isError && query.isFetching,
     error: query.error ?? null,
     refetch: query.refetch,
   };

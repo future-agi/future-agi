@@ -28,12 +28,11 @@ type fakeCH struct {
 	t             *testing.T
 	mu            sync.Mutex
 	present       map[string]bool // trace_id + "/" + id
-	deleted       map[string]bool // trace ids with a tombstoned span
+	deleted       map[string]bool // trace ids with no live span identity left
 	failStored    bool            // store the first spans insert, then answer 500
 	inserts       []insertCall
 	selects       int
-	failSelectAt  int  // 1-based SELECT call to fail; 0 never
-	refuseStrict  bool // refuse inserts with input_format_skip_unknown_fields=0
+	failSelectAt  int // 1-based SELECT call to fail; 0 never
 	onInsert      func()
 	unknownCalled bool
 }
@@ -65,8 +64,12 @@ func (f *fakeCH) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Code: 241. memory limit "+marker, http.StatusInternalServerError)
 			return
 		}
-		if strings.Contains(string(body), "is_deleted = 1") {
-			if q.Get("readonly") != "1" || q.Get("param_project") == "" || !strings.Contains(string(body), "FROM spans") {
+		if strings.Contains(string(body), "HAVING min(gone) = 1") {
+			if q.Get("readonly") != "1" || q.Get("param_project") == "" || !strings.Contains(string(body), "FROM spans") ||
+				!strings.Contains(string(body), "argMax(is_deleted, _version)") ||
+				!strings.Contains(string(body), "GROUP BY project_id, observation_type, service_name, start_time, trace_id, id") ||
+				strings.Contains(string(body), "is_deleted = 1") ||
+				strings.Contains(string(body), "_version >=") {
 				f.t.Errorf("unexpected deleted-trace SELECT: %s %v", body, q)
 			}
 			for _, tr := range strings.Split(strings.Trim(q.Get("param_traces"), "[]'"), "','") {
@@ -100,11 +103,6 @@ func (f *fakeCH) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	call := insertCall{query: query, skip: q.Get("input_format_skip_unknown_fields"), nulls: q.Get("input_format_null_as_default"), rawRow: string(body)}
-	if f.refuseStrict && call.skip == "0" {
-		w.Header().Set("X-ClickHouse-Exception-Code", "117")
-		http.Error(w, "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: input_item_hashes", http.StatusBadRequest)
-		return
-	}
 	sc := bufio.NewScanner(bytes.NewReader(body))
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
@@ -211,7 +209,6 @@ func TestApplySkipsPresentRoutesAndKeepsRemainder(t *testing.T) {
 	content := strings.Join([]string{
 		spanLine(t, "kept", time.Hour, nil),
 		spanLine(t, "inline", time.Hour, map[string]any{"_dead_letter_reason": "unencodable: x"}),
-		spanLine(t, "pointer", time.Hour, map[string]any{"input_item_hashes": []string{"h"}, "payload_encoding": "pointer"}),
 		spanLine(t, "old", 200*24*time.Hour, nil),
 		`{"id":"tr1","project_id":"` + projectA + `","created_at":"` + ts(time.Hour) + `","_version":7,"_dead_letter_table":"traces"}`,
 		`{"id":"x","_dead_letter_table":"spans_v2; DROP TABLE spans"}`,
@@ -220,6 +217,7 @@ func TestApplySkipsPresentRoutesAndKeepsRemainder(t *testing.T) {
 		spanLine(t, "inline", time.Hour, nil), // duplicate in the snapshot
 	}, "\n") + "\n"
 	path := writeSnapshot(t, content)
+	started := time.Now().UnixNano()
 	out, err := runTool(t, srv, "--file", path, "--apply")
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +226,8 @@ func TestApplySkipsPresentRoutesAndKeepsRemainder(t *testing.T) {
 	if !s.Done || s.AlreadyPresent != 1 || s.Duplicates != 1 {
 		t.Errorf("summary %+v", s)
 	}
-	if got := ch.insertedIDs("spans"); strings.Join(got, ",") != "inline,pointer" {
-		t.Errorf("spans inserted %v, want inline and pointer once each", got)
+	if got := ch.insertedIDs("spans"); strings.Join(got, ",") != "inline" {
+		t.Errorf("spans inserted %v, want inline once", got)
 	}
 	if got := ch.insertedIDs("traces"); strings.Join(got, ",") != "tr1" {
 		t.Errorf("traces inserted %v", got)
@@ -238,15 +236,19 @@ func TestApplySkipsPresentRoutesAndKeepsRemainder(t *testing.T) {
 		if strings.Contains(c.rawRow, "_dead_letter_reason") || strings.Contains(c.rawRow, "_dead_letter_table") {
 			t.Error("collector dead-letter keys were sent to ClickHouse")
 		}
-		if !strings.Contains(c.rawRow, "1765800000123456789") && c.query == "INSERT INTO spans FORMAT JSONEachRow" {
-			t.Error("_version was not sent exactly")
+		// A replayed span arrives now: continuous evaluation finds new spans
+		// by _version. A curated row keeps its own, or it could beat a newer one.
+		for _, row := range c.rows {
+			version, _ := row["_version"].(float64)
+			if c.query == "INSERT INTO spans FORMAT JSONEachRow" && version < float64(started) {
+				t.Errorf("span _version %v is before the replay", version)
+			}
+			if c.query == "INSERT INTO traces FORMAT JSONEachRow" && version != 7 {
+				t.Errorf("traces _version %v, want its own", version)
+			}
 		}
-		pointer := strings.Contains(c.rawRow, "input_item_hashes")
-		if (pointer && c.skip != "0") || (!pointer && c.skip != "1") || c.nulls != "1" {
-			t.Errorf("insert %q pointer=%v with skip_unknown_fields=%q null_as_default=%q", c.query, pointer, c.skip, c.nulls)
-		}
-		if pointer && len(c.rows) != 1 {
-			t.Error("pointer rows must be sent apart from inline rows")
+		if c.skip != "1" || c.nulls != "1" {
+			t.Errorf("insert %q with skip_unknown_fields=%q null_as_default=%q", c.query, c.skip, c.nulls)
 		}
 	}
 	if ch.unknownCalled {
@@ -338,27 +340,6 @@ func TestResumeAfterFailedBatchInsertsOnce(t *testing.T) {
 	}
 	if rem := readLines(t, path+remainderSuffix); len(rem) != 1 {
 		t.Errorf("remainder has %d lines, want the old row once", len(rem))
-	}
-}
-
-func TestPointerSchemaRefusalGoesToRemainder(t *testing.T) {
-	ch, srv := newFakeCH(t)
-	ch.refuseStrict = true
-	path := writeSnapshot(t, spanLine(t, "p", time.Hour, map[string]any{"payload_envelope": "x"})+"\n"+spanLine(t, "i", time.Hour, nil)+"\n")
-	out, err := runTool(t, srv, "--file", path, "--apply")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := lastSummary(t, out); s.Remainder[reasonSchemaRefused] != 1 || s.Inserted["spans"] != 1 {
-		t.Errorf("summary %+v", s)
-	}
-	for _, c := range ch.inserts {
-		if strings.Contains(c.rawRow, "payload_envelope") {
-			t.Error("a refused pointer row was sent again on the lenient URL")
-		}
-	}
-	if rem := readLines(t, path+remainderSuffix); len(rem) != 1 || !strings.Contains(rem[0], `"id":"p"`) {
-		t.Errorf("remainder %q", rem)
 	}
 }
 

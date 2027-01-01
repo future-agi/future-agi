@@ -73,7 +73,12 @@ function extractOrgMcpServers(orgPayload) {
   return mcp.servers && typeof mcp.servers === "object" ? mcp.servers : null;
 }
 
-export async function fetchConnectors({ includeLegacy = true } = {}) {
+// With `quietRefusal`, a licence refusal (402) of the legacy list is left to
+// the caller, which reads it as no legacy connectors, instead of toasted.
+export async function fetchConnectors({
+  includeLegacy = true,
+  quietRefusal = false,
+} = {}) {
   const hasConnectorCatalogEndpoint = Boolean(
     endpoints.gateway?.connectorCatalog,
   );
@@ -87,6 +92,7 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
       results: [],
       byId: {},
       partial: false,
+      legacyFailed: false,
       catalogUnsupported,
     };
   }
@@ -98,7 +104,11 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
         })
       : Promise.resolve(null),
     fetchLegacy
-      ? axiosInstance.get(endpoints.falconAI.connectors)
+      ? quietRefusal
+        ? axiosInstance.get(endpoints.falconAI.connectors, {
+            upgradeRefusalHandled: true,
+          })
+        : axiosInstance.get(endpoints.falconAI.connectors)
       : Promise.resolve(null),
     hasOrgConfigEndpoint
       ? axiosInstance.get(endpoints.gateway.orgConfig.active)
@@ -106,8 +116,13 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
   ]);
 
   const [gatewayRes, legacyRes, orgConfigRes] = settled;
+  // A deployment with the catalog switched off has no apps to list from it, so
+  // the list from the other sources is complete.
+  const catalogOff = gatewayRes.reason?.code === "mcp_catalog_disabled";
   const gatewayFailed =
-    hasConnectorCatalogEndpoint && gatewayRes.status === "rejected";
+    hasConnectorCatalogEndpoint &&
+    gatewayRes.status === "rejected" &&
+    !catalogOff;
   const legacyFailed = fetchLegacy && legacyRes.status === "rejected";
   const orgConfigFailed =
     hasOrgConfigEndpoint && orgConfigRes.status === "rejected";
@@ -158,6 +173,7 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
       is_active: app.connected !== false,
       is_verified: Boolean(app.connected ?? primaryServer?.connected ?? true),
       source: "gateway",
+      app_id: app.id,
     };
     byId[id] = entry;
     if (app.id && !byId[app.id]) byId[app.id] = entry;
@@ -184,6 +200,7 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
         is_active: true,
         is_verified: true,
         source: "gateway",
+        ...(cfg?.url ? { server_url: cfg.url } : {}),
       };
       byId[serverId] = entry;
       merged.push(entry);
@@ -193,13 +210,30 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
     if (!conn) continue;
     const key = conn.id;
     if (key && !byId[key]) byId[key] = conn;
-    const nameKey = String(conn.name || "").toLowerCase();
-    if ((key && seen.has(key)) || (nameKey && seen.has(nameKey))) continue;
+    if (key && seen.has(key)) continue;
     if (key) seen.add(key);
-    if (nameKey) seen.add(nameKey);
+    // Chat uses both when they share a name, so both stay listed and the
+    // gateway's says which one it is.
+    const nameKey = String(conn.name || "").toLowerCase();
+    for (const entry of nameKey ? merged : []) {
+      if (
+        entry.source === "gateway" &&
+        String(entry.name).toLowerCase() === nameKey
+      )
+        entry.name = `${entry.name} (AI Gateway)`;
+    }
     merged.push(conn);
   }
-  return { status: true, results: merged, byId, partial, catalogUnsupported };
+  return {
+    status: true,
+    results: merged,
+    byId,
+    partial,
+    // Chat's own list was refused or did not answer: none in `results` then
+    // says nothing about what is stored.
+    legacyFailed,
+    catalogUnsupported,
+  };
 }
 
 export const falconAIQueryKeys = {

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: shipeasy
+version: 1.0.0
+name: Shipeasy
+description: Feature flags, A/B experiments, kill switches, dynamic config & i18n — Shipeasy MCP server.
+vendor:
+  name: Shipeasy
+  domains:
+  - shipeasy.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://docs.shipeasy.ai/get-started/mcp?utm_source=mcp-registry&utm_medium=referral&utm_campaign=mcp-server-listing
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.shipeasy.ai/get-started/mcp?utm_source=mcp-registry&utm_medium=referral&utm_campaign=mcp-server-listing
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

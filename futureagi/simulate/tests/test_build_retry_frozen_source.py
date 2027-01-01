@@ -14,6 +14,7 @@ def _failed_build(failure, *, source=None):
     return SimpleNamespace(
         id=uuid.uuid4(),
         environment_id=None,
+        schema_version="futureagi.harness-job.v1",
         state=HostedHarnessJob.State.FAILED,
         deleted=False,
         cancel_requested_at=None,

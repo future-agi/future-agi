@@ -125,8 +125,8 @@ vi.mock("../EvalUsageTab", () => ({ default: () => null }));
 vi.mock("../VersionBadge", () => ({ default: () => null }));
 vi.mock("../BulkDeleteDialog", () => ({ default: () => null }));
 
-// RED_TEAMING is in the curated EVAL_TAGS list; BILLING_CHECKS is not, so it
-// only renders (as "Billing Checks") when it is in the page's tag state.
+// RED_TEAMING selects its category's chip; BILLING_CHECKS is in no category, so
+// it only renders (as "Billing Checks") when it is in the page's tag state.
 const EVAL_TAGS_ON_TEMPLATE = ["RED_TEAMING", "BILLING_CHECKS"];
 
 const version = (id, number, isDefault = false) => ({
@@ -195,15 +195,28 @@ describe("Eval detail tags", () => {
       "Version 1: check {{input}}",
     );
     expect(screen.getByText("Billing Checks")).toBeInTheDocument();
-    expect(chip("Red Teaming")).toHaveClass("MuiChip-filled");
+    expect(chip("Security & Red Teaming")).toHaveClass("MuiChip-filled");
+    expect(chip("Sales")).toHaveClass("MuiChip-outlined");
     expect(screen.queryByText("Archived")).not.toBeInTheDocument();
+  });
+
+  it("saves the category itself when one is picked, next to the older tags", async () => {
+    render(<EvalDetailPage />);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await userEvent.click(chip("Sales"));
+    await userEvent.click(screen.getByRole("button", { name: "Save Version" }));
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: [...EVAL_TAGS_ON_TEMPLATE, "SALES"] }),
+      ),
+    );
   });
 
   it("sends an empty list when the last template tag is deselected", async () => {
     mocks.data.tags = ["RED_TEAMING"];
     render(<EvalDetailPage />);
     await new Promise((resolve) => setTimeout(resolve, 120));
-    await userEvent.click(chip("Red Teaming"));
+    await userEvent.click(chip("Security & Red Teaming"));
     await userEvent.click(screen.getByRole("button", { name: "Save Version" }));
     await waitFor(() =>
       expect(mocks.update).toHaveBeenCalledWith(

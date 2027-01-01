@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // A stream that a blocking check on the answer reads is held.
@@ -39,25 +41,59 @@ var (
 // heldStream is the client's http.ResponseWriter for a held stream. Header
 // and WriteHeader pass through. Write buffers the body, up to
 // maxHeldStreamBytes; past it the buffer is dropped and the stream counts as
-// over its bound. Flush passes through while nothing is buffered, so the
-// headers go out at once, as on a stream that is not held. release writes the
-// buffer and lets later writes through; discard drops it.
+// over its bound. The bound is for what the checks read: once they run
+// (beforeChecks), what the gateway itself still adds is never dropped. Flush
+// passes through while nothing is buffered, so the headers go out at once, as
+// on a stream that is not held. release writes the buffer and lets later
+// writes through; discard drops it.
 type heldStream struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
-	buf     bytes.Buffer
+	buf     heldBuffer
 	holding bool
 	over    bool
+	checked bool // the checks run, or have run
+	// failure is the provider's own error event, when it ended the stream with one.
+	// failureOnly says that nothing else of the stream goes out: the checks could not
+	// read the answer before it.
+	failure     []byte
+	failureOnly bool
+}
+
+// failedWith keeps the error event with which the provider ended the stream. Safe on nil.
+func (s *heldStream) failedWith(event []byte) {
+	if s != nil {
+		s.failure = bytes.Clone(event)
+	}
+}
+
+// chargeFailure says in that event whether the settled call was charged. Safe on nil.
+func (s *heldStream) chargeFailure(rc *models.RequestContext) {
+	if s != nil && s.failure != nil {
+		s.failure = settledError(rc, s.failure)
+	}
 }
 
 // newHeldStream holds w's body, or returns nil when w cannot flush (the
-// handler then answers as it does for any stream on such a writer).
-func newHeldStream(w http.ResponseWriter) *heldStream {
+// handler then answers as it does for any stream on such a writer). What it holds counts
+// in all, until rc is released at the latest.
+func newHeldStream(rc *models.RequestContext, w http.ResponseWriter, all *heldMemory) *heldStream {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		return nil
 	}
-	return &heldStream{w: w, flusher: flusher, holding: true}
+	s := &heldStream{w: w, flusher: flusher, buf: heldBuffer{all: all}, holding: true}
+	rc.AddFinalizer(s.buf.drop)
+	return s
+}
+
+// holds reports whether the client still gets nothing. Safe on nil.
+func (s *heldStream) holds() bool { return s != nil && s.holding }
+
+// inLine is what the line of the streams knows of rc's stream. held is nil when it is not
+// held, and ctx is that of the call to the provider: it ends with the request at the latest.
+func inLine(ctx context.Context, rc *models.RequestContext, held *heldStream) streaming.Stream {
+	return streaming.Stream{Since: rc.StartTime, Org: rc.Metadata["org_id"], Done: ctx.Done(), Held: held.holds}
 }
 
 func (s *heldStream) Header() http.Header { return s.w.Header() }
@@ -71,9 +107,9 @@ func (s *heldStream) Write(p []byte) (int, error) {
 	if s.over {
 		return len(p), nil
 	}
-	if s.buf.Len()+len(p) > maxHeldStreamBytes {
+	if !s.checked && s.buf.Len()+len(p) > maxHeldStreamBytes {
 		s.over = true
-		s.buf = bytes.Buffer{}
+		s.buf.drop()
 		return len(p), nil
 	}
 	return s.buf.Write(p)
@@ -93,10 +129,10 @@ func (s *heldStream) release() {
 	}
 	s.holding = false
 	if s.buf.Len() > 0 {
-		if _, err := s.w.Write(s.buf.Bytes()); err != nil {
+		if err := s.buf.writeTo(s.w); err != nil {
 			slog.Warn("error writing a held stream", "error", err)
 		}
-		s.buf = bytes.Buffer{}
+		s.buf.drop()
 	}
 	s.flusher.Flush()
 }
@@ -108,20 +144,26 @@ func (s *heldStream) discard() {
 		return
 	}
 	s.holding = false
-	s.buf = bytes.Buffer{}
+	s.buf.drop()
 }
 
 // beforeChecks is called right before the post-plugins run on a held
 // stream's answer: when the stream went over its bound, or read is false
 // (the assembly the checks read is not the whole answer: a choice past
-// maxStreamCaptureChoices, or a line past maxSSELineBytes), the checks
-// cannot read what the client would get, and the guardrail plugin refuses it
-// (answer_unavailable) rather than let it out unchecked. Safe on nil.
+// maxStreamCaptureChoices, an output in a form that is not known, or on a chat stream a
+// tool call that is cut off or cannot be told from another), the checks cannot read what
+// the client would get, and the guardrail plugin refuses it
+// (answer_unavailable) rather than let it out unchecked. When the provider ended the
+// stream with an error of its own, the client gets that error alone instead: it says
+// what happened, and whether to try again. Safe on nil.
 func (s *heldStream) beforeChecks(rc *models.RequestContext, read bool) {
 	if s == nil {
 		return
 	}
+	s.checked = true
 	switch {
+	case (s.over || !read) && s.failure != nil:
+		s.failureOnly = true
 	case s.over:
 		markAnswerUnreadableBecause(rc, answerOverHoldBound)
 	case !read:
@@ -132,19 +174,23 @@ func (s *heldStream) beforeChecks(rc *models.RequestContext, read bool) {
 // settle ends a held stream once its post-plugins have run: when an output
 // check withheld the answer it drops what the stream holds and sends the
 // guardrail's error, frame(err) in the route's own format; otherwise it
-// releases what the stream holds, as it came. With held nil (a stream that
+// releases what the stream holds, as it came. An answer that the checks could not
+// read before the provider's own error is dropped too, and that error goes out
+// (heldStream.beforeChecks). With held nil (a stream that
 // is not held) it does nothing. It reports whether the answer was withheld.
 func settleHeldStream(held *heldStream, rc *models.RequestContext, frame func(*models.APIError) []byte) (withheld bool) {
 	if held == nil {
 		return false
 	}
-	apiErr := withheldAnswerError(rc)
-	if apiErr == nil {
+	event := held.failure
+	if apiErr := withheldAnswerError(rc); apiErr != nil {
+		event = frame(apiErr)
+	} else if !held.failureOnly {
 		held.release()
 		return false
 	}
 	held.discard()
-	if _, err := held.w.Write(frame(apiErr)); err != nil {
+	if _, err := held.w.Write(event); err != nil {
 		slog.Warn("error writing the guardrail's stream error event", "request_id", rc.RequestID, "error", err)
 		return true
 	}
@@ -169,7 +215,8 @@ func endStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc
 // values: the request's deadline, or a client gone, may end the request
 // before the checks start or while one is still running, and the checks
 // that decide whether a held answer goes out must then run to their end,
-// each within its own timeout. On ctx, a check cut off by the request's end
+// each within its own timeout. They wait for their turns there
+// (answer.WithCheckTurns). On ctx, a check cut off by the request's end
 // fails, and under fail_open (off by default; an operator or an org may
 // set it) a failed check lets the answer through unread. A stream that is
 // not held runs them on ctx, or
@@ -178,7 +225,7 @@ func endStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc
 func checksContext(ctx context.Context, held *heldStream, detach bool) context.Context {
 	switch {
 	case held != nil:
-		return context.WithoutCancel(ctx)
+		return answer.WithCheckTurns(context.WithoutCancel(ctx))
 	case detach:
 		return context.Background()
 	}

@@ -66,6 +66,7 @@ from tfc.capabilities import service as _capability_service
 # Audit Logs is licensed here so SET-E2E-013 can list an organization's audit
 # events; ordinary organizations keep it locked for SET-E2E-009 (see also
 # E2EAuditLogsPathMiddleware below).
+# Data masking is licensed here so GW-E2E-071 can turn redaction on.
 E2E_LICENSED_FEATURES = frozenset(
     {
         "instant_eval",
@@ -75,6 +76,7 @@ E2E_LICENSED_FEATURES = frozenset(
         "error_feed",
         "falcon_ai",
         "audit_logs",
+        "data_masking",
     }
 )
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"

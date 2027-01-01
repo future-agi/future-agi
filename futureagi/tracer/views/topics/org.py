@@ -1,7 +1,8 @@
 """
 The organization-wide Topics reads.
 
-GET    /tracer/topics/org-overview/?start=…&end=…&compare=…&filters=…   (E21)
+GET    /tracer/topics/org-overview/?start=…&end=…&compare=…&filters=…&part=…
+                                                                         (E21)
 GET    /tracer/topics/pricing/?project_id=…                            (E38)
 POST   /tracer/topics/dashboard-widget/                                (E43)
 
@@ -11,11 +12,10 @@ several projects share and the biggest movers. E38 is what Topics, Ask and
 Reports cost in credits for a project, with its Topics cap. Both only read,
 so Viewers may use them.
 
-E43 would add a Topics view to a dashboard. No dashboard widget can show one
-yet: widgets take only metric charts and tables of a dashboard metric query
-(tracer/serializers/dashboard.py:400-427, tracer/models/dashboard.py), so it
-always answers 409 ``widget_unsupported`` and the frontend hides the action.
-It is a write, so a Viewer is refused.
+E43 adds a Topics view to the workspace's "Weekly AI review" dashboard
+(``dashboard_widget``): a widget whose ``query_config`` names the view and
+its scope (``source: "topics"``), which the dashboard draws with the Topics
+read itself. It is a write, so a Viewer is refused.
 
 Every view needs the Insights entitlement (Topics is part of Insights) and
 answers 404 while Topics is off for the caller's organization.
@@ -23,7 +23,6 @@ answers 404 while Topics is off for the caller's organization.
 
 from datetime import UTC, datetime, timedelta
 
-from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -38,7 +37,7 @@ from tracer.serializers.topics_org import (
     TopicsPricingQuerySerializer,
     TopicsPricingResponseSerializer,
 )
-from tracer.services.topics import org_overview, scope
+from tracer.services.topics import dashboard_widget, org_overview, scope
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.feed._permissions import get_accessible_project_ids
@@ -49,13 +48,10 @@ from tracer.views.topics._common import (
     scoped_projects,
 )
 
-# No dashboard widget type can show a Topics view: chart_config accepts only
-# line/stacked_line/column/stacked_column/bar/stacked_bar/pie/table/metric and
-# query_config must be a dashboard metric query
-# (tracer/serializers/dashboard.py:400-427). Flip with the widget type.
-DASHBOARD_WIDGET_SUPPORTED = False
-WIDGET_UNSUPPORTED = "widget_unsupported"
-WIDGET_UNSUPPORTED_MESSAGE = "Dashboards can't show this view yet."
+# A dashboard shows a Topics view as a widget of its own (``source:
+# "topics"``, drawn by the dashboard with the Topics read).
+DASHBOARD_WIDGET_SUPPORTED = True
+NO_WORKSPACE_MESSAGE = "Open a workspace to add this view to its dashboard."
 READING_MODELS = ("fast", "balanced", "thorough")
 _COUNTED_STATUSES = ("live", "paused_credits", "backfilling")
 
@@ -91,6 +87,7 @@ class TopicsOrgOverviewView(TopicsLicenseRequired, APIView):
                 window=(data["start"], data["end"]),
                 compare=data["compare"],
                 filters=filters,
+                part=data.get("part") or org_overview.ALL,
             )
         except scope.ScopeUnavailable as exc:
             return scope.unavailable_response(self._gm, exc)
@@ -105,17 +102,22 @@ def _topics_billing():
     return billing
 
 
-def _ask_per_1k() -> float | None:
+def _ask_per_1k(organization=None) -> float | None:
     """Credits for 1,000 answers in Ask, or None where it isn't billed."""
     try:
         from tracer.services.instant_eval_run import (
             CreditCheckUnavailable,
             credits_per_answer,
+            credits_per_answer_for_org,
         )
     except ImportError:
         return None
     try:
-        rate = credits_per_answer()
+        rate = (
+            credits_per_answer_for_org(organization)
+            if organization is not None
+            else credits_per_answer()
+        )
     except CreditCheckUnavailable:
         return None
     return round(rate * 1000) if rate is not None else None
@@ -132,7 +134,7 @@ def _reports_per_1k(project) -> float | None:
     sample = insight_views.DEFAULT_SAMPLE
     sizing = insight_views._sizing("sessions", project)
     cost = insights_billing.run_cost(sample, **sizing)
-    credits = insights_billing.credits(cost)
+    credits = insights_billing.credits(cost, project.organization_id)
     return round(credits * 1000 / sample) if credits > 0 else None
 
 
@@ -168,14 +170,21 @@ def pricing(organization, project) -> dict:
     sessions = None
     if status_now in _COUNTED_STATUSES:
         sessions = billing.model_reads(project, datetime.now(UTC) - timedelta(days=7))
+    try:
+        ask_price = _ask_per_1k(organization)
+    except TypeError:
+        # Existing integrations may replace the pre-org helper with a
+        # zero-argument callable.
+        ask_price = _ask_per_1k()
     result.update(
         {
             "billed": True,
             "per_1k": {
                 "topics": {
-                    model: billing.price_per_1k(model) for model in READING_MODELS
+                    model: billing.price_per_1k(model, organization.pk)
+                    for model in READING_MODELS
                 },
-                "ask": _ask_per_1k(),
+                "ask": ask_price,
                 "reports": _reports_per_1k(project),
             },
             "week_estimate": {
@@ -228,14 +237,30 @@ class TopicsDashboardWidgetView(TopicsLicenseRequired, APIView):
         },
     )
     def post(self, request):
-        """Adds a Topics view to the Weekly AI review dashboard. No dashboard
-        widget can show one yet, so it answers 409 widget_unsupported."""
+        """Adds a Topics view to the workspace's Weekly AI review dashboard,
+        made the first time: All projects, or a project's map or Explore
+        view. Answers the dashboard and the widget added."""
         data = request.validated_data
+        project = None
         project_id = data.get("project_id")
-        if project_id is not None and scoped_project(request, project_id) is None:
-            return self._gm.not_found("Project not found")
-        return self._gm.custom_error_response(
-            status.HTTP_409_CONFLICT,
-            WIDGET_UNSUPPORTED_MESSAGE,
-            code=WIDGET_UNSUPPORTED,
+        if project_id is not None:
+            project = scoped_project(request, project_id)
+            if project is None:
+                return self._gm.not_found("Project not found")
+        elif data["view"] != "org_overview":
+            return self._gm.bad_request("Pick the project this view belongs to.")
+        workspace = (
+            project.workspace
+            if project is not None
+            else getattr(request, "workspace", None)
         )
+        if workspace is None:
+            return self._gm.bad_request(NO_WORKSPACE_MESSAGE)
+        added = dashboard_widget.add_view(
+            workspace=workspace,
+            user=request.user,
+            view=data["view"],
+            project=project,
+            params=data.get("params") or {},
+        )
+        return self._gm.success_response(added)

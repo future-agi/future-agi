@@ -2,6 +2,7 @@ package anthropic_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -363,7 +364,7 @@ func TestRequestToCanonical_TopKDrop(t *testing.T) {
 	}
 }
 
-// ─── Tool name truncation ─────────────────────────────────────────────────────
+// ─── Tool name shortening ─────────────────────────────────────────────────────
 
 func TestRequestToCanonical_ToolNameTruncation(t *testing.T) {
 	longName := strings.Repeat("a", 70) // 70 chars, exceeds 64 limit
@@ -391,8 +392,8 @@ func TestRequestToCanonical_ToolNameTruncation(t *testing.T) {
 		t.Fatalf("expected 1 tool, got %d", len(req.Tools))
 	}
 	toolName := req.Tools[0].Function.Name
-	if len(toolName) > 64 {
-		t.Errorf("tool name not truncated: len=%d", len(toolName))
+	if len(toolName) > 64 || !strings.HasPrefix(toolName, longName[:40]) {
+		t.Errorf("tool name %q is not a short form of %q", toolName, longName)
 	}
 
 	// Check that the mapping was stored in Extra.
@@ -407,9 +408,8 @@ func TestRequestToCanonical_ToolNameTruncation(t *testing.T) {
 	if err := json.Unmarshal(mappingRaw, &mapping); err != nil {
 		t.Fatalf("cannot unmarshal tool_name_mapping: %v", err)
 	}
-	shortName := longName[:64]
-	if mapping[shortName] != longName {
-		t.Errorf("expected mapping[%q]=%q, got %q", shortName, longName, mapping[shortName])
+	if len(mapping) != 1 || mapping[toolName] != longName {
+		t.Errorf("expected only mapping[%q]=%q, got %v", toolName, longName, mapping)
 	}
 }
 
@@ -717,5 +717,61 @@ func TestRequestToCanonical_RejectsNonBooleanDisableParallelToolUse(t *testing.T
 				t.Errorf("parallel_tool_calls = %v, want %v", req.ParallelToolCalls, tc.wantParallel)
 			}
 		})
+	}
+}
+
+// A text document reaches the model as a text part of its own, whether or not
+// the turn has other content.
+func TestRequestToCanonical_TextDocumentBecomesTextPart(t *testing.T) {
+	const doc = `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}`
+	for _, tc := range []struct {
+		name, content string
+		want          []string
+	}{
+		{"with a question", doc + `,{"type":"text","text":"What is the code?"}`, []string{"The code is 4417.", "What is the code?"}},
+		{"alone", doc, []string{"The code is 4417."}},
+		{"with a title and context", `{"type":"document","title":"Door codes","context":"From the 2026 handbook","source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}`,
+			[]string{"Title: Door codes\nContext: From the 2026 handbook\n\nThe code is 4417."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _, err := tr.RequestToCanonical([]byte(`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[` + tc.content + `]}]}`))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var parts []struct{ Type, Text string }
+			if err := json.Unmarshal(req.Messages[0].Content, &parts); err != nil {
+				t.Fatalf("content is not a parts array: %s", req.Messages[0].Content)
+			}
+			var got []string
+			for _, p := range parts {
+				if p.Type != "text" {
+					t.Fatalf("part type %q, want text", p.Type)
+				}
+				got = append(got, p.Text)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("text parts = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Citations cannot be asked for in the OpenAI format, so the loss is reported.
+func TestRequestToCanonical_ReportsLostCitations(t *testing.T) {
+	for _, tc := range []struct {
+		citations string
+		want      []string
+	}{
+		{`{"enabled":true}`, []string{"citations_unsupported"}},
+		{`{"enabled":false}`, nil},
+		{`null`, nil},
+	} {
+		_, drops, err := tr.RequestToCanonical([]byte(`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[{"type":"document","citations":` + tc.citations + `,"source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(drops, tc.want) {
+			t.Errorf("citations %s: drops = %v, want %v", tc.citations, drops, tc.want)
+		}
 	}
 }

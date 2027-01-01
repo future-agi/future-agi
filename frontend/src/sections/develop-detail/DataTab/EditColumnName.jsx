@@ -55,7 +55,7 @@ const EditColumnName = ({ onSuccess }) => {
     defaultValues,
     resolver: zodResolver(
       z.object({
-        newColumnName: z.string().min(1, "Column name is required"),
+        newColumnName: z.string().trim().min(1, "Column name is required"),
       }),
     ),
   });

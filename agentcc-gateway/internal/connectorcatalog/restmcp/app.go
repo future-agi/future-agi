@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
@@ -46,6 +48,21 @@ type App struct {
 	byName map[string]*Tool
 	listed []json.RawMessage // tools/list entries, in tool order
 	hash   string            // binds list cursors to this tool list
+
+	// When a platform-managed REST sibling (auth.kind == managed_vendor)
+	// shares /<app-id>/mcp with a BYO api_key REST provider, managed calls
+	// authenticated via managedBearerFallback are strictly scoped to the
+	// managed provider's declared tool subset so account-scoped BYO tools
+	// never leak onto a shared platform key.
+	managedByName map[string]*Tool
+	managedListed []json.RawMessage
+	managedHash   string
+
+	// oauth is the app's oauth2 REST sibling, which shares /<app-id>/mcp with
+	// this api_key provider: it answers every request whose Authorization is
+	// not under this provider's own scheme (forRequest), with its own
+	// credential rule and tools.
+	oauth *App
 }
 
 // Tool is one tool and the REST call it makes.
@@ -93,19 +110,44 @@ func (e *CompileError) Error() string {
 }
 
 // Compile turns every rest provider of cat into an App. Sunset providers
-// are left out. Anything the runtime cannot serve as declared is refused,
-// naming the app, the provider and the tool: a tool whose request would go
-// anywhere but an https vendor host under its app's vendor.domains above
-// all (the catalog check does not read x-origin, so this is where it is
+// are left out (CompileSunset). Anything the runtime cannot serve as declared
+// is refused, naming the app, the provider and the tool: a tool whose request
+// would go anywhere but an https vendor host under its app's vendor.domains
+// above all (the catalog check does not read x-origin, so this is where it is
 // enforced). A catalog with any refusal is served not at all: Compile then
 // returns no App and a *CompileError listing every refusal.
 func Compile(cat *manifest.Catalog) ([]*App, error) {
+	apps, refused := compileProviders(cat, servedProvider)
+	if len(refused) > 0 {
+		return nil, &CompileError{Refusals: refused}
+	}
+	return apps, nil
+}
+
+// CompileSunset turns the sunset rest providers of cat into Apps, for the
+// connections that an app had when it left the list of apps to add. A provider
+// whose path one of served has, or that the runtime cannot serve as declared,
+// is left out.
+func CompileSunset(cat *manifest.Catalog, served []*App) []*App {
+	taken := make(map[string]bool, len(served))
+	for _, app := range served {
+		taken[app.Path] = true
+	}
+	apps, _ := compileProviders(cat, func(p *manifest.Provider) bool {
+		return p.Kind == manifest.KindREST && !servedProvider(p)
+	})
+	return slices.DeleteFunc(apps, func(app *App) bool { return taken[app.Path] })
+}
+
+// compileProviders turns the providers of cat that include takes into Apps, and
+// lists what it refused of them.
+func compileProviders(cat *manifest.Catalog, include func(*manifest.Provider) bool) ([]*App, []Refusal) {
 	var apps []*App
 	var refused []Refusal
 	paths := map[string]*App{}
 	for _, a := range cat.Apps {
 		for _, p := range a.Providers {
-			if !servedProvider(p) {
+			if !include(p) {
 				continue
 			}
 			app, rs := compileApp(a, p)
@@ -114,13 +156,25 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 				continue
 			}
 			if other, dup := paths[app.Path]; dup {
+				if primary, sibling, ok := oauthSiblings(other, app); ok {
+					primary.oauth = sibling
+					if primary != other {
+						apps[slices.Index(apps, other)] = primary
+						paths[app.Path] = primary
+					}
+					continue
+				}
 				// A platform-managed REST sibling (auth.kind == managed_vendor)
 				// shares the app's /<app-id>/mcp route with the BYO api_key
 				// REST provider so the gateway can authenticate managed calls
 				// with Authorization: Bearer <platform_key> while BYO calls
 				// keep sending the provider's declared API-key header/query.
-				if other.ID == app.ID && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
+				if other.ID == app.ID && other.oauth == nil && !other.cred.oauth2 && !app.cred.oauth2 && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
+						if rs := app.setManagedScope(other); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						app.cred.managedBearerFallback = true
 						for i := range apps {
 							if apps[i] == other {
@@ -130,6 +184,10 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 						}
 						paths[app.Path] = app
 					} else {
+						if rs := other.setManagedScope(app); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						other.cred.managedBearerFallback = true
 					}
 					continue
@@ -142,10 +200,132 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 			apps = append(apps, app)
 		}
 	}
-	if len(refused) > 0 {
-		return nil, &CompileError{Refusals: refused}
+	return apps, refused
+}
+
+// oauthSiblings pairs an app's api_key provider with its oauth2 provider on
+// their one path: the api_key one is primary, the oauth2 one its sibling. ok is
+// false when the pair cannot share the path, because a request would not say
+// which of the two it is for. It says so only when the api_key provider takes
+// its secret in Authorization under a declared scheme other than Bearer
+// (Discord's "Bot "), and no managed sibling already claims Bearer.
+func oauthSiblings(a, b *App) (primary, sibling *App, ok bool) {
+	if a.cred.oauth2 {
+		a, b = b, a
 	}
-	return apps, nil
+	if a.ID != b.ID || a.cred.oauth2 || !b.cred.oauth2 || a.oauth != nil || a.cred.bearer || a.cred.managedBearerFallback {
+		return nil, nil, false
+	}
+	return a, b, a.cred.ownScheme() != ""
+}
+
+// ownScheme is the declared scheme, other than Bearer, under which the
+// credential's secret is sent in Authorization ("Bot"), or "" when there is none.
+func (s *credentialSpec) ownScheme() string {
+	for _, p := range s.parts {
+		if p.in != "header" || !p.secret || !strings.EqualFold(p.name, "Authorization") {
+			continue
+		}
+		scheme, _, spaced := strings.Cut(p.prefix, " ")
+		if spaced && !strings.EqualFold(scheme, "Bearer") {
+			return scheme
+		}
+		return ""
+	}
+	return ""
+}
+
+// forRequest is the provider that answers r. On a shared path the api_key
+// provider, which sends its Authorization header on to the vendor as given,
+// answers only its own scheme followed by a space, or a request with no
+// credential. Everything else goes to the oauth2 sibling, whose parser takes
+// a well-formed bearer token and refuses the rest. So no spelling of a
+// person's token ("Bearer" and a tab, a colon, or nothing after it) can reach
+// the vendor through the api_key provider.
+func (a *App) forRequest(r *http.Request) *App {
+	if a == nil || a.oauth == nil {
+		return a
+	}
+	authorization := r.Header.Get("Authorization")
+	scheme, _, spaced := strings.Cut(authorization, " ")
+	if authorization == "" || (spaced && strings.EqualFold(scheme, a.cred.ownScheme())) {
+		return a
+	}
+	return a.oauth
+}
+
+// sharesPath reports whether the app's path answers more than one tool list,
+// chosen by the request's credential.
+func (a *App) sharesPath() bool { return a.managedByName != nil || a.oauth != nil }
+
+func sameToolSet(a, b *App) bool {
+	if a == nil || b == nil || len(a.byName) != len(b.byName) {
+		return false
+	}
+	for name := range a.byName {
+		if b.byName[name] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *credentialSpec) usesAuthorizationHeader() bool {
+	if s == nil {
+		return false
+	}
+	if s.bearer {
+		return true
+	}
+	for _, p := range s.parts {
+		if p.in == "header" && strings.EqualFold(p.name, "Authorization") {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) setManagedScope(managed *App) []Refusal {
+	if managed == nil {
+		return nil
+	}
+	if a.cred.usesAuthorizationHeader() && !sameToolSet(a, managed) {
+		return []Refusal{{
+			App:      managed.ID,
+			Provider: managed.Provider,
+			Reason:   "managed provider tool subset cannot be isolated from api_key provider sharing the Authorization header",
+		}}
+	}
+	var refused []Refusal
+	credNames := a.cred.names()
+	for _, t := range managed.tools {
+		if clash := a.cred.queryClash(t); clash != "" {
+			refused = append(refused, Refusal{App: managed.ID, Provider: managed.Provider, Tool: t.Name, Reason: clash})
+			continue
+		}
+		t.schema.reserveCredentialNames(credNames)
+	}
+	if len(refused) > 0 {
+		return refused
+	}
+	a.managedByName = managed.byName
+	a.managedListed = managed.listed
+	a.managedHash = managed.hash
+	return nil
+}
+
+func (a *App) toolFor(name string, cred *credential) *Tool {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedByName[name]
+	}
+	return a.byName[name]
+}
+
+func (a *App) listedFor(cred *credential) ([]json.RawMessage, string) {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedListed, a.managedHash
+	}
+	return a.listed, a.hash
 }
 
 func servedProvider(p *manifest.Provider) bool {
@@ -281,7 +461,7 @@ func compileToolWithSelector(a *manifest.App, mt manifest.Tool, retry retryPolic
 		if in == nil {
 			return nil, fmt.Errorf("operation.path names {%s}, which is not an input", name)
 		}
-		if !contains(schema.required, name) && in.constVal == nil {
+		if !contains(schema.required, name) && in.constVal == nil && !(a.ID == "quickbooks" && name == "realmId") {
 			return nil, fmt.Errorf("path input %s is not required", name)
 		}
 		if strings.HasPrefix(m[1], "+") {

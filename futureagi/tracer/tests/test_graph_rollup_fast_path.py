@@ -184,9 +184,29 @@ def test_trace_primary_date_only_uses_one_interactive_rollup_query(
     )
 
     exact_read.assert_not_called()
-    analytics.execute_ch_query.assert_called_once()
-    call = analytics.execute_ch_query.call_args
+    # The look for hours that hold deleted spans, the one rollup query, and the
+    # traces that began, which the hourly states cannot count: costed, then read.
+    look, call, cost, traces = analytics.execute_ch_query.call_args_list
+    assert "EXPLAIN ESTIMATE" in cost.args[0]
+    assert "SELECT trace_id, start_time" in cost.args[0]
+    assert "uniqExact(trace_id) AS traffic_count" in traces.args[0]
+    for bound in ("start", "end"):
+        costed = cost.args[1][f"graph_cost_scan_{bound}"]
+        assert costed == traces.args[1][f"{bound}_date"]
+    assert (
+        0
+        < traces.kwargs["server_execution_cap_ms"]
+        <= graph_dispatch._TRACE_COUNT_QUERY_MS
+        < django_settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+    )
+    assert "is_deleted = 1" in look.args[0]
+    assert (
+        0
+        < look.kwargs["server_execution_cap_ms"]
+        <= graph_dispatch._DELETED_HOURS_QUERY_MS
+    )
     query = call.args[0]
+    assert "is_deleted" not in query
     assert "spans_hourly_rollup" not in query
     assert "FROM spans\n" in query
     assert "countState() AS n" in query
@@ -217,7 +237,159 @@ def test_trace_primary_date_only_uses_one_interactive_rollup_query(
     assert response["query_sampled"] is False
     assert response["query_exact"] is False
     assert response["query_provenance"] == "materialized_rollup"
-    assert response["query_count"] == 1
+    assert response["query_count"] == 3
+
+
+_ROLLUP_COLUMNS = sorted(graph_dispatch._TRACE_ROLLUP_RESULT_COLUMNS)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("estimated_rows", [None, 100_000_000])
+def test_the_line_does_not_wait_for_traces_that_take_long_to_count(
+    monkeypatch, estimated_rows
+):
+    """A project with more traces than the small wall of the bars counts, or an
+    unknown number: the line is drawn, and the bars have no value."""
+    monkeypatch.setattr(
+        graph_dispatch, "estimate_raw_graph_scan_rows", lambda **_: estimated_rows
+    )
+    analytics = mock.Mock()
+    analytics.execute_ch_query.return_value = mock.Mock(
+        data=[
+            {
+                **dict.fromkeys(_ROLLUP_COLUMNS, 0),
+                "time_bucket": datetime(2026, 8, 5),
+                "total_tokens": 100,
+                "traffic_count": 4,
+            }
+        ],
+        columns=_ROLLUP_COLUMNS,
+    )
+
+    response = graph_dispatch.fetch_system_metric_graph_ch(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=[_date_filter("2026-08-01T00:00:00Z", "2026-08-12T00:00:00Z")],
+        interval="day",
+        metric_id="tokens",
+        observe_type="trace",
+    )
+
+    statements = [call.args[0] for call in analytics.execute_ch_query.call_args_list]
+    assert len(statements) == response["query_count"] == 2
+    assert not any("uniqExact(trace_id)" in sql for sql in statements)
+    assert response["query_status"] == "complete"
+    assert sum(point["value"] for point in response["data"]) == 100
+    assert {point["primary_traffic"] for point in response["data"]} == {None}
+
+
+def _unfiltered_tokens_graph(analytics):
+    return graph_dispatch.fetch_system_metric_graph_ch(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=[_date_filter("2026-08-01T00:00:00Z", "2026-08-12T00:00:00Z")],
+        interval="day",
+        metric_id="tokens",
+        observe_type="span",
+    )
+
+
+def _two_deleted_hours():
+    return mock.Mock(
+        data=[
+            {"deleted_hour": "2026-08-09 14:00:00", "stored_spans": 40},
+            {"deleted_hour": "2026-08-02 03:00:00", "stored_spans": 7},
+        ],
+        columns=["deleted_hour", "stored_spans"],
+    )
+
+
+@pytest.mark.unit
+def test_hours_holding_deleted_spans_are_read_from_the_latest_live_spans():
+    analytics = mock.Mock()
+    analytics.execute_ch_query.side_effect = [
+        _two_deleted_hours(),
+        mock.Mock(data=[], columns=_ROLLUP_COLUMNS),
+    ]
+
+    response = _unfiltered_tokens_graph(analytics)
+
+    assert response["query_status"] == "complete"
+    assert response["query_exact"] is False
+    assert response["query_count"] == 2
+    look, graph = analytics.execute_ch_query.call_args_list
+    assert look.args[1]["project_id"] == PROJECT_ID
+    assert "exact_hours" not in look.args[1]
+    query, params = graph.args
+    assert params["exact_hours"] == (
+        datetime(2026, 8, 9, 14),
+        datetime(2026, 8, 2, 3),
+    )
+    # Both halves of the hourly states leave those hours out, and one branch
+    # adds them back from each span's newest version, deleted ones dropped.
+    assert query.count("toStartOfHour(start_time) NOT IN %(exact_hours)s") == 2
+    assert query.count("toStartOfHour(start_time) IN %(exact_hours)s") == 1
+    assert query.count("FROM spans FINAL") == 1
+    assert "winner.3 = 0" in query
+    # The server stops that read with half the wall left for the states alone.
+    cap_ms = graph.kwargs["server_execution_cap_ms"]
+    assert 0 < cap_ms <= django_settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS // 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ServerException("replay diagnostic", code=ErrorCodes.MEMORY_LIMIT_EXCEEDED),
+        ReadDeadlineExceeded("read deadline exceeded"),
+    ],
+    ids=["memory", "deadline"],
+)
+def test_unfiltered_graph_reads_the_hourly_states_alone_where_the_replay_fails(failure):
+    analytics = mock.Mock()
+    analytics.execute_ch_query.side_effect = [
+        _two_deleted_hours(),
+        failure,
+        mock.Mock(data=[], columns=_ROLLUP_COLUMNS),
+    ]
+
+    response = _unfiltered_tokens_graph(analytics)
+
+    assert response["query_status"] == "complete"
+    assert response["query_exact"] is False
+    assert response["query_count"] == 3
+    query, params = analytics.execute_ch_query.call_args.args
+    assert "exact_hours" not in params
+    assert "exact_hours" not in query
+    assert "FINAL" not in query
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ServerException("look diagnostic", code=ErrorCodes.TIMEOUT_EXCEEDED),
+        NetworkError("look transport"),
+        ReadDeadlineExceeded("read deadline exceeded"),
+        mock.Mock(data=[{"other": 1}], columns=["other"]),
+        mock.Mock(data=[], columns=["deleted_hour", "stored_spans"]),
+    ],
+    ids=["server", "network", "deadline", "shape", "none"],
+)
+def test_unfiltered_graph_reads_the_hourly_states_alone_without_deleted_hours(answer):
+    analytics = mock.Mock()
+    analytics.execute_ch_query.side_effect = [
+        answer,
+        mock.Mock(data=[], columns=_ROLLUP_COLUMNS),
+    ]
+
+    response = _unfiltered_tokens_graph(analytics)
+
+    assert response["query_status"] == "complete"
+    query, params = analytics.execute_ch_query.call_args.args
+    assert "exact_hours" not in params
+    assert "exact_hours" not in query
+    assert "FINAL" not in query
 
 
 @pytest.mark.unit
@@ -1374,6 +1546,12 @@ def test_filtered_graph_mid_response_eof_schedules_one_heavy_read(monkeypatch):
             datetime(2026, 5, 31),
             datetime(2026, 9, 1),
             "month",
+            "month",
+        ),
+        (
+            datetime(2026, 5, 31),
+            datetime(2026, 9, 1),
+            "day",
             "week",
         ),
     ],
@@ -1466,6 +1644,10 @@ def test_session_rollup_failure_propagates_without_exact_or_raw_fallback(monkeyp
 
     assert raised.value is failure
     exact_read.assert_not_called()
+    assert analytics.execute_ch_query.call_count == 2
+    candidate_query = analytics.execute_ch_query.call_args_list[0].args[0]
+    assert "FROM spans" in candidate_query
+    assert "is_deleted = 1" in candidate_query
     query = analytics.execute_ch_query.call_args.args[0]
     assert "FROM spans_per_session AS sps" in query
     assert "trace_session_id_remap" not in query

@@ -15,8 +15,10 @@ from accounts.authentication import (
     get_org_api_key_for_secret,
 )
 from accounts.key_scopes import refuse_scoped_key_request
+from accounts.middleware.require_2fa import enforce_org_2fa_for_request
 from accounts.models import OrgApiKey, User
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.waitlist.gate import enforce_waitlist_gate
 
 PERSON_KEY_TYPES = frozenset({"user", "mcp"})
 
@@ -116,6 +118,9 @@ class PersonalConnectionAuthentication(APIKeyAuthentication):
         if not (own_start or own_disconnect):
             return super()._set_workspace_context(request, user)
         organization = self._resolve_organization(request, user)
+        # The organization's own rules, in the order the parent class applies them.
+        enforce_org_2fa_for_request(user, organization, request=request)
+        enforce_waitlist_gate(request, organization)
         workspace = self._get_requested_workspace(request, user, organization)
         if not workspace:
             workspace = self._get_scoped_default_workspace(user, organization)

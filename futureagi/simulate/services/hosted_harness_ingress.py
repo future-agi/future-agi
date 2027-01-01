@@ -25,10 +25,9 @@ from django.http import HttpResponse
 from django.utils import timezone
 
 from simulate.models import HostedHarnessAttempt
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, attempt_displaced
 from simulate.services.sandbox_relay import (
     HOP_BY_HOP_HEADERS,
-    INBOUND_CREDENTIAL_HEADERS,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RelayDeadlineExceededError,
@@ -214,7 +213,9 @@ def _simulator_model_configured() -> bool:
         return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
 
     gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
-    gateway_key = _val("AGENTCC_HARNESS_API_KEY")
+    # The worker launches the sandbox and refuses without the harness key. This
+    # check runs in the API process, which may hold only the internal key.
+    gateway_key = _val("AGENTCC_HARNESS_API_KEY") or _val("AGENTCC_INTERNAL_API_KEY")
     if gateway_url and gateway_key:
         return True
 
@@ -372,13 +373,18 @@ def _grant_from_token(token: str) -> IngressGrant:
 
 def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
     try:
-        attempt = HostedHarnessAttempt.no_workspace_objects.get(id=grant.attempt_id)
+        attempt: HostedHarnessAttempt = (
+            HostedHarnessAttempt.no_workspace_objects.using("default")
+            .select_related("job")
+            .get(id=grant.attempt_id)
+        )
     except HostedHarnessAttempt.DoesNotExist as exc:
         raise HostedHarnessError(
             "ingress_not_found", "the hosted callback URL is invalid", status_code=404
         ) from exc
     if (
         attempt.state in _CLOSED_STATES
+        or attempt_displaced(attempt, attempt.job)
         or attempt.cleanup_verified_at is not None
         or timezone.now() >= attempt.expires_at
     ):
@@ -393,12 +399,14 @@ def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
 
 
 def _request_headers(request, provider_headers) -> dict[str, str]:
+    # Authorization and X-Api-Key pass on: the signed URL is what this route trusts,
+    # so they are the secret the customer's agent told its voice provider to send.
+    # A cookie can only be a browser's session with this platform.
     headers = {
         name: value
         for name, value in request.headers.items()
         if name.lower() not in HOP_BY_HOP_HEADERS
-        and name.lower() not in INBOUND_CREDENTIAL_HEADERS
-        and name.lower() not in {"host", "content-length", "accept-encoding"}
+        and name.lower() not in {"cookie", "host", "content-length", "accept-encoding"}
     }
     headers["Accept-Encoding"] = "identity"
     headers.update(provider_headers)

@@ -16,12 +16,30 @@ Only the standard library is imported at module level: the request
 serializers import the constants below, and models load inside the functions.
 """
 
+import hashlib
 import importlib
+import json
 import math
+from datetime import UTC, datetime
 
 import structlog
 
+from tracer.services.topics import freshness, night, pg_memory
+
 logger = structlog.get_logger(__name__)
+
+# A live view's drawn answer is kept per request and data stamp (the newest
+# read, the grouping's taxonomy version and its rows' topics stamp, as the
+# Topics list keys its copy), so a reopen within the hour, or a read the
+# sweep worked out ahead (``explore.ahead``), is served without reading the
+# rows again. New reads, an edit or a new taxonomy give a new stamp. As every
+# Topics copy, it shows nothing read longer ago than ``freshness`` allows.
+# v2: the copy says when the oldest of the answer was read.
+RESULT_PREFIX = "topics-explore-result:v2"
+RESULT_TTL_S = freshness.MAX_AGE_S
+KEPT_STATES = ("ok", "weak")
+# The request's own parameters that change a view's answer.
+KEYED_PARAMS = ("signal", "eval_id", "attributes", "split", "grid", "filters", "unit")
 
 VIEWS = ("moved", "fixfirst", "hurt", "trends", "silent", "evals", "spend")
 # What a report sample (the Phase 1 bridge) can draw. "Who is hit hardest"
@@ -40,7 +58,7 @@ VIEW_TITLES = {
     "fixfirst": "What to fix first",
     "hurt": "Who is hit hardest",
     "trends": "New, growing or fading",
-    "silent": "Struggles with no error",
+    "silent": "Struggles with few errors",
     "evals": "Evals vs users",
     "spend": "Where the money goes",
 }
@@ -258,6 +276,138 @@ def _cannot_draw(base: dict) -> dict:
     return {**base, "state": "cannot_draw"}
 
 
+def no_match_note(project, params: dict | None) -> str:
+    """What a card says when the hub filters keep no unit: calls on a voice
+    project, runs on other trace projects, else sessions (C2)."""
+    unit = (params or {}).get("unit") or "sessions"
+    if getattr(project, "source", None) == "simulator":
+        many = "calls"
+    elif unit == "traces":
+        many = "runs"
+    else:
+        many = "sessions"
+    return f"No {many} match these filters"
+
+
+def _iso(value) -> str:
+    if isinstance(value, datetime):
+        aware = value if value.tzinfo else value.replace(tzinfo=UTC)
+        return aware.astimezone(UTC).isoformat()
+    return str(value)
+
+
+def data_stamp(project, lens: str) -> str:
+    """What a live answer about ``lens`` rests on besides its request: the
+    newest read, the grouping's taxonomy version and its rows' topics
+    (``analytics.data_stamp``). A view's own copy of what it read is keyed on
+    it as the answer is (``result_key``): one kept from before a batch or an
+    edit would be kept again, under the new stamp, for as long as an answer
+    lives."""
+    from tracer.services.topics import analytics
+
+    return analytics.data_stamp(
+        analytics._latest_read(project),
+        analytics._taxonomy_version(project, lens),
+        analytics.topics_stamp(project, rows_lens(lens)),
+    )
+
+
+def result_key(
+    view: str,
+    project,
+    *,
+    lens: str,
+    window,
+    compare: str,
+    measure_id: str,
+    topic_id: str | None,
+    params: dict,
+) -> str | None:
+    """The key a live read's answer is kept under: the request (the hub
+    filters as asked, not the units they match, so a kept answer is found
+    before they are resolved) and the data stamp. None when the stamp can't
+    be read: the read then runs as before and is not kept."""
+    try:
+        stamp = data_stamp(project, lens)
+    except Exception:  # noqa: BLE001 - an unreadable stamp only costs a read
+        logger.warning(
+            "topics_explore_stamp_unreadable",
+            view=view,
+            project_id=str(project.pk),
+            exc_info=True,
+        )
+        return None
+    payload = {
+        "view": view,
+        "lens": lens,
+        "window": [_iso(value) for value in window],
+        "compare": compare,
+        "measure": measure_id,
+        "topic": topic_id,
+        "params": {name: params.get(name) for name in KEYED_PARAMS},
+        "stamp": stamp,
+    }
+    raw = json.dumps(payload, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{RESULT_PREFIX}:{project.pk}:{view}:{digest}"
+
+
+def kept(key: str | None, project=None) -> dict | None:
+    """The answer kept under ``key``; None when there is none (or the cache
+    is down). While the nightly run of its ``project`` is under way it is kept
+    until that ends, unless it is short of a part; once that is over, no longer
+    than any other (``night.left_over``)."""
+    if not key:
+        return None
+    from django.core.cache import cache
+
+    try:
+        found = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_explore_result_unreadable", exc_info=True)
+        return None
+    if not isinstance(found, dict) or "answer" not in found:
+        return None
+    read_at = found["at"]
+    held = not found.get("degraded") and night.keep_on(
+        key, night.standing(project), read_at
+    )
+    if not held and night.left_over(key, read_at, RESULT_TTL_S):
+        return None
+    answer: dict = found["answer"]
+    return answer
+
+
+def storable(out: dict) -> bool:
+    """Only a drawn, complete answer is kept: never one cut short by a time
+    budget, one still sorting, or one that could not be drawn."""
+    extra = out.get("extra")
+    partial = isinstance(extra, dict) and bool(extra.get("partial"))
+    return out.get("state") in KEPT_STATES and not partial
+
+
+def keep(key: str | None, out: dict, made_of: freshness.Build) -> bool:
+    """Keeps a storable answer under ``key`` for RESULT_TTL_S from when the
+    oldest of what it was drawn from (``made_of``) was read, or only briefly
+    when it was drawn without a part that could not be read
+    (``freshness.mark_degraded``); whether it was kept. No answer takes its
+    place once it goes, so it is kept for all that is left of it."""
+    if not key or not storable(out):
+        return False
+    ttl = made_of.life(RESULT_TTL_S, part=1)
+    if ttl <= 0:
+        return False
+    from django.core.cache import cache
+
+    try:
+        cache.set(key, made_of.entry(answer=out), ttl)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_explore_result_unwritable", exc_info=True)
+        return False
+    return True
+
+
+@pg_memory.parallel_fallback()
 def run(
     view: str,
     project,
@@ -270,11 +420,18 @@ def run(
     topic_id: str | None,
     params: dict,
     source: str,
+    keep_as: str | None = None,
 ) -> dict:
     """One Explore view in the common envelope (E19). Never raises for a
-    view's own failure: that answers ``state: "cannot_draw"``."""
+    view's own failure: that answers ``state: "cannot_draw"``. With
+    ``keep_as`` (a ``result_key``), a storable answer is kept under it."""
     if view not in VIEWS:
         raise ValueError(f"Unknown Explore view: {view}")
+    # Who is hit hardest tests tables with scipy: its import starts beside
+    # this view's reads (once per process), not inside its first test.
+    from tracer.services.topics import stats
+
+    stats.warm()
     base = envelope(view, project, lens, measure_id)
     if source == SOURCE_REPORT:
         if view == "hurt":
@@ -283,6 +440,10 @@ def run(
             return {**base, "state": "cannot_draw", "note": BRIDGE_NOTES.get(view)}
     elif lens_sorting(project, lens):
         return {**base, "state": "sorting"}
+    # Hub filters that keep no unit leave nothing to read: every card says
+    # so (F150), instead of reading an empty set it may not be able to draw.
+    if unit_ids is not None and not unit_ids:
+        return {**base, "note": no_match_note(project, params)}
 
     try:
         module = importlib.import_module(f"{__name__}.{view}")
@@ -304,17 +465,20 @@ def run(
         # The E2E fault switch (locked everywhere else) fails the calculation
         # on purpose, so "could not be drawn" can be recorded.
         faults.trip("explore", project.id, view=view)
-        result = compute(
-            project,
-            lens=lens,
-            window=window,
-            compare=compare,
-            measure_id=measure_id,
-            unit_ids=unit_ids,
-            topic_id=topic_id,
-            params=params,
-            source=source,
-        )
+        with freshness.building() as made_of:
+            # The answer is kept under the filters as asked, not their units.
+            freshness.note_units(unit_ids)
+            result = compute(
+                project,
+                lens=lens,
+                window=window,
+                compare=compare,
+                measure_id=measure_id,
+                unit_ids=unit_ids,
+                topic_id=topic_id,
+                params=params,
+                source=source,
+            )
     except Exception:  # noqa: BLE001 - a view's failure answers "could not be drawn"
         logger.exception(
             "topics_explore_view_failed", view=view, project_id=str(project.id)
@@ -324,4 +488,6 @@ def run(
     out = normalize(base, result, filtered=unit_ids is not None)
     if out["sorting_note"] is None:
         out["sorting_note"] = sorting_note(project, lens, source=source)
+    if keep_as and source == SOURCE_LIVE:
+        keep(keep_as, out, made_of)
     return out

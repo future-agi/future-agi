@@ -117,7 +117,7 @@ class AgentccRequestLog(BaseModel):
 
     class Meta:
         db_table = "agentcc_request_log"
-        ordering = ["-created_at"]
+        ordering = ["-started_at", "-id"]
         indexes = [
             models.Index(fields=["organization", "-started_at"]),
             models.Index(fields=["model"]),
@@ -131,6 +131,18 @@ class AgentccRequestLog(BaseModel):
                 fields=["metadata"],
                 name="agentcc_req_metadata_gin",
                 opclasses=["jsonb_path_ops"],
+            ),
+            # One agent run, and one budget scope. Most rows have neither, so
+            # only those that do are in the index.
+            models.Index(
+                fields=["organization", "agent_run_id"],
+                condition=models.Q(agent_run_id__isnull=False),
+                name="agentcc_req_org_run_idx",
+            ),
+            models.Index(
+                fields=["organization", "budget_scope"],
+                condition=models.Q(budget_scope__isnull=False),
+                name="agentcc_req_org_scope_idx",
             ),
         ]
         constraints = [

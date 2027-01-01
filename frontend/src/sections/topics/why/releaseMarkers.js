@@ -110,8 +110,8 @@ export function releaseLabel(marker, dayOf = utcDay) {
 
 /**
  * The releases a chart draws, for its accessible name: "Releases: v1.4.2 on
- * Nov 28, v1.5.0 from Dec 6"; "" with none. `dayOf` writes the day (UTC
- * unless given).
+ * Nov 28, v1.5.0 from Dec 6", or "Changes: …" with a model switch among them;
+ * "" with none. `dayOf` writes the day (UTC unless given).
  */
 export function releasesText(releases, dayOf = utcDay) {
   const list = Array.isArray(releases) ? releases : [];
@@ -120,7 +120,8 @@ export function releasesText(releases, dayOf = utcDay) {
     (release) =>
       `${release.name} ${release.moved ? "from" : "on"} ${dayOf(release.t)}`,
   );
-  return `Releases: ${each.join(", ")}`;
+  const what = list.some((mark) => mark.model) ? "Changes" : "Releases";
+  return `${what}: ${each.join(", ")}`;
 }
 
 /**
@@ -139,7 +140,8 @@ export function releaseAnnotations(releases, theme) {
       borderWidth: 0,
       style: {
         color: theme.palette.text.tertiary,
-        background: "transparent",
+        // The label is centred on its own line, which must not run through it.
+        background: theme.palette.background.paper,
         fontSize: theme.typography?.s3?.fontSize,
       },
     },
@@ -152,7 +154,11 @@ export function releaseAnnotations(releases, theme) {
  * the explainer is off, while the list first loads, and when it is
  * refused; a moved window keeps the releases it has until its list loads.
  */
-export function useReleaseMarkers(projectId, window, { enabled = true } = {}) {
+export function useReleaseMarkers(
+  projectId,
+  window,
+  { enabled = true, expected = false } = {},
+) {
   const flag = useWhyExplainerFlag();
   const start = Array.isArray(window) ? window[0] : window?.start;
   const end = Array.isArray(window) ? window[1] : window?.end;
@@ -172,11 +178,47 @@ export function useReleaseMarkers(projectId, window, { enabled = true } = {}) {
   // A window with nothing in it reads nothing.
   const open = !given || Boolean(bounds && bounds.to > bounds.from);
   const on = enabled && flag.enabled && open;
-  const query = useWhyMarkers(projectId, { enabled: on, window: range });
+  const query = useWhyMarkers(projectId, {
+    enabled: on,
+    window: range,
+    expected,
+  });
   const markers = on && query.isSuccess ? query.data : null;
   return useMemo(
     () =>
       markers ? markersInWindow(markers, given ? [start, end] : null) : NONE,
     [markers, given, start, end],
+  );
+}
+
+/**
+ * The project's changes marked as expected inside `window`, oldest first,
+ * each `{ id, name, t }`: read and kept as useReleaseMarkers keeps the
+ * releases.
+ */
+export function useExpectedMarks(projectId, window, { enabled = true } = {}) {
+  return useReleaseMarkers(projectId, window, { enabled, expected: true });
+}
+
+// A change marked as expected is the release it names when it is named the
+// same and landed within this long of it (its time is the change's, which
+// can be its save, a little before the release).
+const EXPECTED_NEAR_MS = 2 * DAY_MS;
+
+/**
+ * The mark that notes `release` (`{ name, t }`) as expected, from
+ * useExpectedMarks, or null: one named the same, within two days of it.
+ */
+export function expectedFor(release, marks) {
+  const name = String(release?.name ?? "")
+    .trim()
+    .toLowerCase();
+  if (!name || typeof release?.t !== "number") return null;
+  return (
+    (Array.isArray(marks) ? marks : []).find(
+      (mark) =>
+        mark.name.trim().toLowerCase() === name &&
+        Math.abs(mark.t - release.t) <= EXPECTED_NEAR_MS,
+    ) ?? null
   );
 }

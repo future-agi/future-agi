@@ -39,7 +39,7 @@ func (e *entry) userClientFor(key string, auth mcp.AuthOverride) (mcp.UpstreamCl
 		return nil, err
 	}
 	e.mu.Lock()
-	if e.retired || userExpired(auth.Lifetime, auth.ExpiresAt, e.pool.m.now()) {
+	if e.retired || e.draining || userExpired(auth.Lifetime, auth.ExpiresAt, e.pool.m.now()) {
 		e.mu.Unlock()
 		return nil, mcp.CredentialRequired(e.id, "needs_reauth")
 	}
@@ -103,7 +103,7 @@ func (e *entry) userClientFor(key string, auth mcp.AuthOverride) (mcp.UpstreamCl
 		err = auth.Check(ctx)
 	}
 	e.mu.Lock()
-	if err == nil && (e.retired || e.userBuilds[key] != build || userExpired(auth.Lifetime, auth.ExpiresAt, e.pool.m.now())) {
+	if err == nil && (e.retired || e.draining || e.userBuilds[key] != build || userExpired(auth.Lifetime, auth.ExpiresAt, e.pool.m.now())) {
 		err = mcp.CredentialRequired(e.id, "superseded")
 	}
 	if e.userBuilds[key] == build {
@@ -130,6 +130,8 @@ func (e *entry) userClientFor(key string, auth mcp.AuthOverride) (mcp.UpstreamCl
 		return nil, build.err
 	}
 	uc := &userClient{client: c, authFP: fp, ctx: ctx, cancel: cancel, life: auth.Lifetime, expires: auth.ExpiresAt, check: auth.Check}
+	_, appliedTTL := e.followWithTTL(c, sp, func() { uc.listsRead.Store(true) })
+	e.syncClientSettings(c, appliedTTL)
 	e.users[key] = uc
 	// The callback closes idle clients as well as cancelling active operations.
 	// A replaced client's callback names its exact identity, never its successor.

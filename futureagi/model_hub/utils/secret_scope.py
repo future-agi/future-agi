@@ -16,6 +16,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.api_key import ApiKey, SecretModel
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.gateway_provider_keys import lookup_gateway_vendor_key
 from tfc.utils.tenant_scope import (
     acts_in_organization,
     caller_organization,
@@ -185,14 +186,28 @@ def scoped_secret(secret_id, organization_id, workspace_id, *, authority=None):
 
 
 def scoped_embedding_key(provider, authority):
+    """The saved key embedding calls use in this scope, or None when AI Gateway
+    > Providers has the one they fall back to. Refuses when there is neither."""
     authorized_dataset(authority)
     keys = _scoped(ApiKey, authority).filter(provider=provider)
     # Prefer the explicitly selected workspace; Default legacy compatibility is
     # supplied solely by the canonical authorized scope, never None fallback.
     key = keys.filter(workspace_id=authority["workspace_id"]).first() or keys.first()
-    if key is None:
+    if key is None and not _gateway_embedding_key_exists(provider, authority):
         _refuse()
     return key
+
+
+def _gateway_embedding_key_exists(provider, authority):
+    """Whether AI Gateway > Providers has a key this scope's embedding calls
+    fall back to. Call after the authority was checked; reveals presence only."""
+    return bool(
+        lookup_gateway_vendor_key(
+            authority["organization_id"],
+            provider,
+            workspace_id=authority["workspace_id"],
+        )
+    )
 
 
 def validate_vector_config(config, authority):
@@ -272,11 +287,9 @@ def _read_vector_references(config, authority):
         provider = "huggingface"
     if provider not in {"openai", "huggingface"}:
         _refuse()
-    if (
-        not _scoped(ApiKey, authority, require_write=False)
-        .filter(provider=provider)
-        .exists()
-    ):
+    if not _scoped(ApiKey, authority, require_write=False).filter(
+        provider=provider
+    ).exists() and not _gateway_embedding_key_exists(provider, authority):
         _refuse()
 
 

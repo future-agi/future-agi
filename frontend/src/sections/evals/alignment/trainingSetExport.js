@@ -15,7 +15,6 @@ import {
   planTrainingSet,
   trainingFiles,
 } from "src/sections/develop-detail/DataTab/Splits/trainingSetModel";
-import { costClause, judgeCallsCost } from "./judgeCost";
 
 export const SHARES_REQUIRED =
   "Choose train, validation and test shares that add up to 100, and a seed";
@@ -87,11 +86,9 @@ export const leakActionsOf = (plan) =>
     .filter((p) => p.key !== "train" && p.leaks.length && !p.leakedOut)
     .map((p) => ({ key: p.key, label: leakAction(plan, p.key) }));
 
-/** Row ids the test file leaves out (leaked), which the check skips too. */
-export const leftOutTestRows = (plan) => {
-  const test = (plan?.parts ?? []).find((p) => p.key === "test");
-  return test?.leakedOut ? test.leaks.map((l) => l.row.row_id) : [];
-};
+/** Whether the test file leaves its leaked rows out; the check skips them too. */
+export const testLeaksLeftOut = (plan) =>
+  Boolean((plan?.parts ?? []).find((p) => p.key === "test")?.leakedOut);
 
 /** Test rows whose input a train row has, still in the test file (0 once left out). */
 export const testLeaksLeft = (plan) => {
@@ -124,31 +121,16 @@ export function trainingFilesOf(training, plan) {
   });
 }
 
-/**
- * The tuned-judge check's confirm: what the check scores, priced by the one
- * estimator (a Custom model at its own prices). The check scores the test
- * rows with the tuned model and again with the current judge (`current`,
- * null for the default judge), so it names both and counts 2n calls:
- * `Score 18 test rows with <model> and again with <current> · 36 judge
- * calls · about $0.30`. Without `current` only `model` scores (n calls).
- */
-export function checkConfirm(n, model, opts) {
-  const both = opts !== undefined;
-  const models = both ? [model, opts?.current ?? null] : [model];
-  const cost = judgeCallsCost(n, models, opts?.customPrices ?? null);
-  const again = both
-    ? ` and again with ${opts?.current ?? "the current judge"}`
-    : "";
-  return `Score ${n} test rows with ${model}${again} · ${cost.calls} judge calls · ${costClause(cost)}`;
-}
+/** The rows a file of the plan holds. */
+export const writtenRows = (plan, key) =>
+  (plan?.parts ?? []).find((p) => p.key === key)?.written ?? 0;
 
 /**
  * The version's record of the held-out check (config_snapshot.checked_on):
  * the tuned judge on the test rows against the reviewers, and the current
  * judge on the same rows.
  */
-export function checkedOnOf(report, shares) {
-  const cmp = report?.compare;
+export function checkedOnOf(cmp, shares) {
   if (!cmp) return null;
   return {
     split: "test",
@@ -167,5 +149,7 @@ export function checkedOnOf(report, shares) {
       accuracy: cmp.current?.accuracy ?? null,
       kappa: cmp.current?.kappa ?? null,
     },
+    // The server drops a record that an earlier version holds.
+    saved_at: new Date().toISOString(),
   };
 }

@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: cloudflare-casb
+version: 1.0.0
+name: Cloudflare CASB
+description: Review SaaS security posture and CASB findings in Cloudflare via remote MCP.
+vendor:
+  name: Cloudflare
+  domains:
+  - cloudflare.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- security
+- cloud
+tags:
+- cloudflare
+- casb
+- security
+docsUrl: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

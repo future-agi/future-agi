@@ -688,10 +688,23 @@ class UsageOverviewResultSerializer(serializers.Serializer):
     plan_display_name = serializers.CharField()
     platform_fee = serializers.FloatField()
     period = serializers.CharField()
+    period_end = serializers.CharField(required=False)
+    is_multi_month_range = serializers.BooleanField(required=False)
+    months_in_range = serializers.IntegerField(required=False)
     billing_period_start = serializers.CharField()
     billing_period_end = serializers.CharField()
+    is_annual_prepaid = serializers.BooleanField(required=False)
+    prepaid_minimum_usd = serializers.FloatField(required=False)
+    prepaid_minimum_covered_usd = serializers.FloatField(required=False)
     total_estimated_cost = serializers.FloatField()
     total_with_platform = serializers.FloatField()
+    free_tier_savings_usd = serializers.FloatField(required=False)
+    billed_families = serializers.ListField(
+        child=serializers.DictField(), required=False
+    )
+    billed_families_total = serializers.IntegerField(required=False)
+    active_billed_families = serializers.IntegerField(required=False)
+    is_billing_admin = serializers.BooleanField(required=False)
     dimensions = UsageOverviewDimensionSerializer(many=True)
     pending_cancel = serializers.BooleanField()
     cancel_at = serializers.CharField(required=False, allow_null=True)
@@ -729,6 +742,7 @@ class UsageWorkspaceBreakdownResultSerializer(serializers.Serializer):
     dimension = serializers.CharField()
     period = serializers.CharField()
     period_end = serializers.CharField()
+    is_partial = serializers.BooleanField(required=False)
     workspaces = UsageWorkspaceBreakdownItemSerializer(many=True)
 
 
@@ -894,6 +908,10 @@ class UsageInvoiceSummarySerializer(serializers.Serializer):
 
 class UsageInvoiceListResultSerializer(serializers.Serializer):
     invoices = UsageInvoiceSummarySerializer(many=True)
+    incomplete = serializers.BooleanField(required=False)
+    missing = serializers.CharField(required=False)
+    older_payments_left_out = serializers.BooleanField(required=False)
+    older_invoices_left_out = serializers.BooleanField(required=False)
 
 
 class UsageInvoiceListResponseSerializer(serializers.Serializer):
@@ -961,10 +979,31 @@ class UsageBudgetSerializer(serializers.Serializer):
     last_triggered_period = serializers.CharField(required=False, allow_null=True)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
     created_at = serializers.DateTimeField(required=False)
+    counted = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "False when the organization's usage is never counted under this "
+            "scope, so the budget cannot be reached."
+        ),
+    )
+
+
+class UsageBudgetScopeSerializer(serializers.Serializer):
+    value = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
+    unit = serializers.CharField(help_text='Unit of the limit; "USD" is money.')
+    actions = serializers.ListField(
+        child=serializers.ChoiceField(choices=("notify", "warn", "pause"))
+    )
 
 
 class UsageBudgetListResultSerializer(serializers.Serializer):
     budgets = UsageBudgetSerializer(many=True)
+    scopes = UsageBudgetScopeSerializer(
+        many=True,
+        required=False,
+        help_text="What a new budget of this organization can watch.",
+    )
 
 
 class UsageBudgetListResponseSerializer(serializers.Serializer):
@@ -1019,3 +1058,65 @@ USAGE_ERROR_RESPONSES = {
     404: UsageErrorResponseSerializer,
     500: UsageErrorResponseSerializer,
 }
+
+
+class GatewayLogStorageModeOptionSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    display_name = serializers.CharField(required=False)
+    usd_per_gb = serializers.FloatField(required=False, allow_null=True)
+
+
+class GatewayLogStorageStatusSerializer(serializers.Serializer):
+    mode = serializers.CharField()
+    usd_per_gb = serializers.FloatField(required=False, allow_null=True)
+    measured = serializers.BooleanField(required=False)
+    gb_month = serializers.FloatField(required=False, allow_null=True)
+    monthly_cost_usd = serializers.FloatField(required=False, allow_null=True)
+    mode_of_gateway_config = serializers.CharField(required=False, allow_null=True)
+    mode_from_before = serializers.CharField(required=False, allow_null=True)
+    can_store_as_before = serializers.BooleanField(required=False)
+
+
+class UsageRetentionDataTypeSerializer(serializers.Serializer):
+    data_type = serializers.CharField()
+    days = serializers.IntegerField()
+    enforced = serializers.BooleanField(required=False)
+    included_days = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.IntegerField(), required=False)
+    # The reply names its own field `read_only`; DRF collects it as a declared field.
+    read_only = serializers.BooleanField(required=False)  # type: ignore[assignment]
+    read_only_reason = serializers.CharField(required=False, allow_null=True)
+    contract = serializers.BooleanField(required=False)
+    extension_usd_per_gb_month = serializers.FloatField(required=False, allow_null=True)
+    measured = serializers.BooleanField(required=False)
+    stored_gb = serializers.FloatField(required=False, allow_null=True)
+    extra_gb_month = serializers.FloatField(required=False, allow_null=True)
+    monthly_cost_usd = serializers.FloatField(required=False, allow_null=True)
+    pending_change = serializers.JSONField(required=False, allow_null=True)
+
+
+class UsageRetentionV2ResultSerializer(serializers.Serializer):
+    plan = serializers.CharField(required=False)
+    included_days = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.IntegerField(), required=False)
+    # The reply names its own field `read_only`; DRF collects it as a declared field.
+    read_only = serializers.BooleanField(required=False)  # type: ignore[assignment]
+    read_only_code = serializers.CharField(required=False, allow_null=True)
+    read_only_reason = serializers.CharField(required=False, allow_null=True)
+    contract_retention_days = serializers.IntegerField(required=False, allow_null=True)
+    data_types = UsageRetentionDataTypeSerializer(many=True, required=False)
+    gateway_log_storage_mode = serializers.CharField(required=False)
+    gateway_log_storage_modes = GatewayLogStorageModeOptionSerializer(
+        many=True, required=False
+    )
+    gateway_log_storage = GatewayLogStorageStatusSerializer(required=False)
+    paid_gateway_log_storage_available = serializers.BooleanField(required=False)
+    monthly_cost_usd = serializers.FloatField(required=False, allow_null=True)
+    cost_complete = serializers.BooleanField(required=False)
+    counts_toward_minimum = serializers.BooleanField(required=False)
+    shorten_grace_days = serializers.IntegerField(required=False)
+
+
+class UsageRetentionV2ResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UsageRetentionV2ResultSerializer()

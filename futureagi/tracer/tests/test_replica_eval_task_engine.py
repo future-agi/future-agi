@@ -38,10 +38,6 @@ from tracer.selectors.eval_tasks.row_resolver import (
     TraceFilterWitness,
 )
 from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 from tracer.services.eval_tasks import entries as entries_module
 from tracer.services.eval_tasks import reconciler as reconciler_module
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
@@ -334,10 +330,7 @@ def test_c31_reconcile_materializes_row_once_its_only_eval_config_is_deleted(
         matches=lambda params: str(config_a.id) not in _param_values(params),
     )
 
-    # The fake answers every statement with the span row, the trajectory
-    # schema probe included: pin the pre-040 state instead of probing it.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        reconcile(task)
+    reconcile(task)
 
     stored = list(_primary_entries(task))
     assert [(e.observation_span_id, e.custom_eval_config_id) for e in stored] == [
@@ -431,8 +424,7 @@ def test_c40_reconcile_applies_filter_on_config_created_after_freeze(
         matches=lambda params: str(config_a.id) in _param_values(params),
     )
 
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        reconcile(task)
+    reconcile(task)
 
     stored = list(_primary_entries(task))
     assert [(e.observation_span_id, e.custom_eval_config_id) for e in stored] == [
@@ -768,6 +760,7 @@ def test_e01_instant_sizing_reads_configs_linked_after_freeze(
         INSTANT_BATCH_SIZE,
         INSTANT_HEARTBEAT_S,
         INSTANT_MAX_CONCURRENT,
+        INSTANT_RUN_ENTRY_TIMEOUT_S,
         _instant_sizing,
     )
 
@@ -786,6 +779,7 @@ def test_e01_instant_sizing_reads_configs_linked_after_freeze(
         "batch_size": INSTANT_BATCH_SIZE,
         "max_concurrent": INSTANT_MAX_CONCURRENT,
         "heartbeat_s": INSTANT_HEARTBEAT_S,
+        "run_entry_timeout_s": INSTANT_RUN_ENTRY_TIMEOUT_S,
     }
 
 

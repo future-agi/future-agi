@@ -3,9 +3,13 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -13,8 +17,7 @@ import (
 
 type providerSlotHold struct {
 	tpmKey        string
-	window        int64
-	tpmLocal      bool
+	decision      redisstate.LimitDecision
 	leaseKey      string
 	leaseID       string
 	leaseLocal    bool
@@ -90,7 +93,7 @@ func (h *ProviderHold) releaseSlot(s *providerSlotHold, tpmDelta int64) {
 		h.plugin.activeLeases.Add(-1)
 	}
 	if s.tpmKey != "" && tpmDelta != 0 {
-		h.plugin.multi.Settle([]string{s.tpmKey}, s.window, tpmDelta, s.tpmLocal)
+		h.plugin.multi.Settle([]string{s.tpmKey}, s.decision, tpmDelta)
 	}
 }
 
@@ -131,9 +134,10 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 		return nil, nil
 	}
 
+	byEstimate := p.admitsByEstimate(orgID)
 	var estimate int64
 	if orgBucket.TPM > 0 || opBucket.TPM > 0 {
-		estimate = p.estimateTokens(ctx, rc, orgRL)
+		estimate = p.heldTokens(ctx, rc, orgRL, byEstimate)
 	}
 
 	scopeHeader := "provider:" + providerID
@@ -141,7 +145,7 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 	if !orgBucket.IsZero() {
 		var apiErr *models.APIError
 		orgHold, apiErr = p.admitProviderBucket(
-			ctx, rc, scopeHeader, orgBucket, estimate,
+			ctx, rc, scopeHeader, orgBucket, estimate, byEstimate,
 			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "rpm"),
 			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "rps"),
 			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "tpm"),
@@ -156,7 +160,7 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 	if !opBucket.IsZero() {
 		var apiErr *models.APIError
 		opHold, apiErr = p.admitProviderBucket(
-			ctx, rc, scopeHeader, opBucket, estimate,
+			ctx, rc, scopeHeader, opBucket, estimate, byEstimate,
 			redisstate.ProviderGlobalKey(providerID, "rpm"),
 			redisstate.ProviderGlobalKey(providerID, "rps"),
 			redisstate.ProviderGlobalKey(providerID, "tpm"),
@@ -187,6 +191,7 @@ func (p *Plugin) admitProviderBucket(
 	scopeHeader string,
 	bucket tenant.RateLimitBucket,
 	estimate int64,
+	byEstimate bool,
 	rpmKey, rpsKey, tpmKey, concKey string,
 ) (*providerSlotHold, *models.APIError) {
 	var leaseID string
@@ -212,7 +217,7 @@ func (p *Plugin) admitProviderBucket(
 		metas = append(metas, checkMeta{name: limitProviderRPS, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimRPS})
 	}
 	if bucket.TPM > 0 {
-		checks = append(checks, redisstate.LimitCheck{Key: tpmKey, Limit: int64(bucket.TPM), Cost: estimate, WindowSeconds: redisstate.RPMWindowSeconds, Strict: true})
+		checks = append(checks, redisstate.LimitCheck{Key: tpmKey, Limit: int64(bucket.TPM), Cost: estimate, WindowSeconds: redisstate.RPMWindowSeconds, Strict: byEstimate})
 		metas = append(metas, checkMeta{name: limitProviderTPM, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimTPM})
 	}
 
@@ -238,8 +243,7 @@ func (p *Plugin) admitProviderBucket(
 	slot := &providerSlotHold{}
 	if bucket.TPM > 0 {
 		slot.tpmKey = tpmKey
-		slot.window = d.Window
-		slot.tpmLocal = d.Local
+		slot.decision = d
 	}
 	if leaseID != "" {
 		slot.leaseKey = concKey
@@ -338,6 +342,25 @@ type DimensionUsage struct {
 	TPM              int64 `json:"tpm"`
 	RPS              int64 `json:"rps"`
 	ActiveConcurrent int64 `json:"active_concurrent"`
+
+	// When each count's window ends as enforcement has it, zero while none is open.
+	RPMResetAt time.Time `json:"-"`
+	TPMResetAt time.Time `json:"-"`
+	RPSResetAt time.Time `json:"-"`
+}
+
+// takeFuller sets each count of u to that of o where o's is higher.
+func (u *DimensionUsage) takeFuller(o DimensionUsage) {
+	if o.RPM > u.RPM {
+		u.RPM, u.RPMResetAt = o.RPM, o.RPMResetAt
+	}
+	if o.TPM > u.TPM {
+		u.TPM, u.TPMResetAt = o.TPM, o.TPMResetAt
+	}
+	if o.RPS > u.RPS {
+		u.RPS, u.RPSResetAt = o.RPS, o.RPSResetAt
+	}
+	u.ActiveConcurrent = max(u.ActiveConcurrent, o.ActiveConcurrent)
 }
 
 // OrgRateLimitUsage is the JSON payload returned by
@@ -355,9 +378,14 @@ type OrgRateLimitUsage struct {
 }
 
 // UsageSnapshot returns bounded live usage vs configured limits for orgID in
-// at most two Redis round trips (one MGET + one pipelined ZCOUNT), never
+// at most three Redis round trips (two MGETs + one ZCOUNT script), never
 // running KEYS or SCAN.
-func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimitUsage, error) {
+//
+// Keys has the entries of the org's rate_limiting.keys, and one under its ID for each of
+// keys (snapshots), with the limits that key is held to of its own, its organization's
+// and the node's. Those hold without an enabled rate_limiting section, and so do their
+// entries.
+func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string, keys ...*auth.APIKey) (*OrgRateLimitUsage, error) {
 	backend := "memory"
 	if p.isRedisHealthy() {
 		backend = "redis"
@@ -370,18 +398,17 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 	p.mu.RLock()
 	store := p.tenantStore
 	p.mu.RUnlock()
-	if store == nil || orgID == "" {
-		return snap, nil
+	var rl *tenant.RateLimitConfig // nil without an enabled section
+	if store != nil && orgID != "" {
+		if orgCfg := store.Get(orgID); orgCfg != nil && orgCfg.RateLimiting != nil && orgCfg.RateLimiting.Enabled {
+			rl = orgCfg.RateLimiting
+			snap.Enabled = true
+		}
 	}
-	orgCfg := store.Get(orgID)
-	if orgCfg == nil || orgCfg.RateLimiting == nil || !orgCfg.RateLimiting.Enabled {
-		return snap, nil
-	}
-	rl := orgCfg.RateLimiting
-	snap.Enabled = true
 
 	type counterTarget struct {
-		dst *int64
+		dst   *int64
+		reset *time.Time
 	}
 	type leaseTarget struct {
 		dst *int64
@@ -391,23 +418,25 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 	var leaseKeys []string
 	var leaseTargets []leaseTarget
 
-	enqueue := func(bucket tenant.RateLimitBucket, usage *DimensionUsage, rpmKey, tpmKey, rpsKey, concKey string) {
-		if bucket.RPM > 0 {
-			queries = append(queries, redisstate.CounterQuery{Key: rpmKey, WindowSeconds: redisstate.RPMWindowSeconds})
-			counterTargets = append(counterTargets, counterTarget{dst: &usage.RPM})
+	count := func(limit int, q redisstate.CounterQuery, windowSeconds int64, dst *int64, reset *time.Time) {
+		if limit <= 0 {
+			return
 		}
-		if bucket.TPM > 0 {
-			queries = append(queries, redisstate.CounterQuery{Key: tpmKey, WindowSeconds: redisstate.RPMWindowSeconds})
-			counterTargets = append(counterTargets, counterTarget{dst: &usage.TPM})
-		}
-		if bucket.RPS > 0 {
-			queries = append(queries, redisstate.CounterQuery{Key: rpsKey, WindowSeconds: redisstate.RPSWindowSeconds})
-			counterTargets = append(counterTargets, counterTarget{dst: &usage.RPS})
-		}
+		q.WindowSeconds = windowSeconds
+		queries = append(queries, q)
+		counterTargets = append(counterTargets, counterTarget{dst: dst, reset: reset})
+	}
+	enqueueCounts := func(bucket tenant.RateLimitBucket, usage *DimensionUsage, rpm, tpm redisstate.CounterQuery, rpsKey, concKey string) {
+		count(bucket.RPM, rpm, redisstate.RPMWindowSeconds, &usage.RPM, &usage.RPMResetAt)
+		count(bucket.TPM, tpm, redisstate.RPMWindowSeconds, &usage.TPM, &usage.TPMResetAt)
+		count(bucket.RPS, redisstate.CounterQuery{Key: rpsKey}, redisstate.RPSWindowSeconds, &usage.RPS, &usage.RPSResetAt)
 		if bucket.MaxConcurrent > 0 {
 			leaseKeys = append(leaseKeys, concKey)
 			leaseTargets = append(leaseTargets, leaseTarget{dst: &usage.ActiveConcurrent})
 		}
+	}
+	enqueue := func(bucket tenant.RateLimitBucket, usage *DimensionUsage, rpmKey, tpmKey, rpsKey, concKey string) {
+		enqueueCounts(bucket, usage, redisstate.CounterQuery{Key: rpmKey}, redisstate.CounterQuery{Key: tpmKey}, rpsKey, concKey)
 	}
 
 	snap.Org.Limits = rl.EffectiveOrgBucket()
@@ -418,6 +447,11 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		redisstate.OrgScopeKey(orgID, "rps"),
 		redisstate.OrgScopeKey(orgID, "conc"),
 	)
+
+	// A limit of a model holds for more than one count (modelCounts). Its use is
+	// the one of the fullest.
+	type otherCount struct{ usage, of *DimensionUsage }
+	var otherCounts []*otherCount
 
 	// Collect per-entity buckets via pointers stored in a temporary slice so
 	// map insertion happens after values are populated.
@@ -441,6 +475,10 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		sort.Strings(names)
 		for _, name := range names {
 			resolved := rl.ResolveBucket(scope, name)
+			var shared []sharedCount
+			if scope == tenant.RateLimitScopeModel {
+				resolved, shared = p.modelLimitCounts(rl, orgID, name)
+			}
 			if resolved.IsZero() {
 				continue
 			}
@@ -457,24 +495,50 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 				redisstate.OrgEntityKey(orgID, scope, name, "rps"),
 				redisstate.OrgEntityKey(orgID, scope, name, "conc"),
 			)
+			for _, c := range shared {
+				o := &otherCount{usage: &DimensionUsage{}, of: &ep.bu.Usage}
+				otherCounts = append(otherCounts, o)
+				enqueue(
+					c.limits, o.usage,
+					redisstate.OrgEntityKey(orgID, c.scope, c.name, "rpm"),
+					redisstate.OrgEntityKey(orgID, c.scope, c.name, "tpm"),
+					redisstate.OrgEntityKey(orgID, c.scope, c.name, "rps"),
+					redisstate.OrgEntityKey(orgID, c.scope, c.name, "conc"),
+				)
+			}
 		}
 	}
 
-	collectScope(tenant.RateLimitScopeTeam, rl.Teams, &snap.Teams)
-	collectScope(tenant.RateLimitScopeKey, rl.Keys, &snap.Keys)
-	collectScope(tenant.RateLimitScopeUser, rl.Users, &snap.Users)
-	collectScope(tenant.RateLimitScopeModel, rl.Models, &snap.Models)
-	collectScope(tenant.RateLimitScopeProvider, rl.Providers, &snap.Providers)
+	if rl != nil {
+		collectScope(tenant.RateLimitScopeTeam, rl.Teams, &snap.Teams)
+		collectScope(tenant.RateLimitScopeKey, rl.Keys, &snap.Keys)
+		collectScope(tenant.RateLimitScopeUser, rl.Users, &snap.Users)
+		collectScope(tenant.RateLimitScopeModel, rl.Models, &snap.Models)
+		collectScope(tenant.RateLimitScopeProvider, rl.Providers, &snap.Providers)
+	}
+	for _, key := range keys {
+		if key == nil {
+			continue
+		}
+		limits, name, rpm, tpm := p.keyCounts(orgID, rl, key)
+		ep := &entityPending{destMap: &snap.Keys, entity: key.ID, bu: BucketUsage{Limits: limits}}
+		pending = append(pending, ep)
+		enqueueCounts(
+			limits, &ep.bu.Usage, rpm, tpm,
+			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, name, "rps"),
+			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, name, "conc"),
+		)
+	}
 
 	if p.usageReader != nil {
 		if len(queries) > 0 {
-			vals, err := p.usageReader.ReadCounters(ctx, queries)
+			vals, err := p.usageReader.ReadWindows(ctx, queries)
 			if err != nil {
 				return nil, err
 			}
 			for i := range counterTargets {
 				if i < len(vals) {
-					*counterTargets[i].dst = vals[i]
+					*counterTargets[i].dst, *counterTargets[i].reset = vals[i].Used, vals[i].ResetAt
 				}
 			}
 		}
@@ -491,6 +555,10 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		}
 	}
 
+	for _, o := range otherCounts {
+		o.of.takeFuller(*o.usage)
+	}
+
 	for _, ep := range pending {
 		if *ep.destMap == nil {
 			*ep.destMap = make(map[string]BucketUsage)
@@ -498,4 +566,44 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		(*ep.destMap)[ep.entity] = ep.bu
 	}
 	return snap, nil
+}
+
+// sharedCount is a count of a provider and a model together, and those of the
+// limits set for a name that hold for it.
+type sharedCount struct {
+	scope, name string
+	limits      tenant.RateLimitBucket
+}
+
+// modelLimitCounts are the limits that hold for name, one of rl.Models, and the
+// counts of a provider and a model together that they hold for (countsOfName): its
+// own when it is a full name, else those of the providers that list it.
+func (p *Plugin) modelLimitCounts(rl *tenant.RateLimitConfig, orgID, name string) (tenant.RateLimitBucket, []sharedCount) {
+	defaults := rl.EffectiveDefaultBucket(tenant.RateLimitScopeModel)
+	resolved := bucketOr(rl.Models[name], defaults)
+	listed := func(model string) []string { return p.providersListing(orgID, model) }
+	var out []sharedCount
+	if id, plain, ok := strings.Cut(name, "/"); ok {
+		ofFull := fullNameLimits(rl.Models, id, plain)
+		if !ofAnotherProvider(listed, id, plain) {
+			resolved = bucketOr(&ofFull, bucketOr(rl.Models[plain], defaults))
+			return resolved, []sharedCount{{scopeProviderModel, providerModelName(id, plain), resolved}}
+		}
+		// Requests that send this very name to id count under it in small letters.
+		out = append(out, sharedCount{tenant.RateLimitScopeModel, providerModelName(id, plain), ofFull})
+	}
+	for _, id := range listed(name) {
+		c := sharedCount{scopeProviderModel, providerModelName(id, name), resolved}
+		if slices.ContainsFunc(out, func(o sharedCount) bool { return o.name == c.name }) {
+			continue
+		}
+		ofFull := fullNameLimits(rl.Models, id, name)
+		for _, kind := range limitKinds {
+			if *kind(&ofFull) > 0 {
+				*kind(&c.limits) = 0
+			}
+		}
+		out = append(out, c)
+	}
+	return resolved, out
 }

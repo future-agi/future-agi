@@ -217,14 +217,14 @@ describe("Split by", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("lists Auto, the service and the project's attributes", () => {
+  it("lists Auto, which names the service it draws, and the project's attributes", () => {
     renderPage();
     const menu = openMenu();
     expect(menu).toHaveAccessibleName("Split by: Auto");
     const items = within(menu).getAllByRole("menuitem");
+    // The split Auto draws is listed once, as Auto, not again as "service".
     expect(items.map((item) => item.textContent)).toEqual([
       "Autoservice",
-      "service",
       "plan",
       "gen_ai.prompt.template.version",
     ]);
@@ -250,7 +250,6 @@ describe("Split by", () => {
     const items = within(openMenu()).getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "Autoservice",
-      "service",
       "plan",
     ]);
   });
@@ -268,11 +267,14 @@ describe("Split by", () => {
       await screen.findByText(PLAN_ANSWER);
       expect(post.mock.calls[0][1].segment_key).toBe(`attr:${name}`);
       expect(picker()).toHaveAccessibleName(`Split by: ${label}`);
-      // The built-in service is still its own item.
+      // The built-in service is still its own item: Auto, which draws it.
       const menu = openMenu();
       expect(
-        within(menu).getByRole("menuitem", { name: "service" }),
-      ).toBeInTheDocument();
+        within(menu).getByRole("menuitem", { name: /^Auto/ }),
+      ).toHaveTextContent(/^Autoservice$/);
+      expect(
+        within(menu).queryByRole("menuitem", { name: "service" }),
+      ).toBeNull();
     },
   );
 
@@ -294,10 +296,11 @@ describe("Split by", () => {
       },
       expect.objectContaining({ signal: expect.anything() }),
     );
-    expect(rowTexts()).toEqual(["free−42", "plus−27", "pro−24"]);
+    expect(rowTexts()).toEqual(["free−42", "plus−27", "pro−24", "Other−22"]);
     const rows = within(where()).getAllByTestId("why-where-row");
     expect(rows.map((row) => row.dataset.worst ?? null)).toEqual([
       "true",
+      null,
       null,
       null,
     ]);
@@ -352,7 +355,7 @@ describe("Split by", () => {
       expect.anything(),
     );
     expect(post).not.toHaveBeenCalled();
-    expect(rowTexts()).toHaveLength(4);
+    expect(rowTexts()).toHaveLength(5);
   });
 
   it("titles a picked split by its own change, and the saved title comes back on Auto", async () => {
@@ -408,6 +411,7 @@ describe("Split by", () => {
       "refunds−28",
       "orders−27",
       "Not set−20",
+      "Other−22",
     ]);
     expect(picker()).toHaveAccessibleName("Split by: Auto");
     expect(post).toHaveBeenCalledTimes(1);
@@ -443,15 +447,29 @@ describe("Split by", () => {
     }
   });
 
-  it("treats the saved key as Auto, with no read", () => {
+  it("says the saved split is already drawn when Auto is picked again, with no read", () => {
     renderPage();
-    pick("service");
+    pick(/^Auto/);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Already split by service", {
+      variant: "info",
+    });
     expect(post).not.toHaveBeenCalled();
     expect(picker()).toHaveAccessibleName("Split by: Auto");
     expect(answer()).toHaveTextContent(SAVED_ANSWER);
   });
 
-  it("reads the saved key when its saved split has no rows", async () => {
+  it("says a picked split is already drawn when it is picked again", async () => {
+    renderPage();
+    pick("plan");
+    await screen.findByText(PLAN_ANSWER);
+    pick("plan");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Already split by plan", {
+      variant: "info",
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the saved key again from Auto when its saved split could not be read", async () => {
     state.query = loaded(
       breakdownExplanation({
         result: {
@@ -461,13 +479,49 @@ describe("Split by", () => {
     );
     renderPage();
     expect(answer()).toHaveTextContent("Could not be read for this window");
-    pick("service");
+    // The service is listed once, as Auto, which reads it again.
+    const items = within(openMenu()).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Autoservice",
+      "plan",
+      "gen_ai.prompt.template.version",
+    ]);
+    fireEvent.click(items[0]);
     expect(await screen.findByText(PLAN_ANSWER)).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0][1]).toMatchObject({
       segment_key: "service_name",
     });
     expect(picker()).toHaveAccessibleName("Split by: service");
+  });
+
+  it("lists the service once and says why Auto redraws nothing when it had no values", () => {
+    // A whole-project run whose split by service had no values: the menu
+    // listed "Auto · service" and "service", and picking either did nothing.
+    state.query = loaded(
+      breakdownExplanation({
+        result: {
+          decompose: serviceSplit({ segments: [] }, { reason: "no_segments" }),
+        },
+      }),
+    );
+    renderPage();
+    expect(answer()).toHaveTextContent(
+      "No values to split by in these windows",
+    );
+    const menu = openMenu();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "service" }),
+    ).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Auto/ }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "No values to split by in these windows",
+      { variant: "info" },
+    );
+    expect(post).not.toHaveBeenCalled();
+    // Another key still reads.
+    pick("plan");
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("shows rows loading while the picked split is read", async () => {
@@ -578,7 +632,7 @@ describe("Split by", () => {
       expect(within(where()).queryByRole("button")).toBeNull();
       expect(where()).toHaveTextContent("By service");
       expect(answer()).toHaveTextContent(SAVED_ANSWER);
-      expect(rowTexts()).toHaveLength(4);
+      expect(rowTexts()).toHaveLength(5);
       expect(state.catalogReads).toHaveLength(0);
       expect(post).not.toHaveBeenCalled();
     },
@@ -593,7 +647,7 @@ describe("Split by", () => {
     renderPage();
     expect(within(where()).queryByRole("button")).toBeNull();
     expect(where()).toHaveTextContent("By service");
-    expect(rowTexts()).toHaveLength(4);
+    expect(rowTexts()).toHaveLength(5);
   });
 });
 
@@ -605,8 +659,8 @@ describe("The picker's list", () => {
     const loading = within(menu).getByTestId("why-where-split-loading");
     expect(loading).toHaveTextContent("Loading attributes");
     expect(loading).toHaveAttribute("aria-disabled", "true");
-    // Auto and the service can be picked meanwhile.
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
+    // Auto, which draws the service, can be picked meanwhile.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
   });
 
   it("offers a retry when the attributes could not load", () => {
@@ -667,12 +721,14 @@ describe("Word caps", () => {
     expect(wordsIn(picker())).toBeLessThanOrEqual(3);
   });
 
-  it("keeps the section within 24 words with a picked split", async () => {
+  it("keeps the section within 24 words, beside its dots' names, with a picked split", async () => {
     renderPage();
     pick("plan");
     await screen.findByText(PLAN_ANSWER);
     expect(wordsIn(answer())).toBeLessThanOrEqual(10);
-    expect(wordsIn(where())).toBeLessThanOrEqual(24);
+    const legend = within(where()).getByTestId("why-where-legend");
+    expect(legend).toHaveTextContent(/^BeforeAfter$/);
+    expect(wordsIn(where()) - 2).toBeLessThanOrEqual(24);
   });
 
   it.each([
@@ -727,6 +783,22 @@ describe("splitRequest", () => {
       "attr:plan",
     ],
     ["cost, which splits into factors", costOverlapExplanation(), "p1", "x"],
+    [
+      "a topic's measure, which the split does not read",
+      breakdownExplanation({
+        request: {
+          ...explanation().request,
+          metric: {
+            type: "topic_measure",
+            id: "resolution_rate",
+            topic_id: "refund-status",
+            lens: "want",
+          },
+        },
+      }),
+      "p1",
+      "attr:plan",
+    ],
   ])("is null with %s", (_label, saved, projectId, key) => {
     expect(splitRequest(saved, projectId, key)).toBeNull();
   });
@@ -759,6 +831,30 @@ describe("splitOptions and splitErrorText", () => {
     ]);
     expect(splitOptions(undefined)).toEqual([
       { key: "service_name", label: "service" },
+    ]);
+  });
+
+  it("leaves out IDs and dates, which split nothing", () => {
+    // The whole-project picker listed session.id, user.id and
+    // shop.account_created beside the attributes a split can use.
+    const names = [
+      "channel",
+      "session.id",
+      "user.id",
+      "shop.store_id",
+      "trace_id",
+      "shop.account_created",
+      "created_at",
+      "plan_tier",
+      "tool.name",
+      "gen_ai.request.model",
+    ];
+    expect(splitOptions(names.map((name) => attribute(name)))).toEqual([
+      { key: "service_name", label: "service" },
+      { key: "attr:channel", label: "channel" },
+      { key: "attr:plan_tier", label: "plan_tier" },
+      { key: "attr:tool.name", label: "tool.name" },
+      { key: "attr:gen_ai.request.model", label: "gen_ai.request.model" },
     ]);
   });
 

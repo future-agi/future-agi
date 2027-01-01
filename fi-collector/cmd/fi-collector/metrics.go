@@ -64,8 +64,13 @@ func writeAuthMetrics(w io.Writer, a auth.AuthSnapshot) {
 // writeMetrics renders the admin /metrics body. stats are the span writer's
 // counters and authStats the auth refusal counters, always written. usage is
 // nil when usage events are disabled: the enabled gauge is then 0 and no usage
-// series is written.
-func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time) {
+// series is written. snapshots carries the writer's synchronized queue and
+// timing observations when it is available.
+func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time, snapshots ...chwriter.WriterMetrics) {
+	var writerMetrics chwriter.WriterMetrics
+	if len(snapshots) > 0 {
+		writerMetrics = snapshots[0]
+	}
 	enabled := "0"
 	if usage != nil {
 		enabled = "1"
@@ -96,6 +101,24 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_writer_rows_dead_lettered_total", "counter",
 		"Span rows written to the dead-letter file since the process started.",
 		strconv.FormatUint(stats.RowsDeadLettered, 10))
+	writeMetric(w, "fi_collector_writer_batches_inserted_total", "counter",
+		"Number of ClickHouse span batches whose insert completed successfully since the process started.",
+		strconv.FormatUint(stats.BatchesInserted, 10))
+	writeMetric(w, "fi_collector_writer_batches_retried_total", "counter",
+		"Number of ClickHouse span batch retry attempts since the process started.",
+		strconv.FormatUint(stats.BatchesRetried, 10))
+	writeMetric(w, "fi_collector_writer_batches_failed_total", "counter",
+		"Number of ClickHouse span batches that ended without a confirmed insert since the process started.",
+		strconv.FormatUint(stats.BatchesFailed, 10))
+	writeMetric(w, "fi_collector_writer_queue_depth", "gauge",
+		"Span rows accepted by the writer and waiting to begin a ClickHouse flush.",
+		strconv.FormatUint(writerMetrics.QueueDepth, 10))
+	writeMetric(w, "fi_collector_writer_last_batch_flush_duration_seconds", "gauge",
+		"Duration in seconds of the most recent ClickHouse span batch flush.",
+		strconv.FormatFloat(writerMetrics.LastBatchFlushDurationSeconds, 'f', -1, 64))
+	writeMetric(w, "fi_collector_writer_ingest_lag_seconds", "gauge",
+		"Age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty.",
+		strconv.FormatFloat(writerMetrics.IngestLagSeconds, 'f', -1, 64))
 	writeMetric(w, "fi_collector_writer_curated_rows_dead_lettered_total", "counter",
 		"Curated rows written to the curated dead-letter file since the process started.",
 		strconv.FormatUint(stats.CuratedRowsDeadLettered, 10))
@@ -111,7 +134,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_usage_events_dropped_total", "counter",
 		"Usage events dropped before reaching Redis since the process started.", strconv.FormatUint(s.Dropped, 10))
 	writeMetric(w, "fi_collector_usage_events_failed_total", "counter",
-		"Usage events whose Redis write failed since the process started.", strconv.FormatUint(s.Failed, 10))
+		"Usage events lost after a failed Redis write since the process started.", strconv.FormatUint(s.Failed, 10))
+	writeMetric(w, "fi_collector_usage_events_kept", "gauge",
+		"Usage events that Redis did not take, waiting to be sent again.", strconv.Itoa(s.Kept))
 	writeMetric(w, "fi_collector_usage_events_written_total", "counter",
 		"Usage events written to Redis since the process started.", strconv.FormatUint(s.Written, 10))
 	writeMetric(w, "fi_collector_usage_queue_depth", "gauge",
@@ -211,7 +236,11 @@ func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usage
 			authSnap = authStats.AuthSnapshot()
 		}
 		var body bytes.Buffer
-		writeMetrics(&body, stats, authSnap, usage, processStart)
+		var writerMetrics chwriter.WriterMetrics
+		if writer != nil {
+			writerMetrics = writer.MetricsSnapshot()
+		}
+		writeMetrics(&body, stats, authSnap, usage, processStart, writerMetrics)
 		var totals server.PIIScrubStats
 		var projects map[string]server.PIIScrubProjectStats
 		if pii != nil {

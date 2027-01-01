@@ -27,6 +27,9 @@ logger = structlog.get_logger(__name__)
 PREVIEW_ERROR = "TopicsPreviewError"
 LICENSE_CODE = "license"
 FAILED_CODE = "failed"
+# The models refuse this install: the preview fails at once, saying why
+# (setup_preview.NO_MODEL_CODE).
+NO_MODEL_CODE = "no_model"
 # The window a scope without dates of its own is read over: a month, so the
 # sessions it holds are the sessions a month brings.
 WINDOW_DAYS = 30
@@ -127,7 +130,11 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     of the scope with the project's lenses and keep them for the setup
     page. A preview that already ended (a retry after its result was kept)
     or expired is not read again."""
-    from ee.agenthub.insights.llm import LICENSE, InsightModelError, Spend
+    from ee.agenthub.insights.llm import (
+        InsightModelError,
+        InsightModelSetupError,
+        Spend,
+    )
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
     from tracer.serializers.topics import BUILTIN_LENSES
@@ -149,16 +156,19 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     # The scope's own dates, when it has them, say nothing about a month.
     own_dates = len(discover.scope_with_window(scope, window)) == len(scope)
     spend = Spend()
+    basic = config is None or config.basic_only
     try:
         found = discover.discover(
             str(project.id),
             lenses=(config.lenses if config else None) or list(BUILTIN_LENSES),
             scope_filters=scope,
             window=window,
+            agent_description=config.agent_description if config else "",
             redact_pii=bool(config and config.redact_pii),
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,
-            basic_only=config is None or config.basic_only,
+            basic_only=basic,
+            reading_model=(config.reading_model if config else "") or "fast",
             spend=spend,
         )
     except discover.EmbeddingsUnavailable:
@@ -166,13 +176,32 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     except PopulationUnavailable:
         raise _failure("scope_unavailable") from None
     except InsightModelError as exc:
-        if exc.code == LICENSE:
-            raise _denied() from None
+        # The models refuse this install (a license, a rejected key): only
+        # an administrator can change that, so no retry.
+        if isinstance(exc, InsightModelSetupError) or exc.code:
+            raise _failure(NO_MODEL_CODE) from None
         raise _failure("model_unavailable") from None
+    if config is not None and not config.basic_only:
+        try:
+            from ee.agenthub.topics import billing
+        except ImportError:
+            # Nothing is billed without the billing module (``enable._charge``).
+            pass
+        else:
+            # Before the result is kept: a preview kept is never run again. The
+            # id follows the preview, so a retried step is charged once.
+            billing.charge_units(
+                project.organization,
+                project,
+                found["summarised"],
+                spend,
+                f"preview:{input.preview_id}",
+            )
     setup_preview.finish(
         input.preview_id,
         found,
         sessions_per_month=None if own_dates else found["population"],
+        judged=not basic,
     )
     logger.info(
         "topics_setup_previewed",
@@ -219,6 +248,12 @@ async def topics_setup_preview(input: TopicSetupInput) -> dict:
         raise
     except Exception as exc:
         logger.exception("topics_setup_preview_failed", preview_id=input.preview_id)
+        from tfc.temporal.topics.enable import _model_setup_failed
+
+        # The managed models refusing this install (no Enterprise license):
+        # trying again can't help, so the preview ends now, saying why.
+        if _model_setup_failed(exc):
+            raise _failure(NO_MODEL_CODE) from exc
         raise _failure(FAILED_CODE, retry=True) from exc
 
 

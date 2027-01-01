@@ -91,9 +91,12 @@ def receipt_for(event):
 
 
 def _drain(ee):
-    # Every row is due now: the test's clock does not wait out the backoff.
+    # Every row is due now: the test's clock waits out neither the backoff nor the hold.
+    now = timezone.now()
     HostEventOutbox.objects.filter(status=HostEventStatus.PENDING).update(
-        next_attempt_at=timezone.now(), lease_until=None
+        next_attempt_at=now,
+        lease_until=None,
+        captured_at=now - relay.WORKSPACE_PURGE_HOLD,
     )
     return relay.drain(config=ReadyConfig(), send=ee.send, purge_old=False)
 
@@ -189,6 +192,110 @@ def test_every_soft_delete_path_is_captured_and_nothing_else_is(tenants):
     assert [(row.operation, row.workspace_id) for row in _lifecycle_rows()] == [
         ("DELETE", side.id)
     ]
+
+
+def _switch(workspace, *, on):
+    Workspace.all_objects.filter(id=workspace.id).update(is_active=on)
+
+
+def _purges(ee):
+    return [
+        event["workspaceId"]
+        for body in ee.bodies
+        for event in body
+        if event["type"] == EVENT_WORKSPACE_DELETED
+    ]
+
+
+def test_a_switched_off_workspace_is_purged_only_after_the_hold(tenants):
+    side = tenants["a_side"]
+    _switch(side, on=False)
+    ee = PurgingEE(pending_rounds=0)
+    relay.drain(config=ReadyConfig(), send=ee.send, purge_old=False)
+    row = _lifecycle_rows()[0]
+    assert ee.bodies == []
+    assert (row.status, row.attempts) == (HostEventStatus.PENDING, 0)
+    # The hold leaves EE time before the overdue alert.
+    assert relay.WORKSPACE_PURGE_HOLD.total_seconds() < relay.PURGE_ALERT_SECONDS
+
+    _drain(ee)
+    row.refresh_from_db()
+    assert row.status == HostEventStatus.DELIVERED
+    assert _purges(ee) == [str(side.id)]
+
+
+def test_a_workspace_switched_back_on_during_the_hold_is_never_purged(tenants):
+    side = tenants["a_side"]
+    _switch(side, on=False)
+    _switch(side, on=True)
+    ee = PurgingEE(pending_rounds=0)
+    _drain(ee)
+    assert ee.bodies == []
+    assert _lifecycle_rows()[0].status == HostEventStatus.SKIPPED
+    assert not OmegaPurgeReceipt.objects.exists()
+
+
+def test_switching_a_workspace_off_again_starts_a_new_hold(tenants):
+    side = tenants["a_side"]
+    _switch(side, on=False)
+    HostEventOutbox.objects.update(
+        captured_at=timezone.now() - relay.WORKSPACE_PURGE_HOLD
+    )
+    _switch(side, on=True)
+    _switch(side, on=False)
+    ee = PurgingEE(pending_rounds=0)
+    relay.drain(config=ReadyConfig(), send=ee.send, purge_old=False)
+    assert ee.bodies == []
+    assert [row.status for row in _lifecycle_rows()] == [
+        HostEventStatus.SKIPPED,
+        HostEventStatus.PENDING,
+    ]
+    _drain(ee)
+    assert _purges(ee) == [str(side.id)]
+
+
+def test_a_purge_ee_never_took_is_dropped_once_the_workspace_is_back(tenants):
+    side = tenants["a_side"]
+    _switch(side, on=False)
+
+    def refused(config, body, event_ids):
+        return SendResult(frozenset(), "ee_http_400")
+
+    _drain(SimpleSend(refused))
+    row = _lifecycle_rows()[0]
+    assert (row.status, row.last_error) == (HostEventStatus.PENDING, "ee_http_400")
+
+    _switch(side, on=True)
+    ee = PurgingEE(pending_rounds=0)
+    _drain(ee)
+    row.refresh_from_db()
+    assert ee.bodies == []
+    assert row.status == HostEventStatus.SKIPPED
+
+
+@pytest.mark.parametrize(
+    "last_error", ["ee_purge_pending", "ee_receipt_invalid", "receipt_not_recorded"]
+)
+def test_a_purge_ee_has_begun_still_gets_its_receipt(tenants, last_error):
+    side = tenants["a_side"]
+    _switch(side, on=False)
+    ee = PurgingEE(pending_rounds=1)
+    _drain(ee)
+    assert _lifecycle_rows()[0].last_error == "ee_purge_pending"
+    HostEventOutbox.objects.update(last_error=last_error)
+    _switch(side, on=True)
+    _drain(ee)
+    assert _lifecycle_rows()[0].status == HostEventStatus.DELIVERED
+    assert OmegaPurgeReceipt.objects.get().workspace_id == side.id
+
+
+def test_a_hard_deleted_workspace_is_purged_without_the_hold(tenants):
+    side_id = tenants["a_side"].id
+    Workspace.all_objects.filter(id=side_id).delete()
+    ee = PurgingEE(pending_rounds=0)
+    relay.drain(config=ReadyConfig(), send=ee.send, purge_old=False)
+    assert _purges(ee) == [str(side_id)]
+    assert _lifecycle_rows()[0].status == HostEventStatus.DELIVERED
 
 
 def test_a_rolled_back_deletion_leaves_no_row(tenants):

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: onmusic
+version: 1.0.0
+name: OnMusic
+description: 'AI music studio: songs from a prompt or lyrics, voice covers, song translation, stems, music videos.'
+vendor:
+  name: OnMusic
+  domains:
+  - onmusic.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://onmusic.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://onmusic.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

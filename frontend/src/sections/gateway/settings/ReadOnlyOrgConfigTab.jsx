@@ -7,23 +7,23 @@ import { isStored } from "./ui/storedValues";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { maskSecrets } from "./maskSecrets";
 
-// NEW: site claims review required for both notices.
-const NOTICES = {
-  a2a: "A2A settings are read-only here. This editor does not send A2A settings when you save.",
-  audit:
-    "Audit settings are read-only here. This editor does not send audit settings when you save.",
-};
+const NOTICE =
+  "The gateway does not use these settings yet, so you can view them here but not change them.";
 
-// Display only: no draft, onChange callback, data hook or mutation. The editor
-// separately excludes these sections from its save allowlist. Mask credentials
-// using the same display boundary as Full config and configuration history.
+// Display only: with no onChange, the section never differs from what is
+// stored, so a save never sends it. Mask credentials using the same display
+// boundary as Full config and configuration history.
 export default function ReadOnlyOrgConfigTab({ section, config }) {
   const noticeId = useId();
   const label = section === "a2a" ? "A2A" : "audit";
+  const heading = section === "a2a" ? "A2A (agent-to-agent)" : "Audit logging";
   return (
     <Stack spacing={2} data-read-only="">
+      <Typography variant="m3" component="h3">
+        {heading}
+      </Typography>
       <Typography typography="s2" color="text.secondary" id={noticeId}>
-        {NOTICES[section]}
+        {NOTICE}
       </Typography>
       {isStored(config) ? (
         <TextField
@@ -38,7 +38,6 @@ export default function ReadOnlyOrgConfigTab({ section, config }) {
           sx={{ "& .MuiInputBase-input": { fontFamily: GATEWAY_MONO } }}
         />
       ) : (
-        // NEW: site claims review required for both empty-state strings.
         <Typography typography="s2" color="text.secondary">
           {`No ${label} settings are stored.`}
         </Typography>

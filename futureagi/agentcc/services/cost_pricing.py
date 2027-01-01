@@ -5,6 +5,9 @@ A request log is considered unpriced only when the gateway recorded
 missing). Logs with any other cost source (such as ``"catalogue"``,
 ``"org_custom"``, or ``"provider_reported"``) or a non-zero cost are treated
 as priced, including genuinely free ($0) models.
+
+A log that waits for its cost (``metadata["cost_pending"]``) is neither: its
+cost comes later, in an entry of its own.
 """
 
 from decimal import Decimal, InvalidOperation
@@ -14,12 +17,27 @@ from django.db.models import Case, DecimalField, F, Q, Value, When
 
 COST_SOURCE_UNPRICED = "unpriced"
 
-UNPRICED_LOG_Q = (
+# Set on the log of a request whose cost is not known yet. Only ingestion writes it.
+COST_PENDING = "cost_pending"
+
+_COST_PENDING_LOG_Q = Q(metadata__isnull=False) & Q(
+    metadata__contains={COST_PENDING: True}
+)
+_NO_PRICE_LOG_Q = (
     Q(metadata__isnull=False)
     & Q(metadata__contains={"cost_source": COST_SOURCE_UNPRICED})
     & (Q(cost=Decimal("0")) | Q(cost__isnull=True))
 )
-PRICED_LOG_Q = ~UNPRICED_LOG_Q
+_COST_UNKNOWN_LOG_Q = _NO_PRICE_LOG_Q | _COST_PENDING_LOG_Q
+UNPRICED_LOG_Q = _NO_PRICE_LOG_Q & ~_COST_PENDING_LOG_Q
+PRICED_LOG_Q = ~_COST_UNKNOWN_LOG_Q
+
+# The gateway had no price, and log ingestion priced the request from the
+# control plane's own catalogue. Its cost counts as spend but is an estimate:
+# gateway budgets did not see it.
+ESTIMATED_COST_LOG_Q = Q(metadata__contains={"cost_source": COST_SOURCE_UNPRICED}) & Q(
+    cost__gt=Decimal("0")
+)
 
 
 def log_cost_source(log: Any) -> str:
@@ -31,11 +49,32 @@ def log_cost_source(log: Any) -> str:
     return source if isinstance(source, str) else ""
 
 
+def waits_for_cost(entry: Any) -> bool:
+    """Whether the cost of an entry's request is not known yet and comes later."""
+    return isinstance(entry, dict) and entry.get("cost_pending") is True
+
+
+def _is_cost_pending_log(log: Any) -> bool:
+    metadata = getattr(log, "metadata", None)
+    return isinstance(metadata, dict) and metadata.get(COST_PENDING) is True
+
+
 def is_unpriced_log(log: Any) -> bool:
     """Return True when ``log`` is tagged unpriced with zero or missing cost."""
-    if log_cost_source(log) != COST_SOURCE_UNPRICED:
+    return not _is_cost_pending_log(log) and is_unpriced(
+        log_cost_source(log), getattr(log, "cost", None)
+    )
+
+
+def is_cost_unknown_log(log: Any) -> bool:
+    """Return True when ``log`` is unpriced or still waits for its cost."""
+    return _is_cost_pending_log(log) or is_unpriced_log(log)
+
+
+def is_unpriced(cost_source: Any, cost: Any) -> bool:
+    """Return True when nothing priced a request: its cost is unknown, not 0."""
+    if cost_source != COST_SOURCE_UNPRICED:
         return False
-    cost = getattr(log, "cost", None)
     if cost is None or cost == "":
         return True
     try:
@@ -45,10 +84,10 @@ def is_unpriced_log(log: Any) -> bool:
 
 
 def effective_cost_expression() -> Case:
-    """SQL expression mapping unpriced logs to NULL and priced logs to ``cost``."""
+    """SQL expression mapping logs without a known cost to NULL, others to ``cost``."""
     return Case(
         When(
-            UNPRICED_LOG_Q,
+            _COST_UNKNOWN_LOG_Q,
             then=Value(
                 None,
                 output_field=DecimalField(max_digits=12, decimal_places=6),

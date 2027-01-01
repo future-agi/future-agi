@@ -10,10 +10,10 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
 
-from django.db.models import Avg, Case, Count, FloatField, Q, When
+from django.db.models import Avg, Case, Count, FloatField, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import TruncDay, TruncHour
-from django.db.models.lookups import Range
+from django.db.models.functions import Lower, TruncDay, TruncHour
+from django.db.models.lookups import Exact, Range
 
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.insights import InsightRun, InsightUnit
@@ -25,6 +25,7 @@ from tracer.services.clickhouse.query_builders.eval_metrics import (
     normalize_eval_output_type,
 )
 from tracer.services.topics import measures, scope, store
+from tracer.services.why import pairs
 
 TYPE = "topic_measure"
 LENS = {"usage": "want", "failures": "short", "experience": "feel"}
@@ -46,6 +47,11 @@ MAX_GROUPS = 4
 MIN_GROUP = 5
 MAX_REPORT = 1000
 MAX_FILTERED = 50_000
+# The name of a measure over every topic of a lens.
+ALL_TOPICS = "All topics"
+# From what share of itself money, time or a score over every topic is
+# explained; a topic's own from ``analytics.REL_CHANGE``.
+ALL_TOPICS_MOVED = 0.08
 
 
 def _resolve_eval(project, metric):
@@ -105,17 +111,16 @@ def _resolve_eval(project, metric):
         or bool(metric.get("reverse_output")) != reversed_output
     ):
         return None
-    return {
+    resolved = {
         "id": code,
         "output": output,
         **({"reverse_output": True} if reversed_output else {}),
         "measure_label": f"Eval · {config.name}" if config.name else "Eval",
-        # A numeric score can be a loss. Match Why's conservative treatment
-        # of scores and reversed pass/fail checks.
-        "higher_is_better": True
-        if output == PASS_FAIL and not reversed_output
-        else None,
     }
+    # A numeric score can be a loss. Match Why's conservative treatment
+    # of scores and reversed pass/fail checks.
+    resolved["higher_is_better"] = True if pairs.flips_on_pass(resolved) else None
+    return resolved
 
 
 def eval_reading(metric, evals):
@@ -164,8 +169,40 @@ def _value(code, row):
     return measures.from_aggregates(code, row)
 
 
+def is_all_topics(metric) -> bool:
+    """A topic measure over every session of the project rather than one
+    topic's: a lens and no topic, and no saved report. Its change can be
+    split by the lens's topics (``topic_mix``)."""
+    return (
+        isinstance(metric, dict)
+        and metric.get("type", TYPE) == TYPE
+        and not metric.get("topic_id")
+        and not metric.get("run_id")
+        and bool(metric.get("lens"))
+    )
+
+
+def _live_config(project):
+    """The project's Topics config while it is live (or paused for credits),
+    else None."""
+    config = store.config_for(project)
+    if (
+        not config
+        or not config.enabled
+        or config.status
+        not in (
+            TopicConfigStatus.LIVE,
+            TopicConfigStatus.PAUSED_CREDITS,
+        )
+    ):
+        return None
+    return config
+
+
 def resolve(project, metric):
-    """Validate the subject and take its label and direction from owned data."""
+    """Validate the subject and take its label and direction from owned data.
+    With a lens and no topic, the subject is every topic of that lens: the
+    whole project's sessions (``is_all_topics``)."""
     code = metric["id"]
     is_eval = isinstance(code, str) and code.startswith(measures.EVAL_PREFIX)
     if not is_eval and (code not in measures.BUILTIN or code == "thumbs_down_rate"):
@@ -204,21 +241,21 @@ def resolve(project, metric):
             return None
         name = category.get("name") or "Topic"
         unit = "sessions"
+    elif is_all_topics(metric):
+        # Every session of the project, split by the topics of one lens.
+        if metric.get("lens") not in LENS.values():
+            return None
+        config = _live_config(project)
+        if not config:
+            return None
+        name, lens, unit = ALL_TOPICS, metric["lens"], config.unit
     else:
         try:
-            topic_id = UUID(str(metric["topic_id"]))
+            topic_id = UUID(str(metric.get("topic_id")))
         except (ValueError, TypeError):
             return None
-        config = store.config_for(project)
-        if (
-            not config
-            or not config.enabled
-            or config.status
-            not in (
-                TopicConfigStatus.LIVE,
-                TopicConfigStatus.PAUSED_CREDITS,
-            )
-        ):
+        config = _live_config(project)
+        if not config:
             return None
         topic = Topic.no_workspace_objects.filter(
             id=topic_id,
@@ -264,21 +301,45 @@ def _reading(metric, value):
     return value * (100 if unit_of(metric) == "%" else 1)
 
 
+def in_group(key: str, value: str) -> Q:
+    """Facts whose attribute ``key`` reads as ``value``: as text with case
+    ignored, as a system metric's groups compare it, so a stored 2 or true
+    matches "2" or "true"."""
+    return Q(Exact(Lower(KeyTextTransform(key, "attrs")), Lower(Value(value))))
+
+
+def _unit_ids(project, metric, side: dict) -> set[str] | None:
+    """The sessions the question's Topics filters keep in ``side``'s days
+    (``start`` to ``end``); None without filters."""
+    if not metric.get("topic_filters"):
+        return None
+    unit_ids: set[str] | None = scope.matching_unit_ids(
+        str(project.pk),
+        metric["unit"],
+        metric["topic_filters"],
+        (side["start"], side["end"]),
+        limit=MAX_FILTERED + 1,
+    )
+    if unit_ids is None or len(unit_ids) > MAX_FILTERED:
+        raise ValueError("Cannot resolve the full filtered topic for this window.")
+    return unit_ids
+
+
 def _facts(project, metric, start, end):
     # Use the same topic expansion (including merged topics and subtopics)
     # as the topic page. Restrict facts separately, even for imported data.
     window = (start, end)
-    unit_ids = None
-    if metric.get("topic_filters"):
-        unit_ids = scope.matching_unit_ids(
-            str(project.pk),
-            metric["unit"],
-            metric["topic_filters"],
-            window,
-            limit=MAX_FILTERED + 1,
-        )
-        if unit_ids is None or len(unit_ids) > MAX_FILTERED:
-            raise ValueError("Cannot resolve the full filtered topic for this window.")
+    unit_ids = _unit_ids(project, metric, {"start": start, "end": end})
+    facts = store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
+    # One group of a group comparison (``groups.side_metric``): the sessions
+    # whose attribute holds the group's value.
+    group = metric.get("group")
+    if group:
+        facts = facts.filter(in_group(group["key"], group["value"]))
+    if is_all_topics(metric):
+        # Every session, as the project's own number on Topics reads it,
+        # whatever topic it went to.
+        return facts.order_by()
     assigned = store.assignments(
         project,
         metric["lens"],
@@ -286,11 +347,17 @@ def _facts(project, metric, start, end):
         topic_ids=[metric["topic_id"]],
         include_other=False,
     )
-    return (
-        store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
-        .filter(pk__in=assigned.order_by().values("fact_id"))
-        .order_by()
-    )
+    return facts.filter(pk__in=assigned.order_by().values("fact_id")).order_by()
+
+
+def _two_sides(project, metric, before, after):
+    """The sessions of two windows, ``(start, end)`` each: ``_facts`` from the
+    first one's start to the second one's end, without those of the days
+    between them (a day against the same day last week leaves six)."""
+    facts = _facts(project, metric, before[0], after[1])
+    if before[1] < after[0]:
+        facts = facts.exclude(started_at__gte=before[1], started_at__lt=after[0])
+    return facts
 
 
 def _saved(project, metric, start, end):
@@ -369,7 +436,99 @@ def build(project, metric, start, end, bucket):
     return {"points": points, "unit": unit_of(metric)}
 
 
-def _groups(project, metric, start, end, key):
+def level(project, metric, start, end) -> dict:
+    """``{start, end, value, n}``: the measure over every session of a live
+    topic in the window at once, as the topic's page reads it, and how many it
+    counts. A None value for a window with none."""
+    row = _facts(project, metric, start, end).aggregate(
+        rows=Count("pk"), **_aggregates(metric)
+    )
+    count = int(row.get("m_n", row["rows"]) or 0)
+    value = _reading(metric, _value(metric["id"], row)) if count else None
+    return {"start": start, "end": end, "value": value, "n": count}
+
+
+def judged(project, metric, before: dict, after: dict) -> dict:
+    """``{moved, p, among}``: whether the Topics list and the topic's page call
+    the gap between two ``level``s a change (``analytics.topic_rows``), a
+    rate's chance of it by itself (Fisher's test; any other measure has none),
+    and, for a rate that would pass by itself, ``among``: ``{q, topics}``, its
+    chance among the changes of all the topics the list tests at once, or of a
+    sub-topic's topic's others. Of fourteen topics that all held, one or two
+    show a gap that passes alone.
+
+    A number over every topic is no one of them: it is judged by itself, by
+    the topic page's floor (``topic_detail.significant``).
+
+    Money, time and a score have no test: the list and the page give their
+    changes no colour and say so. One large enough to be asked about
+    (``analytics.moved_far``) is explained here all the same, with no ``p``,
+    rather than called no change at all, which nothing tells either."""
+    from tracer.services.topics import analytics, stats, topic_detail
+
+    nothing: dict = {"moved": False, "p": None, "among": None}
+    if before["value"] is None or after["value"] is None:
+        return nothing
+    unit = measures.unit_of(metric["id"])
+    rate = unit_of(metric) == "%"
+    scale = 100 if rate else 1
+    now, was = after["value"] / scale, before["value"] / scale
+    n1, n0 = after["n"], before["n"]
+    if not rate:
+        least = ALL_TOPICS_MOVED if is_all_topics(metric) else analytics.REL_CHANGE
+        far = bool(was) and _moved_by(now, was) >= least
+        return {**nothing, "moved": far and min(n1, n0) >= analytics.MIN_N}
+    k1, k0 = round(now * n1), round(was * n0)
+    p = stats.fisher_p(k1, n1, k0, n0)
+    if is_all_topics(metric):
+        return {
+            **nothing,
+            "moved": topic_detail.significant(unit, now, was, n1, n0),
+            "p": p,
+        }
+
+    def told_at(chance: float) -> bool:
+        return stats.significant_rate_change(
+            k1, n1, k0, n0, min_points=analytics.RATE_POINTS, q=chance
+        )
+
+    if not told_at(p):
+        return {**nothing, "p": p}
+    among = _among(project, metric, before, after)
+    moved = told_at(among["q"]) if among else True
+    return {"moved": moved, "p": p, "among": among}
+
+
+def _moved_by(now: float, was: float) -> float:
+    return abs(now - was) / abs(was)
+
+
+def _among(project, metric, before: dict, after: dict) -> dict | None:
+    """``{q, topics}`` of the topic's change among those of all topics of its
+    grouping between the same two stretches of days, or, of a sub-topic, of
+    its topic's (``analytics.listed_q``); None when the topic is none of
+    them."""
+    from tracer.services.topics import analytics
+
+    topic_id = str(metric["topic_id"])
+    parent = (
+        Topic.no_workspace_objects.filter(project_id=project.pk, id=topic_id)
+        .values_list("parent_id", flat=True)
+        .first()
+    )
+    spans = [
+        ((side["start"], side["end"]), _unit_ids(project, metric, side))
+        for side in (after, before)
+    ]
+    measure_id = analytics.resolved_measure(project, metric["id"], spans[0][0])
+    listed = analytics.listed_q(
+        project, metric["lens"], measure_id, *spans, parent=parent
+    )
+    q = listed.get(topic_id)
+    return None if q is None else {"q": q, "topics": len(listed)}
+
+
+def _groups(project, metric, start, end, key, between=None):
     code = metric["id"]
     if metric.get("run_id"):
         groups = defaultdict(list)
@@ -382,9 +541,11 @@ def _groups(project, metric, start, end, key):
         )[:MAX_GROUPS]:
             yield label, len(members), measures.reduce_python(code, members)
         return
+    facts = _facts(project, metric, start, end)
+    if between is not None:
+        facts = facts.exclude(started_at__gte=between[0], started_at__lt=between[1])
     rows = (
-        _facts(project, metric, start, end)
-        .filter(attrs__has_key=key)
+        facts.filter(attrs__has_key=key)
         .values(dimension=KeyTextTransform(key, "attrs"))
         .annotate(rows=Count("pk"), **_aggregates(metric))
         .order_by("-rows", "dimension")[:MAX_GROUPS]
@@ -397,13 +558,17 @@ def _groups(project, metric, start, end, key):
         )
 
 
-def evidence(project, metric, start: datetime, end: datetime):
-    """Descriptive cohorts in this topic, not evidence of causal attribution."""
+def evidence(project, metric, start: datetime, end: datetime, between=None):
+    """Descriptive cohorts in this topic, not evidence of causal attribution.
+    ``between`` are the days inside the window, ``(start, end)``, that a day
+    set against the same day last week leaves out."""
     result = []
     for key in DIMENSIONS:
         values = [
             {"label": str(label)[:100], "n": count, "value": _reading(metric, value)}
-            for label, count, value in _groups(project, metric, start, end, key)
+            for label, count, value in _groups(
+                project, metric, start, end, key, between
+            )
             if label and count >= MIN_GROUP and value is not None
         ]
         if len(values) > 1:

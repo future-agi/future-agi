@@ -26,6 +26,7 @@ whose workflow run cannot be read gets a fresh event id and is charged.
 """
 
 import json
+import os
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -93,6 +94,13 @@ _RERUN_SECONDS = 185
 
 def _ids(events):
     return {event.event_id for event in events}
+
+
+def _voice_minutes_are_retired(organization):
+    """The rule the billed event follows. It reads the plan from the database, and
+    these tests ask from inside an event loop."""
+    with patch.dict(os.environ, {"DJANGO_ALLOW_ASYNC_UNSAFE": "true"}):
+        return is_voice_per_minute_retired(str(organization.id))
 
 
 # ============================================================================
@@ -346,18 +354,26 @@ async def test_a_first_run_charges_each_error_localization_task_once(
     await _evaluate(call_execution, charges, workflow_run_id="run-1")
     events = await _localize(charges)
     tasks = await sync_to_async(_localization_tasks)(organization)
+    task_workspaces = await sync_to_async(
+        lambda: {
+            str(t.id): str(t.workspace_id or "")
+            for t in ErrorLocalizerTask.objects.filter(organization=organization)
+        }
+    )()
 
     assert sorted(tasks.values()) == ["playground", "simulate"]
     assert len(events) == len(charges.localizations) == 2
     assert {event.properties["source_id"] for event in events} == set(tasks)
     assert charges.refunds == []
     for event in events:
+        source_id = event.properties["source_id"]
         assert event.org_id == str(organization.id)
         assert event.event_type == _LOCALIZER
         assert event.amount == pytest.approx(_LOCALIZATION_COST * 100)
         assert event.properties == {
             "source": "error_localizer",
-            "source_id": event.properties["source_id"],
+            "source_id": source_id,
+            "workspace_id": task_workspaces[source_id],
             "raw_cost_usd": str(_LOCALIZATION_COST),
         }
 
@@ -479,7 +495,7 @@ async def test_a_call_cost_attempt_lost_after_its_emit_is_charged_once(
     assert len(voice_lost) == len(voice_retried) == 1
     assert voice_retried[0].event_id == voice_lost[0].event_id
 
-    if is_voice_per_minute_retired(str(organization.id)):
+    if _voice_minutes_are_retired(organization):
         retried_again = await _deduct(
             call_execution,
             organization,
@@ -523,7 +539,7 @@ async def test_a_call_a_person_reruns_is_charged_again(
 
     model_first = _by_type(first, _VOICE_MODEL_EVENT)
     model_rerun = _by_type(rerun, _VOICE_MODEL_EVENT)
-    if is_voice_per_minute_retired(str(organization.id)):
+    if _voice_minutes_are_retired(organization):
         assert len(model_first) == len(model_rerun) == 1
         assert model_rerun[0].event_id != model_first[0].event_id
         assert UUID(model_first[0].event_id).version == 5
@@ -554,10 +570,11 @@ async def test_a_first_voice_call_is_charged_once_by_its_minutes(
     assert event.properties == {
         "source": "simulate",
         "source_id": str(call_execution.id),
+        "workspace_id": str(call_execution.test_execution.run_test.workspace_id),
         "duration_seconds": 120,
         "billable_seconds": 120.0,
     }
-    if is_voice_per_minute_retired(str(organization.id)):
+    if _voice_minutes_are_retired(organization):
         (model_event,) = model_events
         assert model_event.org_id == str(organization.id)
         assert UUID(model_event.event_id).version == 5
@@ -633,7 +650,7 @@ async def test_a_call_cost_whose_workflow_run_is_unknown_is_still_charged(
         assert event.event_type == APICallTypeChoices.VOICE_CALL.value
         assert event.amount == 2
     model_again = _by_type(again, _VOICE_MODEL_EVENT)
-    if is_voice_per_minute_retired(str(organization.id)):
+    if _voice_minutes_are_retired(organization):
         (model_event,) = model_again
         assert UUID(model_event.event_id).version == 5
         assert model_event.amount > 0

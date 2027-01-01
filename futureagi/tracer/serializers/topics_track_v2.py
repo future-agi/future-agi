@@ -65,6 +65,9 @@ class TopicTrackedQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     # The Insights report (its config) whose categories were tracked.
     config_id = serializers.UUIDField()
+    # The Topics lens the report's categories go to: with it, the categories
+    # an active topic of that lens already counts by name come back too.
+    lens = serializers.CharField(required=False, max_length=64)
 
 
 class TopicTrackedItemSerializer(serializers.Serializer):
@@ -78,8 +81,21 @@ class TopicTrackedItemSerializer(serializers.Serializer):
     sorting = serializers.BooleanField()
 
 
+class TopicTrackedMatchSerializer(serializers.Serializer):
+    """A category of the report that an active topic already counts under
+    the same name: the row's menu opens that topic instead of adding it."""
+
+    category_id = serializers.CharField()
+    topic_id = serializers.UUIDField()
+    name = serializers.CharField()
+    lens = serializers.CharField()
+    reason = serializers.ChoiceField(choices=["same_name"])
+
+
 class TopicTrackedResultSerializer(serializers.Serializer):
     tracked = TopicTrackedItemSerializer(many=True)
+    # Only with a lens asked for; categories already tracked are left out.
+    matches = TopicTrackedMatchSerializer(many=True, required=False)
 
 
 class TopicTrackedResponseSerializer(serializers.Serializer):

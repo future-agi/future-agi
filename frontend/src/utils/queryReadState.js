@@ -4,6 +4,7 @@ import {
   AGGREGATION_POLL_MAX_ATTEMPTS as CONFIGURED_AGGREGATION_POLL_MAX_ATTEMPTS,
   AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES as CONFIGURED_AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES,
   AGGREGATION_POLL_MAX_DELAY_MS,
+  AGGREGATION_POLL_MAX_QUEUED_WINDOWS as CONFIGURED_AGGREGATION_POLL_MAX_QUEUED_WINDOWS,
   AGGREGATION_POLL_TIMEOUT_MS as CONFIGURED_AGGREGATION_POLL_TIMEOUT_MS,
   AGGREGATION_REQUEST_TIMEOUT_MS as CONFIGURED_AGGREGATION_REQUEST_TIMEOUT_MS,
 } from "src/config/runtime_limits";
@@ -32,6 +33,16 @@ export const ATTRIBUTE_LOOKUP_UNAVAILABLE_MESSAGE =
 
 export const QUERY_FAILED_RETRY_MESSAGE =
   "We couldn't load this data. Please retry in a moment.";
+
+// A chart or Agent graph of a topic with more sessions than it can show is
+// refused: a retry cannot help, a shorter time range can.
+const TOPIC_TOO_LARGE_CODE = "topic_too_large";
+
+/** The server's words for a chart it refuses for good; null for any other error. */
+export const getChartRefusalMessage = (error) => {
+  const body = error?.response?.data ?? error;
+  return body?.code === TOPIC_TOO_LARGE_CODE ? body.message || null : null;
+};
 
 export const AGGREGATION_PREPARING_MESSAGE = "Loading results…";
 
@@ -295,6 +306,7 @@ export function getAggregationRefreshState(payload) {
     refreshFailed: candidates.some(
       (candidate) => candidate?.query_refresh_failed === true,
     ),
+    isQueued: candidates.some((candidate) => candidate?.query_queued === true),
   };
 }
 
@@ -307,6 +319,8 @@ export const AGGREGATION_POLL_TIMEOUT_MS =
   CONFIGURED_AGGREGATION_POLL_TIMEOUT_MS;
 export const AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES =
   CONFIGURED_AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES;
+export const AGGREGATION_POLL_MAX_QUEUED_WINDOWS =
+  CONFIGURED_AGGREGATION_POLL_MAX_QUEUED_WINDOWS;
 // The transport ceiling is independently configurable so deployments can
 // leave measured response headroom above their server-side analytics wall.
 export const AGGREGATION_REQUEST_TIMEOUT_MS =
@@ -463,6 +477,10 @@ export function createAggregationPollController({
   let active = false;
   let exhausted = false;
   let terminationReason = null;
+  // The server said this read is waiting for an admission slot during the
+  // current window; such a window may be extended a bounded number of times.
+  let queuedInWindow = false;
+  let queuedExtensions = 0;
 
   const reset = () => {
     attempt = 0;
@@ -471,6 +489,8 @@ export function createAggregationPollController({
     active = false;
     exhausted = false;
     terminationReason = null;
+    queuedInWindow = false;
+    queuedExtensions = 0;
   };
 
   const start = () => {
@@ -481,6 +501,8 @@ export function createAggregationPollController({
       attempt = 0;
       startedAt = now();
       consecutiveFailures = 0;
+      queuedInWindow = false;
+      queuedExtensions = 0;
     }
     active = true;
     return true;
@@ -492,6 +514,12 @@ export function createAggregationPollController({
     consecutiveFailures = 0;
     active = false;
     terminationReason = null;
+    queuedInWindow = false;
+    queuedExtensions = 0;
+  };
+
+  const noteQueued = () => {
+    queuedInWindow = true;
   };
 
   const exhaust = (reason = "terminated") => {
@@ -512,6 +540,22 @@ export function createAggregationPollController({
     return Math.floor(Math.min(actionRemaining, finiteCap));
   };
 
+  // A window that ends while the server still reports the read as queued for
+  // an admission slot gets one more window instead of pausing.
+  const exhaustOrExtendQueuedWindow = (currentTime) => {
+    if (
+      !queuedInWindow ||
+      queuedExtensions >= AGGREGATION_POLL_MAX_QUEUED_WINDOWS
+    ) {
+      return exhaust("poll_budget");
+    }
+    queuedExtensions += 1;
+    attempt = 0;
+    startedAt = currentTime;
+    queuedInWindow = false;
+    return getAggregationPollDelay(0);
+  };
+
   const nextDelay = () => {
     if (!active) return false;
     const currentTime = now();
@@ -522,7 +566,7 @@ export function createAggregationPollController({
         now: currentTime,
       })
     ) {
-      return exhaust("poll_budget");
+      return exhaustOrExtendQueuedWindow(currentTime);
     }
 
     const delay = getAggregationPollDelay(attempt);
@@ -530,7 +574,7 @@ export function createAggregationPollController({
     // ceiling.  The server-owned job remains intact and an explicit refresh
     // can start a fresh bounded observation window.
     if (currentTime + delay - startedAt >= AGGREGATION_POLL_TIMEOUT_MS) {
-      return exhaust("poll_budget");
+      return exhaustOrExtendQueuedWindow(currentTime);
     }
     return delay;
   };
@@ -562,6 +606,7 @@ export function createAggregationPollController({
     stop,
     terminate: exhaust,
     nextDelay,
+    noteQueued,
     remainingMs,
     recordAttempt,
     recordSuccess,
@@ -576,6 +621,8 @@ export function createAggregationPollController({
       active,
       exhausted,
       terminationReason,
+      queuedInWindow,
+      queuedExtensions,
     }),
   };
 }

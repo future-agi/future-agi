@@ -1,0 +1,115 @@
+schema: connector-manifest/v1#provider
+app: acerdp
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://acerdp.io/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your AceRDP.io account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://acerdp.io
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://acerdp.io/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-AceRDP-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "server.ready"
+      description: "A new server is set up and running."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-AceRDP-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+    - event: "alert.disk"
+      description: "A disk is almost full."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-AceRDP-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+    - event: "payment.received"
+      description: "A top-up arrived."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-AceRDP-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://acerdp.io/llms-full.txt", fetchedAt: 2026-12-31 }

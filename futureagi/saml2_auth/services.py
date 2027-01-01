@@ -16,6 +16,7 @@ from xml.etree import ElementTree
 import structlog
 from django.conf import settings
 from django.db import connection, models, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from accounts.authentication import generate_encrypted_message
@@ -30,6 +31,10 @@ if TYPE_CHECKING:
     from saml2_auth.models import SAMLMetadataModel
 
 security_logger = structlog.get_logger("saml2_auth.security")
+
+# Starts the relay key of an attempt whose page redeems a one-time code. "." is
+# never in secrets.token_urlsafe output, so no other relay key can start this way.
+CODE_RELAY_PREFIX = "c."
 
 
 class SamlDenied(Exception):
@@ -323,8 +328,23 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
     return stale
 
 
+def attempt_redeems_code(attempt: Any) -> bool:
+    """Whether the page that started ``attempt`` redeems a one-time code.
+
+    Read from the stored attempt. A RelayState changed on the way names no
+    attempt, so it is refused before this is asked.
+    """
+
+    return bool(attempt.relay_key.startswith(CODE_RELAY_PREFIX))
+
+
 def admit_attempt(
-    *, user: User, idp: SAMLMetadataModel, binder: str, next_path: str
+    *,
+    user: User,
+    idp: SAMLMetadataModel,
+    binder: str,
+    next_path: str,
+    redeems_code: bool = False,
 ) -> Any:
     """TX-I: bound, per-user admission for a new login attempt."""
 
@@ -336,7 +356,7 @@ def admit_attempt(
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtext(%s))",
-                [f"saml_attempt:{user.id}"],
+                ["saml_attempt_capacity"],
             )
         _delete_limited(SamlResponseCandidate, "expires_at__lt", now)
         _delete_limited(SamlLoginAttempt, "expires_at__lt", retention_cutoff)
@@ -348,14 +368,24 @@ def admit_attempt(
         window = SamlLoginAttempt.objects.filter(
             user_hint=user,
             created_at__gt=now - timedelta(seconds=settings.SAML_ATTEMPT_TTL_SECONDS),
-        ).order_by("created_at")
+        ).order_by("created_at", "id")
         excess = window.count() - settings.SAML_MAX_ATTEMPTS_PER_USER_PER_TTL + 1
         if excess > 0:
-            SamlLoginAttempt.objects.filter(
-                id__in=list(window.values_list("id", flat=True)[:excess])
-            ).delete()
+            no_candidates = ~Exists(
+                SamlResponseCandidate.objects.filter(attempt_id=OuterRef("pk"))
+            )
+            evict_ids = list(
+                window.filter(no_candidates)
+                .select_for_update(skip_locked=True)
+                .values_list("id", flat=True)[:excess]
+            )
+            if evict_ids:
+                SamlLoginAttempt.objects.filter(
+                    no_candidates, id__in=evict_ids
+                ).delete()
         return SamlLoginAttempt.objects.create(
-            relay_key=secrets.token_urlsafe(32),
+            relay_key=(CODE_RELAY_PREFIX if redeems_code else "")
+            + secrets.token_urlsafe(32),
             request_id=f"pending-{secrets.token_urlsafe(32)}",
             idp=idp,
             organization_id=idp.organization_id,
@@ -394,6 +424,11 @@ def store_candidate(*, attempt: Any, payload: bytes) -> Any:
             or locked_attempt.expires_at <= now
         ):
             raise SamlDenied("attempt_unavailable")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                ["saml_candidate_capacity"],
+            )
         _delete_limited(SamlResponseCandidate, "expires_at__lt", now)
         live_candidates = SamlResponseCandidate.objects.filter(expires_at__gt=now)
         candidate_rows = live_candidates.count()
@@ -587,11 +622,42 @@ def _tx_b_barrier(stage: str) -> None:
         )
 
 
-def _delete_limited(model: Any, lookup: str, before: datetime) -> None:
+def delete_expired_batch(model: Any, before: datetime, limit: int) -> int:
+    """Delete up to ``limit`` unlocked expired rows inside the active transaction.
+
+    For ``SamlLoginAttempt``, skips any attempt that still has an attached
+    ``SamlResponseCandidate`` and re-checks that predicate at delete time so
+    cleanup never cascade-deletes stored SAML responses.
+    """
+    from saml2_auth.models import SamlLoginAttempt, SamlResponseCandidate
+
+    filters: dict[str, Any] = {"expires_at__lt": before}
+    if model is SamlLoginAttempt:
+        no_candidates = ~Exists(
+            SamlResponseCandidate.objects.filter(attempt_id=OuterRef("pk"))
+        )
+        ids = list(
+            model.objects.select_for_update(skip_locked=True)
+            .filter(no_candidates, **filters)
+            .order_by("expires_at", "id")
+            .values_list("id", flat=True)[:limit]
+        )
+        if not ids:
+            return 0
+        count, _ = model.objects.filter(no_candidates, id__in=ids, **filters).delete()
+        return int(count)
+
     ids = list(
-        model.objects.filter(**{lookup: before})
-        .order_by("expires_at")
-        .values_list("id", flat=True)[: settings.SAML_INLINE_CLEANUP_ROWS]
+        model.objects.select_for_update(skip_locked=True)
+        .filter(**filters)
+        .order_by("expires_at", "id")
+        .values_list("id", flat=True)[:limit]
     )
-    if ids:
-        model.objects.filter(id__in=ids).delete()
+    if not ids:
+        return 0
+    count, _ = model.objects.filter(id__in=ids, **filters).delete()
+    return int(count)
+
+
+def _delete_limited(model: Any, lookup: str, before: datetime) -> None:
+    delete_expired_batch(model, before, settings.SAML_INLINE_CLEANUP_ROWS)

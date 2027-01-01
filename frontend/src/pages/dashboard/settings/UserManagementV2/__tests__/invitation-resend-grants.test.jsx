@@ -10,6 +10,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import AllActionForm from "../AllActionForm";
+// The backend test of the real address sends these bodies (test_renew_invitation.py).
+import renewBodies from "../../../../../../../futureagi/accounts/tests/fixtures/renew_invitation_bodies.json";
 
 // Keep react-hook-form real: these cases exercise reset, workspace edits and
 // handleSubmit. Only presentation, deployment, data loading and HTTP are mocked.
@@ -34,9 +36,12 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => fixture.queryClient,
-  useMutation: ({ mutationFn }) => ({
+  useMutation: ({ mutationFn, onError, onSuccess }) => ({
     mutate: (data) => {
-      void mutationFn(data);
+      mutationFn(data).then(
+        (answer) => onSuccess?.(answer, data),
+        (error) => onError?.(error),
+      );
     },
     isPending: false,
   }),
@@ -53,7 +58,10 @@ vi.mock("src/auth/hooks", () => ({
 vi.mock("../UserManagementStore", () => ({
   useUserManagementStore: () => ({ usersList: [] }),
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: fixture.snackbar }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: fixture.snackbar,
+  closeSnackbar: vi.fn(),
+}));
 vi.mock("src/utils/Mixpanel", () => ({
   Events: {},
   PropertyName: {},
@@ -263,6 +271,81 @@ describe("Invitation resend workspace grants", () => {
       else expect(payload).not.toHaveProperty("send_email");
     },
   );
+
+  it.each([
+    ["unchanged", () => {}],
+    [
+      "another workspace role",
+      () =>
+        fireEvent.change(screen.getByLabelText("Workspace B role"), {
+          target: { value: "3" },
+        }),
+    ],
+    ["one workspace less", () => selectWorkspaces([B])],
+  ])(
+    "sends the body that the server is tested with: %s",
+    async (name, change) => {
+      fixture.isOSS = true;
+      mount();
+      change();
+      expect(await submittedPayload()).toEqual(renewBodies[name]);
+    },
+  );
+
+  it.each([
+    [
+      { result: "You can only resend invites for workspaces you manage." },
+      "You can only resend invites for workspaces you manage.",
+    ],
+    [
+      { result: "send_email: Unknown field.", attr: "send_email" },
+      "The server did not accept this change of the invitation. It may be older than this page.",
+    ],
+    [{}, "Failed to resend invite"],
+  ])("tells a refusal in a sentence: %o", async (error, words) => {
+    fixture.post.mockRejectedValueOnce(error);
+    mount();
+    await submittedPayload();
+    await waitFor(() =>
+      expect(fixture.snackbar).toHaveBeenCalledWith(words, {
+        variant: "error",
+      }),
+    );
+  });
+
+  it("offers the email when the server has no link for the person", async () => {
+    fixture.isOSS = true;
+    const message = "There is no link to copy for this person.";
+    fixture.post.mockResolvedValueOnce({
+      data: { result: { message, can_send_email: true } },
+    });
+    mount();
+    await submittedPayload();
+    await waitFor(() => expect(fixture.snackbar).toHaveBeenCalled());
+    const [said, { action }] = fixture.snackbar.mock.calls[0];
+    expect(said).toBe(message);
+
+    cleanup();
+    render(action("note"));
+    fireEvent.click(screen.getByRole("button", { name: "Send the email" }));
+    expect(fixture.post.mock.calls[1]).toEqual([
+      "/synthetic/invite/resend",
+      { invite_id: invitation.id },
+    ]);
+    await waitFor(() =>
+      expect(fixture.snackbar).toHaveBeenLastCalledWith("Email sent.", {
+        variant: "success",
+      }),
+    );
+  });
+
+  it("offers no email when there is a link", async () => {
+    fixture.isOSS = true;
+    mount();
+    await submittedPayload();
+    await waitFor(() => expect(fixture.snackbar).toHaveBeenCalled());
+    expect(fixture.snackbar.mock.calls[0][1]).toEqual({ variant: "success" });
+  });
 
   it("initializes individual roles and changes only the edited workspace", async () => {
     mount();

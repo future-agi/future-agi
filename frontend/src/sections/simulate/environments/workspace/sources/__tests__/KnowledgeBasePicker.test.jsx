@@ -27,6 +27,12 @@ describe("KnowledgeBasePicker", () => {
         { id: "kb-c", name: "Tickets", status: "Processing" },
         { id: "kb-d", name: "Broken", status: "Failed" },
         { id: "kb-e", name: "Leaving", status: "Deleting" },
+        {
+          id: "kb-f",
+          name: "Later",
+          status: "NotStarted",
+          files_uploaded: 0,
+        },
       ]),
     );
     axios.post.mockResolvedValue(
@@ -55,6 +61,9 @@ describe("KnowledgeBasePicker", () => {
     expect(screen.queryByText("Broken")).toBeNull();
     expect(screen.queryByText("Leaving")).toBeNull();
     expect(screen.getByRole("button", { name: /Tickets/ })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Later.*No files yet/ }),
+    ).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: /Orders/ }));
     await screen.findByText("orders.csv");

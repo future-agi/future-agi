@@ -12,8 +12,10 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
-from tracer.models.sql_query import SQLExecution
+from tracer.models.sql_query import SavedSQLQuery, SQLExecution
 from tracer.sql_workbench import service
 from tracer.sql_workbench.access import AccessDenied, Actor, authorize
 
@@ -2107,3 +2109,280 @@ def test_rename_patch_keeps_omitted_settings_and_shared_widget_runnable(
     assert after.status_code == 202, after.data
     job = SQLExecution.objects.get(id=after.data["id"])
     assert job.end - job.start == timedelta(hours=168)
+
+
+def _add_org_member(org_id, workspace_id, label: str) -> Actor:
+    user = User(
+        id=uuid4(),
+        email=f"{label}-{uuid4()}@example.test",
+        name=label,
+        organization_id=org_id,
+    )
+    User.objects.bulk_create([user])
+    om = OrganizationMembership(id=uuid4(), user=user, organization_id=org_id, level=3)
+    OrganizationMembership.no_workspace_objects.bulk_create([om])
+    wm = WorkspaceMembership(
+        id=uuid4(),
+        user=user,
+        workspace_id=workspace_id,
+        level=3,
+        organization_membership=om,
+    )
+    WorkspaceMembership.no_workspace_objects.bulk_create([wm])
+    return Actor(user.id, org_id, workspace_id)
+
+
+def test_slot_admission_messages_and_configurable_org_cap(
+    tenants, settings, django_capture_on_commit_callbacks
+):
+    (actor, project, _), _ = tenants
+    peer = _add_org_member(actor.organization_id, actor.workspace_id, "sql-peer")
+    third = _add_org_member(actor.organization_id, actor.workspace_id, "sql-third")
+
+    create_job(actor, project, state="running")
+    with (
+        patch("tracer.sql_workbench.service.connection_config"),
+        patch("tracer.sql_workbench.tasks.execute_sql.apply_async"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with pytest.raises(
+            service.AdmissionFull, match="You already have a query running"
+        ) as own_exc:
+            _submit(actor, project)
+        assert own_exc.value.code == "sql_slot_busy"
+
+        create_job(peer, project, state="running")
+        with pytest.raises(
+            service.AdmissionFull,
+            match="Your organization is already running its maximum number of queries",
+        ) as org_exc:
+            _submit(third, project)
+        assert org_exc.value.code == "sql_slot_busy"
+
+        settings.SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES = 3
+        _submit(third, project)
+
+
+# A member who left the organization keeps their saved queries; workspace and
+# organization admins can clean up the project-shared ones.
+LEFT_BEHIND_SQL = "SELECT * FROM spans"
+CLEANED = {"name": "cleaned", "sql": "SELECT count() FROM spans"}
+
+
+def _left_behind(owner, project, visibility="project"):
+    return service.save_query(
+        owner,
+        project_id=project.id,
+        name="left behind",
+        sql=LEFT_BEHIND_SQL,
+        visibility=visibility,
+        chart={},
+        window_hours=24,
+    )
+
+
+def _remove(member):
+    for model in (OrganizationMembership, WorkspaceMembership):
+        model.no_workspace_objects.filter(user_id=member.user_id).update(
+            is_active=False
+        )
+
+
+def _workspace_admin_seat(member):
+    WorkspaceMembership.no_workspace_objects.filter(user_id=member.user_id).update(
+        level=Level.WORKSPACE_ADMIN, role=OrganizationRoles.WORKSPACE_ADMIN
+    )
+
+
+def _flags(actor, project):
+    return [
+        (row.is_owner, row.can_manage)
+        for row in service.saved_queries(actor, project.id)
+    ]
+
+
+@pytest.mark.parametrize("org_level", [Level.OWNER, Level.ADMIN])
+def test_org_admin_edits_and_deletes_removed_members_shared_query(tenants, org_level):
+    (owner, project, _), _ = tenants
+    saved = _left_behind(owner, project)
+    _remove(owner)
+    admin, _ = _colleague(owner, level=org_level)
+    assert _flags(admin, project) == [(False, True)]
+    updated = service.update_saved(admin, saved.id, project_id=project.id, **CLEANED)
+    assert (updated.name, updated.sql) == (CLEANED["name"], CLEANED["sql"])
+    service.delete_saved(admin, project.id, saved.id)
+    with pytest.raises(AccessDenied, match="Saved query not available."):
+        service.saved_query(admin, project.id, saved.id)
+
+
+def test_admin_cannot_take_a_shared_query_private(tenants):
+    (owner, project, _), _ = tenants
+    saved = _left_behind(owner, project)
+    _remove(owner)
+    admin, _ = _colleague(owner, level=Level.ADMIN)
+    with pytest.raises(
+        AccessDenied, match="Only the query owner can change who can open it."
+    ):
+        service.update_saved(
+            admin, saved.id, project_id=project.id, visibility="private", **CLEANED
+        )
+    saved.refresh_from_db()
+    assert (saved.name, saved.sql, saved.visibility) == (
+        "left behind",
+        LEFT_BEHIND_SQL,
+        "project",
+    )
+
+
+def test_plain_member_cannot_edit_or_delete_anothers_shared_query(tenants):
+    (owner, project, _), _ = tenants
+    saved = _left_behind(owner, project)
+    _remove(owner)
+    member, _ = _colleague(owner)
+    assert _flags(member, project) == [(False, False)]
+    with pytest.raises(
+        AccessDenied,
+        match="Only the query owner or a workspace admin can edit it. "
+        "Save a copy instead.",
+    ):
+        service.update_saved(member, saved.id, project_id=project.id, **CLEANED)
+    with pytest.raises(
+        AccessDenied, match="Only the query owner or a workspace admin can delete it."
+    ):
+        service.delete_saved(member, project.id, saved.id)
+    saved.refresh_from_db()
+    assert (saved.name, saved.deleted) == ("left behind", False)
+
+
+def test_admin_cannot_see_or_touch_a_removed_members_private_query(tenants):
+    (owner, project, _), _ = tenants
+    private = _left_behind(owner, project, visibility="private")
+    _remove(owner)
+    admin, _ = _colleague(owner, level=Level.ADMIN)
+    assert _flags(admin, project) == []
+    for call in (
+        lambda: service.saved_query(admin, project.id, private.id),
+        lambda: service.update_saved(
+            admin, private.id, project_id=project.id, **CLEANED
+        ),
+        lambda: service.delete_saved(admin, project.id, private.id),
+    ):
+        with pytest.raises(AccessDenied, match="Saved query not available."):
+            call()
+    assert SavedSQLQuery.no_workspace_objects.filter(id=private.id).exists()
+
+
+def test_member_with_workspace_admin_seat_manages_shared_queries(tenants):
+    (owner, project, _), _ = tenants
+    saved = _left_behind(owner, project)
+    _remove(owner)
+    member, _ = _colleague(owner)
+    _workspace_admin_seat(member)
+    assert _flags(member, project) == [(False, True)]
+    service.delete_saved(member, project.id, saved.id)
+    assert not SavedSQLQuery.no_workspace_objects.filter(id=saved.id).exists()
+
+
+def test_member_with_org_admin_role_text_seat_cannot_manage_shared_queries(tenants):
+    (owner, project, _), _ = tenants
+    saved = _left_behind(owner, project)
+    member, _ = _colleague(owner)
+    WorkspaceMembership.no_workspace_objects.filter(user_id=member.user_id).update(
+        level=Level.WORKSPACE_ADMIN, role=OrganizationRoles.ADMIN
+    )
+    assert _flags(member, project) == [(False, False)]
+    with pytest.raises(AccessDenied):
+        service.update_saved(member, saved.id, project_id=project.id, **CLEANED)
+    with pytest.raises(AccessDenied):
+        service.delete_saved(member, project.id, saved.id)
+    saved.refresh_from_db()
+    assert (saved.name, saved.deleted) == ("left behind", False)
+
+
+def test_org_viewer_with_stale_workspace_admin_seat_cannot_manage(tenants):
+    (owner, project, _), _ = tenants
+    saved = _left_behind(owner, project)
+    _remove(owner)
+    viewer, _ = _colleague(owner, level=Level.VIEWER)
+    _workspace_admin_seat(viewer)
+    assert _flags(viewer, project) == [(False, False)]
+    with pytest.raises(AccessDenied):
+        service.delete_saved(viewer, project.id, saved.id)
+    assert SavedSQLQuery.no_workspace_objects.filter(id=saved.id).exists()
+
+
+def test_viewer_owner_sees_own_query_but_cannot_manage_it(tenants):
+    (owner, project, _), _ = tenants
+    _left_behind(owner, project, visibility="private")
+    OrganizationMembership.no_workspace_objects.filter(user_id=owner.user_id).update(
+        level=Level.VIEWER
+    )
+    assert _flags(owner, project) == [(True, False)]
+
+
+def test_saved_query_api_reports_management_and_lets_an_admin_clean_up(tenants):
+    from tracer.views.sql_query import SavedSQLQueryViewSet
+
+    (owner, project, owner_user), _ = tenants
+    admin, admin_user = _colleague(owner, level=Level.ADMIN)
+    member, member_user = _colleague(owner)
+    created = SavedSQLQueryViewSet.as_view({"post": "create"})(
+        api_request(
+            owner,
+            owner_user,
+            "post",
+            "/tracer/saved-sql-query/",
+            {
+                "project_id": str(project.id),
+                "name": "left behind",
+                "sql": LEFT_BEHIND_SQL,
+                "visibility": "project",
+            },
+        )
+    )
+    assert created.status_code == 201, created.data
+    assert (created.data["is_owner"], created.data["can_manage"]) == (True, True)
+    saved_id = str(created.data["id"])
+    listing = SavedSQLQueryViewSet.as_view({"get": "list"})
+
+    def listed(actor, user):
+        response = listing(
+            api_request(
+                actor,
+                user,
+                "get",
+                "/tracer/saved-sql-query/",
+                {"project_id": str(project.id)},
+            )
+        )
+        assert response.status_code == 200, response.data
+        return [
+            (item["is_owner"], item["can_manage"]) for item in response.data["items"]
+        ]
+
+    assert listed(owner, owner_user) == [(True, True)]
+    _remove(owner)
+    assert listed(admin, admin_user) == [(False, True)]
+    path = f"/tracer/saved-sql-query/{saved_id}/"
+    update = SavedSQLQueryViewSet.as_view({"patch": "partial_update"})
+    body = {"project_id": str(project.id), **CLEANED}
+    refused = update(
+        api_request(
+            admin, admin_user, "patch", path, {**body, "visibility": "private"}
+        ),
+        pk=saved_id,
+    )
+    assert refused.status_code == 403
+    response = update(api_request(admin, admin_user, "patch", path, body), pk=saved_id)
+    assert response.status_code == 200, response.data
+    assert (response.data["is_owner"], response.data["can_manage"]) == (False, True)
+    assert response.data["visibility"] == "project"
+    destroy = SavedSQLQueryViewSet.as_view({"delete": "destroy"})
+    scoped = f"{path}?project_id={project.id}"
+    denied = destroy(
+        api_request(member, member_user, "delete", scoped, {}), pk=saved_id
+    )
+    assert denied.status_code == 403
+    done = destroy(api_request(admin, admin_user, "delete", scoped, {}), pk=saved_id)
+    assert done.status_code == 204
+    assert not SavedSQLQuery.no_workspace_objects.filter(id=saved_id).exists()

@@ -14,6 +14,7 @@ Run with: pytest model_hub/tests/test_experiment_api.py -v
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -55,10 +56,14 @@ from model_hub.models.experiments import (
     PendingRowTask,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
+from model_hub.services import experiment_target_admission as target_admission
 from model_hub.services.experiment_agent_versions import (
     AgentVersionUnavailable,
     resolve_agent_version,
 )
+from model_hub.services.experiment_schedules import start_scheduled_run
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -2073,7 +2078,7 @@ class TestAddExperimentEvalView:
     @pytest.mark.parametrize(
         "state", [StatusType.RUNNING.value, StatusType.QUEUED.value]
     )
-    def test_add_and_run_eval_is_refused_while_a_run_is_going(
+    def test_add_and_run_eval_is_scored_after_the_run_that_is_going(
         self,
         state,
         auth_client,
@@ -2084,13 +2089,17 @@ class TestAddExperimentEvalView:
         eval_template,
     ):
         """Running the new evaluation would restart the experiment's workflow
-        and stop the run that is going, so nothing is saved or started."""
+        and stop the run that is going, so it is saved and waits for that run."""
         exp = self._snapshot_experiment(
             organization, workspace, dataset, output_column, state
         )
         with (
             patch("model_hub.views.experiments.ExperimentRunner") as runner,
             patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+            patch(
+                "tfc.temporal.experiments.start_wait_then_rerun_workflow",
+                return_value="wf-waiting",
+            ) as wait,
         ):
             resp = auth_client.post(
                 f"/model-hub/experiments/{exp.id}/add-eval/",
@@ -2103,13 +2112,16 @@ class TestAddExperimentEvalView:
                 format="json",
             )
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
-        assert "still running" in str(resp.data)
+        assert resp.status_code == status.HTTP_200_OK, resp.data
         start.assert_not_called()
         runner.assert_not_called()
-        assert not UserEvalMetric.objects.filter(
+        metric = UserEvalMetric.objects.get(
             name="eval-added-while-running", source_id=str(exp.id)
-        ).exists()
+        )
+        assert resp.data["result"]["eval_id"] == str(metric.id)
+        assert wait.call_args.kwargs["request"]["user_eval_metric_ids"] == [
+            str(metric.id)
+        ]
         exp.refresh_from_db()
         assert exp.status == state
 
@@ -2670,6 +2682,58 @@ class TestExperimentComparisonWeights:
         assert comparison.completion_tokens_weight == 1
         assert comparison.total_tokens_weight == 1
         assert comparison.response_time_weight == 1
+
+    def test_a_cost_that_was_not_measured_does_not_win(self, experiment):
+        """The reference column and a variant without an answer have no tokens."""
+        from model_hub.views.experiments import rank_and_persist_comparisons
+
+        def row(name, tokens, seconds, score):
+            return {
+                "dataset_id": name,
+                "avg_completion_tokens": tokens,
+                "avg_total_tokens": tokens * 3,
+                "avg_response_time": seconds,
+                "avg_score": score,
+            }
+
+        metrics = [
+            row("cheap", 10, 1.0, 9),
+            row("dear", 40, 4.0, 8),
+            row("reference", 0, 0, None),
+            row("failed", 0, 0, 1),
+        ]
+        rank_and_persist_comparisons(str(experiment.id), metrics, {}, persist=False)
+
+        by_name = {m["dataset_id"]: m for m in metrics}
+        costs = ("completion_tokens", "total_tokens", "response_time")
+        for name, points in {
+            "cheap": 10,
+            "dear": 0,
+            "reference": 0,
+            "failed": 0,
+        }.items():
+            scores = by_name[name]["normalized_scores"]
+            assert [scores[key] for key in costs] == [points] * 3, name
+        assert by_name["cheap"]["rank"] == 1
+        assert by_name["dear"]["rank"] == 2
+
+    def test_costs_nobody_measured_change_no_rank(self, experiment):
+        from model_hub.views.experiments import rank_and_persist_comparisons
+
+        metrics = [
+            {
+                "dataset_id": name,
+                "avg_completion_tokens": 0,
+                "avg_total_tokens": 0,
+                "avg_response_time": None,
+                "avg_score": score,
+            }
+            for name, score in (("low", 2), ("high", 9))
+        ]
+        rank_and_persist_comparisons(str(experiment.id), metrics, {}, persist=False)
+
+        assert {m["dataset_id"]: m["rank"] for m in metrics} == {"high": 1, "low": 2}
+        assert {m["normalized_scores"]["response_time"] for m in metrics} == {5.0}
 
 
 # ==================== RunAdditionalEvaluationsView Tests ====================
@@ -4243,6 +4307,115 @@ class TestExperimentReferencedObjectsOrganizationScope:
         Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
         with pytest.raises(AgentVersionUnavailable):
             resolve_agent_version(dataset.id, *pair)
+
+    # ---- agent re-runs after the experiment's creator left ----
+
+    @pytest.fixture
+    def departed_creator_experiment(
+        self, snapshot_experiment, organization, user, own_graph_version
+    ):
+        """An owner re-runs an experiment whose creator's membership is off."""
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.OWNER, level=Level.OWNER)
+        creator = User.objects.create_user(
+            email="departed-creator@example.com",
+            password="testpassword123",
+            name="Departed Creator",
+            organization=organization,
+        )
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=creator, organization=organization, defaults={"is_active": False}
+        )
+        snapshot_experiment.user = creator
+        snapshot_experiment.save(update_fields=["user"])
+        return snapshot_experiment
+
+    @staticmethod
+    def _rerun_v2(auth_client, experiment):
+        with patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-test",
+        ) as start:
+            response = auth_client.post(
+                "/model-hub/experiments/v2/re-run/",
+                {"experiment_ids": [str(experiment.id)]},
+                format="json",
+            )
+        return response, start
+
+    def test_v2_agent_rerun_checks_the_person_who_asks(
+        self, auth_client, departed_creator_experiment, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        config = self._stored_agent_config(experiment, own_graph_version)
+
+        response, start = self._rerun_v2(auth_client, experiment)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        start.assert_called_once()
+        assert start.call_args.kwargs["experiment_id"] == str(experiment.id)
+
+        # Neither the workflow start nor the worker has a request to check.
+        target_admission.ensure_v2_run_admitted(str(experiment.id))
+        admitted = target_admission.ensure_agent_worker_admitted(
+            experiment_id=str(experiment.id),
+            dataset_id=str(experiment.snapshot_dataset_id),
+            experiment_agent_config_id=str(config.id),
+            graph_version_id=str(own_graph_version.id),
+        )
+        assert admitted.pk == config.pk
+
+    def test_v2_agent_rerun_refuses_an_agent_of_another_workspace(
+        self,
+        auth_client,
+        departed_creator_experiment,
+        organization,
+        user,
+        sibling_workspace,
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(
+            experiment,
+            self._graph_version(organization, sibling_workspace, user, "Sibling Agent"),
+        )
+
+        response, start = self._rerun_v2(auth_client, experiment)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        start.assert_not_called()
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.ensure_v2_run_admitted(str(experiment.id))
+
+    def test_agent_run_needs_a_live_workspace_and_a_person_with_access(
+        self, departed_creator_experiment, organization, workspace, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(experiment, own_graph_version)
+        request = SimpleNamespace(
+            user=experiment.user, organization=organization, workspace=workspace
+        )
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.experiments_admitted([str(experiment.id)], request=request)
+
+        Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.ensure_v2_run_admitted(str(experiment.id))
+
+    def test_scheduled_agent_run_still_needs_its_creator(
+        self, departed_creator_experiment, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(experiment, own_graph_version)
+        with (
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+            pytest.raises(target_admission.AgentTargetNotQualified),
+        ):
+            start_scheduled_run(experiment, "sched-test")
+
+        start.assert_not_called()
+        experiment.refresh_from_db()
+        assert experiment.status == StatusType.COMPLETED.value
 
 
 @pytest.mark.django_db

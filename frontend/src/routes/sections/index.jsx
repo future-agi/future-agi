@@ -1,5 +1,6 @@
 import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
+import { setApiErrorPageRoutes } from "src/utils/apiErrorEvent";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useLocation, useRoutes } from "react-router-dom";
@@ -256,11 +257,24 @@ export default function Router() {
     return undefined;
   }, [isDeploymentModeLoading, routes]);
 
+  // API error events name the page by the committed tree's route templates.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return setApiErrorPageRoutes(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
+
   // Wait for deployment-mode resolution before rendering routes that depend on
   // cloud/OSS route registration (billing/pricing, root redirect, OSS setup).
   // Login is deliberately unguarded by OssSetupGuard and already handles
   // provisional deployment mode safely, so it paints without waiting on the API.
-  if (isDeploymentModeLoading && location.pathname !== paths.auth.jwt.login) {
+  // Sign-up waits in OssSetupGuard. Held here, the page would be taken away and
+  // mounted anew at every failed answer, and would ask again each time.
+  if (
+    isDeploymentModeLoading &&
+    location.pathname !== paths.auth.jwt.login &&
+    location.pathname !== paths.auth.jwt.register &&
+    location.pathname.replace(/\/+$/, "") !== "/auth/jwt/unlock-account"
+  ) {
     return <SplashScreen />;
   }
 

@@ -373,6 +373,14 @@ describe("OrgConfigSection", () => {
     ).toBeInTheDocument();
   });
 
+  it("gives the history the config in use, also right after an activation", () => {
+    render(<OrgConfigSection />);
+    expect(history.props.activeConfig).toBe(org.data);
+    const activated = { ...DEMO, id: "cfg-3", version: 3 };
+    act(() => history.props.onActivated(activated));
+    expect(history.props.activeConfig).toBe(activated);
+  });
+
   it("offers to create a config when the org uses the defaults", () => {
     org.data = null;
     render(<OrgConfigSection />);

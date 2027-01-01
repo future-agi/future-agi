@@ -126,6 +126,9 @@
         "credential_version": {
           "type": "integer",
           "minimum": 1
+        },
+        "metadata": {
+          "type": "object"
         }
       }
     },

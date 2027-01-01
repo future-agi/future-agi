@@ -3,6 +3,11 @@ import PropTypes from "prop-types";
 import ReactApexChart from "react-apexcharts";
 import { darken, lighten, rgbToHex, useTheme } from "@mui/material/styles";
 import { seriesColor } from "src/theme/data-colors";
+import {
+  escapedLegendFormatter,
+  escapedTooltip,
+  xySeries,
+} from "./chartTextOptions";
 
 // Sequential ramp from the first data colour: magnitude reads as increasing
 // distance from the surface. On light that means light -> dark; on dark it has
@@ -25,7 +30,7 @@ export default function WidgetHeatmap({ config }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
 
-  const series = config.series || [];
+  const series = xySeries(config.series);
 
   const options = {
     chart: {
@@ -47,7 +52,8 @@ export default function WidgetHeatmap({ config }) {
     },
     xaxis: { categories: config.categories || [] },
     grid: { borderColor: theme.palette.divider },
-    tooltip: { theme: isDark ? "dark" : "light" },
+    legend: { formatter: escapedLegendFormatter },
+    tooltip: { ...escapedTooltip, theme: isDark ? "dark" : "light" },
   };
 
   return (

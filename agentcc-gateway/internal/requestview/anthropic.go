@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // readAnthropic reads a Messages API body into the chat shape, in the order
@@ -90,7 +92,7 @@ func readAnthropic(d *doc) (*chat, error) {
 			if err != nil {
 				return nil, err
 			}
-			r.b.tool(name, description, o["input_schema"])
+			r.b.tool(name, description, o["input_schema"], at, "input_schema")
 		}
 	}
 
@@ -112,11 +114,17 @@ func readAnthropic(d *doc) (*chat, error) {
 			if err != nil {
 				return nil, err
 			}
-			if !r.b.hasTool(mcpToolName(name)) {
-				r.b.tool(mcpToolName(name), "", nil)
+			toolName := mcpToolName(name)
+			if !r.b.hasTool(toolName) {
+				r.b.tool(toolName, "", nil, nil, "")
 			}
 		}
 	}
+	cfg, _ := d.object(top["output_config"])
+	// output_format is the beta's spelling.
+	r.b.c.sent = models.SentFields{ResponseSchemas: []json.RawMessage{cfg["format"], top["output_format"]},
+		Stop: top["stop_sequences"]}
+	r.b.leaveSetting(top["metadata"])
 	return &r.b.c, nil
 }
 
@@ -198,7 +206,12 @@ func (r *anthropicReader) block(m *message, raw json.RawMessage, at path) error 
 		}
 		m.addText(text{at: at.to("text"), value: s, part: at})
 	case "image":
-		m.addImage(anthropicImageURL(r.d, o["source"]))
+		url := anthropicImageURL(r.d, o["source"])
+		if url == "" {
+			r.d.skipMedia(raw)
+		}
+		m.addImage(url)
+		r.d.mediaText(m, o, at)
 	case "document":
 		return r.document(m, o, at)
 	case "search_result":
@@ -309,6 +322,8 @@ func (r *anthropicReader) document(m *message, o map[string]json.RawMessage, at 
 			return nil
 		}
 		return r.blocks(m, source["content"], sat.to("content"))
+	default:
+		r.d.skipMedia(o["source"])
 	}
 	return nil
 }

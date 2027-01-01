@@ -56,10 +56,20 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return "mcp upstream token refused: " + r.Reason }
 
+// OwnWords says in the gateway's words what an Owner or Admin can do about it, for
+// a server's last_error; "" for a reason that has no such words.
+func (r *Refusal) OwnWords() string {
+	switch r.Reason {
+	case RefusalNeedsReauth, RefusalRevoked, RefusalExpired, RefusalNoCredential:
+		return "not connected: the organization's account must be signed in again; an Owner or Admin signs it in"
+	}
+	return ""
+}
+
 // ErrTokenChannel wraps every failure to get an answer from Django: the
 // request did not go out, timed out, was refused or was not understood. It
 // is never a reason to use another credential.
-var ErrTokenChannel = errors.New("mcp credentials: the upstream token service is unavailable")
+var ErrTokenChannel error = mcp.OwnError("mcp credentials: the upstream token service is unavailable")
 
 // TokenClient fetches users' upstream tokens from Django just in time. It
 // sends the internal secret only to the configured address: it follows no
@@ -150,12 +160,13 @@ type sharedTokenRequest struct {
 
 // tokenAnswer holds both answer shapes: Success, or Refusal (error set).
 type tokenAnswer struct {
-	AccessToken       string `json:"access_token"`
-	TokenType         string `json:"token_type"`
-	ExpiresAt         string `json:"expires_at"`
-	CredentialVersion int    `json:"credential_version"`
-	Error             string `json:"error"`
-	ConnectHint       string `json:"connect_hint"`
+	AccessToken       string            `json:"access_token"`
+	TokenType         string            `json:"token_type"`
+	ExpiresAt         string            `json:"expires_at"`
+	CredentialVersion int               `json:"credential_version"`
+	Metadata          map[string]string `json:"metadata"`
+	Error             string            `json:"error"`
+	ConnectHint       string            `json:"connect_hint"`
 }
 
 // Fetch asks Django for k's current token: a user's, or for the org's
@@ -229,7 +240,7 @@ func decodeTokenAnswer(raw []byte) (Token, error) {
 	if err != nil {
 		return Token{}, fmt.Errorf("%w: expires_at is not an RFC 3339 time", ErrTokenChannel)
 	}
-	return Token{AccessToken: a.AccessToken, ExpiresAt: exp, CredentialVersion: a.CredentialVersion}, nil
+	return Token{AccessToken: a.AccessToken, ExpiresAt: exp, CredentialVersion: a.CredentialVersion, Metadata: a.Metadata}, nil
 }
 
 // decodeHold reads an HTTP 409 answer. Microsoft's hold (error

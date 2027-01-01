@@ -42,6 +42,13 @@ func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, refusal := s.admitStream(r, session.Hash())
+	if refusal != "" {
+		writeHTTPRefusal(w, http.StatusTooManyRequests, "sse_session_limit_exceeded", refusal)
+		return
+	}
+	defer release()
+
 	// Register before the headers go out: once the client sees 200, nothing
 	// published to the session can miss this stream.
 	hub := s.sessions.hub

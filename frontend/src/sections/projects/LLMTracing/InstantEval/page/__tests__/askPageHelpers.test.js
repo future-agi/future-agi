@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { paramsSerializer } from "src/utils/utils";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
 import { OBSERVE_LINK_FILTER_PARAM } from "src/sections/projects/LLMTracing/common";
@@ -16,6 +17,7 @@ import {
   tabForUnit,
 } from "../askLinks";
 import {
+  activeTime,
   dayGroup,
   facetLine,
   formatElapsed,
@@ -42,6 +44,7 @@ import {
   filterParams,
   mergeFilters,
   sampleEstimate,
+  sampleReadWords,
   wilson,
   answeredSplit,
   boundWords,
@@ -118,24 +121,6 @@ describe("an answers row as a record", () => {
       duration_ms: null,
       error: null,
     });
-  });
-
-  it("keeps the marker of an excerpt whose input could not be read", () => {
-    const gone = toRecord(
-      row(
-        "s3",
-        "2026-10-13T14:20:00Z",
-        {},
-        { excerpt: "", content_unavailable: ["input"] },
-      ),
-      "sessions",
-    );
-    expect(gone.content_unavailable).toEqual(["input"]);
-    expect(gone.excerpt).toBe("");
-    // A row that was read has no marker at all, not an empty one.
-    expect(record("s4", "2026-10-13T14:30:00Z")).not.toHaveProperty(
-      "content_unavailable",
-    );
   });
 });
 
@@ -324,9 +309,26 @@ describe("a sample's estimate for the whole view", () => {
       "≈ 38% No (95% CI 35–41%)",
     );
     expect(sampleEstimate(run, question, "Yes").label).toBe("Yes");
+    // Where Yes is the bad answer, that leads.
+    const refund = { ...question, problemAnswer: "Yes" };
+    expect(sampleEstimate(run, refund, null).label).toBe("Yes");
     expect(
       sampleEstimate({ ...run, sample: { is_sample: false } }, question),
     ).toBeNull();
+  });
+
+  it("says a sample's rows are read only once they are", () => {
+    const run = {
+      answered: 98,
+      failed: 2,
+      sample: { read: 1000, population: 12480 },
+    };
+    expect(sampleReadWords(run, "sessions")).toBe(
+      "100 of the 1,000 picked at random have been read, out of 12,480 sessions",
+    );
+    expect(sampleReadWords({ ...run, answered: 998 }, "sessions")).toBe(
+      "1,000 of 12,480 sessions read, picked at random",
+    );
   });
 
   it("gives a category question's three most common answers", () => {
@@ -464,14 +466,14 @@ describe("how much of a view to read", () => {
     ).toBeNull();
   });
 
-  it("prints credits whole from 10 up and to a tenth below", () => {
-    expect(creditCount(0.72)).toBe("0.7 credits");
-    expect(creditCount(1.04)).toBe("1 credit");
-    expect(creditCount(0)).toBe("0 credits");
-    expect(creditCount(9.96)).toBe("10 credits");
-    expect(creditCount(6000)).toBe("6,000 credits");
-    expect(creditWords(0.06)).toBe("about 0.1 credits");
-    expect(creditWords(60)).toBe("about 60 credits");
+  it("prints server credit-cents in US dollars", () => {
+    expect(creditCount(0.72)).toBe("<$0.01");
+    expect(creditCount(1.04)).toBe("$0.01");
+    expect(creditCount(0)).toBe("$0.00");
+    expect(creditCount(9.96)).toBe("$0.10");
+    expect(creditCount(6000)).toBe("$60.00");
+    expect(creditWords(0.06)).toBe("under $0.01");
+    expect(creditWords(60)).toBe("about $0.60");
   });
 
   it("reads the rows handed over by id", () => {
@@ -485,7 +487,26 @@ describe("how much of a view to read", () => {
 });
 
 describe("links keep the tab bar on the view the rows came from", () => {
+  afterEach(() => {
+    setInsightsHubOverride(null);
+  });
+
   it("opens the Ask page with the hand-off and the source tab", () => {
+    const hubLink = askLink("p1", {
+      unit: "sessions",
+      label: "Past 7D",
+      filters: [{ column_id: "status" }],
+    });
+    const hubUrl = new URL(hubLink, "http://app.test");
+    expect(hubUrl.pathname).toBe("/dashboard/insights/p1/ask");
+    expect(hubUrl.searchParams.get("new")).toBe("1");
+    expect(hubUrl.searchParams.get("unit")).toBe("sessions");
+    expect(readHandoff(hubUrl.searchParams.get("seed"))).toMatchObject({
+      unit: "sessions",
+      label: "Past 7D",
+    });
+
+    setInsightsHubOverride(false);
     const link = askLink("p1", {
       unit: "sessions",
       label: "Past 7D",
@@ -719,6 +740,37 @@ describe("a run's scope asked again", () => {
     });
   });
 
+  // The design re-asks the same rows: a sample's order is fixed, so the
+  // same window and filters pick the same sample.
+  it("asks a random sample again on its own window in the hub, named for its dates", () => {
+    const sampled = {
+      filters: [windowItem(OLD), STATUS],
+      date_preset: "7D",
+      sample_size: 1000,
+      label: "Past 7D · 1 filter",
+    };
+    expect(rerunScope(sampled, {}, NOW, { sameRows: true })).toEqual({
+      filters: [STATUS, windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Custom range · 1 filter",
+    });
+    // Elsewhere its preset still moves to now.
+    expect(rerunScope(sampled, {}, NOW)).toMatchObject({
+      window: presetWindow("7D", NOW),
+      datePreset: "7D",
+    });
+    // A run with no window of its own keeps the one it read.
+    expect(
+      rerunScope(
+        { filters: [STATUS], sample_size: 500 },
+        { window: OLD },
+        NOW,
+        { sameRows: true },
+      ),
+    ).toMatchObject({ filters: [STATUS, windowItem(OLD)], window: OLD });
+  });
+
   it("keeps a custom range, an older run's window and rows by id", () => {
     const filters = [STATUS, windowItem(OLD)];
     expect(
@@ -775,6 +827,26 @@ describe("a run's scope asked again", () => {
         },
         {},
         NOW,
+      ),
+    ).toEqual({
+      filters: [windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Refund status",
+      topic,
+    });
+    // In the hub a topic keeps its own window, as the same rows are asked.
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "7D",
+          label: "Refund status",
+          topic,
+        },
+        {},
+        NOW,
+        { sameRows: true },
       ),
     ).toEqual({
       filters: [windowItem(OLD)],
@@ -872,6 +944,30 @@ describe("how long a run took", () => {
     ).toBe("running 41 min");
     // A summary without the split: the wall time since it started.
     expect(runTime({ elapsedMs: 21000, summary: {} }, " in ")).toBe(" in 21 s");
+  });
+
+  it("ticks between reads while it runs and never goes back", () => {
+    // 60 s answered when the server's value last changed, 45 s ago: 1 min
+    // 45 s, with seconds.
+    const live = {
+      activeS: 60,
+      changedAt: 1_000_000,
+      now: 1_045_000,
+      live: true,
+    };
+    expect(activeTime(live)).toBe(105_000);
+    // No more than the minute the server's step stands for.
+    expect(activeTime({ ...live, now: 1_200_000 })).toBe(120_000);
+    expect(
+      runTime({ activeMs: 105_000, summary: { active_s: 60 } }, "running "),
+    ).toBe("running 1 min 45 s");
+    // A read that says less than was already shown keeps what was shown.
+    expect(activeTime({ ...live, now: 1_000_000, floor: 105_000 })).toBe(
+      105_000,
+    );
+    // Not live: the server's own time, and nothing before it says.
+    expect(activeTime({ ...live, live: false })).toBe(60_000);
+    expect(activeTime({ ...live, activeS: undefined })).toBeNull();
   });
 });
 

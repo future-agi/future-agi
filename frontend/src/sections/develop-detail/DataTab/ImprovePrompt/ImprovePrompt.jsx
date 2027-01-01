@@ -20,7 +20,7 @@ import { PromptSection } from "src/components/prompt-section";
 import { copyToClipboard } from "src/utils/utils";
 import {
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { enqueueSnackbar } from "notistack";
@@ -226,8 +226,9 @@ const LeftSection = ({
             onMessage: (wsData) => {
               // Surface top-level BE error frames (permission, workspace, etc.)
               // before the type filter so the spinner doesn't hang on 4003/4004.
-              const handled = handleWsErrorFrame({
+              const handled = handleDirectPromptTerminal({
                 wsData,
+                expectedType: "improve_prompt",
                 isSettled,
                 markSettled,
                 cleanup: resetImprovementState,
@@ -240,30 +241,29 @@ const LeftSection = ({
               const current_activity = wsData?.current_activity;
               const status = wsData?.status;
 
-              if (status === "error") {
-                settled = true;
-                enqueueSnackbar(wsData?.error || "Failed to improve prompt", {
-                  variant: "error",
-                });
-                setIsGenerateVisible(false);
-                setStreamedText("");
-                reject(wsData?.error);
-                return;
-              }
-
               if (
                 status === "running" &&
                 current_activity === "generate_refined_prompt"
               ) {
                 // Stream chunks in real-time
                 setStreamedText((prev) => prev + (wsData?.chunk ?? ""));
-              } else if (
-                status === "completed" &&
-                current_activity === "generate_refined_prompt"
-              ) {
+              } else if (status === "completed") {
+                const isLastStage =
+                  current_activity === "generate_refined_prompt";
+                const improvedPrompt =
+                  wsData.prompt || (isLastStage && wsData.chunk);
+                // An earlier stage is done; the improved prompt is still coming.
+                if (!improvedPrompt && !isLastStage) return;
                 settled = true;
-                // Set final improved prompt
-                const improvedPrompt = wsData?.chunk;
+                if (!improvedPrompt?.trim()) {
+                  resetImprovementState();
+                  enqueueSnackbar(
+                    "Prompt improvement returned an empty result. Please try again.",
+                    { variant: "error" },
+                  );
+                  reject(new Error("Prompt improvement returned no text"));
+                  return;
+                }
                 const prompt = [userPrompt];
                 prompt.push({
                   role: "assistant",
@@ -290,7 +290,9 @@ const LeftSection = ({
               }
             },
             onError: (err) => {
-              settled = true;
+              if (settled) return;
+              markSettled();
+              resetImprovementState();
               enqueueSnackbar(
                 typeof err === "string"
                   ? err
@@ -299,8 +301,6 @@ const LeftSection = ({
                   variant: "error",
                 },
               );
-              setIsGenerateVisible(false);
-              setStreamedText("");
               reject(err);
             },
             onClose: (event) => {
@@ -315,6 +315,10 @@ const LeftSection = ({
               if (settled) return;
               settled = true;
               resetImprovementState();
+              enqueueSnackbar(
+                "Connection closed before the prompt was improved. Please try again.",
+                { variant: "error" },
+              );
               reject(new Error("WebSocket connection closed unexpectedly"));
             },
           });
@@ -343,7 +347,8 @@ const LeftSection = ({
       if (content) {
         const payload = {
           prompt: content,
-          explanation: data?.valueInfos?.reason,
+          // The row panel passes valueInfos, a grid cell carries value_infos.
+          explanation: data?.valueInfos?.reason ?? data?.value_infos?.reason,
         };
         analyzePrompt(payload);
       }
@@ -373,7 +378,7 @@ const LeftSection = ({
         }
       },
       onSuccess: (analyzePromptData) => {
-        const value = analyzePromptData?.data?.result?.improvementSuggestions;
+        const value = analyzePromptData?.data?.result?.improvement_suggestions;
         setValue("improvement_requirements", replaceIdWithColumnName(value));
       },
     });
@@ -384,6 +389,8 @@ const LeftSection = ({
         controllerRef.current.abort();
       }
       if (websocketRef.current) {
+        // The person closed the window: not a lost connection.
+        websocketRef.current.onclose = null;
         websocketRef.current.close();
       }
     };
@@ -413,11 +420,11 @@ const LeftSection = ({
     const options = allColumns
       .filter((item) => item.originType === "run_prompt")
       ?.map((item) => ({ value: item.field, label: item.headerName }));
-    if (data?.originType === "run_prompt" || data?.metadata?.runPrompt) {
-      const id = data?.metadata?.runPrompt
-        ? data?.metadata?.runPromptId?.length > 0
-          ? data.metadata.runPromptId[0]
-          : null
+    // An evaluation column names the prompt columns it judged in its metadata.
+    const judgesPrompt = data?.metadata?.run_prompt;
+    if (data?.originType === "run_prompt" || judgesPrompt) {
+      const id = judgesPrompt
+        ? data.metadata.run_prompt_id?.[0] ?? null
         : data.id;
       if (id) {
         mutate(id);

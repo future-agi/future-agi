@@ -8,6 +8,7 @@ import { DATE_PRESETS, DEFAULT_WIDGET_HEIGHT } from "../constants";
 const h = vi.hoisted(() => ({
   deleteWidget: { mutate: vi.fn(), isPending: false },
   deleteDashboard: { mutate: vi.fn(), isPending: false },
+  exportDashboard: { mutateAsync: vi.fn(), isPending: false },
   widgets: [{ id: "w-1", name: "Tokens", position: 0, width: 12 }],
   dashboardData: {
     id: "dash-1",
@@ -55,6 +56,7 @@ vi.mock("src/hooks/useDashboards", () => ({
   useUpdateWidget: () => ({ mutate: vi.fn() }),
   useDeleteWidget: () => h.deleteWidget,
   useDeleteDashboard: () => h.deleteDashboard,
+  useExportDashboard: () => h.exportDashboard,
   useReorderWidgets: () => ({ mutate: vi.fn() }),
   useDuplicateWidget: () => ({ mutate: vi.fn() }),
   useCreateWidget: () => ({ mutate: vi.fn() }),
@@ -620,18 +622,14 @@ describe("DashboardDetailView — share", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
-  it("read-only viewer can still open the share dialog", () => {
+  it("read-only viewer gets no Share button and the dialog stays closed", () => {
     h.canEdit = { ...VIEWER };
     render(<DashboardDetailView />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
-
-    expect(h.shareDialogProps).toMatchObject({
-      open: true,
-      resourceType: "dashboard",
-      resourceId: "dash-1",
-    });
-    expect(writeText).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Share dashboard" }),
+    ).not.toBeInTheDocument();
+    expect(h.shareDialogProps.open).toBe(false);
   });
 });
 

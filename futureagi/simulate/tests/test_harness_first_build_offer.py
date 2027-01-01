@@ -581,6 +581,66 @@ class TestAnswer:
         card.refresh_from_db()
         assert card.state == "pending"
 
+    @pytest.mark.parametrize("with_sandbox", [False, True])
+    def test_first_build_offer_browser_gate_respects_browser_sandbox(
+        self, user, workspace, storage, scheduled, with_sandbox
+    ):
+        from simulate.services.agent_setup import store_agent
+        from simulate.tests.test_agent_setup_service import source_agent
+
+        environment, _a1, a2, card = _offered(
+            user,
+            workspace,
+            storage,
+            f"fb-browser-{'on' if with_sandbox else 'off'}",
+            reuse=KEEP,
+        )
+        assert store_agent(
+            agent_version_id=a2.id,
+            agent=source_agent(
+                extension={
+                    "contract": {
+                        "modality": "chat",
+                        "environment_needs": ["browser"],
+                    }
+                }
+            ),
+            sdk_version="0.2.3",
+        )
+        if with_sandbox:
+            HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+                payload={
+                    **(environment.payload or {}),
+                    "metadata": {
+                        **((environment.payload or {}).get("metadata") or {}),
+                        "surface_works_by": "page",
+                        "browser_local_world": True,
+                    },
+                }
+            )
+            environment.refresh_from_db()
+
+        stack, retry, _reading = _answering(
+            {"side_effect": lambda job, **_: (job, "start")}
+        )
+        if with_sandbox:
+            with stack:
+                item = nudges.answer_nudge(
+                    environment, card.id, answer="yes", user=user, request=object()
+                )
+            assert item["state"] == "applied"
+            retry.assert_called_once()
+        else:
+            with stack, pytest.raises(HostedHarnessError) as refused:
+                nudges.answer_nudge(
+                    environment, card.id, answer="yes", user=user, request=object()
+                )
+            assert (refused.value.code, refused.value.status_code) == (
+                "agent_type_unsupported",
+                409,
+            )
+            retry.assert_not_called()
+
 
 @pytest.mark.django_db
 class TestMakeDefault:
@@ -656,7 +716,6 @@ START_OVER = {
     "steps_again": ["reading", "world", "scenarios", "validation", "checks"],
     "reason": "new_tool",
 }
-CHECKPOINT = "harness/checkpoints/old.tar.gz"
 
 
 def _made_default(auth_client, user, workspace, storage, key, **metadata):
@@ -769,20 +828,23 @@ class TestPlainRetryAfterMakeDefault:
             storage,
             "fb-plain-over",
             authoring_object_key="harness/authoring/old.tar.gz",
-            **{
-                BUILD_CHECKPOINT_KEY: {
-                    "object_key": CHECKPOINT,
-                    "resume_stage": "validation",
-                }
-            },
         )
+        checkpoint = (
+            f"harness-build-checkpoints/{environment.organization_id}"
+            f"/{environment.id}/old.tar.gz"
+        )
+        environment.payload["metadata"][BUILD_CHECKPOINT_KEY] = {
+            "object_key": checkpoint,
+            "resume_stage": "validation",
+        }
+        environment.save(update_fields=["payload"])
         stack, queued, _decided, _reading, removed = _retrying(return_value=START_OVER)
         with stack:
             _job, point = _retry(environment, user)
 
         assert queued.call_args.kwargs["start_over"] is True
         assert point == "start"
-        removed.assert_called_once_with(CHECKPOINT)
+        removed.assert_called_once_with(checkpoint)
         environment.refresh_from_db()
         metadata = environment.payload["metadata"]
         assert "authoring_object_key" not in metadata

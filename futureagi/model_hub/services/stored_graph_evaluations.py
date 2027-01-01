@@ -3,11 +3,11 @@
 from copy import deepcopy
 
 from model_hub.services.experiment_run_writes import (
-    _RESULT_FIELDS,
     _RUN_KEY,
     RunWriteError,
     _digest,
     _terminal_payload,
+    sealed_result,
 )
 
 
@@ -68,10 +68,7 @@ def graph_outputs(item, seen=()):
     terminals = plan.get("terminal_column_ids", [])
     receipt = (item.metadata or {}).get(_RUN_KEY, {}).get("result_receipt", {})
     evidence = receipt.get("graph_evidence")
-    payload = _terminal_payload(
-        {key: getattr(item, key) for key in _RESULT_FIELDS},
-        graph_evidence=evidence,
-    )
+    payload = _terminal_payload(sealed_result(item), graph_evidence=evidence)
     if (
         item.run.task_kind != "graph"
         or item.status not in {"completed", "failed"}

@@ -25,11 +25,13 @@ where the two runs differ is marked on both sides, compared on the text read,
 and then every turn is cut to ``MAX_TURN_CHARS`` characters; the marked turn's
 excerpt starts near the first difference when a cut from its start would hide
 it. There is no example when either run's trace or session was deleted, or
-that cannot be checked. The example also keeps when the first stored copy of
-any span of its two runs arrived (``source_created_at``), however often a
-span was updated since, which a saved explanation's retention cutoff is read
-against; the behaviour API leaves it out (``shown``). The transcript text is
-returned to the caller only; nothing here logs it.
+that cannot be checked.
+
+The example also keeps when the first stored copy of any span of its two
+runs arrived (``source_created_at``), however often a span was updated
+since, which a saved explanation's retention cutoff is read against; the
+behaviour API leaves it out (``shown``). The transcript text is returned to
+the caller only; nothing here logs it.
 """
 
 import json
@@ -43,6 +45,7 @@ from tracer.services.analysis_retention import (
     deleted_source_ids,
     source_time,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -97,6 +100,18 @@ def eval_outcome(config_id, pass_fail: bool) -> dict:
     """The outcome of an eval the caller has checked belongs to the project:
     its config id and whether it is a pass/fail eval."""
     return {"config_id": str(config_id), "pass_fail": pass_fail}
+
+
+def flips_on_pass(metric: dict) -> bool:
+    """Whether a saved eval metric has a failing side its pass reads: a
+    pass/fail eval whose verdict is not reversed."""
+    return metric.get("output") == PASS_FAIL and not metric.get("reverse_output")
+
+
+def outcome_for_metric(metric: dict) -> dict:
+    """The behaviour outcome of a saved eval metric the caller has checked
+    belongs to the project."""
+    return eval_outcome(metric["id"], flips_on_pass(metric))
 
 
 def _flip(row) -> str:
@@ -200,21 +215,24 @@ def _cut(text: str, at: int = 0) -> str:
     return ELLIPSIS + rest[: MAX_TURN_CHARS - 2].rstrip() + ELLIPSIS
 
 
+def _side(span, side: str, extract) -> str:
+    """One side of a span read by ``extract`` (``_read``)."""
+    return _read(extract, span[f"{side}_text"])
+
+
 def _turns(spans) -> list[dict]:
     """A run's turns from its LLM and tool spans in start order: the user's
     message to the first LLM call, then each reply, up to MAX_TURNS, their
     text whole."""
     calls = [span for span in spans if span["observation_type"] == "llm"]
-    said = [(USER, _read(_user_text, calls[0]["input_text"]))] if calls else []
+    said = [(USER, _side(calls[0], "input", _user_text))] if calls else []
     for span in spans:
         if span["observation_type"] == "llm":
-            said.append((AGENT, _read(agent_text, span["output_text"])))
+            said.append((AGENT, _side(span, "output", agent_text)))
         else:
-            said.append((TOOL, _read(_tool_text, span["output_text"])))
-    turns = [
-        {"role": role, "text": text, "differs": False} for role, text in said if text
-    ]
-    return turns[:MAX_TURNS]
+            said.append((TOOL, _side(span, "output", _tool_text)))
+    kept = [(role, text) for role, text in said if text][:MAX_TURNS]
+    return [{"role": role, "text": text, "differs": False} for role, text in kept]
 
 
 def _mark(before: list[dict], after: list[dict]) -> int:
@@ -282,10 +300,28 @@ def shown(found: dict) -> dict:
     """A behaviour read as the behaviour API answers it: its example without
     when the runs arrived, which only a saved explanation keeps."""
     example = found.get("example_pair")
-    if not isinstance(example, dict) or ARRIVED not in example:
+    if not isinstance(example, dict):
         return found
-    kept = {key: value for key, value in example.items() if key != ARRIVED}
-    return {**found, "example_pair": kept}
+    kept = {
+        key: (
+            {
+                name: value
+                for name, value in side.items()
+                if name not in {"session_id", "session_ids"}
+            }
+            if isinstance(side, dict)
+            else side
+        )
+        for key, side in example.items()
+        if key != ARRIVED
+    }
+    return {**found, "example_pair": kept} if kept != example else found
+
+
+def _transcript(project_id, since, until, traces, run) -> list[dict]:
+    """The transcript read of ``traces``."""
+    statement = why_behaviour.transcript_query(project_id, since, until, traces)
+    return [dict(row) for row in run(*statement)]
 
 
 def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
@@ -298,7 +334,7 @@ def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
     until = min(utc(end), day + TRANSCRIPT_SPAN)
     traces = (str(pair["a_trace"]), str(pair["b_trace"]))
     try:
-        spans = run(*why_behaviour.transcript_query(project_id, since, until, traces))
+        spans = _transcript(project_id, since, until, traces, run)
     except Exception as exc:
         if not is_clickhouse_api_read_unavailable_error(exc):
             raise
@@ -319,7 +355,19 @@ def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
     for turn in (*before, *after):
         turn["text"] = _cut(turn["text"], at if turn["differs"] else 0)
     example: dict = {
-        side: {"label": f"{label} · {word}", "trace_id": trace, "turns": turns}
+        side: {
+            "label": f"{label} · {word}",
+            "trace_id": trace,
+            "session_ids": list(
+                dict.fromkeys(
+                    str(span["trace_session_id"])
+                    for span in spans
+                    if str(span.get("trace_id")) == trace
+                    and span.get("trace_session_id")
+                )
+            ),
+            "turns": turns,
+        }
         for side, label, word, trace, turns in (
             ("before", labels[0], words[0], traces[0], before),
             ("after", labels[1], words[1], traces[1], after),

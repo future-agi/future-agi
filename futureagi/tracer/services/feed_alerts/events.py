@@ -21,6 +21,7 @@ from integrations.models import (
 from integrations.services.credentials import CredentialManager
 from tfc.temporal import temporal_activity
 from tracer.models.feed_alert import (
+    DELIVERY_SKIPPED_RULE_DISABLED,
     ErrorFeedAlertDelivery,
     ErrorFeedAlertIssueState,
     ErrorFeedAlertRule,
@@ -56,16 +57,19 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
     after = issue_snapshot(cluster)
     if before == after or not cluster.project.workspace_id:
         return
-    if (
-        not ErrorFeedAlertRule.no_workspace_objects.filter(
+    event_kind = "new_issue" if before is None else "issue_changed"
+    probe = ErrorFeedIssueEvent(event_kind=event_kind, before=before or {}, after=after)
+    rules = (
+        ErrorFeedAlertRule.no_workspace_objects.filter(
             organization_id=cluster.project.organization_id,
             workspace_id=cluster.project.workspace_id,
             enabled=True,
             deleted=False,
         )
         .filter(Q(project_id=cluster.project_id) | Q(project__isnull=True))
-        .exists()
-    ):
+        .only("trigger_type", "trigger_value", "filters")
+    )
+    if not any(_matches(rule, probe) for rule in rules):
         return
     if not isinstance(source_key, str) or not 1 <= len(source_key) <= 255:
         raise ValueError("issue event needs a bounded idempotency key")
@@ -76,7 +80,7 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
             "workspace_id": cluster.project.workspace_id,
             "project_id": cluster.project_id,
             "cluster": cluster,
-            "event_kind": "new_issue" if before is None else "issue_changed",
+            "event_kind": event_kind,
             "before": before or {},
             "after": after,
         },
@@ -106,7 +110,14 @@ def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
         return False
     value = rule.trigger_value
     if rule.trigger_type == FeedAlertTrigger.NEW_ISSUE:
-        trigger = event.event_kind == "new_issue" and not before
+        created = event.event_kind == "new_issue" and not before
+        if (getattr(rule, "filters", None) or {}).get("severities"):
+            # Grouped issues start at a placeholder medium; wait for the first grade.
+            trigger = after.get("severity_source") != "default" and (
+                created or before.get("severity_source") == "default"
+            )
+        else:
+            trigger = created
     elif rule.trigger_type == FeedAlertTrigger.SEVERITY_REACHED:
         # F6 starts at a placeholder medium; legacy clusters have a seed grade.
         assessed = after.get("severity_source") != "default"
@@ -305,7 +316,7 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
             or not recipients
         ):
             delivery.status = FeedAlertDeliveryStatus.FAILED
-            delivery.error_code = "rule_or_integration_unavailable"
+            delivery.error_code = DELIVERY_SKIPPED_RULE_DISABLED
         else:
             from tfc.utils.email import email_helper
             from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
@@ -342,6 +353,18 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
                 }
                 if frontend_base:
                     template_data["base_url"] = frontend_base
+                    template_data["alert_url"] = (
+                        issue_url or f"{frontend_base}/dashboard/error-feed/alerts"
+                    )
+                    template_data["alert_action"] = (
+                        "Open issue" if issue_url else "Open Error Feed alerts"
+                    )
+                    template_data["alert_hint"] = (
+                        "Open the issue in Error Feed to see its traces, change its "
+                        "state, or edit the alert rule."
+                        if issue_url
+                        else "Open Error Feed alerts to edit or pause this rule."
+                    )
                 email_helper(
                     mail_subject=f"[Error Feed · {severity.upper()}] {title}",
                     template_name="alert_user.html",
@@ -379,12 +402,10 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
             if rule.slack_connection_id
             else None
         )
-        if (
-            not rule.enabled
-            or rule.deleted
-            or not getattr(rule, "slack_enabled", True)
-            or connection is None
-        ):
+        if not rule.enabled or rule.deleted or not getattr(rule, "slack_enabled", True):
+            delivery.status = FeedAlertDeliveryStatus.FAILED
+            delivery.error_code = DELIVERY_SKIPPED_RULE_DISABLED
+        elif connection is None:
             delivery.status = FeedAlertDeliveryStatus.FAILED
             delivery.error_code = "rule_or_integration_unavailable"
         else:
@@ -496,8 +517,9 @@ def notify_issue_epoch_ended(
     pr_url: str = "",
     epoch_label: str = "Epoch",
 ) -> bool:
-    """Post a one-line epoch-finished notice to the issue's Slack alert thread, or to
-    the alert rule's channel when no alert thread exists. Fails open."""
+    """Post a one-line epoch-finished notice as a reply in the issue's Slack alert
+    thread. An issue that never alerted in Slack gets no notice: a rule's channel is
+    chosen for the alerts its trigger lets through. Fails open."""
     if cluster is None:
         return False
     channel_id = ""
@@ -525,39 +547,6 @@ def notify_issue_epoch_ended(
             channel_id = delivery.channel_id
             thread_ts = delivery.slack_ts
             break
-
-    if connection is None:
-        project = getattr(cluster, "project", None)
-        org_id = getattr(project, "organization_id", None)
-        ws_id = getattr(project, "workspace_id", None)
-        project_id = getattr(cluster, "project_id", None)
-        if org_id is None or ws_id is None:
-            return False
-        snapshot = issue_snapshot(cluster)
-        if not snapshot.get("visible"):
-            return False
-        rules = (
-            ErrorFeedAlertRule.no_workspace_objects.filter(
-                organization_id=org_id,
-                workspace_id=ws_id,
-                enabled=True,
-                deleted=False,
-                slack_enabled=True,
-                slack_connection_id__isnull=False,
-            )
-            .filter(Q(project_id=project_id) | Q(project__isnull=True))
-            .exclude(slack_channel_id="")
-            .order_by("project_id", "-created_at")[:50]
-        )
-        for rule in rules:
-            if not _filters_match(rule, snapshot):
-                continue
-            conn = _active_slack_connection(rule)
-            if conn is not None and rule.slack_channel_id:
-                connection = conn
-                channel_id = rule.slack_channel_id
-                thread_ts = None
-                break
 
     if connection is None or not channel_id:
         return False
@@ -590,6 +579,8 @@ def notify_issue_epoch_ended(
 
 
 DRAIN_BUDGET_SECONDS = 90
+# Reserve half the budget for event queueing so deliveries are never starved.
+EVENT_STAGE_SECONDS = DRAIN_BUDGET_SECONDS // 2
 # Budget is checked between items; one Slack call or query may run past it.
 DRAIN_TIME_LIMIT_SECONDS = 180
 
@@ -598,19 +589,26 @@ DRAIN_TIME_LIMIT_SECONDS = 180
 def drain_feed_alerts() -> None:
     """Recover missed dispatch and process bounded event/delivery batches."""
     started = monotonic()
-    event_ids = list(
-        ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
-        .order_by("created_at", "id")
-        .values_list("id", flat=True)[:100]
-    )
-    for event_id in event_ids:
-        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
-            logger.warning("feed_alert_drain_budget_reached", stage="events")
+    cursor = Q()
+    while monotonic() - started < EVENT_STAGE_SECONDS:
+        batch = list(
+            ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
+            .filter(cursor)
+            .order_by("created_at", "id")
+            .values_list("id", "created_at")[:100]
+        )
+        if not batch:
             break
-        try:
-            _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
-        except Exception:
-            logger.exception("feed_alert_event_failed", event_id=str(event_id))
+        for event_id, _ in batch:
+            if monotonic() - started >= EVENT_STAGE_SECONDS:
+                logger.warning("feed_alert_drain_budget_reached", stage="events")
+                break
+            try:
+                _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
+            except Exception:
+                logger.exception("feed_alert_event_failed", event_id=str(event_id))
+        last_id, last_at = batch[-1]
+        cursor = Q(created_at__gt=last_at) | Q(created_at=last_at, id__gt=last_id)
     now = timezone.now()
     due_ids = list(
         ErrorFeedAlertDelivery.no_workspace_objects.filter(

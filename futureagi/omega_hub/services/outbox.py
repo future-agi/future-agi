@@ -9,7 +9,7 @@ from datetime import timedelta
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from omega_hub.models import EmailOutbox, EmailOutboxStatus
@@ -74,6 +74,11 @@ def dispatch(row_id: str) -> bool:
         return False
 
 
+def given_up() -> QuerySet[EmailOutbox]:
+    """The emails that nobody tries to send any more, until somebody replays them."""
+    return EmailOutbox.objects.filter(status=EmailOutboxStatus.DEAD)
+
+
 def forget_address(email: str) -> dict[str, int]:
     """Erase one person's address from the outbox (account erasure).
 
@@ -132,6 +137,26 @@ def deliver_one(
     row = _claim(row_id, now)
     if row is None:
         return None
+    if not row.recipients:
+        row.status = EmailOutboxStatus.DEAD
+        row.dead_at = now
+        row.next_attempt_at = now
+        row.last_error = "Cannot deliver an email with no recipients"
+        row.save(
+            update_fields=[
+                "status",
+                "dead_at",
+                "next_attempt_at",
+                "last_error",
+                "updated_at",
+            ]
+        )
+        logger.error(
+            "omega_hub_email_empty_recipients",
+            outbox_id=str(row.pk),
+            template=row.template,
+        )
+        return str(row.status)
     if send is None:
         from omega_hub.services.notify import _deliver_message
 
@@ -165,8 +190,10 @@ def deliver_one(
                 "updated_at",
             ]
         )
-        logger.warning(
-            "omega_hub_email_retry",
+        given_up_now = row.status == EmailOutboxStatus.DEAD
+        log = logger.error if given_up_now else logger.warning
+        log(
+            "omega_hub_email_dead" if given_up_now else "omega_hub_email_retry",
             outbox_id=str(row.pk),
             attempt=row.attempts,
             status=row.status,

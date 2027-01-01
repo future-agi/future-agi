@@ -18,6 +18,12 @@ import { LANE_ICON, LANE_WORD } from "./whyApi";
 // from the way total spend moved; the sign is in the number. The values
 // before and after sit in each row's tooltip.
 
+// Where each row's track starts (px): after a name alone, or after a name
+// and its lane's chip. Room for the longest name, "Tokens per session",
+// whole at the body size, and beside a "Prompt" chip.
+const NAME_ONLY = 124;
+const NAME_WITH_CHIP = 208;
+
 // The bars' colour: the failure colour when cost per run rose, the success
 // colour when it fell, none when it held.
 const barColor = (total) =>
@@ -31,9 +37,17 @@ export default function FactorBars({ model }) {
   const titleId = useId();
   if (!model?.rows?.length) return null;
   const color = barColor(model.total);
+  // A lane's chip beside a name needs room for both ("Price per token"
+  // and "Model"), so every row's name gets it when any row has a chip.
+  const nameRoom = model.rows.some((row) => row.lane)
+    ? NAME_WITH_CHIP
+    : NAME_ONLY;
+  // The design's title, "Cost split"; the ⓘ says what the parts multiply
+  // into, counted per session for a topic and per run for the project.
+  const per = model.per ?? "run";
   const tip =
     "How much each part moved. They multiply into the change in cost per " +
-    `run, ${model.totalText}.`;
+    `${per}, ${model.totalText}.`;
   return (
     <Box
       component="section"
@@ -43,12 +57,12 @@ export default function FactorBars({ model }) {
     >
       <Stack direction="row" alignItems="center" gap={0.25}>
         <Typography id={titleId} variant="m3" component="h4">
-          Cost per run
+          Cost split
         </Typography>
         <Tooltip title={tip} describeChild arrow>
           <IconButton
             size="small"
-            aria-label="How to read cost per run"
+            aria-label="How to read the cost split"
             sx={{ p: 0.25, color: "text.secondary" }}
           >
             <Iconify icon="solar:info-circle-linear" width={11} />
@@ -90,7 +104,7 @@ export default function FactorBars({ model }) {
                 sx={{
                   flexGrow: 0,
                   flexShrink: 1,
-                  flexBasis: 104,
+                  flexBasis: nameRoom,
                   minWidth: 0,
                   display: "flex",
                   alignItems: "center",
@@ -169,5 +183,7 @@ FactorBars.propTypes = {
     /** The change in cost per run, `after / before − 1`; sets the colour. */
     total: PropTypes.number.isRequired,
     totalText: PropTypes.string.isRequired,
+    /** What the cost is counted per: "session" or "run". */
+    per: PropTypes.string,
   }),
 };

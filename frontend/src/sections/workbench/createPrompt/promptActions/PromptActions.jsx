@@ -11,6 +11,7 @@ import {
   Tabs,
   TextField,
   Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +54,11 @@ import { getColorMap as getTagColorMap } from "../VersionHistory/common";
 
 const PromptActions = () => {
   const theme = useTheme();
+  // On a phone the buttons take lines of their own: the page hides what sticks
+  // out sideways. On a wide screen the header stays one line.
+  const flexWrap = useMediaQuery(theme.breakpoints.down("md"))
+    ? "wrap"
+    : "nowrap";
   const { id } = useParams();
   const queryClient = useQueryClient();
   const [editName, setEdit] = useState(false);
@@ -201,18 +207,20 @@ const PromptActions = () => {
 
   const handleSave = (e) => {
     e.preventDefault();
-    if (!title.length) {
+    if (!title.trim()) {
       enqueueSnackbar("Name cannot be empty", { variant: "error" });
       resetEdit();
       return;
     }
     changeName({ name: title });
+    // Closed now, as on Enter: left open, a refused name would stay in it.
+    resetEdit();
   };
 
   const handleNameChange = (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      if (!title.length) {
+      if (!title.trim()) {
         enqueueSnackbar("Name cannot be empty", { variant: "error" });
         resetEdit();
         return;
@@ -228,6 +236,9 @@ const PromptActions = () => {
     }
   };
 
+  const openIdRef = useRef(id);
+  openIdRef.current = id;
+  const renameRef = useRef(null);
   const { mutate: changeName } = useMutation({
     /**
      *
@@ -236,10 +247,39 @@ const PromptActions = () => {
      */
     mutationFn: async (data) => {
       const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
-      return axios.post(
-        endpoints.develop.runPrompt.getNameChange(resolvedId),
-        data,
-      );
+      const isOpen = () => openIdRef.current === resolvedId;
+      // Enter and the blur that follows it can both send the same rename.
+      // Renames that overlap share one record, so a refused one goes back to
+      // the name the server holds, not to another unconfirmed name.
+      let rename = renameRef.current;
+      const isFirst = !rename?.pending || rename.id !== resolvedId;
+      if (isFirst) {
+        rename = { id: resolvedId, pending: 0 };
+        renameRef.current = rename;
+      }
+      rename.pending += 1;
+      if (isOpen()) {
+        setPromptName((current) => {
+          if (isFirst) rename.before = current;
+          return data.name;
+        });
+      }
+      try {
+        const response = await axios.post(
+          endpoints.develop.runPrompt.getNameChange(resolvedId),
+          data,
+        );
+        rename.accepted = response?.data?.result?.name || data.name;
+        return response;
+      } finally {
+        rename.pending -= 1;
+        // Every save and run sends promptName, so a refused name must not stay.
+        if (!rename.pending && isOpen()) {
+          setPromptName(
+            (current) => rename.accepted ?? rename.before ?? current,
+          );
+        }
+      }
     },
     onSuccess: () => {
       resetEdit();
@@ -251,9 +291,6 @@ const PromptActions = () => {
       });
 
       // enqueueSnackbar("Name Changed successfully", { variant: "success" });
-    },
-    onMutate: ({ name }) => {
-      setPromptName(name);
     },
   });
 
@@ -274,6 +311,9 @@ const PromptActions = () => {
     useMutation({
       mutationFn: (versions) => {
         const session_uuid = getStreamingIds(versions);
+        // The run has no session yet (its socket is already closed), so the
+        // server has nothing to stop.
+        if (!session_uuid.length) return Promise.resolve(null);
         return axios.get(endpoints.develop.runPrompt.stopGenerating(id), {
           params: {
             session_uuid,
@@ -335,8 +375,11 @@ const PromptActions = () => {
   return (
     <Stack width={"100%"}>
       <Box
+        data-testid="prompt-header"
         width="100%"
         display="flex"
+        flexWrap={flexWrap}
+        rowGap={1}
         justifyContent={"space-between"}
         padding={2}
         paddingBottom={1.5}
@@ -533,7 +576,12 @@ const PromptActions = () => {
           )}
         </Box>
 
-        <Box display="flex" gap={theme.spacing(1.5)} alignItems={"flex-start"}>
+        <Box
+          display="flex"
+          flexWrap={flexWrap}
+          gap={theme.spacing(1.5)}
+          alignItems={"flex-start"}
+        >
           {/* Hide More Actions, Variables, and Run Prompt on Simulation tab */}
           <ShowComponent condition={currentTab !== "Simulation"}>
             <ShowComponent

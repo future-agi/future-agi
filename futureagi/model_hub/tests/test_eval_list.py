@@ -216,6 +216,37 @@ class TestGetCreatedByName:
 # =============================================================================
 
 
+@pytest.mark.django_db
+def test_exact_name_lookup_can_resolve_hidden_system_eval(organization, workspace):
+    hidden = EvalTemplate.no_workspace_objects.create(
+        name="equals",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={"output": "Pass/Fail", "eval_type_id": "Equals"},
+        visible_ui=False,
+    )
+
+    default_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+        ).values_list("name", flat=True)
+    )
+    exact_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+            filters={"names": ["equals"]},
+        ).values_list("name", flat=True)
+    )
+
+    assert hidden.name not in default_names
+    assert exact_names == {hidden.name}
+
+
 @pytest.mark.e2e
 @pytest.mark.django_db
 class TestEvalTemplateListAPI:
@@ -946,6 +977,32 @@ class TestTagFilterCaseInsensitive:
         names = set(qs.values_list("name", flat=True))
         assert "eval_to_exclude" not in names
         assert "eval_to_keep" in names
+
+    @pytest.mark.parametrize("asked", ["RED_TEAMING", "red_teaming", "Red Teaming"])
+    def test_a_tag_of_two_words_matches_every_stored_spelling(
+        self, organization, workspace, asked
+    ):
+        """The page asks for RED_TEAMING; built-ins store 'Red Teaming' and the
+        create page 'red_teaming'."""
+        for name, tag in (
+            ("eval_built_in", "Red Teaming"),
+            ("eval_created", "red_teaming"),
+            ("eval_edited", "RED_TEAMING"),
+            ("eval_other", "teaming"),
+        ):
+            self._make(organization, workspace, name, [tag])
+
+        def names(**filters):
+            qs = build_eval_list_queryset(
+                organization=organization,
+                workspace=workspace,
+                owner_filter="user",
+                filters=filters,
+            )
+            return set(qs.values_list("name", flat=True))
+
+        assert names(tags=[asked]) == {"eval_built_in", "eval_created", "eval_edited"}
+        assert names(tags_not=[asked]) == {"eval_other"}
 
 
 @pytest.mark.django_db

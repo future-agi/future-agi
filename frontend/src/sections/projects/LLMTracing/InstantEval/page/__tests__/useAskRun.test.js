@@ -25,7 +25,11 @@ import {
   SLOWER_POLL_MS,
   SLOW_POLL_MS,
   SUMMARY_POLL_MS,
+  allSettled,
+  isClosing,
   livePollMs,
+  markRunDeleted,
+  runStatus,
   useAskRun,
 } from "../useAskRun";
 
@@ -209,6 +213,107 @@ describe("useAskRun", () => {
     await tick(SUMMARY_POLL_MS * 3);
     expect(calls("/summary")).toHaveLength(polls);
     expect(result.current.elapsedMs).toBe(30000);
+  });
+
+  // Every row answered while the server still closes the run: the page says
+  // it finished at once, and reads on until the server says so too.
+  it("shows a run finished once every row is answered, reading on until the server closes it", async () => {
+    let closed = false;
+    http.get.mockImplementation((url) => {
+      if (url === "/summary")
+        return Promise.resolve(
+          ok({
+            ...summary({
+              status: closed ? "completed" : "running",
+              answered: 3,
+            }),
+            // The server counts a settled run's time to its last answer,
+            // before it closes the run as after.
+            active_s: 28,
+            idle_s: 0,
+          }),
+        );
+      return Promise.resolve(
+        ok({
+          rows: ["s1", "s2", "s3"].map((id) => row(id, "Yes")),
+          next_cursor: null,
+          total: 3,
+        }),
+      );
+    });
+    const { result } = renderHook(
+      () =>
+        useAskRun({
+          projectId: "p1",
+          taskId: "task-1",
+          unit: "sessions",
+          tz: "UTC",
+        }),
+      { wrapper: wrapper() },
+    );
+    await tick(0);
+    await tick(0);
+    expect(result.current).toMatchObject({
+      status: "done",
+      answered: 3,
+      pending: 0,
+    });
+    // Shown finished, its time holds: it doesn't tick on while it closes.
+    expect(result.current.activeMs).toBe(28000);
+    const before = calls("/summary").length;
+    await tick(SUMMARY_POLL_MS);
+    expect(calls("/summary").length).toBe(before + 1);
+    expect(result.current.status).toBe("done");
+    expect(result.current.activeMs).toBe(28000);
+
+    closed = true;
+    const atClose = calls("/summary").length;
+    // Two polls: the first may still be landing when the clock stops.
+    await tick(SUMMARY_POLL_MS);
+    await tick(SUMMARY_POLL_MS);
+    expect({
+      read: calls("/summary").length > atClose,
+      status: result.current.status,
+      taskStatus: result.current.taskStatus,
+      finishedAt: result.current.summary?.finished_at,
+    }).toEqual({
+      read: true,
+      status: "done",
+      taskStatus: "completed",
+      finishedAt: "2026-10-15T10:00:30Z",
+    });
+    expect(result.current.elapsedMs).toBe(30000);
+    expect(result.current.activeMs).toBe(28000);
+    const polls = calls("/summary").length;
+    await tick(SUMMARY_POLL_MS * 3);
+    expect(calls("/summary")).toHaveLength(polls);
+  });
+
+  it("keeps a run with rows still to answer, or still picking them, live", () => {
+    expect(runStatus(summary({ answered: 2 }))).toBe("running");
+    expect(runStatus({ ...summary({ answered: 0 }), preparing: true })).toBe(
+      "preparing",
+    );
+    expect(allSettled(summary({ answered: 2, failed: 1 }))).toBe(true);
+    expect(allSettled(summary({ status: "completed", answered: 3 }))).toBe(
+      false,
+    );
+    expect(allSettled(summary({ total: 0 }))).toBe(false);
+    // Just after Read more: the 3 rows answered are all the server holds of
+    // the 6 it now reads, so the run is still answering.
+    const readingMore = summary({ answered: 3 });
+    expect(
+      runStatus({
+        ...readingMore,
+        sample: { ...readingMore.sample, requested: 6 },
+      }),
+    ).toBe("running");
+    // A user question waits for the server to close it.
+    expect(runStatus({ ...summary({ answered: 3 }), unit: "users" })).toBe(
+      "running",
+    );
+    expect(isClosing({ status: "done", taskStatus: "running" })).toBe(true);
+    expect(isClosing({ status: "done", taskStatus: "completed" })).toBe(false);
   });
 
   it("stops polling a summary that keeps failing, until a retry", async () => {
@@ -624,6 +729,36 @@ describe("useAskRun", () => {
     expect(result.current.answered).toBe(40);
     // The same function from one render to the next.
     expect(result.current.readNow).toBe(readNow);
+  });
+
+  // Deleted from the page, a run is never read again: the server would
+  // answer 404. What was read of it stays until the page moves on.
+  it("reads no more of a run being deleted, by poll or on demand", async () => {
+    http.get.mockResolvedValue(
+      ok(summary({ status: "running", total: 9000, answered: 10 })),
+    );
+    const { result } = renderHook(
+      () =>
+        useAskRun({ projectId: "p1", taskId: "task-gone", unit: "sessions" }),
+      { wrapper: wrapper() },
+    );
+    await tick(0);
+    expect(calls("/summary")).toHaveLength(1);
+    markRunDeleted("TASK-GONE");
+    await tick(SUMMARY_POLL_MS * 3);
+    await act(async () => {
+      result.current.readNow();
+    });
+    await tick(0);
+    expect(calls("/summary")).toHaveLength(1);
+    expect(result.current.answered).toBe(10);
+    // A delete that failed reads it again.
+    markRunDeleted("task-gone", false);
+    await act(async () => {
+      result.current.readNow();
+    });
+    await tick(0);
+    expect(calls("/summary")).toHaveLength(2);
   });
 
   it("pauses through the control endpoint and reads the summary again", async () => {

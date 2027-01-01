@@ -39,24 +39,36 @@ const LIMIT = 100;
 // recorded with its 403.
 export const ACTIONS = {
   blocked: { tone: "error", label: "Blocked" },
+  redacted: { tone: "neutral", label: "Redacted" },
   warned: { tone: "warning", label: "Warned" },
   logged: { tone: "neutral", label: "Logged" },
 };
 
-// A check's own action in guardrail_results -> the request's action.
+// What a check did in guardrail_results -> the request's action.
 const CHECK_ACTIONS = [
   ["block", "blocked"],
+  ["redacted", "redacted"],
   ["warn", "warned"],
   ["log", "logged"],
 ];
 
+// A check that rewrote the text says so in its outcome. Its action alone does
+// not: a check set to redact can have left the text as it was.
+const checkDid = (check) =>
+  check?.outcome === "redacted" ? "redacted" : check?.action;
+
 /**
  * What the request's checks did: the action the gateway recorded, else the
- * strongest action of the checks stored with it (block, then warn, then log).
+ * strongest action of the checks stored with it (block, redact, warn, log).
  */
 export function displayAction(action, results) {
+  const taken = new Set(storedChecks(results).map(checkDid));
+  // An earlier gateway recorded a request it redacted as logged or warned;
+  // the check's stored outcome says what happened.
+  if (taken.has("redacted") && ["logged", "warned"].includes(action)) {
+    return "redacted";
+  }
   if (action) return action;
-  const taken = new Set(storedChecks(results).map((check) => check?.action));
   return CHECK_ACTIONS.find(([check]) => taken.has(check))?.[1] || "";
 }
 
@@ -82,8 +94,13 @@ function storedChecks(raw) {
 
 const checkText = (check) => check?.message || check?.details || check?.reason;
 
-// The messages of the checks stored with a request: those that blocked or
-// warned, else those that logged or matched (a logged request's checks).
+// The checks' actions whose message is the reason ("mask" is the earlier
+// name of a check that rewrites the text).
+const ACTING = new Set(["block", "redact", "mask", "warn"]);
+
+// The messages of the checks stored with a request: those that blocked,
+// redacted or warned, else those that logged or matched (a logged request's
+// checks).
 function storedReason(raw) {
   const checks = storedChecks(raw);
   const said = (list) =>
@@ -92,7 +109,7 @@ function storedReason(raw) {
       .filter((text) => typeof text === "string" && text !== "")
       .join("; ");
   const acting = said(
-    checks.filter((c) => c?.action === "block" || c?.action === "warn"),
+    checks.filter((c) => ACTING.has(c?.action) || c?.outcome === "redacted"),
   );
   if (acting) return acting;
   return said(
@@ -104,11 +121,23 @@ function storedReason(raw) {
 
 // Why the rule matched: the block message without its prefix, or the
 // warnings the gateway recorded ("<rule>: <message>"), or, for a block on
-// the answer (recorded with a 2xx, no error message) or a logged request,
-// the checks' messages in guardrail_results.
+// the answer (recorded with a 2xx, no error message) or a redacted or logged
+// request, the checks' messages in guardrail_results.
 export function matchReason(log) {
   const meta = log?.metadata || {};
-  if (log?.error_message && !BARE_BLOCK.test(log.error_message)) {
+  const action = displayAction(meta.guardrail_action, log?.guardrail_results);
+  if (action === "redacted") {
+    const stored = storedReason(log?.guardrail_results);
+    if (stored) return stored;
+  }
+  // A request the checks let through can still fail for another reason: that
+  // error does not say why the rule matched.
+  const letThrough = ["redacted", "warned", "logged"].includes(action);
+  if (
+    !letThrough &&
+    log?.error_message &&
+    !BARE_BLOCK.test(log.error_message)
+  ) {
     return log.error_message.replace(BLOCK_PREFIX, "");
   }
   if (meta.guardrail_warnings) {

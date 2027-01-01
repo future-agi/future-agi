@@ -29,6 +29,34 @@ const nextsOf = (runs = []) => runs.map(nextRunLabel).filter(Boolean);
 const keep = (labels) =>
   `${joinAnd(labels)} ${labels.length === 1 ? "keeps its" : "keep their"} results.`;
 
+// A sentence names runs only when it can name every one of them.
+// The runs a rerun starts: runs numbered #14, as the server names them, get
+// their number when the new run starts, so nothing is named before that.
+const namedNexts = (runs = []) => {
+  const nexts = nextsOf(runs);
+  return nexts.length === runs.length ? nexts : [];
+};
+// The runs it starts from: a run read without its number has no `label`.
+const keepRuns = (runs = []) => {
+  const labels = labelsOf(runs);
+  return labels.length && labels.length === runs.length
+    ? keep(labels)
+    : "The current runs keep their results.";
+};
+
+/** The experiment in a rerun title or toast, by the name people gave it. */
+export const experimentText = (name) =>
+  String(name ?? "").trim() ? `“${String(name).trim()}”` : "this experiment";
+
+/**
+ * An experiment in a dialog or toast: `experiment #3`, else its name, else
+ * "this experiment" (the number is missing until the server numbers it).
+ */
+export function experimentLabel({ ordinal, name } = {}) {
+  if (ordinal != null && ordinal !== "") return `experiment #${ordinal}`;
+  return experimentText(name);
+}
+
 /** The experiment header's Rerun button tooltip (ExperimentRow). */
 export const RERUN_TOOLTIP =
   "Every rerun starts a new run; the runs it starts from keep their results. To change something and compare, use Test a fix.";
@@ -36,22 +64,32 @@ export const RERUN_TOOLTIP =
 /** Experiment header `Rerun ▾` → Re-run all (ExperimentRow). */
 export function rerunAllBody({ rowNoun = "row", allLine = "", runs = [] }) {
   const detail = allLine ? ` (${allLine})` : "";
-  return `Every run runs again on every ${rowNoun}${detail} as a new run: ${joinAnd(nextsOf(runs))}. ${keep(labelsOf(runs))}`;
+  const nexts = namedNexts(runs);
+  return `Every run runs again on every ${rowNoun}${detail} as a new run${nexts.length ? `: ${joinAnd(nexts)}` : ""}. ${keepRuns(runs)}`;
 }
 
 /** Re-run all when some runs can't be started here (external CI runs). */
 export function rerunSomeBody({ rowNoun = "row", allLine = "", runs = [] }) {
   const detail = allLine ? ` (${allLine})` : "";
-  return `${joinAnd(labelsOf(runs))} run again on every ${rowNoun}${detail} as new runs: ${joinAnd(nextsOf(runs))}. ${keep(labelsOf(runs))} The other runs keep theirs: Future AGI cannot start them again.`;
+  const labels = labelsOf(runs);
+  const nexts = namedNexts(runs);
+  const lead =
+    labels.length && labels.length === runs.length
+      ? `${joinAnd(labels)} run again`
+      : "The runs Future AGI can start again run";
+  return `${lead} on every ${rowNoun}${detail} as new runs${nexts.length ? `: ${joinAnd(nexts)}` : ""}. ${keepRuns(runs)} The other runs keep theirs: Future AGI cannot start them again.`;
 }
 
-/** Experiment header `Rerun ▾` → Rerun failed rows (ExperimentRow). */
+/**
+ * Experiment header `Rerun ▾` → Rerun failed rows (ExperimentRow). The new
+ * run holds the rerun rows only (stage_subset_submission): nothing that
+ * passed is copied into it.
+ */
 export function rerunFailedBody({ rowNoun = "row", runs = [] }) {
-  const nexts = nextsOf(runs);
-  const labels = labelsOf(runs);
-  if (runs.length === 1)
-    return `Only the ${rowNoun}s that failed a check or errored run again, in a new run ${nexts[0]}. The ${rowNoun}s that passed are carried over from ${labels[0]}, so ${nexts[0]} is complete and ${labels[0]} stays as it was.`;
-  return `Only the ${rowNoun}s that failed a check or errored run again, in new runs ${joinAnd(nexts)}. The ${rowNoun}s that passed are carried over from ${joinAnd(labels)}, so the new runs are complete and ${joinAnd(labels)} stay as they were.`;
+  const nexts = namedNexts(runs);
+  const next = nexts.length ? ` ${joinAnd(nexts)}` : "";
+  const one = runs.length === 1;
+  return `Only the ${rowNoun}s that failed a check or errored run again, in ${one ? "a new run" : "new runs"}${next}. The ${rowNoun}s that passed are left out of ${one ? "it" : "them"}. ${keepRuns(runs)}`;
 }
 
 /** Experiment header `Rerun ▾` → Rerun changed configs (ExperimentRow). */
@@ -61,7 +99,8 @@ export function rerunChangedBody({
   runs = [],
 }) {
   const lead = secondary ? `${secondary}. ` : "";
-  return `${lead}Each runs again on every ${rowNoun} as a new run (${joinAnd(nextsOf(runs))}); the other runs keep their results.`;
+  const nexts = namedNexts(runs);
+  return `${lead}Each runs again on every ${rowNoun} as a new run${nexts.length ? ` (${joinAnd(nexts)})` : ""}; the other runs keep their results.`;
 }
 
 /** useRunActions rerunAll: the whole experiment. */
@@ -70,7 +109,7 @@ export const rerunExperimentBody = () =>
 
 /** useRunActions rerunRun: one run on every example. */
 export const rerunRunBody = (run) =>
-  `Every example runs again in a new run, ${nextRunLabel(run)}. ${run?.label ?? "This run"} keeps its results.`;
+  `Every example runs again in a new run${nextRunLabel(run) ? `, ${nextRunLabel(run)}` : ""}. ${run?.label ?? "This run"} keeps its results.`;
 
 /** Leaderboard row menu / selection bar: Re-run. */
 export const leaderboardRerunBody = (runs = []) =>
@@ -78,7 +117,7 @@ export const leaderboardRerunBody = (runs = []) =>
 
 /** Leaderboard row menu / selection bar: Re-run failed rows. */
 export const leaderboardRerunFailedBody = () =>
-  "Only rows that failed a check, errored or were stopped run again, in a new run. Rows that passed are carried over.";
+  "Only rows that failed a check, errored or were stopped run again, in a new run. Rows that passed are left out of it and keep their results.";
 
 /**
  * The toast once the new runs started: "Started #2A·2 and #2B·2. #2A and
@@ -99,6 +138,18 @@ export function startedRunsOf(response) {
     runIds: Array.isArray(r.run_ids) ? r.run_ids : [],
     labels: Array.isArray(r.labels) ? r.labels : [],
   };
+}
+
+/**
+ * What the server says when it accepted a rerun that starts only when the run
+ * that is going has ended: the workflow such an answer names is an "-after-"
+ * one. Every other answer: "".
+ */
+export function waitingRerunText(response) {
+  const r = response?.data?.result ?? response?.result ?? response;
+  const ids = [r?.workflow_id, ...(Array.isArray(r?.run_ids) ? r.run_ids : [])];
+  const waits = ids.some((id) => String(id ?? "").includes("-after-"));
+  return waits ? r.message ?? "" : "";
 }
 
 const KEPT_OUTPUTS_LINE = "Kept runs keep their outputs.";

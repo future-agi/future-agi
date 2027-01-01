@@ -10,12 +10,15 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from agentcc.services import export as agentcc_export
 from tfc.services.csv_export import (
     ExportColumn,
     ExportService,
     sanitize_csv_cell,
     sanitize_export_filename,
+    wants_exact_csv_values,
 )
 
 
@@ -38,6 +41,53 @@ def test_sanitize_csv_cell_escapes_prefixes_and_preserves_numbers() -> None:
     assert sanitize_csv_cell(-3.14) == -3.14
     assert sanitize_csv_cell(Decimal("-0.25")) == Decimal("-0.25")
     assert sanitize_csv_cell(True) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-5",
+        "-1,234.50",
+        "+4915",
+        "-5%",
+        "1e-3",
+        "-",
+        "+14155550100",
+        "+1 (415) 555-0100",
+        "@cf/meta/llama-3.1-8b",
+        "- Paris",
+        "- too long\n- too vague",
+    ],
+)
+def test_sanitize_csv_cell_leaves_plain_text_and_numbers_alone(text: str) -> None:
+    assert sanitize_csv_cell(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "=1+1",
+        "+1+1",
+        "-2+3",
+        "@SUM(1)",
+        "-cmd",
+        "- x|' /C calc'!A0",
+        '- HYPERLINK("https://example.com")',
+        "- 1=1",
+        "\t-5",
+        "\r-5",
+        "-٥",
+        "-5\n=1+1",
+    ],
+)
+def test_sanitize_csv_cell_still_escapes_what_may_be_a_formula(text: str) -> None:
+    assert sanitize_csv_cell(text) == f"'{text}"
+
+
+def test_exact_values_are_for_requests_with_an_api_key() -> None:
+    assert wants_exact_csv_values(SimpleNamespace(org_api_key=object())) is True
+    assert wants_exact_csv_values(SimpleNamespace(org_api_key=None)) is False
+    assert wants_exact_csv_values(SimpleNamespace()) is False
 
 
 def test_stream_csv_emits_header_and_stops_lazily_at_max_rows() -> None:
@@ -117,6 +167,7 @@ def test_agentcc_export_csv_uses_shared_service_and_escapes_cells() -> None:
         user_id="+user-1",
         session_id="sess-1",
         routing_strategy="default",
+        failed_attempt_rows=[],
     )
 
     class _FakeQS:
@@ -125,7 +176,7 @@ def test_agentcc_export_csv_uses_shared_service_and_escapes_cells() -> None:
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="estimated"),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=True),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=True),
     ):
         rows = _parse_csv(list(agentcc_export.export_csv(_FakeQS())))
 
@@ -141,19 +192,21 @@ def test_agentcc_export_csv_enforces_max_export_rows() -> None:
     class _FakeQS:
         def iterator(self, chunk_size: int = 1000):
             for idx in range(5):
-                yield SimpleNamespace(request_id=f"req-{idx}", cost=0)
+                yield SimpleNamespace(
+                    request_id=f"req-{idx}", cost=0, failed_attempt_rows=[]
+                )
 
     with (
         patch.object(agentcc_export, "MAX_EXPORT_ROWS", 2),
         patch.object(agentcc_export, "log_cost_source", return_value=""),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=False),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=False),
     ):
         rows = _parse_csv(list(agentcc_export.export_csv(_FakeQS())))
 
     assert len(rows) == 3  # 1 header + 2 rows
 
 
-def test_agentcc_export_json_preserves_ndjson_formatting() -> None:
+def test_agentcc_export_json_streams_one_array() -> None:
     log = SimpleNamespace(
         started_at=datetime(2026, 12, 20, 1, 0, tzinfo=UTC),
         request_id="req-2",
@@ -173,21 +226,33 @@ def test_agentcc_export_json_preserves_ndjson_formatting() -> None:
         user_id="u1",
         session_id="s1",
         routing_strategy="primary",
+        failed_attempt_rows=[],
     )
 
     class _FakeQS:
         def iterator(self, chunk_size: int = 1000):
-            yield log
+            yield from (log, log)
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="reported"),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=False),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=False),
     ):
-        lines = list(agentcc_export.export_json(_FakeQS()))
+        chunks = list(agentcc_export.export_json(_FakeQS()))
 
-    assert len(lines) == 1
-    parsed = json.loads(lines[0])
+    assert len(chunks) == 3  # one for each row, then the end of the array
+    parsed, second = json.loads("".join(chunks))
+    assert second == parsed
+    with pytest.raises(json.JSONDecodeError):
+        json.loads("".join(chunks[:-1]))  # stopped early: not a complete file
     assert parsed["started_at"] == "2026-12-20T01:00:00+00:00"
     assert parsed["cost"] == 0.0125
     assert parsed["cost_source"] == "reported"
     assert parsed["error_message"] is None
+
+
+def test_agentcc_export_json_without_rows_is_an_empty_array() -> None:
+    class _NoRows:
+        def iterator(self, chunk_size: int = 1000):
+            return iter(())
+
+    assert json.loads("".join(agentcc_export.export_json(_NoRows()))) == []

@@ -13,6 +13,8 @@ import {
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { SelectText } from "./CompareMenu";
+import MenuSearch from "./MenuSearch";
+import { askMeasureRequest, useAskMeasures } from "./askMeasures";
 import { paths } from "src/routes/paths";
 import {
   actionErrorMessage,
@@ -23,11 +25,13 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import {
+  ASK_ANSWER,
   SYSTEM_MEASURES,
   forwardedState,
   isCurrentMeasure,
   isFinalError,
   measureRequest,
+  menuMatch,
   metricLabel,
   startExplanation,
   useEvalMeasures,
@@ -35,8 +39,9 @@ import {
 
 // Measure: explain another number over the same windows. Choosing one
 // starts that explanation and opens it. The project's evals are read only
-// while the menu is open. The button names the number explained now,
-// "Measure Task completion".
+// while the menu is open, and a search box at its top filters the numbers
+// listed. The button names the number explained now, "Measure Task
+// completion".
 
 export const MEASURE_MENU_TITLE = "Explain another number";
 
@@ -52,11 +57,21 @@ export const MEASURE_REFUSALS = {
 // page that failed keeps the pages above it pickable and offers that page
 // again. Only once the last page is read does an empty group say why.
 function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
+  const [query, setQuery] = useState("");
   const evals = useEvalMeasures(projectId);
+  const ask = useAskMeasures(projectId);
+  const questions = ask.measures.filter((measure) =>
+    menuMatch(measure.label, query),
+  );
   const refused = evals.isError && isFinalError(errorStatus(evals.error));
   const kept = evals.isSuccess || (evals.isFetchNextPageError && !refused);
   const pages = kept ? evals.data?.pages ?? [] : [];
-  const shown = pages.flatMap((page) => page.measures);
+  const read = pages.flatMap((page) => page.measures);
+  // The search filters the numbers listed so far.
+  const shown = read.filter((measure) => menuMatch(measure.label, query));
+  const systems = SYSTEM_MEASURES.filter((measure) =>
+    menuMatch(measure.label, query),
+  );
   // Evals were listed, but none with a single value to explain.
   const listed = pages.some((page) => page.listed > 0);
   const more = kept && evals.hasNextPage;
@@ -81,23 +96,40 @@ function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
       open
       anchorEl={anchorEl}
       onClose={onClose}
+      // The search box takes the focus; the arrow keys reach the items.
+      autoFocus={false}
       anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
       transformOrigin={{ vertical: "top", horizontal: "left" }}
       MenuListProps={{ "aria-label": MEASURE_MENU_TITLE }}
     >
-      <ListSubheader>Measures</ListSubheader>
-      {SYSTEM_MEASURES.map((measure) => item(measure))}
-      <ListSubheader>Evals</ListSubheader>
+      <MenuSearch value={query} onChange={setQuery} label="Search numbers..." />
+      <ListSubheader
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        Measures
+      </ListSubheader>
+      {systems.map((measure) => item(measure))}
+      {query && systems.length === 0 && (
+        <MenuItem disabled>No measures match</MenuItem>
+      )}
+      <ListSubheader
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        Evals
+      </ListSubheader>
       {evals.isPending && <MenuItem disabled>Loading evals</MenuItem>}
       {evals.isError && !kept && (
         <MenuItem disabled>Couldn&apos;t load evals</MenuItem>
       )}
-      {kept && !more && shown.length === 0 && (
+      {kept && !more && read.length === 0 && (
         <MenuItem disabled>
           {listed
             ? "No evals with one value to explain"
             : "No evals in this project"}
         </MenuItem>
+      )}
+      {kept && query && read.length > 0 && shown.length === 0 && (
+        <MenuItem disabled>No evals match</MenuItem>
       )}
       {shown.map((measure) => item(measure))}
       {more && (
@@ -109,6 +141,25 @@ function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
           <Typography variant="s1">{moreText}</Typography>
         </MenuItem>
       )}
+      {/* The project's recent Ask questions, explained over these days. */}
+      {questions.length > 0 && (
+        <ListSubheader
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+        >
+          Ask questions
+        </ListSubheader>
+      )}
+      {questions.map((measure) => (
+        <MenuItem
+          key={measure.id}
+          data-testid="why-measure-ask"
+          onClick={() => onPick(measure)}
+        >
+          <Typography variant="s1" noWrap>
+            {measure.label}
+          </Typography>
+        </MenuItem>
+      ))}
     </Menu>
   );
 }
@@ -146,7 +197,9 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
     const stillHere = () => mountedRef.current;
     try {
       const started = await startExplanation(
-        measureRequest(explanation, measure),
+        measure.type === ASK_ANSWER
+          ? askMeasureRequest(explanation, measure)
+          : measureRequest(explanation, measure),
         // A licence refusal is said here, so the app adds no toast for it.
         { upgradeRefusalHandled: true },
       );

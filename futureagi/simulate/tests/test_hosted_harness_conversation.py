@@ -3375,6 +3375,153 @@ def test_recover_hosted_harness_conversations_logs_when_reaped_is_nonzero():
     ] == []
 
 
+def test_recover_hosted_harness_conversations_unconfigured_logs_info_once_then_debug(
+    monkeypatch,
+):
+    from unittest.mock import patch
+
+    from django.test import override_settings
+    from structlog.testing import capture_logs
+
+    from simulate.services import hosted_harness_conversation as conversation_service
+    from simulate.tasks import hosted_harness_conversation as tasks
+
+    recover = tasks.recover_hosted_harness_conversations._original_func
+    monkeypatch.setitem(tasks._recovery_disabled_state, "logged", False)
+
+    standalone_settings = {
+        "HARNESS_PUBLIC_BASE_URL": "",
+        "FI_API_PUBLIC_URL": "",
+        "BASE_URL": "http://localhost:8000",
+        "CLOUD_DEPLOYMENT": "",
+    }
+    with override_settings(**standalone_settings), capture_logs() as logs:
+        assert recover() == {}
+        assert recover() == {}
+        assert recover() == {}
+
+    disabled_logs = [
+        one for one in logs if one["event"] == "hosted_conversation_recovery_disabled"
+    ]
+    assert [one["log_level"] for one in disabled_logs] == ["info", "debug", "debug"]
+    assert all(one["reason"] == "no_public_url" for one in disabled_logs)
+    assert [one for one in logs if one["log_level"] in ("warning", "error")] == []
+
+    # Once configured, a subsequent unconfigured transition logs info once again.
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingress._public_base_url",
+            return_value="https://platform.example",
+        ),
+        patch.object(
+            conversation_service,
+            "recover_stalled_conversations",
+            return_value={"reaped": 0},
+        ),
+        patch(
+            "simulate.services.harness_designs.recover_reviewed_designs",
+            return_value=0,
+        ),
+        patch.object(tasks, "close_old_connections"),
+    ):
+        assert recover() == {"reaped": 0}
+    assert tasks._recovery_disabled_state["logged"] is False
+
+    with override_settings(**standalone_settings), capture_logs() as after_reset_logs:
+        assert recover() == {}
+        assert recover() == {}
+
+    reset_disabled = [
+        one
+        for one in after_reset_logs
+        if one["event"] == "hosted_conversation_recovery_disabled"
+    ]
+    assert [one["log_level"] for one in reset_disabled] == ["info", "debug"]
+
+
+def test_recover_hosted_harness_conversations_invalid_public_url_logs_error(
+    monkeypatch,
+):
+    from django.test import override_settings
+    from structlog.testing import capture_logs
+
+    from simulate.tasks import hosted_harness_conversation as tasks
+
+    recover = tasks.recover_hosted_harness_conversations._original_func
+    monkeypatch.setitem(tasks._recovery_disabled_state, "logged", False)
+
+    with (
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL="http://not-https.example",
+            FI_API_PUBLIC_URL="",
+            BASE_URL="",
+            CLOUD_DEPLOYMENT="",
+        ),
+        capture_logs() as logs,
+    ):
+        assert recover() == {}
+
+    [entry] = [
+        one for one in logs if one["event"] == "hosted_conversation_recovery_disabled"
+    ]
+    assert entry["log_level"] == "error"
+    assert entry["reason"] == "public_base_url_invalid"
+    assert tasks._recovery_disabled_state["logged"] is False
+
+
+def test_recover_hosted_harness_conversations_concurrent_unconfigured_logs_one_info(
+    monkeypatch,
+):
+    import threading
+    from unittest.mock import patch
+
+    from structlog.testing import capture_logs
+
+    from simulate.tasks import hosted_harness_conversation as tasks
+
+    recover = tasks.recover_hosted_harness_conversations._original_func
+    monkeypatch.setitem(tasks._recovery_disabled_state, "logged", False)
+
+    workers = 4
+    barrier = threading.Barrier(workers)
+    results: list[dict[str, int]] = []
+    errors: list[BaseException] = []
+
+    def _missing_after_barrier(_request=None):
+        barrier.wait(timeout=5)
+        raise HostedHarnessError("public_base_url_missing", "missing")
+
+    def _run():
+        try:
+            results.append(recover())
+        except Exception as exc:
+            errors.append(exc)
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingress._public_base_url",
+            side_effect=_missing_after_barrier,
+        ),
+        capture_logs() as logs,
+    ):
+        threads = [threading.Thread(target=_run) for _ in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+
+    assert errors == []
+    assert results == [{}] * workers
+    disabled_logs = [
+        one for one in logs if one["event"] == "hosted_conversation_recovery_disabled"
+    ]
+    levels = [one["log_level"] for one in disabled_logs]
+    assert len(disabled_logs) == workers
+    assert levels.count("info") == 1
+    assert levels.count("debug") == workers - 1
+    assert [one for one in logs if one["log_level"] in ("warning", "error")] == []
+
+
 @pytest.mark.django_db
 def test_recovery_reaches_stalled_chat_past_live_candidates(organization):
     from django.utils import timezone
@@ -4406,7 +4553,7 @@ def test_chat_runs_show_failures_as_the_job_read_shows_them(
     from simulate.tests.test_harness_public_failure_surfaces import (
         POISON_TEXT,
         _assert_clean_for_customer,
-        _assert_present_for_staff,
+        _assert_staff_debug_without_secret,
     )
     from simulate.tests.test_run_failure_attribution import _seal
 
@@ -4462,9 +4609,10 @@ def test_chat_runs_show_failures_as_the_job_read_shows_them(
 
     [staff_row] = conversation_runs(conversation, audience="staff")["runs"]
     staff_detail = conversation_runs(conversation, run_id=str(job.pk), audience="staff")
-    assert staff_row["failure"] == job.failure
-    assert staff_detail["failure"] == job.failure
-    _assert_present_for_staff(staff_detail["calls"][0]["failure"])
+    assert staff_row["failure"] == staff_detail["failure"]
+    assert staff_row["failure"]["code"] == job.failure["code"]
+    _assert_staff_debug_without_secret(staff_row["failure"])
+    _assert_staff_debug_without_secret(staff_detail["calls"][0]["failure"])
 
 
 @pytest.mark.django_db

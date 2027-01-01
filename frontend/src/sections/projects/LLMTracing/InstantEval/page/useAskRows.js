@@ -97,6 +97,9 @@ export function useAskRows({
   return {
     rows: pages.flatMap((page) => page.rows),
     total: pages[0]?.total ?? null,
+    // The previous selection's rows, shown while the new one is read: its
+    // count is not this selection's.
+    isPlaceholder: Boolean(query.isPlaceholderData),
     isLoading: query.isLoading,
     isError: query.isError,
     hasMore: Boolean(query.hasNextPage),

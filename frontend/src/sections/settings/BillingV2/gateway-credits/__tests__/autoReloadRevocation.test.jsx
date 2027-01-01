@@ -6,8 +6,27 @@ import { render, screen } from "src/utils/test-utils";
 import AutoReloadForm from "../AutoReloadForm";
 
 const save = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
-vi.mock("../api", () => ({ useSaveCreditSettings: () => save }));
+vi.mock("../api", () => ({
+  useSaveCreditSettings: () => save,
+  useSummaryInStep: () => {},
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// What cloud billing answers: the card and the daily limits of the next save.
+// It is asked only where auto-reload can be turned on.
+const reload = vi.hoisted(() => ({ data: null, isError: false }));
+vi.mock("../../reloadSettings", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useReloadSettings: ({ enabled }) => (enabled ? reload : {}),
+}));
+const CARD = { id: "pm_unit_4242", brand: "visa", last4: "4242" };
+const RELOAD = {
+  enabled: true,
+  idle_reason: null,
+  reload_payment_method: CARD,
+  next_payment_method: CARD,
+  next_daily_count_cap: 3,
+  next_daily_amount_cap_usd: null,
+};
 
 const SUMMARY = {
   enabled: true,
@@ -32,6 +51,7 @@ const ENABLED_BODY = {
     threshold_usd: 5,
     amount_usd: 30,
     consent_version: "auto-reload-v1",
+    payment_method_id: "pm_unit_4242",
   },
 };
 const toggle = () => screen.getByRole("checkbox", { name: "Auto-reload" });
@@ -40,6 +60,7 @@ const submit = () => screen.getByRole("button", { name: "Save" });
 
 beforeEach(() => {
   save.mutate.mockReset();
+  Object.assign(reload, { data: RELOAD, isError: false });
   save.isPending = false;
 });
 
@@ -193,7 +214,7 @@ describe("auto-reload revocation and billing restoration", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(NOT_AGREED);
   });
 
-  it("shows the exact submitted charge and threshold rather than rounding at one dollar", async () => {
+  it("shows the exact submitted threshold rather than rounding at one dollar", async () => {
     const user = userEvent.setup();
     render(
       <AutoReloadForm
@@ -202,7 +223,7 @@ describe("auto-reload revocation and billing restoration", () => {
           auto_reload: {
             enabled: true,
             threshold_usd: "5.005001",
-            amount_usd: "30.555001",
+            amount_usd: "30.55",
           },
         }}
         canBuy
@@ -210,7 +231,7 @@ describe("auto-reload revocation and billing restoration", () => {
     );
     expect(
       screen.getByText(
-        "Future AGI will charge $30.555001 to your saved payment method whenever your credit balance is at or below $5.005001.",
+        /^Future AGI will charge \$30\.55 to your card ending in 4242 whenever your credit balance is at or below \$5\.005001\. /,
       ),
     ).toBeInTheDocument();
     await user.click(agreement());
@@ -220,7 +241,7 @@ describe("auto-reload revocation and billing restoration", () => {
       auto_reload: {
         ...ENABLED_BODY.auto_reload,
         threshold_usd: 5.005001,
-        amount_usd: 30.555001,
+        amount_usd: 30.55,
       },
     });
   });
@@ -241,7 +262,7 @@ describe("auto-reload revocation and billing restoration", () => {
     expect(agreement()).not.toBeChecked();
     expect(
       screen.getByText(
-        "Future AGI will charge $45.25 to your saved payment method whenever your credit balance is at or below $5.00.",
+        /^Future AGI will charge \$45\.25 to your card ending in 4242 whenever your credit balance is at or below \$5\.00\. /,
       ),
     ).toBeInTheDocument();
     await user.click(submit());
@@ -260,7 +281,7 @@ describe("auto-reload revocation and billing restoration", () => {
     expect(save.mutate).not.toHaveBeenCalled();
     await user.click(toggle());
     await user.type(
-      screen.getByLabelText("Reload when balance falls below (USD)"),
+      screen.getByLabelText("Reload when balance is at or below (USD)"),
       "5",
     );
     await user.type(screen.getByLabelText("Reload amount (USD)"), "30");

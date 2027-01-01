@@ -88,7 +88,9 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
     ? "summary"
     : pathname.endsWith("/matrix")
       ? "matrix"
-      : "data";
+      : pathname.endsWith("/paths")
+        ? "paths"
+        : "data";
   const datasetId = experiment?.dataset_id;
   const { data, isLoading } = useDatasetRuns(datasetId, { enabled: open });
   const experiments = useMemo(
@@ -111,7 +113,9 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
         onClick={() => setOpen(true)}
         aria-label="Switch experiment"
         sx={{
-          height: 38,
+          // Same height as the small Back button beside it (compact
+          // density: 26px); 38 made the switcher tower over it.
+          height: 26,
           px: 1.5,
           gap: 1,
           border: "1px solid",

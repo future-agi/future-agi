@@ -10,7 +10,10 @@ from rest_framework import status
 from model_hub.models.choices import SourceChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Column, Dataset, Row
-from model_hub.models.prompt_base_template import PromptBaseTemplate
+from model_hub.models.prompt_base_template import (
+    DEFAULT_SAMPLE_PROMPT_TEMPLATES,
+    PromptBaseTemplate,
+)
 from model_hub.models.score import Score
 from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
 
@@ -134,7 +137,7 @@ def test_prompt_base_template_seed_uses_text_block_content_shape():
     """Seeded starter templates store and serialize message content as
     [{type: 'text', text: ...}] so cards and previews are never blank."""
     created = PromptBaseTemplate.create_default_sample_templates()
-    assert len(created) == 6
+    assert len(created) == len(DEFAULT_SAMPLE_PROMPT_TEMPLATES)
     # Idempotent on repeated calls
     assert PromptBaseTemplate.create_default_sample_templates() == []
 

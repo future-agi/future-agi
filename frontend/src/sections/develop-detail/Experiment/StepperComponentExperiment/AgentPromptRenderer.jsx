@@ -1,7 +1,7 @@
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFieldArray, useWatch } from "react-hook-form";
 import { usePromptVersions } from "src/api/develop/prompt";
 import axios, { endpoints } from "src/utils/axios";
@@ -17,8 +17,12 @@ import { PROMPT_CONFIG_TYPE } from "../constants";
 import { useGetAgentVersions } from "../../../../api/experiment/use-get-agents.js";
 import RunLetterBadge from "../RunLetterBadge";
 import RunCardShell from "../RunCardShell";
+import { getRandomId } from "src/utils/utils";
 import { escapeModelKey } from "../utils";
-import { promptVersionConfiguration } from "../promptVersionConfiguration";
+import {
+  promptVersionConfiguration,
+  promptVersionModel,
+} from "../promptVersionConfiguration";
 import { useExperimentForm } from "../ExperimentFormContext";
 import { toneSx } from "../toneSx";
 import {
@@ -116,10 +120,14 @@ const AgentPromptRenderer = ({
     () => promptVersionConfiguration(selected?.prompt_config_snapshot),
     [selected],
   );
+  const versionModel = useMemo(
+    () => promptVersionModel(selected?.prompt_config_snapshot),
+    [selected],
+  );
   // v2.1 g4 (card:prompt): a deep link's version that this prompt or agent
   // does not have is said, not silently swapped for the default.
   const wantedVersion = prompt?.wantedVersion;
-  const wantedMissing =
+  const wantedAbsent =
     wantedVersion != null &&
     versions.length > 0 &&
     !versions.some(
@@ -128,13 +136,33 @@ const AgentPromptRenderer = ({
         String(labelOf(v)).replace(/^v/i, "") ===
           String(wantedVersion).replace(/^v/i, ""),
     );
+  // The versions come in pages. Read on until the card's version, or the one
+  // a link names, is in the list. A page that failed ends the search.
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = isPrompt ? promptVersions : agentVersions;
+  const seekingVersion = Boolean(
+    hasNextPage &&
+      !isFetchNextPageError &&
+      (selectedVersionId ? !selected : wantedAbsent),
+  );
+  useEffect(() => {
+    if (seekingVersion && !isFetchingNextPage) fetchNextPage?.();
+  }, [seekingVersion, isFetchingNextPage, fetchNextPage, versions]);
+  const wantedMissing =
+    wantedAbsent &&
+    !seekingVersion &&
+    (!hasNextPage || Boolean(isFetchNextPageError));
 
   // Default: the prompt's default version, else the newest saved one. Never
-  // a draft (it cannot run).
+  // a draft (it cannot run). A version the card already has is never
+  // replaced, also when the list does not hold it.
   useEffect(() => {
     if (!versions.length || readOnlyTarget) return;
-    if (selected && !isDraftVersion(selected)) return;
-    if (selected && isDraftVersion(selected) && selectedVersionId) return;
+    if (selectedVersionId || seekingVersion) return;
     const saved = versions.filter((v) => !isDraftVersion(v));
     // R4 P5: a deep link's `prompt_version=1` picks V1.
     const wanted = prompt?.wantedVersion;
@@ -153,7 +181,7 @@ const AgentPromptRenderer = ({
       null;
     if (pick) setValue(`${fieldPrefix}.${versionField}`, pick.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [versions, selectedVersionId]);
+  }, [versions, selectedVersionId, seekingVersion]);
 
   // Mirror what the steps need before releasing Continue: the version label,
   // draft flag and variables (mapped on Data), not just the completed query.
@@ -207,7 +235,8 @@ const AgentPromptRenderer = ({
       !readOnlyTarget &&
       (promptVersions.isPending ||
         promptVersions.isLoading ||
-        (!selected && versions.some((v) => !isDraftVersion(v))) ||
+        seekingVersion ||
+        (!selectedVersionId && versions.some((v) => !isDraftVersion(v))) ||
         (selected && mirroredVersion !== selected)),
   );
   useLayoutEffect(() => {
@@ -221,6 +250,82 @@ const AgentPromptRenderer = ({
     name: `${fieldPrefix}.model`,
   });
   const watchModels = useWatch({ control, name: `${fieldPrefix}.model` });
+  // Track the saved version id this card started with (Edit / Duplicate /
+  // Start from) so mount hydration preserves its persisted model, while
+  // switching to any other version (including when the starting version
+  // could not be loaded) loads the newly picked version's model.
+  const initialSavedVersionIdRef = useRef(selectedVersionId || null);
+  const lastModelVersionIdRef = useRef(null);
+  const currentValidModels = fields.filter((m) => m?.value);
+  const pendingModelSwitch = Boolean(
+    isPrompt &&
+      !copied &&
+      !readOnlyTarget &&
+      selected &&
+      versionModel &&
+      lastModelVersionIdRef.current !== selected.id &&
+      !(
+        lastModelVersionIdRef.current === null &&
+        initialSavedVersionIdRef.current &&
+        selected.id === initialSavedVersionIdRef.current
+      ) &&
+      currentValidModels.length <= 1 &&
+      currentValidModels[0]?.value !== versionModel.value,
+  );
+  useEffect(() => {
+    if (!isPrompt || copied || readOnlyTarget || !selected) return;
+    const versionId = selected.id;
+    if (lastModelVersionIdRef.current === versionId) return;
+    const isInitialSync = lastModelVersionIdRef.current === null;
+    lastModelVersionIdRef.current = versionId;
+    if (
+      isInitialSync &&
+      initialSavedVersionIdRef.current &&
+      versionId === initialSavedVersionIdRef.current
+    ) {
+      return;
+    }
+    if (!versionModel) return;
+    const currentModels = (getValues(`${fieldPrefix}.model`) ?? []).filter(
+      (m) => m?.value,
+    );
+    // Do not wipe a multi-model comparison card when changing versions.
+    if (currentModels.length > 1) return;
+    const prev = currentModels[0];
+    if (prev?.value === versionModel.value) return;
+    const existingParams = getValues?.(`${fieldPrefix}.modelParams`);
+    if (existingParams && typeof existingParams === "object") {
+      // Clear every stale modelParams entry on this single-model card (not
+      // just prev.value) so an orphaned entry from an earlier manual model
+      // override cannot be inherited via sibling firstRowParams over the new
+      // version's fallbackParams.
+      Object.keys(existingParams).forEach((key) => {
+        unregister?.(`${fieldPrefix}.modelParams.${key}`);
+      });
+      if (Object.keys(existingParams).length) {
+        setValue(`${fieldPrefix}.modelParams`, {}, { shouldDirty: true });
+      }
+    } else if (prev?.value) {
+      unregister?.(`${fieldPrefix}.modelParams.${escapeModelKey(prev.value)}`);
+    }
+    // Preserve run identity (id, promptConfigId, runId, ranWith) when an
+    // existing Edit run switches to a prompt version with a different model,
+    // so Edit updates the run in place instead of retiring/deleting it.
+    const nextModel = {
+      ...(prev ?? {}),
+      id: prev?.id ?? getRandomId(),
+      value: versionModel.value,
+      providers: versionModel.providers,
+      logoUrl: versionModel.logoUrl,
+    };
+    if (versionModel.modelDetail) {
+      nextModel.modelDetail = versionModel.modelDetail;
+    } else {
+      delete nextModel.modelDetail;
+    }
+    replace([nextModel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPrompt, copied, readOnlyTarget, selected, versionModel]);
   const variables = useWatch({ control, name: `${fieldPrefix}.variables` });
   const mapping = useWatch({ control, name: `${fieldPrefix}.variableMapping` });
   const status = mappingStatus(variables ?? [], mapping ?? {}, mappingColumns);
@@ -260,6 +365,13 @@ const AgentPromptRenderer = ({
   const models = (watchModels ?? []).filter((m) => m?.value);
   // The card as it is now, for `Try on one row` (I1 quick test config).
   const card = useWatch({ control, name: fieldPrefix });
+  // The card's own version name, shown while the list does not hold it.
+  const storedVersionLabel =
+    selectedVersionId && card?.versionLabel
+      ? isPrompt
+        ? card.versionLabel
+        : `v${String(card.versionLabel).replace(/^v/i, "")}`
+      : null;
   const evalCount = useWatch({ control, name: "userEvalMetrics" })?.length ?? 0;
   const tryConfig = useMemo(
     () => cardRunConfig({ ...(card ?? {}), targetType: type }),
@@ -422,10 +534,14 @@ const AgentPromptRenderer = ({
               value={selectedVersionId}
               options={versionOptions}
               isPending={
-                isPrompt ? promptVersions.isPending : agentVersions.isPending
+                seekingVersion ||
+                (isPrompt ? promptVersions.isPending : agentVersions.isPending)
               }
               onChange={(v) => setValue(`${fieldPrefix}.${versionField}`, v)}
-              placeholder="Version"
+              placeholder={storedVersionLabel || "Version"}
+              hasMore={Boolean(hasNextPage)}
+              loadingMore={Boolean(isFetchingNextPage)}
+              onLoadMore={() => fetchNextPage?.()}
             />
           )
         }
@@ -451,7 +567,7 @@ const AgentPromptRenderer = ({
             color="warning.dark"
             data-testid="wanted-version-missing"
           >
-            {`The link asked for version ${String(wantedVersion).replace(/^v/i, isPrompt ? "V" : "v")}, which ${prompt?.name ?? "this " + (isPrompt ? "prompt" : "agent")} does not have. Showing ${selected ? labelOf(selected) : "its default version"}; pick another above.`}
+            {`The link asked for version ${String(wantedVersion).replace(/^v/i, isPrompt ? "V" : "v")}, which ${isFetchNextPageError ? "could not be loaded" : `${prompt?.name ?? "this " + (isPrompt ? "prompt" : "agent")} does not have`}. Showing ${selected ? labelOf(selected) : "its default version"}; pick another above.`}
           </Typography>
         ) : null}
         {isPrompt ? (
@@ -471,21 +587,29 @@ const AgentPromptRenderer = ({
               </Stack>
             ) : null}
             {fields.map((field, modelIdx) => {
+              const activeModel =
+                watchModels?.[modelIdx]?.value === field.value
+                  ? watchModels[modelIdx]
+                  : field;
               const letter = letters[models.indexOf(watchModels?.[modelIdx])];
               return (
                 <NewModelRenderWithParamsTool
                   key={field.id}
-                  selectedModel={watchModels?.[modelIdx]}
+                  selectedModel={activeModel}
                   modelIndex={modelIdx}
                   index={index}
                   control={control}
                   setValue={setValue}
                   getValues={getValues}
                   useWatch={watch}
-                  modelParamsFieldName={`${fieldPrefix}.modelParams.${escapeModelKey(watchModels?.[modelIdx]?.value)}`}
+                  modelParamsFieldName={`${fieldPrefix}.modelParams.${escapeModelKey(activeModel?.value)}`}
                   modelType="llm"
-                  fallbackParams={versionConfiguration}
-                  fallbackVersionId={selectedVersionId}
+                  fallbackParams={
+                    pendingModelSwitch ? undefined : versionConfiguration
+                  }
+                  fallbackVersionId={
+                    pendingModelSwitch ? undefined : selectedVersionId
+                  }
                   fallbackParamsNote={`From ${selected?.name ?? "this version"}; change it in Prompts`}
                   voiceFieldName={`${fieldPrefix}.model.${modelIdx}.voices`}
                   fieldPrefix={fieldPrefix}
@@ -535,7 +659,36 @@ const AgentPromptRenderer = ({
                     Add model
                   </Button>
                 }
-                onChange={(e) => replace(e.target.value || [])}
+                onChange={(e) => {
+                  const nextModels = Array.isArray(e?.target?.value)
+                    ? e.target.value
+                    : [];
+                  const keepKeys = new Set(
+                    nextModels
+                      .map((m) => m?.value)
+                      .filter(Boolean)
+                      .map(escapeModelKey),
+                  );
+                  const existingParams = getValues?.(
+                    `${fieldPrefix}.modelParams`,
+                  );
+                  if (existingParams && typeof existingParams === "object") {
+                    const removedKeys = Object.keys(existingParams).filter(
+                      (key) => !keepKeys.has(key),
+                    );
+                    if (removedKeys.length) {
+                      const nextParams = { ...existingParams };
+                      removedKeys.forEach((key) => {
+                        unregister?.(`${fieldPrefix}.modelParams.${key}`);
+                        delete nextParams[key];
+                      });
+                      setValue(`${fieldPrefix}.modelParams`, nextParams, {
+                        shouldDirty: true,
+                      });
+                    }
+                  }
+                  replace(nextModels);
+                }}
               />
             </Box>
             {isSurfaceShown("exp.new") && (

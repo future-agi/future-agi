@@ -1,0 +1,92 @@
+schema: connector-manifest/v1#provider
+app: chatley
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.chatley.ai/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Chatley AI account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://chatley.ai
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://mcp.chatley.ai/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Webhook-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "call.ended"
+      description: "A voice agent call ended."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Webhook-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/call/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+    - event: "lead.captured"
+      description: "Someone submitted a lead form."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Webhook-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/lead/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.chatley.ai/webhooks.md", fetchedAt: 2026-12-31 }

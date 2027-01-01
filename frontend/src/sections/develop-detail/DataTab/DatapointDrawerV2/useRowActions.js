@@ -10,10 +10,17 @@ import { notify } from "src/sections/common/ux/toast";
 import { useChangeSetStore } from "../Versions/changeSetStore";
 import { usePendingChangesGate } from "../Versions/PendingChangesGate";
 import { writeExperimentRows } from "../Versions/experimentRowsUrl";
+import { findAddRowOp } from "../Versions/pendingRows";
+import { usesClassicDatasetWrites } from "../dataAccessGate";
+import { DynamicColumnOriginTypes } from "../common";
+import { startOnRows } from "../RunEvals/runOnRows";
 import { cellOf, isUserColumn, rowAsJson, rowNumberOf } from "./rowModel";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import {
+  DELETE_NEEDS_NO_PENDING,
+  datasetRowsNow,
   deleteRowsClassic,
+  deleteTooBigToStage,
   duplicateRowsClassic,
   refusalSentence,
 } from "../Versions/classicWrites";
@@ -51,9 +58,9 @@ const downloadJson = (name, data) => {
 };
 
 /**
- * The Row view's actions (header ⋯ menu, C, Re-run this cell): every write
- * goes to the change set (pending until Save version) except re-runs of
- * generated cells, which never version (C28).
+ * The Row view's actions (header ⋯ menu, C, Re-run this cell). On the real
+ * backend a copy and a delete are written at once; elsewhere they go to the
+ * change set (pending until Save version). Re-runs never version (C28).
  */
 export default function useRowActions({
   datasetId,
@@ -89,16 +96,21 @@ export default function useRowActions({
     enqueueSnackbar(`Copied ${label} as JSON`, { variant: "success" });
   }, [columns, row, label]);
 
-  // L1 (the capability contract): on the real backend the row is copied and
-  // deleted at once (duplicate-rows, delete_row); nothing is pending.
+  // L1 (the capability contract): on the real backend the row is deleted at
+  // once (delete_row); otherwise the delete waits for Save version.
   const classic = gridWritesClassic();
+  // The copy follows the write mode of field edits: where those save at once,
+  // a copy that is still pending can't take one. A row that is itself pending
+  // has no server row to copy, so its copy is pending too.
+  const writesNow = usesClassicDatasetWrites(classic, endpoints);
+  const copiesNow = writesNow && !findAddRowOp(changeSet?.ops, rowId);
   const afterWrite = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: rowViewKeys.all(datasetId) });
     refreshGrid?.();
   }, [queryClient, datasetId, refreshGrid]);
 
   const duplicate = useCallback(() => {
-    if (classic) {
+    if (copiesNow) {
       duplicateRowsClassic({ datasetId, rowIds: [rowId] }).then(
         () => {
           afterWrite();
@@ -128,7 +140,7 @@ export default function useRowActions({
         variant: "success",
       },
     );
-  }, [columns, row, rowId, label, changeSet, classic, datasetId, afterWrite]);
+  }, [columns, row, rowId, label, changeSet, copiesNow, datasetId, afterWrite]);
 
   // RV#42: the caller confirms first; Undo (10 s) takes back only the
   // delete, never the row's other pending edits.
@@ -151,9 +163,25 @@ export default function useRowActions({
       },
     });
   };
+  // The delete follows the same write mode as the copy: Save version refuses
+  // it when the dataset's text or row count is above the snapshot limits, and
+  // the page knows only the row count.
+  const deletesNow =
+    writesNow ||
+    deleteTooBigToStage({
+      count: 1,
+      datasetRows: datasetRowsNow(queryClient, datasetId),
+    });
   const remove = useCallback(
     ({ onDeleted } = {}) => {
-      if (classic) {
+      if (deletesNow) {
+        if (!classic && changeSet?.ops?.length) {
+          notify(DELETE_NEEDS_NO_PENDING, {
+            key: "row-delete",
+            variant: "info",
+          });
+          return undefined;
+        }
         return deleteRowsClassic({ datasetId, rowIds: [rowId] }).then(
           () => {
             afterWrite();
@@ -174,7 +202,7 @@ export default function useRowActions({
     },
     // removePending reads changeSet, rowId, label and datasetId.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [classic, datasetId, rowId, label, afterWrite, changeSet],
+    [classic, deletesNow, datasetId, rowId, label, afterWrite, changeSet],
   );
 
   const selectInGrid = useCallback(() => {
@@ -243,8 +271,17 @@ export default function useRowActions({
 
   const { mutate: rerun } = useMutation({
     meta: { errorHandled: true },
-    mutationFn: (column) => {
+    mutationFn: async (column) => {
       setRerunningId(column.id);
+      const originType = column.origin_type ?? column.originType;
+      if (DynamicColumnOriginTypes.includes(originType)) {
+        const { started, refused } = await startOnRows(
+          [{ content: column.name, field: column.id, originType }],
+          [rowId],
+        );
+        if (refused.length) throw refused[0].error;
+        return { data: { result: started[0]?.result } };
+      }
       const runPromptId = column.source_id ?? column.sourceId ?? column.id;
       return axios.post(endpoints.develop.evaluateRunRows(), {
         run_prompt_ids: [runPromptId],
@@ -266,11 +303,12 @@ export default function useRowActions({
       startPoll(ids);
       refreshGrid?.();
     },
-    onError: () => {
+    onError: (error) => {
       setRerunningId(null);
-      enqueueSnackbar("Couldn't start the re-run. Try again.", {
-        variant: "error",
-      });
+      enqueueSnackbar(
+        refusalSentence(error, "Couldn't start the re-run. Try again."),
+        { variant: "error" },
+      );
     },
   });
 
@@ -280,6 +318,7 @@ export default function useRowActions({
     copyRowJson,
     duplicate,
     remove,
+    deletesNow,
     selectInGrid,
     newExperiment,
     rerun,

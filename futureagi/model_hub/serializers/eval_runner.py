@@ -7,6 +7,25 @@ from model_hub.serializers.experiments import EvalMetricEntrySerializer
 from tfc.utils.serializer_fields import JsonValueField
 
 
+def _validate_legacy_choice_labels(value):
+    """Reject ambiguous or underspecified legacy ``choices_map`` payloads."""
+
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("choices_map must be an object.")
+    if not value:
+        return value
+    labels = [str(label).strip().casefold() for label in value]
+    if len(labels) < 2:
+        raise serializers.ValidationError("At least two distinct choices are required.")
+    if any(not label for label in labels):
+        raise serializers.ValidationError("Choices must not be blank.")
+    if len(labels) != len(set(labels)):
+        raise serializers.ValidationError(
+            "Choices must be unique ignoring case and surrounding whitespace."
+        )
+    return value
+
+
 class EvalTemplateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=50)
     owner = serializers.ChoiceField(
@@ -73,7 +92,11 @@ class CustomEvalTemplateCreateSerializer(serializers.Serializer):
     config = serializers.DictField(default=dict)
     check_internet = serializers.BooleanField(default=False)
     choices = serializers.DictField(
-        child=serializers.CharField(), required=False, allow_null=True, default=dict
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+        default=dict,
+        validators=[_validate_legacy_choice_labels],
     )
     multi_choice = serializers.BooleanField(default=False)
     template_id = serializers.CharField(
@@ -163,6 +186,12 @@ class UserEvalSerializer(serializers.Serializer):
     template_id = serializers.CharField(max_length=500)
     config = serializers.JSONField()
     kb_id = serializers.UUIDField(required=False)
+    # A dataset binding may run a specific immutable template version.  Keep
+    # this as a string because the API also accepts the ``latest`` selector;
+    # the view resolves and validates the UUID against the selected template.
+    pinned_version_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
     error_localizer = serializers.BooleanField(default=False)
     # Blank is valid: code evals have no judge model, and the eval picker sends
     # "" when no model applies (as UserEvalMutationRequestSerializer allows).
@@ -189,14 +218,12 @@ class UserEvalSerializer(serializers.Serializer):
                 "composite_weight_overrides must be an object mapping "
                 "child_template_id -> weight."
             )
-        cleaned = {}
-        for k, v in value.items():
-            try:
-                cleaned[str(k)] = float(v)
-            except (TypeError, ValueError):
-                raise serializers.ValidationError(  # noqa: B904
-                    f"Weight for {k!r} must be a number, got {v!r}."
-                )
+        from model_hub.utils.composite_weight_checks import weight_number
+
+        try:
+            cleaned = {str(k): weight_number(k, v) for k, v in value.items()}
+        except ValueError as e:
+            raise serializers.ValidationError(str(e)) from e
         return cleaned or None
 
 
@@ -239,8 +266,12 @@ class ExperimentPreviewSerializer(serializers.Serializer):
     output_type = serializers.ChoiceField(
         choices=DataTypeChoices.get_choices(), default=DataTypeChoices.TEXT.value
     )
+    # A message's content can be a string or a list of content parts.
     messages = serializers.ListField(
-        child=serializers.DictField(), required=False, allow_null=True, default=None
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+        allow_null=True,
+        default=None,
     )
 
     def validate_evaluator(self, value):
@@ -294,6 +325,7 @@ class EvalPlayGroundSerializer(serializers.Serializer):
     session_id = serializers.UUIDField(required=False, allow_null=True)
     call_id = serializers.UUIDField(required=False, allow_null=True)
     run_test_id = serializers.UUIDField(required=False, allow_null=True)
+    project_id = serializers.UUIDField(required=False, allow_null=True)
     use_working_copy = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
@@ -335,7 +367,11 @@ class UpdateEvalTemplateSerializer(serializers.Serializer):
     multi_choice = serializers.BooleanField(default=False)
     function_eval = serializers.BooleanField(default=False)
     choices_map = serializers.DictField(
-        child=serializers.CharField(), required=False, allow_null=True, default=dict
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+        default=dict,
+        validators=[_validate_legacy_choice_labels],
     )
     config = serializers.JSONField(default=dict)
     model = serializers.CharField(max_length=100, required=False)

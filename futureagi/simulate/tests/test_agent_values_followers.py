@@ -2617,6 +2617,44 @@ def test_a_rebuild_onto_a_version_read_as_a_browser_agent_is_refused(world):
     assert card.state == State.PENDING
 
 
+@pytest.mark.parametrize(
+    "surface_meta",
+    [
+        {"surface_works_by": "page", "browser_local_world": True},
+        {
+            "surface_works_by": "screen",
+            "desktop_environment": {"width": 1280, "height": 800},
+            "browser_local_world": False,
+        },
+    ],
+)
+def test_a_rebuild_onto_a_browser_agent_is_allowed_with_browser_sandbox(
+    world, surface_meta
+):
+    from simulate.tests.test_agent_setup_service import source_agent
+
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        payload={
+            **(world.env.payload or {}),
+            "metadata": {
+                **((world.env.payload or {}).get("metadata") or {}),
+                **surface_meta,
+            },
+        }
+    )
+    world.env.refresh_from_db()
+    contract = {"modality": "chat", "environment_needs": ["browser"]}
+    world.code(document=source_agent(extension={"contract": contract}))
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        response = _answer(world.client, world.env, card, "yes")
+
+    card.refresh_from_db()
+    assert response.status_code == 200, response.content
+    assert card.state == State.QUEUED
+
+
 def _listed(world, card):
     [item] = [one for one in nudges.list_nudges(world.env) if one["id"] == str(card.id)]
     return item["missing_values"]

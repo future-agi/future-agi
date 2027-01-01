@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: audifact
+version: 1.0.0
+name: Audifact
+description: Signed, append-only receipts of an AI agent's decisions and outcomes, with public proof links.
+vendor:
+  name: Audifact
+  domains:
+  - audifact.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://audifact.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://audifact.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

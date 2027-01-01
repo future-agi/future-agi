@@ -11,7 +11,14 @@ import {
 // Capture the payload the save mutation receives so we can assert the encoded
 // `sub_tab`. The grouping (trace vs span) is read from the `selectedTab` URL
 // param and encoded into config.sub_tab — span must survive as "spans".
-const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }));
+const { createMock, mockCanEdit } = vi.hoisted(() => ({
+  createMock: vi.fn(),
+  mockCanEdit: vi.fn(() => true),
+}));
+
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: mockCanEdit() }),
+}));
 
 vi.mock("src/api/project/saved-views", () => ({
   SAVED_VIEWS_KEY: "saved-views",
@@ -69,7 +76,19 @@ const savedConfigFor = async (route, activeTab) => {
 };
 
 describe("UserDetailTabBar — saved-view grouping (sub_tab)", () => {
-  beforeEach(() => createMock.mockClear());
+  beforeEach(() => {
+    createMock.mockClear();
+    mockCanEdit.mockReturnValue(true);
+  });
+
+  it("hides Save current view when canEdit is false", () => {
+    mockCanEdit.mockReturnValue(false);
+    renderWithRouter(
+      <UserDetailTabBar activeTab="sessions" onTabChange={vi.fn()} />,
+      { route: "/dashboard/users/bob" },
+    );
+    expect(screen.queryByTestId("save-confirm")).not.toBeInTheDocument();
+  });
 
   it("encodes the span grouping as sub_tab=spans", async () => {
     const config = await savedConfigFor(

@@ -4,8 +4,9 @@ import {
   MutationCache,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   buildConfigPatch,
   configWarningMessage,
@@ -13,18 +14,24 @@ import {
   guardrailsWithPlaintextSecrets,
   mergePatch,
   postConfigPatch,
+  isConfigConflict,
   useConfigPatch,
 } from "./useConfigPatch";
 
-const { post, snackbar } = vi.hoisted(() => ({
+const { get, post, snackbar } = vi.hoisted(() => ({
+  get: vi.fn(),
   post: vi.fn(),
   snackbar: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
-  default: { post },
+  default: { get, post },
   endpoints: {
     gateway: {
+      orgConfig: {
+        active: "/agentcc/org-configs/active/",
+        create: "/agentcc/org-configs/",
+      },
       updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
     },
   },
@@ -71,6 +78,7 @@ const wrapper = ({ children }) =>
   React.createElement(QueryClientProvider, { client }, children);
 
 beforeEach(() => {
+  get.mockReset();
   post.mockReset();
   snackbar.mockReset();
   client = new QueryClient({
@@ -756,6 +764,94 @@ describe("useConfigPatch", () => {
     );
   });
 
+  it("sends the version the patch was made from", async () => {
+    post.mockResolvedValue({ data: { result: { version: 10 } } });
+    const { result } = renderHook(() => useConfigPatch(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        gatewayId: "gw-1",
+        patch: { tool_policy: { deny: ["a"] } },
+        saved: { version: 9, tool_policy: { deny: [] } },
+      });
+    });
+
+    expect(post.mock.calls[0][1]).toEqual({
+      tool_policy: { deny: ["a"] },
+      expected_version: 9,
+    });
+  });
+
+  it("says why a save on changed settings was refused, and reads them again", async () => {
+    const refusal =
+      "These settings changed after you opened them, so your change was not saved. Check the latest values, then make your change again.";
+    post.mockRejectedValue({ statusCode: 409, result: refusal });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useConfigPatch(), { wrapper });
+
+    await act(async () => {
+      await result.current
+        .mutateAsync({
+          gatewayId: "gw-1",
+          patch: { tool_policy: { deny: ["a"] } },
+          saved: { version: 9 },
+        })
+        .catch(() => {});
+    });
+
+    expect(snackbar).toHaveBeenCalledWith(
+      refusal,
+      expect.objectContaining({ variant: "error" }),
+    );
+    expect(invalidate.mock.calls.map(([arg]) => arg.queryKey[0])).toContain(
+      "agentcc-org-config",
+    );
+  });
+
+  it.each([
+    ["saved", () => post.mockResolvedValue({ data: { result: {} } })],
+    [
+      "refused",
+      () => post.mockRejectedValue({ statusCode: 409, result: "Changed" }),
+    ],
+  ])(
+    "settles a %s save only once the org config was read again",
+    async (_, answer) => {
+      answer();
+      let finishRead;
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({ version: 9 })
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishRead = () => resolve({ version: 10 });
+          }),
+        );
+      const { result } = renderHook(
+        () => ({
+          org: useQuery({ queryKey: ["agentcc-org-config"], queryFn: read }),
+          save: useConfigPatch(),
+        }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.org.data?.version).toBe(9));
+
+      act(() =>
+        result.current.save.mutate({
+          gatewayId: "gw-1",
+          patch: { cache: { enabled: true } },
+          saved: { version: 9 },
+        }),
+      );
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(result.current.save.isPending).toBe(true);
+
+      await act(async () => finishRead());
+      await waitFor(() => expect(result.current.save.isPending).toBe(false));
+      expect(result.current.org.data.version).toBe(10);
+    },
+  );
+
   it("does not post an empty patch, which update-config rejects", async () => {
     const { result } = renderHook(() => useConfigPatch(), { wrapper });
 
@@ -917,5 +1013,74 @@ describe("useConfigPatch", () => {
       "Unknown config fields: providers",
       expect.objectContaining({ variant: "error" }),
     );
+  });
+
+  describe("with a new credential, on a page that saves nothing but guardrails", () => {
+    const read = {
+      version: 3,
+      guardrails: { fail_open: false },
+      privacy: { retention: { request_log_days: 30 } },
+      budgets: { org_limit: 5 },
+    };
+    const guardrails = {
+      fail_open: false,
+      rules: [{ name: "lakera-guard", config: { api_key: "typed-just-now" } }],
+    };
+    const save = async () => {
+      const { result } = renderHook(() => useConfigPatch(), { wrapper });
+      let caught;
+      await act(async () => {
+        caught = await result.current
+          .mutateAsync({
+            gatewayId: "gw-1",
+            patch: { guardrails: { rules: guardrails.rules } },
+            saved: read,
+            guardrails,
+          })
+          .catch((error) => error);
+      });
+      return caught;
+    };
+
+    it("takes every other section from the version that is active now", async () => {
+      // Somebody cleared the days and raised a limit since the page was read.
+      get.mockResolvedValue({
+        data: {
+          result: {
+            ...read,
+            version: 5,
+            privacy: { retention: {} },
+            budgets: { org_limit: 9 },
+          },
+        },
+      });
+      post.mockResolvedValue({ data: { result: { version: 6 } } });
+
+      expect(await save()).toEqual({ version: 6 });
+
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0].slice(0, 2)).toEqual([
+        "/agentcc/org-configs/",
+        {
+          guardrails,
+          privacy: { retention: {} },
+          budgets: { org_limit: 9 },
+        },
+      ]);
+    });
+
+    it("saves nothing when the guardrails themselves were changed since", async () => {
+      get.mockResolvedValue({
+        data: { result: { ...read, guardrails: { fail_open: true } } },
+      });
+
+      expect(isConfigConflict(await save())).toBe(true);
+
+      expect(post).not.toHaveBeenCalled();
+      expect(snackbar).toHaveBeenCalledWith(
+        expect.stringMatching(/^These settings changed after you opened them/),
+        expect.objectContaining({ variant: "error" }),
+      );
+    });
   });
 });

@@ -14,7 +14,7 @@ import contextvars
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 
 import httpx
 import pytest
@@ -343,6 +343,36 @@ class TestAgentRun:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("display_name", "shown"), [("Shown name", "Shown name"), ("", "stored-name")]
+    )
+    async def test_the_prompt_names_a_renamed_workspace_as_shown(
+        self, falcon_context, conversation, display_name, shown
+    ):
+        workspace = falcon_context.workspace
+        workspace.name, workspace.display_name = "stored-name", display_name
+        agent = AgentLoop(falcon_context, conversation)
+        prompts = []
+
+        async def record(messages, tools=None):
+            prompts.append(messages[0]["content"])
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        agent.llm_client.stream_completion = record
+
+        await agent.run("Hi", [], AsyncMock())
+
+        [line] = [
+            line
+            for line in prompts[0].splitlines()
+            if line.startswith("Current workspace")
+        ]
+        assert shown in line
+
+    @pytest.mark.asyncio
     async def test_title_generation_tokens_are_accumulated(
         self, falcon_context, conversation
     ):
@@ -496,7 +526,7 @@ class TestAgentRun:
             )
 
         mock_cost.assert_called_once_with(
-            "turing_small", {"prompt_tokens": 10, "completion_tokens": 20}
+            "turing_small", {"prompt_tokens": 10, "completion_tokens": 20}, at=ANY
         )
         credits.assert_called_once_with(0.003)
         event = mock_emit.call_args.args[0]
@@ -1463,18 +1493,44 @@ class TestBackgroundAnalysisTools:
 
 
 class TestAgentLoopProviderRouting:
-    def test_env_provider_disables_managed_gateway(self, monkeypatch):
-        """A configured provider must reach the client the agent actually builds."""
+    def test_env_provider_disables_managed_gateway_when_asked_for(self, monkeypatch):
+        """A provider the operator asked for reaches the client the agent builds."""
         monkeypatch.setenv("FALCON_AI_PROVIDER", "openai")
+        monkeypatch.setenv("FALCON_AI_MODEL", "gpt-4o")
+        monkeypatch.setenv("FALCON_AI_USE_PROVIDER", " True ")
 
         agent = AgentLoop(MagicMock(), MagicMock())
 
         assert agent.llm_client.use_managed_gateway is False
         assert agent.llm_client.provider == "openai"
+        assert agent.llm_client.model == "gpt-4o"
 
-    def test_no_env_provider_keeps_managed_gateway(self, monkeypatch):
-        monkeypatch.delenv("FALCON_AI_PROVIDER", raising=False)
+    @pytest.mark.parametrize(
+        ("provider", "use_provider"),
+        [
+            (None, None),
+            (None, "true"),
+            ("  ", "true"),
+            ("bedrock", None),
+            ("bedrock", ""),
+            ("bedrock", "false"),
+        ],
+    )
+    def test_an_old_provider_name_alone_keeps_the_managed_gateway(
+        self, monkeypatch, provider, use_provider
+    ):
+        """Earlier versions ignored the name here, so it may be a leftover."""
+        monkeypatch.setenv("FALCON_AI_MODEL", "your-model-id")
+        for name, value in (
+            ("FALCON_AI_PROVIDER", provider),
+            ("FALCON_AI_USE_PROVIDER", use_provider),
+        ):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
 
         agent = AgentLoop(MagicMock(), MagicMock())
 
         assert agent.llm_client.use_managed_gateway is True
+        assert agent.llm_client.model == "falcon_ai"

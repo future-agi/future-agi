@@ -169,6 +169,23 @@ def test_the_island_is_the_close_unsorted_points_and_the_target_its_suggestion(
     assert result["bounds"] == {"min": [-9.0, -9.0], "max": [9.0, 9.0]}
 
 
+def test_a_suggestion_with_too_few_dots_is_still_the_one_named(
+    observe_project, monkeypatch
+):
+    """QA read "Sits next to Other" where Merge into suggested another
+    topic: the caption names the suggestion even when it can't be ringed,
+    and no other topic is ringed in its place."""
+    live(observe_project)
+    scene(observe_project, monkeypatch)
+    billing = topic(observe_project, "Billing")
+    item = suggestion(observe_project, merge_suggestion=billing)
+
+    result = map_mini.mini(observe_project, item)
+
+    assert result["caption"] == "Sits next to Billing · 1,180 sessions"
+    assert result["target"] is None
+
+
 def test_without_a_suggestion_the_target_is_the_nearest_cluster(
     observe_project, monkeypatch
 ):

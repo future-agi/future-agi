@@ -3,12 +3,17 @@ import PropTypes from "prop-types";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import { seriesColors } from "src/theme/data-colors";
+import {
+  escapedLegendFormatter,
+  escapedTooltip,
+  xySeries,
+} from "./chartTextOptions";
 
 export default function WidgetRadarChart({ config }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
 
-  const series = config.series || [];
+  const series = xySeries(config.series);
   const categories = config.categories || [];
 
   const options = {
@@ -25,11 +30,12 @@ export default function WidgetRadarChart({ config }) {
     stroke: { width: 2 },
     fill: { opacity: 0.15 },
     markers: { size: 3 },
-    tooltip: { theme: isDark ? "dark" : "light" },
+    tooltip: { ...escapedTooltip, theme: isDark ? "dark" : "light" },
     legend: {
       show: series.length > 1,
       position: "bottom",
       fontSize: "11px",
+      formatter: escapedLegendFormatter,
     },
   };
 

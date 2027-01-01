@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gtm-vault
+version: 1.0.0
+name: GTM Vault MCP
+description: 'GTM operator evidence in Claude: layer audit, Build Your Stack, operator stacks, episode search.'
+vendor:
+  name: GTM Vault MCP
+  domains:
+  - gtmvault.co
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.gtmvault.co/p/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gtmvault.co/p/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

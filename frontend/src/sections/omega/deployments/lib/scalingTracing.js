@@ -9,6 +9,12 @@ import {
 /** Fail-safe default tier when a workspace plan is unknown or missing (never assumes Team). */
 export const DEFAULT_UNKNOWN_DEPLOYMENT_PLAN = "developer";
 
+/** Stands in for a plan on a self-hosted installation, which has none. */
+export const SELF_HOSTED_DEPLOYMENT_PLAN = "self_hosted";
+
+/** The most replicas Omega's deployment API accepts; an engine may allow fewer. */
+export const SELF_HOSTED_MAX_REPLICAS = 16;
+
 const EXTRA_PLAN_ALIASES = Object.freeze({
   dev: "developer",
   pro: "team",
@@ -54,6 +60,7 @@ export function normalizeDeploymentPlan(
   if (typeof rawPlan !== "string") return fallback;
   const key = rawPlan.trim().toLowerCase();
   if (!key) return fallback;
+  if (key === SELF_HOSTED_DEPLOYMENT_PLAN) return key;
   if (Object.hasOwn(EXTRA_PLAN_ALIASES, key)) return EXTRA_PLAN_ALIASES[key];
   if (Object.hasOwn(PLAN_ALIAS_MAP, key)) return PLAN_ALIAS_MAP[key];
   if (Object.hasOwn(DEPLOYMENT_TIER_LIMITS, key)) return key;
@@ -70,6 +77,7 @@ export function planMaxReplicasFor(
   fallback = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
 ) {
   const tier = normalizeDeploymentPlan(plan, fallback);
+  if (tier === SELF_HOSTED_DEPLOYMENT_PLAN) return SELF_HOSTED_MAX_REPLICAS;
   return (
     DEPLOYMENT_TIER_LIMITS[tier]?.maxReplicas ??
     DEPLOYMENT_TIER_LIMITS[DEFAULT_UNKNOWN_DEPLOYMENT_PLAN].maxReplicas
@@ -110,8 +118,55 @@ export const DEFAULT_SCALING = Object.freeze({
   idleScaleToZeroSeconds: 300,
 });
 
-export function defaultScalingForPlan(plan) {
-  const cap = planMaxReplicasFor(plan);
+/**
+ * True when the `limits` in a deployment's detail say what the server takes for
+ * it: whose limit the number is, or that scaling is not set up. A number alone
+ * can be another one than the server takes, for a deployment that kept more
+ * than the plan has, for example.
+ */
+export const saysReplicaLimit = (limits) =>
+  ["server", "plan"].includes(limits?.limitedBy) ||
+  limits?.maxReplicas === null;
+
+/**
+ * How many replicas a deployment may have here. `limit` is the server's own
+ * word (lib/useDeploymentLimits.js): a number, null when scaling is not set up
+ * there, undefined when it says nothing. With `limitedBy` "plan" it is what the
+ * server allows this one deployment, not its limit for all. `plan` is null when
+ * there is no plan to read (lib/useDeploymentPlan.js).
+ * -> { off, cap, from }. A null `cap` is no limit of the page's own: the server
+ * decides, and gives its reason when it refuses.
+ */
+export function replicaCapOf({ limit, limitedBy, plan } = {}) {
+  if (limit === null) return { off: true, cap: null, from: "server" };
+  const server = positiveIntegerOrNull(limit);
+  const planned = plan === null ? null : planMaxReplicasFor(plan);
+  if (
+    server !== null &&
+    (planned === null || isUnlimitedReplicaCap(planned) || server <= planned)
+  )
+    return {
+      off: false,
+      cap: server,
+      from: limitedBy === "plan" ? "deployment" : "server",
+    };
+  return {
+    off: false,
+    cap: planned,
+    from: planned === null ? null : "plan",
+  };
+}
+
+/** What EE gives a deployment whose create names no replica limits. */
+export const SERVER_DEFAULT_SCALING = Object.freeze({
+  minReplicas: 1,
+  maxReplicas: 1,
+});
+
+/** The limits a new deployment starts with, or null where scaling is off. */
+export function defaultScalingFor({ off, cap }) {
+  if (off) return null;
+  if (cap === null) return { ...DEFAULT_SCALING, ...SERVER_DEFAULT_SCALING };
   const maxReplicas = Math.max(
     1,
     clampReplicaCountToCap(DEFAULT_SCALING.maxReplicas, cap),
@@ -130,7 +185,8 @@ export const DEFAULT_TRACING = Object.freeze({
   sampleRate: 1,
 });
 
-export const IDLE_TIMEOUT_PRESETS = [60, 300, 900];
+/** The Observe project EE sends a deployment's traces to. */
+export const tracesProjectOf = (name) => `deploy/${name}`;
 
 export const SAMPLING_OPTIONS = [
   {
@@ -163,7 +219,7 @@ export const SAMPLING_OPTIONS = [
   },
 ];
 
-export const WARM_REPLICA_MONTHLY_USD = 28;
+export const WARM_REPLICA_MONTHLY_USD = 17;
 
 export const TRACING_COST_SHIELD_COPY =
   "At 100M req/mo, 1% + 100% Errors keeps tracing around ~$10/mo ($1→$0.50/GB vs LangSmith $5/1K traces).";
@@ -287,7 +343,13 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
 
 export function scalingProblems(
   scaling,
-  { plan, planCap, existingMaxReplicas } = {},
+  {
+    plan,
+    planCap,
+    capFrom = "plan",
+    existingMaxReplicas,
+    existingMinReplicas = undefined,
+  } = {},
 ) {
   const s = scaling || DEFAULT_SCALING;
   const problems = {};
@@ -319,12 +381,29 @@ export function scalingProblems(
   }
   if (!Number.isInteger(maxR) || maxR < 1) {
     problems.maxReplicas = "Max replicas must be at least 1.";
+  } else if (
+    (capFrom === "server" || capFrom === "deployment") &&
+    numericCap !== null
+  ) {
+    // The server's word has no exception: only limits that stay as they are pass.
+    const stays =
+      maxR === Number(existingMaxReplicas) &&
+      minR === Number(existingMinReplicas ?? minR);
+    const who =
+      capFrom === "server" ? "This server allows" : "This deployment may have";
+    const atMost = `${who} at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
+    if (minR > numericCap && !stays) problems.minReplicas = atMost;
+    if (maxR > numericCap && !stays) problems.maxReplicas = atMost;
+    else if (maxR < minR && !problems.minReplicas)
+      problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (Number.isInteger(minR) && maxR < minR) {
     problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (maxAllowed !== null && maxR > maxAllowed) {
     problems.maxReplicas = grandfathered
       ? `Exceeds plan cap of ${numericCap} replicas (existing deployment is grandfathered at ${maxAllowed}).`
-      : `Exceeds plan cap of ${numericCap} replicas.`;
+      : plan === SELF_HOSTED_DEPLOYMENT_PLAN
+        ? `At most ${numericCap} replicas.`
+        : `Exceeds plan cap of ${numericCap} replicas.`;
   }
   if (!Number.isInteger(conc) || conc < 1 || conc > 100) {
     problems.concurrencyPerReplica = "Concurrency must be between 1 and 100.";
@@ -353,7 +432,7 @@ export function maxConcurrentCalls(scaling) {
 
 export function capacityRateSummary(scaling) {
   const s = normalizeScaling(scaling);
-  return `${s.minReplicas}–${s.maxReplicas} replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M`;
+  return `${s.minReplicas}–${s.maxReplicas} replicas · $0.03/vCPU-h + $0.008/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.25/1M`;
 }
 
 export function warmReplicaEstimateCopy(minReplicas) {

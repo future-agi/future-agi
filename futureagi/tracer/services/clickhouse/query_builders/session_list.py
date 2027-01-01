@@ -36,6 +36,8 @@ from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
+    build_annotation_value_predicate,
+    build_message_filter_predicate,
     build_numeric_filter_predicate,
     is_skill_filter,
     parse_boolean_meta_filter,
@@ -62,6 +64,7 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
     survivor_map_subquery,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE
 
 _SESSION_FILTER_ANCHOR_SENTINEL = 64
 _SESSION_FILTER_ANCHOR_TIMEOUT_MS = 900
@@ -254,6 +257,11 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "total_traces_count": "traces_count",
     }
 
+    # A duration filter compares whole seconds, as the session graph does
+    # (``session_duration``) and saved views expect: "equals 30" matches 30.4 s.
+    # The selected ``duration`` keeps its fraction for display and sorting.
+    _DURATION_FILTER_SQL = "dateDiff('second', min(start_time), max(end_time))"
+
     MESSAGE_FILTER_MAP: dict[str, str] = {
         "first_message": "first_message",
         "last_message": "last_message",
@@ -289,6 +297,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "first_message": "first_message",
         "last_message": "last_message",
     }
+
+    @classmethod
+    def is_sortable_column(cls, column_id: str | None) -> bool:
+        return column_id in cls._CANDIDATE_SORT_FIELDS
 
     def __init__(
         self,
@@ -985,6 +997,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
 
         return True
 
+    @staticmethod
+    def filter_seed_can_skip_held_identities() -> bool:
+        """``build_filter_seed_page`` takes ``newer_seeds_are_held``."""
+
+        return True
+
     def supports_filter_candidate_seed_page(self) -> bool:
         """Insert-only rollups cannot prove latest-live membership or order."""
         return False
@@ -998,6 +1016,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         return str(row.get("session_id") or "")
 
     def recommended_filter_initial_slice_width(self) -> timedelta | None:
+        # Scores that name the sessions leave the seed a handful to find, by the
+        # index on the session id: one slice finds them all, where the usual
+        # narrow ones classify a few of them each. A slice over its read budget
+        # is halved, as any other (should_retry_filter_wide_read_budget).
+        if self._scores_name_the_sessions():
+            return self.recommended_filter_max_slice_width()
         if self.prefers_bounded_filter_page():
             start, end = self.parse_time_range(self.filters)
             width = min(end - start, timedelta(days=1))
@@ -1297,6 +1321,99 @@ class SessionListQueryBuilder(BaseQueryBuilder):
               )"""
         return fragment, params
 
+    @staticmethod
+    def _sessions_named_by_score_sql(
+        item: dict[str, Any], index: int
+    ) -> tuple[str, dict[str, Any]]:
+        """The session ids on the Scores one ``score`` filter asks for; nothing
+        for any other filter, or one that cannot be read, which the classifier
+        matches with no session."""
+
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        kind = config.get("filter_type") or config.get("filterType")
+        value = config.get("filter_value", config.get("filterValue"))
+        if (
+            kind != SCORE_FILTER_TYPE
+            or not isinstance(value, dict)
+            or value.get("source_type") != "trace_session"
+        ):
+            return "", {}
+        params: dict[str, Any] = {}
+
+        def bind(prefix: str, bound: Any) -> str:
+            name = f"seed_score_{index}_{prefix}_{len(params) + 1}"
+            params[name] = bound
+            return name
+
+        label = bind("label", item.get("column_id") or item.get("columnId"))
+        try:
+            predicate = build_annotation_value_predicate(
+                SCORE_FILTER_TYPE,
+                config.get("filter_op") or config.get("filterOp"),
+                value,
+                bind=bind,
+            )
+        except ValueError:
+            return "", {}
+        sql = (
+            "SELECT s.trace_session_id FROM model_hub_score AS s "
+            "WHERE s.tracer_project_id = toUUID(%(project_id)s) "
+            f"AND s.label_id = toUUID(%({label})s) "
+            f"AND isNotNull(s.trace_session_id) AND {predicate}"
+        )
+        return sql, params
+
+    def _scored_session_gate(
+        self, residual_filters: list[dict[str, Any]] | tuple[dict[str, Any], ...]
+    ) -> tuple[str, dict[str, Any]]:
+        """Narrow the root seed to the sessions a ``score`` filter can match.
+
+        Such a filter on sessions is met by one Score that carries the session's
+        id, so the Score table names every candidate; without the gate the walk
+        classifies every session of the window to find a handful.
+
+        Exactness. The gate is a necessary condition of a match and removes only
+        sessions the classifier would reject. It reads Score rows without FINAL,
+        so a replaced or deleted version admits its session too, and admits every
+        id of a consolidation group that holds a scored one, because a root may
+        carry any of them while the Score carries another. Sampling hashes the
+        resolved id and an organization read has no single project, so both keep
+        the ungated seed.
+        """
+
+        if not self.project_id or self._bounded_sampling_rate is not None:
+            return "", {}
+        fragments: list[str] = []
+        params: dict[str, Any] = {}
+        for index, item in enumerate(residual_filters):
+            scored, scored_params = self._sessions_named_by_score_sql(item, index)
+            if not scored:
+                continue
+            params.update(scored_params)
+            remap = "trace_session_id_remap"
+            fragments.append(f"""
+              AND seed_spans.trace_session_id IN (
+                  {scored}
+                  UNION ALL
+                  SELECT arrayJoin(arrayConcat(groupArray(old_id), [new_id]))
+                  FROM {remap}
+                  WHERE new_id IN (
+                      SELECT new_id FROM {remap}
+                      WHERE old_id IN ({scored}) OR new_id IN ({scored})
+                  )
+                  GROUP BY new_id
+              )""")
+        return "".join(fragments), params
+
+    def _scores_name_the_sessions(self) -> bool:
+        """Whether the seed is gated by the sessions a ``score`` filter names."""
+
+        try:
+            _, residual = self._bounded_span_filter_parts()
+        except (TypeError, ValueError):
+            return False
+        return bool(self._scored_session_gate(residual)[0])
+
     def recommended_filter_query_timeout_ms(self) -> int | None:
         """Use the request's remaining wall time for public session filters.
 
@@ -1583,8 +1700,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 continue
             return False
         return all(
-            (item.get("column_id") or item.get("columnId"))
-            in self._CANDIDATE_SORT_FIELDS
+            self.is_sortable_column(item.get("column_id") or item.get("columnId"))
             and str(item.get("direction") or "desc").lower() in {"asc", "desc"}
             for item in self.sort_params
         )
@@ -1660,6 +1776,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         tie_direction = "DESC"
         for item in self.sort_params:
             column_id = item.get("column_id") or item.get("columnId")
+            if not self.is_sortable_column(column_id):
+                raise ValueError("unsupported session sort column")
             column = self._CANDIDATE_SORT_FIELDS[column_id]
             direction = str(item.get("direction") or "desc").upper()
             tie_direction = direction
@@ -2665,6 +2783,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         limit: int,
         before_start_time: datetime | None = None,
         before_id: str | None = None,
+        newer_seeds_are_held: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Seed a finite newest-first superset of session IDs.
 
@@ -2672,6 +2791,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         Newer tombstones may create false-positive seeds, but cannot hide a
         live session; ``build_filter_match_query`` replays latest state before
         admitting any seed into the result.
+
+        ``newer_seeds_are_held`` says that the caller still holds every session
+        seeded above the keyset of this slice. Each session is then seeded once
+        per slice, at its newest root, instead of again at each older root.
         """
 
         if not self.supports_bounded_filter_scan():
@@ -2705,6 +2828,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             _plans, slice_start=slice_start, slice_end=slice_end
         )
         params.update(witness_params)
+        scored_fragment, scored_params = self._scored_session_gate(residual)
+        params.update(scored_params)
         datetime_predicate, datetime_params = self.bounded_datetime_exclusion_sql(
             self.filters,
             column="start_time",
@@ -2723,7 +2848,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             if datetime_predicate
             else ""
         )
-        outer_predicates: list[str] = []
+        seed_keyset_template = ""
         if before_start_time is not None:
             if not slice_start <= before_start_time < slice_end:
                 raise ValueError("session keyset must stay inside its slice")
@@ -2732,13 +2857,33 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 before_start_time
             )
             params["filter_before_session_id"] = str(before_id)
-            outer_predicates.append(
-                "(start_time < fromUnixTimestamp64Micro("
+            seed_keyset_template = (
+                "({start_time} < fromUnixTimestamp64Micro("
                 "%(filter_before_start_time_us)s, 'UTC') OR ("
-                "start_time = fromUnixTimestamp64Micro("
+                "{start_time} = fromUnixTimestamp64Micro("
                 "%(filter_before_start_time_us)s, 'UTC') AND "
-                "toString(session_id) < %(filter_before_session_id)s))"
+                "toString({session_id}) < %(filter_before_session_id)s))"
             )
+        outer_predicates: list[str] = []
+        if seed_keyset_template and newer_seeds_are_held:
+            outer_predicates.append(
+                seed_keyset_template.format(
+                    start_time="start_time", session_id="session_id"
+                )
+            )
+            seed_keyset_template = ""
+        # A session ranks by its oldest live root. Restrict raw roots before
+        # taking their maximum so a held match remains reachable below a
+        # continuation checkpoint, even when it also has a newer root.
+        seed_keyset_fragment = (
+            "\n              AND "
+            + seed_keyset_template.format(
+                start_time="seed_spans.start_time",
+                session_id="seed_spans.trace_session_id",
+            )
+            if seed_keyset_template
+            else ""
+        )
         if self._bounded_sampling_rate is not None:
             params["bounded_sampling_salt"] = str(self._bounded_sampling_salt)
             params["bounded_sampling_rate"] = float(self._bounded_sampling_rate)
@@ -2761,7 +2906,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
               AND seed_spans.start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s, 'UTC'){datetime_fragment}
             WHERE (seed_spans.parent_span_id IS NULL OR seed_spans.parent_span_id = '')
               AND isNotNull(seed_spans.trace_session_id)
-              AND seed_spans.trace_session_id != toUUID('{NIL_UUID}'){witness_fragment}
+              AND seed_spans.trace_session_id != toUUID('{NIL_UUID}'){witness_fragment}{scored_fragment}{seed_keyset_fragment}
             GROUP BY seed_spans.trace_session_id
         """
         if self._bounded_sampling_rate is not None:
@@ -2770,6 +2915,15 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             # hash to raw aliases would change which straddlers are selected.
             ts_map = survivor_map_subquery("trace_session_id_remap")
             resolved_session = resolved_id_expr("raw_trace_session_id", "seed_ts_remap")
+            remapped_keyset_where = (
+                "WHERE "
+                + seed_keyset_template.format(
+                    start_time="raw_roots.start_time",
+                    session_id=resolved_session,
+                )
+                if seed_keyset_template
+                else ""
+            )
             seed_source = f"""
             SELECT
                 {resolved_session} AS session_id,
@@ -2789,6 +2943,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ) AS raw_roots
             LEFT JOIN ({ts_map}) AS seed_ts_remap
                 ON raw_trace_session_id = seed_ts_remap.any_id
+            {remapped_keyset_where}
             GROUP BY session_id
             """
         query = f"""
@@ -4592,36 +4747,22 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ch_col = (
                 self.SESSION_FILTER_MAP.get(col_id) or self.MESSAGE_FILTER_MAP[col_id]
             )
+            if col_id == "duration" and not self._has_resolved_span_source():
+                # The sampling statements select whole seconds as ``duration``.
+                ch_col = self._DURATION_FILTER_SQL
 
             if col_id in self.MESSAGE_FILTER_MAP:
-                if filter_op in ("is_null", "is_not_null"):
-                    conditions.append(
-                        f"({ch_col} IS NULL OR {ch_col} = '')"
-                        if filter_op == "is_null"
-                        else f"({ch_col} IS NOT NULL AND {ch_col} != '')"
-                    )
-                    continue
-                text_op = {
-                    "equals": "=",
-                    "not_equals": "!=",
-                    "contains": "ILIKE",
-                    "not_contains": "NOT ILIKE",
-                    "starts_with": "ILIKE",
-                    "ends_with": "ILIKE",
-                }.get(filter_op)
-                if text_op is None:
-                    conditions.append("0 = 1")
-                    continue
-                param_counter += 1
-                param_name = f"having_{param_counter}"
-                if filter_op in ("contains", "not_contains"):
-                    filter_value = f"%{filter_value}%"
-                elif filter_op == "starts_with":
-                    filter_value = f"{filter_value}%"
-                elif filter_op == "ends_with":
-                    filter_value = f"%{filter_value}"
-                target_params[param_name] = filter_value
-                conditions.append(f"{ch_col} {text_op} %({param_name})s")
+                param_name = f"having_{param_counter + 1}"
+                condition = build_message_filter_predicate(
+                    ch_col,
+                    filter_op,
+                    filter_value,
+                    param_prefix=param_name,
+                    params=target_params,
+                )
+                conditions.append(condition)
+                if f"%({param_name})s" in condition:
+                    param_counter += 1
                 continue
 
             param_counter += 1

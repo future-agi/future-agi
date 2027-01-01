@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: carriervet
+version: 1.0.0
+name: CarrierVet
+description: 'Vet US motor carriers by USDOT or MC number: PASS/REVIEW/FAIL verdict, authority, insurance, OOS.'
+vendor:
+  name: CarrierVet
+  domains:
+  - carriervet.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://carriervet.dev/carrier-vetting-api-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://carriervet.dev/carrier-vetting-api-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

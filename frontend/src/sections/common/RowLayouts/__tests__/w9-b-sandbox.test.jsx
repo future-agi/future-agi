@@ -19,6 +19,7 @@ import {
 } from "../rendererBridge";
 import SandboxedRenderer, { RendererSlot } from "../SandboxedRenderer";
 import { useChangeSetStore } from "src/sections/develop-detail/DataTab/Versions/changeSetStore";
+import { notify } from "src/sections/common/ux/toast";
 
 vi.mock("@monaco-editor/react", () => ({ default: () => null }));
 vi.mock("src/sections/common/ux/toast", () => ({
@@ -128,6 +129,19 @@ describe("rendererBridge", () => {
       b.propose({ column: "expected_reply", value: "z" }).refused,
     ).toContain(`${PROPOSE_LIMITS.perSession} changes per Row view`);
     expect(b.count()).toBe(PROPOSE_LIMITS.perSession);
+  });
+  it("holds a proposal to its column's type", () => {
+    const cols = [{ ...COLS[1], name: "priority", data_type: "integer" }];
+    const b = createBridge({ columns: cols });
+    expect(b.propose({ column: "priority", value: "high" })).toEqual({
+      refused:
+        "Refused: “priority” can't hold that value. Enter a whole number.",
+    });
+    expect(b.count()).toBe(0);
+    expect(b.propose({ column: "priority", value: " 3 " })).toEqual({
+      column: cols[0],
+      value: 3,
+    });
   });
   it("fits the frame to its content up to the layout's max height", () => {
     const auto = parseMessage({ type: MSG.height, px: 900, auto: true });
@@ -275,6 +289,18 @@ describe("SandboxedRenderer", () => {
     expect(lines).toContain(
       "Blocked: the renderer tried to reach https://example.com/w9",
     );
+  });
+  it("says nothing when the field already reads what is proposed", () => {
+    useChangeSetStore.setState({ sets: {} });
+    notify.mockClear();
+    render(<SandboxedRenderer {...base} />);
+    const source = rendererWin(screen.getByTestId("layout-renderer-frame"));
+    const data = { type: MSG.propose, column: "expected_reply", value: "old" };
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data, source }));
+    });
+    expect(useChangeSetStore.getState().getOps("ds-sbx")).toHaveLength(0);
+    expect(notify).not.toHaveBeenCalled();
   });
   it("asks before running someone else's renderer, once", () => {
     const onTrust = vi.fn();

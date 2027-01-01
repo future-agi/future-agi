@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildCatalogUsageRateRows,
+  buildPlatformSummaryRateRows,
   formatCatalogUnitPrice,
   resolveMatrixPlans,
 } from "../PricingPage";
@@ -41,13 +42,13 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_name: "Sandbox Compute (vCPU-hours)",
         display_unit: "vcpu_hour",
         free_allowance: 10,
-        tiers: [{ up_to: null, price_per_unit: 0.048 }],
+        tiers: [{ up_to: null, price_per_unit: 0.03 }],
       },
     });
 
     expect(rows.some((r) => r.key.includes("rl_environment_model_usd"))).toBe(false);
     const serialized = JSON.stringify(
-      rows.filter((r) => r.key.includes("rl") || r.surface.toLowerCase().includes("rl")),
+      rows.filter((r) => r.key.includes("rl") || r.name.toLowerCase().includes("rl")),
     ).toLowerCase();
     for (const forbidden of [CATALOG_UNIT_PRICE_TEXT, "×", CATALOG_LABEL_MARKER]) {
       expect(serialized).not.toContain(forbidden);
@@ -60,8 +61,9 @@ describe("Billing & Pricing customer-facing safety", () => {
   });
 
   it("preserves sub-cent precision, shows V2 free_allowance, and deduplicates Sandbox Compute rows", () => {
-    expect(formatCatalogUnitPrice(0.048)).toBe("$0.048");
-    expect(formatCatalogUnitPrice(0.015)).toBe("$0.015");
+    expect(formatCatalogUnitPrice(0.03)).toBe("$0.03");
+    expect(formatCatalogUnitPrice(0.008)).toBe("$0.008");
+    expect(formatCatalogUnitPrice(0.075)).toBe("$0.075");
     expect(formatCatalogUnitPrice(0.0005)).toBe("$0.0005");
     expect(formatCatalogUnitPrice(0.00024)).toBe("$0.00024");
     expect(formatCatalogUnitPrice(0.5)).toBe("$0.50");
@@ -73,13 +75,13 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_unit: "vcpu_hour",
         free_allowance: 10,
         free_pool: "sandbox_and_deployment_vcpu_hours",
-        tiers: [{ up_to: null, price_per_unit: 0.048 }],
+        tiers: [{ up_to: null, price_per_unit: 0.03 }],
       },
       sandbox_ram_gib_hours: {
         display_name: "Sandbox Memory (GiB-hours)",
         display_unit: "gib_hour",
         free_allowance: 20,
-        tiers: [{ up_to: null, price_per_unit: 0.015 }],
+        tiers: [{ up_to: null, price_per_unit: 0.008 }],
       },
       mcp_byo_calls: {
         display_name: "BYO MCP Calls",
@@ -89,29 +91,69 @@ describe("Billing & Pricing customer-facing safety", () => {
       },
     });
 
-    const cpuRow = rows.find((r) => r.key === "catalog-sandbox_vcpu_hours");
-    expect(cpuRow.rate).toBe("$0.048 / vcpu_hour");
-    expect(cpuRow.allowance).toContain("First 10 vcpu_hour free");
-
-    const ramRow = rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours");
-    expect(ramRow.rate).toBe("$0.015 / gib_hour");
-    expect(ramRow.allowance).toContain("First 20 gib_hour free");
-
-    const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
-    expect(mcpRow.rate).toBe("$0.00024 / call");
-    expect(mcpRow.allowance).toContain("First 20K call free");
+    const tiers = (key) =>
+      rows
+        .find((r) => r.key === key)
+        .rows.map((r) => [r.range, r.isFree ? "Free" : r.price]);
+    const cpu = tiers("sandbox_vcpu_hours");
+    expect(cpu[0][0]).toBe(
+      "First 10 vCPU-hours, shared by sandbox and deployment compute",
+    );
+    expect(cpu[0][1]).toBe("Free");
+    expect(cpu[1][1]).toBe("$0.03 per vCPU-hour");
+    expect(tiers("sandbox_ram_gib_hours")).toEqual([
+      ["First 20 GiB-hours", "Free"],
+      ["Above the free allowance", "$0.008 per GiB-hour"],
+    ]);
+    expect(tiers("mcp_byo_calls")).toEqual([
+      ["First 20,000 calls", "Free"],
+      ["Above the free allowance", "$0.24 per 1K calls"],
+    ]);
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);
   });
 
+  it("takes the rates in its sentences from the price list", () => {
+    // Invented prices.
+    const flat = (price) => ({
+      tiers: [{ up_to: null, price_per_unit: price }],
+    });
+    const pricing = {
+      sandbox_vcpu_hours: flat(0.7),
+      sandbox_ram_gib_hours: flat(0.3),
+      real_call_scoring_minutes: flat(0.9),
+    };
+    const row = (rows, key) => rows.find((r) => r.key === key);
+
+    const rlRule =
+      "Active sandbox time ($0.70/vCPU-hr + $0.30/GiB-hr) + model credits + Evals · real-call scoring $0.90/min";
+    expect(
+      row(buildPlatformSummaryRateRows(pricing), "rl_environments").rule,
+    ).toBe(rlRule);
+    expect(
+      row(buildCatalogUsageRateRows(pricing), "rl_environments").rows[0].range,
+    ).toContain(rlRule);
+    // The list of all rates names this one in a row of its own.
+    const gatewayRate = () =>
+      row(buildPlatformSummaryRateRows(pricing), "ai_gateway_direct").rate;
+    expect(gatewayRate()).toBe("0.0% markup (1.0×)");
+    pricing.model_passthrough_usd = flat(1.025);
+    expect(gatewayRate()).toBe("2.5% markup (1.025×)");
+    delete pricing.real_call_scoring_minutes;
+    expect(
+      row(buildPlatformSummaryRateRows(pricing), "rl_environments").rule,
+    ).not.toContain("real-call");
+  });
+
   it("never rounds sub-micro catalog rates to $0.00 or up a digit", () => {
     // billing.yaml per-unit rates: deployment edge requests, memory dreaming,
     // memory extraction and KV commands.
-    expect(formatCatalogUnitPrice(0.0000004)).toBe("$0.0000004");
+    expect(formatCatalogUnitPrice(0.00000025)).toBe("$0.00000025");
     expect(formatCatalogUnitPrice(0.0000005)).toBe("$0.0000005");
+    expect(formatCatalogUnitPrice(0.0000008)).toBe("$0.0000008");
     expect(formatCatalogUnitPrice(0.0000015)).toBe("$0.0000015");
-    expect(formatCatalogUnitPrice(0.00001333)).toBe("$0.00001333");
+    expect(formatCatalogUnitPrice(0.00000833)).toBe("$0.00000833");
     expect(formatCatalogUnitPrice(0.1)).toBe("$0.10");
 
     const rows = buildCatalogUsageRateRows({
@@ -119,7 +161,7 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_name: "Deployment Edge Requests",
         display_unit: "request",
         free_allowance: 100000,
-        tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+        tiers: [{ up_to: null, price_per_unit: 0.00000025 }],
       },
       memory_extraction_tokens: {
         display_name: "Memory Extraction Tokens",
@@ -132,15 +174,15 @@ describe("Billing & Pricing customer-facing safety", () => {
         tiers: [{ up_to: null, price_per_unit: 0.00024 }],
       },
     });
-    const rate = (key) => rows.find((r) => r.key === `catalog-${key}`).rate;
+    const rate = (key) => rows.find((r) => r.key === key).rows.at(-1).price;
     expect(rate("deployment_edge_requests")).toBe(
-      "$0.0000004 / request ($0.40 per 1M)",
+      "$0.25 per 1M requests",
     );
     expect(rate("memory_extraction_tokens")).toBe(
-      "$0.0000015 / token ($1.50 per 1M)",
+      "$1.50 per 1M tokens",
     );
-    // Rates of $0.0001 and up keep the plain per-unit label.
-    expect(rate("mcp_byo_calls")).toBe("$0.00024 / call");
+    // Sub-mill rates read per 1K, matching public docs.
+    expect(rate("mcp_byo_calls")).toBe("$0.24 per 1K calls");
   });
 
   it("derives the annual saving from the catalog's own monthly and annual plan prices", () => {
@@ -179,19 +221,15 @@ describe("Billing & Pricing customer-facing safety", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "ZDR attestation",
-      "SIEM/data-lake export",
     ];
     expect(securityPackFeatureLabels(undefined, undefined)).toEqual(all);
-    expect(securityPackFeatureLabels(undefined, undefined)).not.toContain(
-      "IP allow-listing",
-    );
+    // Named by the server, but not turned on by buying the pack.
     expect(
       securityPackFeatureLabels(
         { features: { included_features: ["saml_sso", "ip_allowlist"] } },
         undefined,
       ),
-    ).toEqual(["SAML SSO", "IP allow-listing"]);
+    ).toEqual(["SAML SSO"]);
     expect(
       securityPackFeatureLabels(
         { features: { included_features: ["saml_sso", "hipaa_baa"] } },
@@ -203,7 +241,7 @@ describe("Billing & Pricing customer-facing safety", () => {
         { features: { purchase_enabled: true } },
         { addons: [{ key: "security_pack", features: ["zdr_attestation", "byo_kms"] }] },
       ),
-    ).toEqual(["ZDR attestation", "byo kms"]);
+    ).toEqual(["byo kms"]);
   });
 
   it("keeps all legacy columns in resolveMatrixPlans when enterprise is present without V2 keys", () => {

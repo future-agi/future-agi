@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,12 +30,10 @@ import (
 // the store's is older than the config; the comment above rebuildFirstDelay
 // says how long it can keep serving.
 //
-// Key policies are read from the same snapshot's config (selectedConfig,
-// checkKeyPolicyStreamAdmission, bindRealtimeKeyPolicies), so a request sees
-// one revision for its org checks and its key policies at every stage. Their
-// checker instances stay in the dynamic cache, whose keys include a hash of
-// each check's config, so an instance is always built from the config of the
-// revision that asks for it.
+// Key policies are pinned separately from org checks. A failed org-check build
+// can therefore leave the previous org checks serving while a new request uses
+// the current key policies. Their checker instances stay in the dynamic cache,
+// whose keys include a hash of each check's config.
 type orgSnapshot struct {
 	owner      *GuardrailPlugin // the plugin that built it
 	orgID      string
@@ -50,9 +49,18 @@ type orgSnapshot struct {
 // requestSnapshots is local to a RequestContext. Only the immutable revision
 // behind a required inspection crosses from HTTP preflight to the handler.
 type requestSnapshots struct {
-	mu    sync.Mutex
-	owner *GuardrailPlugin
-	snaps []*orgSnapshot
+	mu         sync.Mutex
+	owner      *GuardrailPlugin
+	snaps      []*orgSnapshot
+	keyConfigs map[string]*tenant.GuardrailConfig
+	keyBehind  map[string]bool
+}
+
+// inspectionSnapshot carries the org snapshot and the key-policy config that
+// declaration-only inspection selected with it across the preflight boundary.
+type inspectionSnapshot struct {
+	snap      *orgSnapshot
+	keyConfig *tenant.GuardrailConfig
 }
 
 func (r *requestSnapshots) get(orgID string) *orgSnapshot {
@@ -78,6 +86,47 @@ func (r *requestSnapshots) put(snap *orgSnapshot) *orgSnapshot {
 	return snap
 }
 
+func (r *requestSnapshots) keyConfig(orgID string) (*tenant.GuardrailConfig, bool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cfg, ok := r.keyConfigs[orgID]
+	return cfg, ok, r.keyBehind[orgID]
+}
+
+func (r *requestSnapshots) putKeyConfig(orgID string, cfg *tenant.GuardrailConfig, behind bool) *tenant.GuardrailConfig {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.keyConfigs == nil {
+		r.keyConfigs = make(map[string]*tenant.GuardrailConfig)
+	}
+	if r.keyBehind == nil {
+		r.keyBehind = make(map[string]bool)
+	}
+	if existing, ok := r.keyConfigs[orgID]; ok {
+		return existing
+	}
+	r.keyConfigs[orgID] = cfg
+	r.keyBehind[orgID] = behind
+	return cfg
+}
+
+// HasNoKeyPolicy answers for models.RequestContext.KeyHasNoPolicy: whether the request
+// holds a complete snapshot of orgID in which no policy names keyID.
+func (r *requestSnapshots) HasNoKeyPolicy(orgID, keyID string) bool {
+	snap := r.get(orgID)
+	if snap == nil {
+		return false
+	}
+	cfg, pinned, _ := r.keyConfig(orgID)
+	if !pinned {
+		if snap.incomplete || r.owner == nil || r.owner.tenantStore == nil || r.owner.behindStore(snap) {
+			return false
+		}
+		cfg = snap.guardrailConfig()
+	}
+	return len(cfg.KeyPoliciesFor(keyID)) == 0
+}
+
 // pinRequiredSnapshot keeps a pending inspection on the revision that
 // declared it. Otherwise the handler takes its own snapshot after reading
 // the body, including any configuration published during that read.
@@ -90,7 +139,11 @@ func (p *GuardrailPlugin) pinRequiredSnapshot(rc *models.RequestContext, orgID s
 		return
 	}
 	if snap := held.get(orgID); snap != nil && !snap.incomplete {
-		rc.Inspection.SetGuardrailSnapshot(snap)
+		cfg, ok, _ := held.keyConfig(orgID)
+		if !ok {
+			cfg = snap.guardrailConfig()
+		}
+		rc.Inspection.SetGuardrailSnapshot(&inspectionSnapshot{snap: snap, keyConfig: cfg})
 	}
 }
 
@@ -156,10 +209,38 @@ func (s *orgSnapshot) guardrailConfig() *tenant.GuardrailConfig {
 type orgSlot struct {
 	current atomic.Pointer[orgSnapshot]
 
+	// failedBuild is the snapshot of the newest finished build if that build
+	// failed, or nil. It is never served; failedFor reads its config hash.
+	failedBuild atomic.Pointer[orgSnapshot]
+
+	// building is the revision of the newest build under way, or 0.
+	building atomic.Uint64
+
 	// rebuilding is set while a background worker owns the org's rebuilds.
 	rebuilding atomic.Bool
 	// roundEnded is when the last background round gave up (Unix ns), or 0.
 	roundEnded atomic.Int64
+}
+
+// failedFor reports whether the org's newest build failed and was of the
+// store config with this hash. It is false while any build is under way, and
+// for a config no build has tried yet: both are pending, not failed.
+func (s *orgSlot) failedFor(hash [32]byte, hasConfig bool) bool {
+	failed := s.failedBuild.Load()
+	return failed != nil && s.building.Load() == 0 &&
+		failed.hasConfig == hasConfig && failed.configHash == hash
+}
+
+// finishBuild records the end of the build of revision: failed is its
+// snapshot if it failed, or nil if it was published. A build that is no
+// longer the newest records nothing. Builds start under the same lock, so
+// one that starts now cannot have its own result overwritten by this one.
+func (p *GuardrailPlugin) finishBuild(slot *orgSlot, revision uint64, failed *orgSnapshot) {
+	p.snapshotMu.Lock()
+	defer p.snapshotMu.Unlock()
+	if slot.building.CompareAndSwap(revision, 0) {
+		slot.failedBuild.Store(failed)
+	}
 }
 
 // ReloadOrg builds every org check of the org's current config into a new
@@ -217,11 +298,13 @@ func (p *GuardrailPlugin) reloadSlot(orgID string, create bool, owned *orgSlot) 
 	}
 	p.lastRevision++
 	revision := p.lastRevision
+	slot.building.Store(revision)
 	cfg, hash, hasConfig := p.tenantStore.GetWithHash(orgID)
 	p.snapshotMu.Unlock()
 
 	built, err := p.buildOrgSnapshot(orgID, revision, cfg, hash, hasConfig)
 	if err != nil {
+		p.finishBuild(slot, revision, built)
 		var serving uint64
 		if cur := slot.current.Load(); cur != nil {
 			serving = cur.revision
@@ -248,6 +331,7 @@ func (p *GuardrailPlugin) reloadSlot(orgID string, create bool, owned *orgSlot) 
 			return built, nil
 		}
 		if slot.current.CompareAndSwap(cur, built) {
+			p.finishBuild(slot, revision, nil)
 			if !built.hasConfig {
 				p.dropSlot(orgID, slot, built)
 			}
@@ -312,10 +396,24 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 	} else {
 		held = &requestSnapshots{owner: p}
 	}
-	pinned, _ := rc.Inspection.GuardrailSnapshot().(*orgSnapshot)
+	var pinned *orgSnapshot
+	var pinnedKeyConfig *tenant.GuardrailConfig
+	var hasPinnedKeyConfig bool
+	switch value := rc.Inspection.GuardrailSnapshot().(type) {
+	case *inspectionSnapshot:
+		if value != nil {
+			pinned, pinnedKeyConfig, hasPinnedKeyConfig = value.snap, value.keyConfig, true
+		}
+	case *orgSnapshot:
+		pinned = value
+	}
 	if pinned != nil && pinned.owner == p && pinned.orgID == orgID {
 		rc.GuardrailSnapshot = held
-		return held.put(pinned)
+		held.put(pinned)
+		if hasPinnedKeyConfig {
+			held.putKeyConfig(orgID, pinnedKeyConfig, false)
+		}
+		return pinned
 	}
 	slot := p.slotFor(orgID)
 	var snap *orgSnapshot
@@ -492,6 +590,11 @@ func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *t
 		if p.engine != nil && p.engine.HasRule(name) {
 			continue
 		}
+		if math.IsNaN(check.ConfidenceThreshold) || math.IsInf(check.ConfidenceThreshold, 0) || check.ConfidenceThreshold < 0 || check.ConfidenceThreshold > 1 {
+			failed = append(failed, name)
+			snap.checks[name] = unbuiltOrgCheck{name: name}
+			continue
+		}
 		g, err := p.buildOrgCheck(orgID, name, check)
 		if err != nil {
 			failed = append(failed, name)
@@ -550,7 +653,10 @@ func (p *GuardrailPlugin) buildDynamicCheck(orgID, name string, cfg map[string]i
 // unbuiltOrgCheck stands in for a check whose factory failed, in a first
 // snapshot that has no published revision to fall back to. It fails as an
 // unavailable check, so the org's fail_open setting decides the request.
-type unbuiltOrgCheck struct{ name string }
+type unbuiltOrgCheck struct {
+	redactStandIn
+	name string
+}
 
 func (c unbuiltOrgCheck) Name() string { return c.name }
 func (c unbuiltOrgCheck) Stage() Stage { return StagePre }

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: momor-workflows
+version: 1.0.0
+name: Momor Workflows
+description: Learns, writes, checks and runs your organization's Momor workflows, and offers Momor's tools.
+vendor:
+  name: Momor Workflows
+  domains:
+  - momor.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://momor.ai/products/workflows/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://momor.ai/products/workflows/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

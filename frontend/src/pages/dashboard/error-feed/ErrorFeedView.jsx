@@ -30,9 +30,11 @@ import { deriveScanEmptyState } from "src/api/errorFeed/scanStatus";
 import {
   selectHasAttributeFilters,
   useErrorFeedApiParams,
+  useErrorFeedStatsParams,
   useErrorFeedStore,
 } from "./store";
 import { useErrorFeedListTimer } from "./errorFeedActionTimers";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
@@ -63,14 +65,17 @@ export default function ErrorFeedView() {
   }, [canTriage]);
 
   const apiParams = useErrorFeedApiParams();
+  // A new query or workspace starts with no selection: bulk actions must
+  // never act on rows the user can no longer see.
+  useEffect(() => {
+    setSelected([]);
+  }, [apiParams, currentWorkspaceId]);
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
   useErrorFeedListTimer(apiParams, feed.isFetching, feed.isError);
-  const stats = useErrorFeedStats(
-    selectedProject ? { project_id: selectedProject } : {},
-    REVALIDATE_ON_ENTRY,
-  );
+  const statsParams = useErrorFeedStatsParams();
+  const stats = useErrorFeedStats(statsParams, REVALIDATE_ON_ENTRY);
   const catalog = useObserveProjectList(REVALIDATE_ON_ENTRY);
   const alertsQuery = useErrorFeedAlerts();
   const connectionsQuery = useIntegrationConnections();
@@ -84,7 +89,24 @@ export default function ErrorFeedView() {
 
   const pageState = deriveFeedPageState({ catalog, feed });
   const rows = useMemo(() => feed.data?.data ?? [], [feed.data]);
+  // A refetch with the same query can drop rows; keep only visible ids.
+  useEffect(() => {
+    const visible = new Set(rows.map((r) => r.cluster_id));
+    setSelected((prev) => {
+      const next = prev.filter((id) => visible.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [rows]);
   const totalCount = feed.data?.total ?? 0;
+  const clampPageToTotal = useErrorFeedStore((s) => s.clampPageToTotal);
+  const pastEnd =
+    pageState === FEED_PAGE_STATE.FEED &&
+    rows.length === 0 &&
+    totalCount > 0 &&
+    (feed.data?.offset ?? 0) >= totalCount;
+  useEffect(() => {
+    if (pastEnd) clampPageToTotal(totalCount);
+  }, [pastEnd, totalCount, clampPageToTotal]);
 
   const projectOptions = useMemo(
     () => [{ value: "", label: "All Projects" }, ...(catalog.data ?? [])],
@@ -148,9 +170,12 @@ export default function ErrorFeedView() {
 
   const handleClearSelection = () => setSelected([]);
 
+  // A Viewer reads the rules but can't create one, so the button only opens
+  // the rules for them.
+  const offersSetup = canTriage && activeAlertCount === 0;
   const openAlertsSetup = () => {
     const q = new URLSearchParams();
-    if (activeAlertCount === 0) q.set("create", "1");
+    if (offersSetup) q.set("create", "1");
     if (selectedProject && !String(selectedProject).includes(",")) {
       q.set("project_id", selectedProject);
     }
@@ -158,7 +183,7 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
-  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+  const alertsButtonVariant = offersSetup ? "contained" : "outlined";
 
   return (
     <Box
@@ -223,9 +248,9 @@ export default function ErrorFeedView() {
                 startIcon={<Iconify icon="solar:bell-bing-linear" width={14} />}
                 onClick={openAlertsSetup}
                 sx={
-                  activeAlertCount > 0
-                    ? { borderColor: "divider", color: "text.primary" }
-                    : undefined
+                  offersSetup
+                    ? undefined
+                    : { borderColor: "divider", color: "text.primary" }
                 }
               >
                 {activeAlertCount > 0 ? (
@@ -242,8 +267,10 @@ export default function ErrorFeedView() {
                     />
                     <span>{activeAlertCount} active</span>
                   </Stack>
-                ) : (
+                ) : offersSetup ? (
                   "Set up alerts"
+                ) : (
+                  "Alerts"
                 )}
               </Button>
               <Button
@@ -351,22 +378,30 @@ export default function ErrorFeedView() {
                 gap={0.75}
                 sx={{ flexShrink: 0 }}
               >
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={openAlertsSetup}
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={12} />
-                  }
-                  sx={{
-                    borderColor: "status.warning.border",
-                    color: "text.primary",
-                    bgcolor: "background.paper",
-                    whiteSpace: "nowrap",
-                  }}
+                <Tooltip
+                  title={canTriage ? "" : VIEWER_CANT_CREATE_ALERTS}
+                  arrow
                 >
-                  Set up Slack / email alert
-                </Button>
+                  <span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={openAlertsSetup}
+                      disabled={!canTriage}
+                      endIcon={
+                        <Iconify icon="solar:arrow-right-linear" width={12} />
+                      }
+                      sx={{
+                        borderColor: "status.warning.border",
+                        color: "text.primary",
+                        bgcolor: "background.paper",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Set up Slack / email alert
+                    </Button>
+                  </span>
+                </Tooltip>
                 <IconButton
                   size="small"
                   aria-label="Dismiss alert setup notice"

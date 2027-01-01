@@ -4,9 +4,11 @@ import importlib.util
 import sys
 import types
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 
 def _load_feed_module():
@@ -85,7 +87,6 @@ def _load_feed_module():
         "tracer.services.clickhouse",
         "tracer.services.clickhouse.v2",
         "tracer.services.clickhouse.v2.span_reader",
-        "tracer.services.clickhouse.v2.trajectory_hydration",
         "tracer.services.feed_recording_gate",
         "tracer.services.grouping",
         "tracer.services.grouping.human_edits",
@@ -118,6 +119,7 @@ def _load_feed_module():
     ):
         setattr(stubs["django.db.models"], attr, lambda *a, **kw: None)
     stubs["django.db.models.functions"].Coalesce = lambda *a, **kw: None
+    stubs["django.db.models.functions"].Left = lambda *a, **kw: ("Left", a)
     stubs["django.db.models.functions"].TruncDate = lambda *a, **kw: None
     stubs["django.utils"].timezone = types.SimpleNamespace(
         now=lambda: datetime.now(UTC)
@@ -147,20 +149,17 @@ def _load_feed_module():
     stubs["tracer.services.clickhouse.v2"].get_reader = None
     stubs["tracer.services.clickhouse.v2.span_reader"].CHSpan = object
     stubs["tracer.services.clickhouse.v2.span_reader"].merge_span_attributes = None
-    stubs[
-        "tracer.services.clickhouse.v2.trajectory_hydration"
-    ].CONTENT_UNAVAILABLE_KEY = ""
-    stubs[
-        "tracer.services.clickhouse.v2.trajectory_hydration"
-    ].CSV_UNAVAILABLE_PREFIX = ""
-    stubs["tracer.services.clickhouse.v2.trajectory_hydration"].unavailable_sides = None
     for attr in (
         "TraceEvidenceUnavailable",
-        "strict_text",
         "traces_require_strict",
         "withheld_trace_keys",
     ):
         setattr(stubs["tracer.services.feed_recording_gate"], attr, None)
+    import re
+
+    stubs["tracer.services.feed_recording_gate"].strict_text = lambda text: (
+        re.sub(r"https?://\S+", "", text) if isinstance(text, str) else None
+    )
     for attr in (
         "GroupingHumanEditUnavailable",
         "edit_grouping_issue",
@@ -265,12 +264,14 @@ class _FakeCluster:
     assignee: _FakeUser | None
     external_issue_url: str | None
     external_issue_id: str | None
+    rca_preview_head: str | None = None
 
 
 class _FakeListQuerySet:
     def __init__(self, rows):
         self._rows = rows
         self.only_fields: tuple[str, ...] | None = None
+        self.annotations: dict = {}
 
     def order_by(self, *args):
         return self
@@ -282,6 +283,10 @@ class _FakeListQuerySet:
         self.only_fields = fields
         return self
 
+    def annotate(self, **kwargs):
+        self.annotations.update(kwargs)
+        return self
+
     def __getitem__(self, item):
         if isinstance(item, slice):
             return self._rows[item]
@@ -289,9 +294,8 @@ class _FakeListQuerySet:
 
 
 class _FakeStatsQuerySet:
-    def __init__(self, status_rows, pks):
+    def __init__(self, status_rows):
         self._status_rows = status_rows
-        self._pks = pks
         self.aggregate_called = False
 
     def filter(self, **kwargs):
@@ -310,7 +314,7 @@ class _FakeStatsQuerySet:
         )
 
     def values_list(self, *fields, flat=False):
-        return self._pks
+        raise AssertionError("get_stats should not list every cluster pk")
 
 
 def _sample_cluster(pk: str, project_id: str) -> _FakeCluster:
@@ -351,10 +355,8 @@ def test_list_clusters_projects_only_required_fields():
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", return_value=set()),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", return_value=(set(), {})),
     ):
         resp = feed.list_clusters(["p1"])
 
@@ -371,6 +373,30 @@ def test_list_clusters_projects_only_required_fields():
         "error_ids",
     ):
         assert heavy_col not in qs.only_fields
+    assert "rca_preview_head" in qs.annotations
+
+
+def test_list_clusters_builds_sanitized_root_cause_preview():
+    feed = _load_feed_module()
+    with_rca = _sample_cluster("c1", "p1")
+    with_rca.rca_preview_head = "Upstream times out.\n See https://x.example/a"
+    url_only = _sample_cluster("c2", "p1")
+    url_only.rca_preview_head = "https://x.example/only"
+    empty = _sample_cluster("c3", "p1")
+    empty.rca_preview_head = ""
+
+    qs = _FakeListQuerySet([with_rca, url_only, empty])
+    with (
+        patch.object(feed, "_base_qs", return_value=qs),
+        patch.object(feed, "_apply_filters", return_value=qs),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", return_value=(set(), {})),
+    ):
+        resp = feed.list_clusters(["p1"])
+
+    assert resp.data[0].root_cause_preview == "Upstream times out. See"
+    assert resp.data[1].root_cause_preview is None
+    assert resp.data[2].root_cause_preview is None
 
 
 def test_list_clusters_deduplicates_voice_project_ids():
@@ -386,15 +412,13 @@ def test_list_clusters_deduplicates_voice_project_ids():
 
     def _capture_voice(pids):
         seen_pids.append(pids)
-        return set()
+        return set(), {}
 
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", side_effect=_capture_voice),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", side_effect=_capture_voice),
     ):
         feed.list_clusters(["p1", "p2"])
 
@@ -409,16 +433,11 @@ def test_get_stats_derives_total_without_redundant_aggregate_query():
             {"status": "escalating", "n": 2},
             {"status": "resolved", "n": 1},
         ],
-        pks=["c1", "c2"],
     )
     with (
         patch.object(feed, "_base_qs", return_value=qs),
-        patch.object(
-            feed, "_cluster_member_keys", return_value=[("t1", None, "c1", "p1")]
-        ),
-        patch.object(
-            feed, "_fetch_users_affected_batch", return_value={"c1": 3, "c2": 2}
-        ),
+        patch.object(feed, "_cluster_member_keys") as member_keys,
+        patch.object(feed, "_fetch_users_affected_batch") as users_batch,
     ):
         stats = feed.get_stats(["p1"])
 
@@ -427,18 +446,59 @@ def test_get_stats_derives_total_without_redundant_aggregate_query():
     assert stats.for_review == 4
     assert stats.escalating == 2
     assert stats.resolved == 1
-    assert stats.affected_users == 5
-
-
-def test_get_stats_skips_member_lookup_when_no_clusters():
-    feed = _load_feed_module()
-    qs = _FakeStatsQuerySet(status_rows=[], pks=[])
-    with (
-        patch.object(feed, "_base_qs", return_value=qs),
-        patch.object(feed, "_cluster_member_keys") as member_keys,
-    ):
-        stats = feed.get_stats(["p1"])
-
-    assert stats.total_errors == 0
-    assert stats.affected_users == 0
+    assert not hasattr(stats, "affected_users")
     member_keys.assert_not_called()
+    users_batch.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_get_stats_window_matches_list_for_same_time_range(project):
+    """Status-tab counts and the list total must agree for one time window."""
+    from django.utils import timezone
+
+    from tracer.models.trace_error_analysis import (
+        ClusterSource,
+        FeedIssueStatus,
+        TraceErrorGroup,
+    )
+    from tracer.queries import feed
+
+    now = timezone.now()
+    seeds = [
+        ("K-WIN-1", FeedIssueStatus.ESCALATING, now - timedelta(days=1)),
+        ("K-WIN-2", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=2)),
+        ("K-WIN-3", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=3)),
+        ("K-WIN-4", FeedIssueStatus.RESOLVED, now - timedelta(days=5)),
+        ("K-OLD-1", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=30)),
+        ("K-OLD-2", FeedIssueStatus.ACKNOWLEDGED, now - timedelta(days=30)),
+    ]
+    for cluster_id, status, last_seen in seeds:
+        TraceErrorGroup.objects.create(
+            project=project,
+            cluster_id=cluster_id,
+            error_type="window-error",
+            source=ClusterSource.SCANNER,
+            issue_group="Tool Failures",
+            title=cluster_id,
+            status=status,
+            first_seen=last_seen,
+            last_seen=last_seen,
+        )
+    pids = [str(project.id)]
+    days = 7
+
+    stats = feed.get_stats(pids, time_range_days=days)
+    listed = feed.list_clusters(pids, time_range_days=days, limit=100)
+
+    assert stats.total_errors == listed.total == 4
+    assert {row.cluster_id for row in listed.data} == {
+        "K-WIN-1",
+        "K-WIN-2",
+        "K-WIN-3",
+        "K-WIN-4",
+    }
+    for status in FeedIssueStatus:
+        by_status = feed.list_clusters(pids, status=status, time_range_days=days)
+        assert getattr(stats, status.value) == by_status.total, status
+    assert stats.acknowledged == 0
+    assert feed.get_stats(pids).total_errors == 6

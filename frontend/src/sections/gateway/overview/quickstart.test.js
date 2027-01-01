@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   configuredRouteCandidates,
   discoverySnippets,
+  hasUnhealthyProvider,
   quickstartChoice,
   quickstartModel,
   quickstartSnippets,
@@ -12,8 +13,42 @@ const provider = (overrides = {}) => ({
   id: "own-provider", pushed: true, status: "healthy", request_count: 0,
   models: ["team/model"], ...overrides,
 });
+// One entry as the providers API returns it: every field it sends, and no
+// `pushed`.
+const apiProvider = (overrides = {}) => ({
+  id: "openai",
+  name: "openai",
+  status: "healthy",
+  healthy: true,
+  circuit_state: "n/a",
+  display_name: "OpenAI",
+  base_url: "https://api.openai.com",
+  api_format: "openai",
+  models: ["gpt-4o", "gpt-4o-mini"],
+  request_count: 0,
+  avg_latency: 0,
+  error_rate: 0,
+  ...overrides,
+});
 
 describe("configured quickstart routes", () => {
+  it("offers every model of a provider the API returns without a pushed field", () => {
+    expect(
+      configuredRouteCandidates([apiProvider()]).map((route) => route.id),
+    ).toEqual(["openai/gpt-4o", "openai/gpt-4o-mini"]);
+    expect(quickstartModel([apiProvider({ request_count: 20 })])).toBe(
+      "openai/gpt-4o",
+    );
+  });
+
+  it.each([
+    { pushed: false },
+    { models: [] },
+    { healthy: false, status: "unhealthy" },
+  ])("still leaves out an API provider that is not usable: %j", (overrides) => {
+    expect(configuredRouteCandidates([apiProvider(overrides)])).toEqual([]);
+  });
+
   it.each([0, 1, 4])("offers exact qualified IDs at %s requests without claiming health or Chat support", (count) => {
     const candidates = configuredRouteCandidates([provider({ request_count: count })]);
     expect(candidates).toHaveLength(1);
@@ -28,7 +63,7 @@ describe("configured quickstart routes", () => {
     }
   });
 
-  it("prefers measured health and excludes unpushed, unknown-push and explicitly unhealthy routes", () => {
+  it("prefers measured health and excludes only unpushed and explicitly unhealthy routes", () => {
     const providers = [
       provider(), provider({ id: "not-pushed", pushed: false }),
       provider({ id: "unknown-push", pushed: undefined }),
@@ -37,10 +72,33 @@ describe("configured quickstart routes", () => {
       provider({ id: "measured", request_count: 6 }),
     ];
     expect(configuredRouteCandidates(providers).map((route) => route.id)).toEqual([
-      "measured/team/model", "own-provider/team/model",
+      "measured/team/model", "own-provider/team/model", "unknown-push/team/model",
     ]);
     expect(quickstartChoice(providers)).toMatchObject({ provider: "measured", model: "team/model" });
     expect(quickstartModel(providers)).toBe("measured/team/model");
+  });
+
+  it("still offers a degraded provider, after every other route", () => {
+    const candidates = configuredRouteCandidates([
+      provider({ id: "degraded", status: "degraded", request_count: 20 }),
+      provider({ id: "quiet" }),
+      provider({ id: "measured", request_count: 6 }),
+    ]);
+    expect(candidates.map((route) => route.id)).toEqual([
+      "measured/team/model", "quiet/team/model", "degraded/team/model",
+    ]);
+    expect(candidates[2]).toMatchObject({
+      health: "degraded",
+      healthLabel: "Degraded",
+      readinessLabel: "Configured; some recent requests to this provider failed",
+    });
+  });
+
+  it("knows a failing provider from one the gateway does not have", () => {
+    expect(hasUnhealthyProvider([provider({ status: "unhealthy" })])).toBe(true);
+    expect(hasUnhealthyProvider([provider({ pushed: false, status: "unhealthy" })])).toBe(false);
+    expect(hasUnhealthyProvider([provider({ status: "degraded" })])).toBe(false);
+    expect(hasUnhealthyProvider(undefined)).toBe(false);
   });
 
   it("keeps colliding model names distinct and never fabricates metadata from a name", () => {
@@ -65,7 +123,7 @@ describe("configured quickstart routes", () => {
   });
 
   it.each([
-    { providers: undefined }, { providers: [] },
+    { providers: undefined }, { providers: [] }, { providers: [null] },
     { providers: [provider({ pushed: false })] },
     { providers: [provider({ models: [] })] },
   ])(
@@ -100,9 +158,12 @@ describe("configured quickstart routes", () => {
     expect(byKey.vercel.code).toContain('"@ai-sdk/openai"');
     expect(byKey.vercel.code).toContain("createOpenAI");
     expect(byKey.vercel.code).toContain(`baseURL: "${URL}"`);
-    expect(byKey.omega.code).toContain('"@future-agi/omega"');
-    expect(byKey.omega.code).toContain("createAgent");
-    expect(byKey.omega.code).toContain(`baseURL: "${URL}"`);
+    expect(byKey.omega.code).toContain('"@future-agi/omega-sdk"');
+    expect(byKey.omega.code).toContain("import { agent, runAgent }");
+    expect(byKey.omega.code).toContain("await runAgent(assistant");
+    expect(byKey.omega.code).toContain(`AGENTCC_BASE_URL=${URL}`);
+    expect(byKey.omega.code).not.toContain('"@future-agi/omega"');
+    expect(byKey.omega.code).not.toContain("createAgent");
   });
 });
 

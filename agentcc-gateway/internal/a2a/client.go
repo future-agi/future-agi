@@ -10,12 +10,20 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // errUnparseableAgentURL is returned when an agent's URL does not parse.
 var errUnparseableAgentURL = errors.New("create request: the agent URL does not parse")
+
+// An agent's answer has the size limit of a provider's answer. Its card is a
+// short description.
+const (
+	maxAnswerBytes = 10 << 20
+	maxCardBytes   = 1 << 20
+)
 
 // Client sends A2A messages to external agents.
 // httpStatusError records a non-200 HTTP response from a remote A2A agent.
@@ -47,15 +55,24 @@ type Client struct {
 	agent      *Agent
 }
 
+// refuseRedirects is the CheckRedirect of every HTTP client that sends an
+// agent's credentials. net/http copies a custom API key header to whatever host
+// a redirect names, so no redirect is followed. The redirect itself is the
+// agent's answer: callers handle it as any other status that is not 200.
+func refuseRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // NewClient creates an A2A client for a specific agent.
 func NewClient(agent *Agent) *Client {
 	return &Client{
 		httpClient: &http.Client{
 			Timeout: 120 * time.Second,
-			Transport: &http.Transport{
+			Transport: answer.Transport(&http.Transport{
 				MaxIdleConnsPerHost: 5,
 				IdleConnTimeout:     90 * time.Second,
-			},
+			}),
+			CheckRedirect: refuseRedirects,
 		},
 		agent: agent,
 	}
@@ -106,7 +123,7 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 
 	// Parse JSON-RPC response.
 	var rpcResp mcp.Message
-	if err := json.NewDecoder(resp.Body).Decode(&rpcResp); err != nil {
+	if err := answer.DecodeInTurn(ctx, resp, maxAnswerBytes, &rpcResp); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
@@ -119,7 +136,7 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	}
 
 	var task Task
-	if err := json.Unmarshal(rpcResp.Result, &task); err != nil {
+	if err := answer.Unmarshal(ctx, rpcResp.Result, &task); err != nil {
 		return nil, fmt.Errorf("decode task: %w", err)
 	}
 
@@ -160,7 +177,7 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 	}
 
 	var rpcResp mcp.Message
-	if err := json.NewDecoder(resp.Body).Decode(&rpcResp); err != nil {
+	if err := answer.DecodeInTurn(ctx, resp, maxAnswerBytes, &rpcResp); err != nil {
 		return nil, err
 	}
 	if rpcResp.Error != nil {
@@ -171,7 +188,7 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 	}
 
 	var task Task
-	if err := json.Unmarshal(rpcResp.Result, &task); err != nil {
+	if err := answer.Unmarshal(ctx, rpcResp.Result, &task); err != nil {
 		return nil, err
 	}
 	return &task, nil

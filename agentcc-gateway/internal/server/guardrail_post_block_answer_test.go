@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -205,6 +206,7 @@ func piiFromOrgConfig(name string, cfg map[string]interface{}) guardrails.Guardr
 // postBlockSetup says which output checks the gateway runs.
 type postBlockSetup struct {
 	staticRule string                           // a static block rule on the output: answerBlockRule or leakageCheck
+	rules      []config.GuardrailRuleConfig     // ordered static output rules for chained coverage
 	streaming  *config.StreamingGuardrailConfig // streaming guardrails for the static rule
 	orgCheck   bool                             // the org enables data-leakage-prevention in block mode
 	capture    bool                             // the request log keeps bodies, which assembles streamed answers
@@ -225,6 +227,9 @@ type postBlockSetup struct {
 
 	// orgChecks are more checks the org enables, as its config sets them.
 	orgChecks map[string]*tenant.GuardrailCheck
+
+	// keyPolicies are the org's guardrail policies for chosen keys.
+	keyPolicies []*tenant.KeyGuardrailPolicy
 
 	// openaiModels are more models the openai provider serves (embeddings,
 	// images, speech, ...), and extraProviders more providers whose upstream
@@ -248,12 +253,20 @@ type postBlockSetup struct {
 	cache *cache.Store
 	// priced runs the cost plugin, so the request log carries the cost.
 	priced bool
+	// checkTimeout overrides the 2s test guardrail DefaultTimeout when > 0.
+	checkTimeout time.Duration
+	// maxInFlight is how many requests may run at once, when > 0.
+	maxInFlight int
+	// plugins are more plugins of the pipeline.
+	plugins []pipeline.Plugin
 }
 
 type postBlockGateway struct {
 	srv     *Server
 	flusher *loggingplugin.LogFlusher
 	logs    *postBlockLogSink
+
+	clientLimit time.Duration // how long doAs waits for an answer: 5 s when zero
 }
 
 func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
@@ -262,6 +275,9 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 	g := &postBlockGateway{logs: startPostBlockLogSink(t)}
 
 	cfg := config.DefaultConfig()
+	if s.maxInFlight > 0 {
+		cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg = s.maxInFlight, -1
+	}
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "post-block", Key: postBlockKey, Owner: "o", KeyType: "byok",
 		Metadata: map[string]string{"org_id": postBlockOrg}},
@@ -270,12 +286,18 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 			Metadata: map[string]string{"org_id": postBlockOrg, "allow_policy_override": "true"}},
 		{Name: "post-block-internal-org", Key: postBlockInternalOrgKey, Owner: "ops", KeyType: "internal",
 			Metadata: map[string]string{"org_id": postBlockOrg}}}
-	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, FailOpen: s.failOpen, DefaultTimeout: 2 * time.Second}
+	checkTimeout := s.checkTimeout
+	if checkTimeout <= 0 {
+		checkTimeout = 2 * time.Second
+	}
+	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, FailOpen: s.failOpen, DefaultTimeout: checkTimeout}
 	action := s.action
 	if action == "" {
 		action = "block"
 	}
-	if s.staticRule != "" {
+	if len(s.rules) > 0 {
+		cfg.Guardrails.Rules = append([]config.GuardrailRuleConfig(nil), s.rules...)
+	} else if s.staticRule != "" {
 		cfg.Guardrails.Rules = []config.GuardrailRuleConfig{
 			{Name: s.staticRule, Stage: "post", Mode: "sync", Action: action, Threshold: 0.5},
 		}
@@ -355,6 +377,12 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 		}
 		org.Guardrails.Checks[name] = check
 	}
+	if s.keyPolicies != nil {
+		if org.Guardrails == nil {
+			org.Guardrails = &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{}}
+		}
+		org.Guardrails.KeyPolicies = s.keyPolicies
+	}
 	if s.cache != nil {
 		// The response cache is opt-in per org: the org turns it on.
 		org.Cache = &tenant.CacheConfig{Enabled: true}
@@ -371,6 +399,7 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 		guardrails.NewPlugin(grEngine, grRegistry, piiFromOrgConfig, policies, tenants),
 		logPlugin,
 	}
+	plugins = append(plugins, s.plugins...)
 	if s.preAnswer {
 		plugins = append(plugins, leakShortCircuit{})
 	}
@@ -405,7 +434,7 @@ func (g *postBlockGateway) doAs(t *testing.T, key, path, body string, headers ma
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(req.Context(), cmp.Or(g.clientLimit, 5*time.Second))
 	defer cancel()
 	w := httptest.NewRecorder()
 	g.srv.httpServer.Handler.ServeHTTP(w, req.WithContext(ctx))
@@ -668,17 +697,21 @@ func TestPostBlockStream_EndOfStreamCheckAnswersTheGuardrailError(t *testing.T) 
 // In disclaimer mode the streaming checker's disclaimer stands: the stream
 // gets the disclaimer and no error event.
 func TestPostBlockStream_DisclaimerModeKeepsTheDisclaimer(t *testing.T) {
-	g := newPostBlockGateway(t, postBlockSetup{staticRule: leakageCheck, capture: true,
-		streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 20, FailureAction: "disclaimer"}})
-	code, body := g.chat(t, true)
-	if code != http.StatusOK {
-		t.Fatalf("status %d, want the stream's 200; body %s", code, body)
-	}
-	if !strings.Contains(body, "Content warning") {
-		t.Errorf("the stream has no disclaimer; body %s", body)
-	}
-	if _, at := streamErrorAt(sseEvents(body)); at >= 0 {
-		t.Errorf("a disclaimer-mode stream got an error event; body %s", body)
+	for _, interval := range []int{1 << 20, 1} {
+		t.Run(fmt.Sprintf("check_interval_%d", interval), func(t *testing.T) {
+			g := newPostBlockGateway(t, postBlockSetup{staticRule: leakageCheck, capture: true,
+				streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: interval, FailureAction: "disclaimer"}})
+			code, body := g.chat(t, true)
+			if code != http.StatusOK {
+				t.Fatalf("status %d, want the stream's 200; body %s", code, body)
+			}
+			if !strings.Contains(body, "Content warning") {
+				t.Errorf("the stream has no disclaimer; body %s", body)
+			}
+			if _, at := streamErrorAt(sseEvents(body)); at >= 0 {
+				t.Errorf("a disclaimer-mode stream got an error event; body %s", body)
+			}
+		})
 	}
 }
 

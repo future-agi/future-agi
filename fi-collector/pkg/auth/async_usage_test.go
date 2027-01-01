@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	miniredisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -95,25 +94,6 @@ func (h slowUsageRTT) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.
 	}
 }
 
-func TestExpiredDedupDrainContextDoesNotEnqueueDefaultStorageMode(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 100)
-	defer u.Close()
-
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancel()
-	u.EmitIngestionDedupContext(ctx, "cold-events-org", 1, 1, 100, 90, 10, 10, 1, 0, true, "cold-event")
-	u.Close()
-	if got := u.UsageSnapshot(); got.Dropped != 1 || got.Written != 0 {
-		t.Fatalf("expired drain event snapshot=%+v, want dropped=1 written=0", got)
-	}
-	if got, err := rdb.XLen(context.Background(), usageStreamKey).Result(); err != nil || got != 0 {
-		t.Fatalf("expired drain context enqueued %d events, err=%v; want no event", got, err)
-	}
-}
-
 func TestSubmitContextDropsAnAlreadyExpiredDrain(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -147,51 +127,6 @@ func TestSubmitContextDropsWhenContextIsAlreadyDone(t *testing.T) {
 	}
 	if got, err := rdb.XLen(context.Background(), usageStreamKey).Result(); err != nil || got != 0 {
 		t.Fatalf("done context enqueued %d events, err=%v; want no event", got, err)
-	}
-}
-
-func TestDedupUsageDropsIfContextExpiresDuringBillingModeLookup(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 100)
-	defer u.Close()
-
-	started, release := make(chan struct{}), make(chan struct{})
-	var once, startedOnce sync.Once
-	defer once.Do(func() { close(release) })
-	mr.Server().SetPreHook(func(_ *miniredisserver.Peer, cmd string, _ ...string) bool {
-		if strings.EqualFold(cmd, "get") {
-			startedOnce.Do(func() { close(started) })
-			<-release
-		}
-		return false
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		u.EmitIngestionDedupContext(ctx, "cold-events-org", 1, 1, 100, 90, 10, 10, 1, 0, true, "cold-event")
-		close(done)
-	}()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("billing-mode Redis GET did not begin")
-	}
-	<-ctx.Done()
-	once.Do(func() { close(release) })
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("dedup emission did not finish after billing-mode lookup deadline")
-	}
-	u.Close()
-	if got := u.UsageSnapshot(); got.Dropped != 1 || got.Queued != 0 || got.Written != 0 {
-		t.Fatalf("expired lookup snapshot=%+v, want dropped=1 queued=0 written=0", got)
-	}
-	if got, err := rdb.XLen(context.Background(), usageStreamKey).Result(); err != nil || got != 0 {
-		t.Fatalf("expired lookup enqueued %d events, err=%v; want no event", got, err)
 	}
 }
 
@@ -237,18 +172,27 @@ func TestBufferedUsageCountsARefusedWriteAsFailedOnly(t *testing.T) {
 	}
 	setTracingMode(t, rdb, "org", "storage")
 	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
-	defer u.Close()
 
 	u.EmitIngestion("org", 1, 1, 100, "")
+	// It waits for Redis, and is a failure only when it is given up.
+	waitFor(t, func() bool { return u.UsageSnapshot().Kept == 1 })
+	if got := u.UsageSnapshot(); got.Failed != 0 {
+		t.Fatalf("an event that waits counts as failed: %+v", got)
+	}
+	u.Close()
+	if got := u.UsageSnapshot(); got.Failed != 1 || got.Dropped != 0 || got.Written != 0 || got.Kept != 0 {
+		t.Fatalf("refused write snapshot=%+v, want failed=1 dropped=0 written=0 kept=0", got)
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for u.UsageSnapshot().Failed != 1 {
+	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("refused write not counted as failed: %+v", u.UsageSnapshot())
+			t.Fatal("condition not reached")
 		}
 		time.Sleep(time.Millisecond)
-	}
-	if got := u.UsageSnapshot(); got.Dropped != 0 || got.Written != 0 {
-		t.Fatalf("refused write snapshot=%+v, want dropped=0 written=0", got)
 	}
 }
 

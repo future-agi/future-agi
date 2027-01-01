@@ -6,6 +6,7 @@
         "id": "00000000-0000-4000-8000-000000000001",
         "project": null,
         "user": null,
+        "user_name": "",
         "gateway_key_id": "gw-list",
         "key_prefix": "",
         "name": "gateway-key",
@@ -13,6 +14,7 @@
         "status": "active",
         "allowed_models": [],
         "allowed_providers": [],
+        "allowed_ips": [],
         "metadata": {},
         "metadata_enforcement": "off",
         "last_used_at": null,
@@ -35,6 +37,7 @@
         "id": "00000000-0000-4000-8000-000000000001",
         "project": "00000000-0000-4000-8000-000000000005",
         "user": "00000000-0000-4000-8000-000000000004",
+        "user_name": "Test User",
         "gateway_key_id": "gw-list",
         "key_prefix": "gw-test",
         "name": "gateway-key",
@@ -47,6 +50,7 @@
         "allowed_providers": [
           "provider-a"
         ],
+        "allowed_ips": [],
         "metadata": {
           "team": "test"
         },

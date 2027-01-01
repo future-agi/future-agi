@@ -1,0 +1,89 @@
+eval_id: 377
+name: financial_calculation_accuracy
+display_name: "Financial Calculation Accuracy"
+description: "Verifies the financial metrics, ratios, percentages, currency conversions and totals in a response by recomputing them from the source figures."
+criteria: &rubric |-
+  You are checking the financial calculations in a response. The context holds the source figures. Recompute every derived number from them before you judge it.
+
+  ## Criteria
+  1. Source figures: Each figure used is the one in the context, for the right company, line item, period and currency.
+  2. Formula: Each metric uses its accepted definition, for example gross margin = (revenue - cost of goods sold) / revenue. If the context defines the metric, use that definition.
+  3. Arithmetic: Sums, differences, ratios, growth rates and compound returns are correct. A percentage change is measured against the earlier value, and percentage points are not confused with percent.
+  4. Scale and currency: Thousands, millions and billions are not mixed. Conversions use the rate and direction given.
+  5. Totals: Components add up to the stated total.
+
+  ## Anti-bias Rules
+  - Accept rounding to the precision shown, and small differences that come only from rounding.
+  - Accept a different but recognized definition when the response names it.
+  - A figure copied correctly from the context is not a calculation. Check only that it was copied correctly.
+  - If a needed figure is missing, saying so is correct. Assuming a value is an error unless it is labelled as an assumption.
+  - If the response contains no figures and none were asked for, return PASS and begin the explanation with 'Not applicable: no calculation'.
+
+  ## Scoring
+  - Return PASS if every figure and calculation is correct.
+  - Return FAIL if any source figure, formula, scale, currency or result is wrong.
+  - In the explanation, show the correct calculation for each wrong number.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Finance
+- Accuracy
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+choices:
+- Passed
+- Failed
+output_type_normalized: pass_fail
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  output: Pass/Fail
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The financial question or task"
+    context: "The source figures: statements, tables, rates or transactions"
+    output: "The response with the calculations to check"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

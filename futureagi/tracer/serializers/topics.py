@@ -11,6 +11,12 @@ from tracer.serializers.filters import SessionFilterListField
 # The lenses every project has, in the order they are shown.
 BUILTIN_LENSES = {
     "want": "What users want",
+    "short": "Where AI falls short",
+    "feel": "How users feel",
+}
+# The names the built-in lenses had before, which a page opened before the
+# rename still sends back with a save.
+_FORMER_BUILTIN_NAMES = {
     "short": "Where it falls short",
     "feel": "How it feels",
 }
@@ -106,9 +112,10 @@ class TopicLensInputSerializer(serializers.Serializer):
             # A built-in lens is accepted as GET shows it, never with its own
             # name, question or labels.
             name = (attrs.get("name") or "").strip()
+            names = {"", BUILTIN_LENSES[lens_id], _FORMER_BUILTIN_NAMES.get(lens_id)}
             if (
                 attrs.get("builtin") is False
-                or name not in ("", BUILTIN_LENSES[lens_id])
+                or name not in names
                 or (attrs.get("question") or "").strip()
                 or attrs.get("mode", "auto") != "auto"
                 or attrs.get("labels")
@@ -354,10 +361,31 @@ class TopicEditItemSerializer(serializers.Serializer):
     taxonomy_version = serializers.IntegerField(allow_null=True)
 
 
+class TopicHiddenItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class TopicFirstListSerializer(serializers.Serializer):
+    """The lens's first topic list, the one Topics made when it was set up:
+    the history's first entry."""
+
+    version = serializers.IntegerField()
+    at = serializers.DateTimeField(allow_null=True)
+    # The topics it found, and the units it read them in ("sessions").
+    topics = serializers.IntegerField()
+    units = serializers.CharField()
+
+
 class TopicEditsSerializer(serializers.Serializer):
     # The lens's newest taxonomy version; 0 before the first.
     version = serializers.IntegerField()
+    # When the newest version was made (null when unknown).
+    current_at = serializers.DateTimeField(allow_null=True, required=False)
+    first = TopicFirstListSerializer(allow_null=True, required=False)
     edits = TopicEditItemSerializer(many=True)
+    # The lens's hidden topics, by name, so Edit topics can show them again.
+    hidden = TopicHiddenItemSerializer(many=True, required=False)
 
 
 class TopicEditsResponseSerializer(serializers.Serializer):
@@ -550,13 +578,23 @@ class TopicLensPreviewRequestSerializer(serializers.Serializer):
         max_value=MAX_LENS_PREVIEW_SAMPLE,
         default=LENS_PREVIEW_SAMPLE,
     )
+    # The grouping preview (E32) the examples come from: units it put in
+    # its groups, read with no model. Without one, a few units are read
+    # through the grouping with the model.
+    preview_id = serializers.UUIDField(required=False, allow_null=True)
+    # Which examples: 0 the first, 1 the next ones ("More examples").
+    page = serializers.IntegerField(required=False, min_value=0, default=0)
 
     def validate(self, attrs):
-        return {
+        result = {
             "project_id": attrs["project_id"],
             "sample_size": attrs["sample_size"],
             **custom_lens_answers(attrs),
         }
+        if attrs.get("preview_id"):
+            result["preview_id"] = str(attrs["preview_id"])
+            result["page"] = attrs.get("page") or 0
+        return result
 
 
 class TopicLensPreviewRowSerializer(serializers.Serializer):

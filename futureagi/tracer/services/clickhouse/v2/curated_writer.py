@@ -44,7 +44,9 @@ integer-ns ``_version`` of ``traces``. So unlike ``trace_writer`` we pass a
 tz-aware ``datetime`` (never ``time.time_ns()``). Live writes use ``now()`` so a
 later live mirror always out-versions an earlier one AND a backfill re-run (which
 versions by ``updated_at``) can never clobber a fresher live update — the exact
-latest-wins invariant ``trace_writer`` documents.
+latest-wins invariant ``trace_writer`` documents. An ``end_users`` row without a
+hash or metadata is the exception: it is versioned at the Unix epoch so it never
+replaces a stored row's values.
 """
 
 from __future__ import annotations
@@ -151,6 +153,10 @@ def _get_client():
                 password=cfg["password"] or "",
                 database=cfg["database"],
                 send_receive_timeout=15,
+                # Shared by request, thread-pool and activity threads: a session
+                # id would make clickhouse-connect refuse a second in-flight
+                # insert, and the refused row has no PG source to restore it.
+                autogenerate_session_id=False,
             )
     return _client
 
@@ -178,6 +184,24 @@ def _metadata_to_text(v: Any) -> str:
     if isinstance(v, str):
         return v
     return json.dumps(v, default=str, ensure_ascii=False)
+
+
+# Version of a live end_users row that carries neither a hash nor metadata: it
+# creates the user when no row exists but never replaces a stored row, so a span
+# without those attributes cannot erase them (end_users is a whole-row RMT).
+# TODO: a later-batch span carrying only one of hash / metadata still replaces
+# the stored row and blanks the other field; that needs a per-field owner
+# (per-field versions or an aggregate table) — see the strict xfail in
+# tracer/tests/test_end_users_keep_hash_metadata.py.
+_IDENTITY_ONLY_VERSION = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def end_user_carries_hash(user_id_hash: Any) -> bool:
+    return (user_id_hash or "") != ""
+
+
+def end_user_carries_metadata(metadata: Any) -> bool:
+    return _metadata_to_text(metadata) not in ("", "{}")
 
 
 def _version_value(obj, *, version_from_updated_at: bool) -> datetime:
@@ -254,8 +278,13 @@ def _curated_end_user_to_row(eu: CuratedEndUser) -> list[Any]:
     observed activity in this stream); ``version`` = ``now()`` so a later live
     mirror always wins and a backfill re-run (``updated_at``-versioned) can never
     clobber it — the same latest-wins invariant the backfill mapper documents.
+    A row with neither a hash nor metadata gets ``_IDENTITY_ONLY_VERSION`` so it
+    never replaces a stored row's values.
     """
     now = datetime.now(UTC)
+    carries = end_user_carries_hash(eu.user_id_hash) or end_user_carries_metadata(
+        eu.metadata
+    )
     return [
         str(eu.project_id),
         str(eu.end_user_id),  # DETERMINISTIC id (not a PG id)
@@ -265,7 +294,7 @@ def _curated_end_user_to_row(eu: CuratedEndUser) -> list[Any]:
         eu.user_id_hash or "",  # non-null String → '' on NULL
         _metadata_to_text(eu.metadata),
         now,  # first_seen
-        now,  # version
+        now if carries else _IDENTITY_ONLY_VERSION,  # version
         0,  # is_deleted — a freshly-ingested entity is never soft-deleted
     ]
 
@@ -326,9 +355,10 @@ def mirror_curated_dimensions_to_clickhouse(
                 "trace_sessions", rows, column_names=list(_TRACE_SESSION_COLUMNS)
             )
     except Exception as e:  # noqa: BLE001 — best-effort by design
+        # The class only: a ClickHouse error can quote user ids or metadata.
         log.warning(
             "curated_dual_write_failed",
-            err=str(e),
+            error_type=type(e).__name__,
             n_end_users=len(eu_list),
             n_sessions=len(s_list),
         )

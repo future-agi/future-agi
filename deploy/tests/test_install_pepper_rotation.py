@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
@@ -29,6 +30,7 @@ AGENTCC_INTERNAL_API_KEY=synthetic-gateway-key
 AGENTCC_ADMIN_TOKEN=synthetic-admin-token
 CH_PASSWORD=synthetic-clickhouse-password
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
+GATEWAY_POOL_MASTER_KEY=synthetic-existing-gateway-pool-key
 AGENTCC_WEBHOOK_SECRET=synthetic-webhook-secret
 CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
 AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key
@@ -347,6 +349,56 @@ def test_fresh_install_replaces_short_pepper_without_retiring(
     assert again.returncode == 0, again.stderr
     assert path.read_bytes() == before
     assert path.stat().st_mtime_ns == modified
+
+
+@pytest.mark.parametrize(
+    ("fresh", "distributed", "stored", "generated"),
+    [
+        (True, False, "", True),
+        (True, True, "", True),
+        (False, True, "", True),
+        # Its start script keeps the key in use on the data volume, and a key
+        # in .env would win over that one.
+        (False, False, "", False),
+        # A placeholder never encrypted anything.
+        (False, False, "CHANGEME-encryption-key", True),
+    ],
+    ids=[
+        "fresh-standalone",
+        "fresh-distributed",
+        "existing-distributed",
+        "existing-standalone",
+        "existing-standalone-placeholder",
+    ],
+)
+def test_an_existing_standalone_install_never_gets_a_new_encryption_key(
+    tmp_path: Path,
+    writer: str,
+    fresh: bool,
+    distributed: bool,
+    stored: str,
+    generated: bool,
+) -> None:
+    name = "INTEGRATION_ENCRYPTION_KEY"
+    path = seed(tmp_path, "a" * 64)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            f"{name}=synthetic-existing-encryption-key\n", f"{name}={stored}\n"
+        ),
+        encoding="utf-8",
+    )
+    result = run_writer(tmp_path, writer, fresh=fresh, distributed=distributed)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    key = parsed_values(path).get(name) or ""
+    if generated:
+        assert len(base64.urlsafe_b64decode(key)) == 32
+        assert f"Generated {name}" in output
+        assert key not in output
+    else:
+        assert key == ""
+        assert f"Generated {name}" not in output
+        assert "/data/.integration-encryption-key" in output
 
 
 @pytest.mark.parametrize(

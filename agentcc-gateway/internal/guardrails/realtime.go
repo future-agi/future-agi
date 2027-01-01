@@ -29,8 +29,9 @@ var ErrRealtimeUnavailable = errors.New("realtime guardrail unavailable")
 // RealtimePolicy is an immutable session snapshot. Blocking checks run synchronously,
 // fail closed, and never share a request with another check or with the relay.
 //
-// A session is bound to one revision of its org's guardrail config: org checks
-// and key policies from the same snapshot. It is not rebound mid-session: the
+// A session is bound to one revision of its org's guardrail config. Org checks
+// stay on that snapshot, while key policies may be selected from the store when
+// a newer config awaits its org checks. It is not rebound mid-session: the
 // pre-dial refusals (an unreadable blocking direction, an unavailable checker)
 // were decided for this binding, and changing rules under an open vendor
 // connection would skip them. Instead, once the org's published revision
@@ -51,13 +52,16 @@ type RealtimePolicy struct {
 	// owner publishes nothing after the bind (a stand-in plugin), so the
 	// session compares against the store instead. owner is nil when the
 	// session has no org config to follow.
-	owner        *GuardrailPlugin
-	orgID        string
-	keyID        string
-	followStore  bool
-	boundSnap    *orgSnapshot
-	boundUnbuilt []string
-	boundRules   [32]byte
+	owner          *GuardrailPlugin
+	orgID          string
+	keyID          string
+	followStore    bool
+	boundSnap      *orgSnapshot
+	boundUnbuilt   []string
+	boundConfig    *tenant.OrgConfig
+	boundRules     [32]byte
+	boundKeyRules  [32]byte
+	followKeyStore bool
 
 	// Current's memo of the last published snapshot it found to bind the same
 	// rules (read without the lock), and whether it found a change (which is
@@ -73,10 +77,10 @@ type RealtimePolicy struct {
 var errRealtimeRevisionChanged = errors.New("guardrail_unavailable")
 
 // Current reports whether the session's bound guardrail revision is still the
-// one the org serves. It compares against the org's published snapshot, the
-// revision chat requests are served, not the store: a config that has not
-// been published yet (its build is under way or failed) applies to no
-// request, so it does not end the session either. While the bound snapshot
+// one the org serves. Org checks compare against the published snapshot, while
+// a key-policy selection that follows the store compares against the store.
+// A config that has not been published yet can still supply key policies, so it
+// is checked for those sessions. While the bound snapshot
 // is still published, or the published one was already found to bind the
 // same rules, it costs one read-locked map lookup of the org's slot and two
 // atomic loads. The slot is looked up on every call, not kept from the bind:
@@ -97,7 +101,7 @@ func (p *RealtimePolicy) Current() error {
 	if p == nil || p.owner == nil {
 		return nil
 	}
-	if !p.followStore {
+	if !p.followStore && !p.followKeyStore {
 		if slot := p.owner.slotFor(p.orgID); slot != nil {
 			if cur := slot.current.Load(); cur == p.boundSnap || (cur != nil && cur == p.seen.Load()) {
 				return nil
@@ -108,6 +112,20 @@ func (p *RealtimePolicy) Current() error {
 	defer p.watchMu.Unlock()
 	if p.changed {
 		return errRealtimeRevisionChanged
+	}
+	var storeConfig *tenant.OrgConfig
+	var storeHash [32]byte
+	var storeHas bool
+	if p.followKeyStore && p.owner.tenantStore != nil {
+		storeConfig, storeHash, storeHas = p.owner.tenantStore.GetWithHash(p.orgID)
+		keyConfig := currentGuardrailConfig(storeConfig)
+		if p.boundSnap != nil {
+			keyConfig = mergeMovedKeyPolicies(p.boundSnap.guardrailConfig(), keyConfig, p.keyID)
+		}
+		if realtimeKeyDigest(&tenant.OrgConfig{Guardrails: keyConfig}, p.keyID) != p.boundKeyRules {
+			p.changed = true
+			return errRealtimeRevisionChanged
+		}
 	}
 	var published *orgSnapshot
 	if !p.followStore {
@@ -120,10 +138,19 @@ func (p *RealtimePolicy) Current() error {
 			return nil
 		}
 		cfg, unbuilt = published.config, unbuiltChecks(published)
+		if p.followKeyStore && p.owner.tenantStore != nil {
+			keyConfig := currentGuardrailConfig(storeConfig)
+			keyConfig = mergeMovedKeyPolicies(p.boundSnap.guardrailConfig(), keyConfig, p.keyID)
+			cfg = realtimeConfigWithKeyPolicies(cfg, keyConfig)
+		}
 	} else {
 		var hash [32]byte
 		var ok bool
-		cfg, hash, ok = p.owner.tenantStore.GetWithHash(p.orgID)
+		if p.followKeyStore {
+			cfg, hash, ok = storeConfig, storeHash, storeHas
+		} else {
+			cfg, hash, ok = p.owner.tenantStore.GetWithHash(p.orgID)
+		}
 		if ok == p.boundSnap.hasConfig && hash == p.boundSnap.configHash {
 			return nil
 		}
@@ -160,8 +187,8 @@ type realtimeKeyCheck struct {
 // realtimeDigest identifies what a realtime session on keyID binds from in
 // cfg: every org check entry (enabled ones are bound in both directions, and
 // every entry, disabled ones included, is also an override of the static
-// rule of that name, see OrgConfig.GuardrailPolicy), the blocking checks of
-// the key's Enforce policies (the only key-policy checks a session binds),
+// rule of that name, see OrgConfig.GuardrailPolicy), the checks of
+// the key's Enforce policies that a session binds (bindsRealtime),
 // and, if either exists, the org settings binding reads (fail_open,
 // timeout_ms). Other keys' policies, Monitor policies, non-blocking
 // key-policy checks and the rest of the config are left out, so changing
@@ -193,7 +220,7 @@ func realtimeDigest(cfg *tenant.OrgConfig, keyID string, unbuilt []string) [32]b
 			}
 			for _, name := range sortedCheckNames(pol.Checks) {
 				check := pol.Checks[name]
-				if check == nil || !check.Enabled || parseAction(check.Action) != ActionBlock {
+				if check == nil || !check.Enabled || !bindsRealtime(parseAction(check.Action)) {
 					continue
 				}
 				view.KeyChecks = append(view.KeyChecks, realtimeKeyCheck{Policy: pol.ID, Name: name, Check: check})
@@ -209,6 +236,43 @@ func realtimeDigest(cfg *tenant.OrgConfig, keyID string, unbuilt []string) [32]b
 		body = []byte(fmt.Sprintf("unencodable-%p", cfg))
 	}
 	return sha256.Sum256(body)
+}
+
+func realtimeKeyDigest(cfg *tenant.OrgConfig, keyID string) [32]byte {
+	if cfg == nil || cfg.Guardrails == nil {
+		return realtimeDigest(nil, keyID, nil)
+	}
+	return realtimeDigest(&tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{
+		KeyPolicies: cfg.Guardrails.KeyPolicies,
+	}}, keyID, nil)
+}
+
+func currentGuardrailConfig(cfg *tenant.OrgConfig) *tenant.GuardrailConfig {
+	if cfg == nil {
+		return nil
+	}
+	return cfg.Guardrails
+}
+
+func realtimeConfigWithKeyPolicies(cfg *tenant.OrgConfig, key *tenant.GuardrailConfig) *tenant.OrgConfig {
+	if cfg == nil {
+		if key == nil {
+			return nil
+		}
+		return &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: key.KeyPolicies}}
+	}
+	copy := *cfg
+	guardrails := tenant.GuardrailConfig{}
+	if cfg.Guardrails != nil {
+		guardrails = *cfg.Guardrails
+	}
+	if key == nil {
+		guardrails.KeyPolicies = nil
+	} else {
+		guardrails.KeyPolicies = key.KeyPolicies
+	}
+	copy.Guardrails = &guardrails
+	return &copy
 }
 
 // unbuiltChecks names, sorted, the org checks of snap that are unbuilt
@@ -228,15 +292,9 @@ func unbuiltChecks(snap *orgSnapshot) []string {
 	return names
 }
 
-// watchRevision records in bound the revision snap it was bound from, and
-// refuses the session before any dial (realtimeConfigUpdating) while the
-// org's config is between revisions: the published snapshot is behind the
-// store (a build is under way or failed), or the request took snap before a
-// newer snapshot that changes what the session binds was published.
-// Otherwise the session would be dialled and then end on its first frame.
-//
-// A stand-in plugin (NewStandInPlugin) receives no config changes, so it
-// publishes nothing after the bind; its sessions follow the store.
+// watchRevision records the snapshot the session was bound from and refuses a
+// superseded binding ahead of the vendor connection. A published
+// snapshot may remain behind the store while its rebuild is pending.
 func (p *GuardrailPlugin) watchRevision(bound *RealtimePolicy, rc *models.RequestContext, snap *orgSnapshot) *models.APIError {
 	if snap == nil {
 		return nil
@@ -244,21 +302,18 @@ func (p *GuardrailPlugin) watchRevision(bound *RealtimePolicy, rc *models.Reques
 	bound.owner, bound.orgID, bound.keyID = p, snap.orgID, rc.Metadata["auth_key_id"]
 	bound.followStore = p.standIn
 	bound.boundSnap, bound.boundUnbuilt = snap, unbuiltChecks(snap)
-	bound.boundRules = realtimeDigest(snap.config, bound.keyID, bound.boundUnbuilt)
-	// With nothing published (no config, or a failed first build), snap was
-	// read from the store by this request and is compared with it instead.
-	published := p.publishedOrgSnapshot(snap.orgID)
-	if published == nil {
-		published = snap
+	if bound.boundConfig == nil {
+		bound.boundConfig = snap.config
 	}
-	if p.behindStore(published) || bound.Current() != nil {
+	bound.boundRules = realtimeDigest(bound.boundConfig, bound.keyID, bound.boundUnbuilt)
+	if bound.Current() != nil {
 		return realtimeConfigUpdating()
 	}
 	return nil
 }
 
-// realtimeConfigUpdating refuses a realtime session before the dial while its
-// org's guardrail config is between revisions. Nothing has reached the
+// realtimeConfigUpdating refuses a realtime session ahead of the dial when the
+// request holds a superseded guardrail revision. Nothing has reached the
 // vendor, so it is retryable: it is not guardrail_unavailable, which the
 // error writer marks x-should-retry: false (a refusal after a completed
 // provider call must not replay it), and Retry-After asks for a short wait.
@@ -286,15 +341,21 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 		return nil, err
 	}
 	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), callerKeys: slices.Clone(rc.CustomMetadataKeys), model: rc.Model}
-	// Org checks, org settings and key policies all come from this one
-	// snapshot (the one resolvePolicy just took), and the session watches it.
 	snap := p.orgSnapshotFor(rc, rc.Metadata["org_id"])
+	var keyConfig *tenant.GuardrailConfig
+	var keyStoreBehind bool
+	if snap != nil {
+		keyConfig, keyStoreBehind = p.keyPolicyConfigState(rc, rc.Metadata["org_id"], snap)
+		bound.boundConfig = realtimeConfigWithKeyPolicies(snap.config, keyConfig)
+		bound.followKeyStore = snap.incomplete || keyStoreBehind
+	}
+	bound.boundKeyRules = realtimeKeyDigest(&tenant.OrgConfig{Guardrails: keyConfig}, rc.Metadata["auth_key_id"])
 	if err := p.watchRevision(bound, rc, snap); err != nil {
 		return nil, err
 	}
 	if requested == policy.RequestPolicyDisabled {
 		// A request override never turns off the key's own policies, as on chat.
-		if err := p.bindRealtimeKeyPolicies(bound, rc, readable, snap); err != nil {
+		if err := p.bindRealtimeKeyPolicies(bound, rc, readable, snap, keyConfig); err != nil {
 			return nil, err
 		}
 		return bound, validateRealtimeRules(bound)
@@ -319,6 +380,9 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 		case policy.RequestPolicyStrict:
 			rule.action, rule.threshold = ActionBlock, 0
 		}
+		if rule.mode == "async" && rule.action == ActionRedact {
+			rule.action = ActionLog // it only records, as on chat
+		}
 		rule.mode = "sync"
 		bound.rules[stage] = append(bound.rules[stage], rule)
 	}
@@ -340,7 +404,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 			if requested == policy.RequestPolicyStrict {
 				action = ActionBlock
 			}
-			if action == ActionBlock {
+			if bindsRealtime(action) && (action == ActionBlock || rule.Mode != "async") {
 				return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
 			}
 		}
@@ -353,7 +417,10 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 	}
 	if p.tenantStore != nil {
 		// Settings and checks come from one snapshot.
-		org := snap.orgConfig()
+		var org *tenant.OrgConfig
+		if snap != nil {
+			org = snap.orgConfig()
+		}
 		if org != nil && org.Guardrails != nil {
 			for name, check := range org.Guardrails.Checks {
 				if check == nil || !check.Enabled || (p.engine != nil && p.engine.HasRule(name)) {
@@ -377,15 +444,15 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 				if org.Guardrails.FailOpen != nil {
 					orgFailOpen = *org.Guardrails.FailOpen
 				}
-				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (action != ActionBlock || orgFailOpen) {
+				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (!bindsRealtime(action) || orgFailOpen && !needsRewrite(g, action)) {
 					// A check whose first build failed: as on chat, the org's
-					// fail_open admits it and a non-blocking check only logs, so
-					// it is not bound. A blocking one is bound and refused
-					// before the dial by its RealtimeReady.
+					// fail_open admits it, unless it would redact, and a check
+					// that only logs or warns is not bound either. A blocking one
+					// is bound and refused before the dial by its RealtimeReady.
 					continue
 				}
 				if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
-					if action == ActionBlock {
+					if bindsRealtime(action) {
 						return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
 					}
 					continue
@@ -398,7 +465,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 			}
 		}
 	}
-	if err := p.bindRealtimeKeyPolicies(bound, rc, readable, snap); err != nil {
+	if err := p.bindRealtimeKeyPolicies(bound, rc, readable, snap, keyConfig); err != nil {
 		return nil, err
 	}
 	if err := validateRealtimeRules(bound); err != nil {
@@ -407,23 +474,36 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 	return bound, nil
 }
 
-// bindRealtimeKeyPolicies adds the blocking checks of the key's Enforce
+// bindsRealtime says whether a session binds a key policy's check with this
+// action: a blocking one, and redact, which refuses the session.
+func bindsRealtime(action Action) bool { return action == ActionBlock || action == ActionRedact }
+
+// redactsRealtime says whether rule would have to rewrite what the client
+// sends for its action. The relay checks text and cannot rewrite it.
+func redactsRealtime(rule resolvedRule, stage Stage) bool {
+	return stage == StagePre && rule.action == ActionRedact && willMutateInput(rule.guardrail, rule.action)
+}
+
+// bindRealtimeKeyPolicies adds the checks (bindsRealtime) of the key's Enforce
 // policies that apply to the session's key, after the org checks, in the
 // order chat runs them.
-func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *models.RequestContext, readable RealtimeText, snap *orgSnapshot) *models.APIError {
+func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *models.RequestContext, readable RealtimeText, snap *orgSnapshot, keyConfig *tenant.GuardrailConfig) *models.APIError {
 	if p.tenantStore == nil {
 		return nil
 	}
 	orgID := rc.Metadata["org_id"]
-	org := snap.orgConfig()
-	if org == nil || org.Guardrails == nil {
+	var org *tenant.OrgConfig
+	if snap != nil {
+		org = snap.orgConfig()
+	}
+	if keyConfig == nil {
 		return nil
 	}
 	timeout := p.defaultTimeout
-	if org.Guardrails.TimeoutMs > 0 {
+	if org != nil && org.Guardrails != nil && org.Guardrails.TimeoutMs > 0 {
 		timeout = time.Duration(org.Guardrails.TimeoutMs) * time.Millisecond
 	}
-	for _, pol := range sortedKeyPolicies(org.Guardrails.KeyPoliciesFor(rc.Metadata["auth_key_id"])) {
+	for _, pol := range sortedKeyPolicies(keyConfig.KeyPoliciesFor(rc.Metadata["auth_key_id"])) {
 		if strings.EqualFold(pol.Mode, "monitor") {
 			continue
 		}
@@ -433,14 +513,14 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 				continue
 			}
 			action := parseAction(check.Action)
-			if action != ActionBlock {
+			if !bindsRealtime(action) {
 				continue
 			}
 			g := p.getKeyPolicyGuardrail(orgID, name, keyPolicyCacheKey(name, pol.ID, check), check)
 			if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
 				return realtimeUnsupported("configured guardrail implementation or stage is unavailable")
 			}
-			if !readable[g.Stage()] {
+			if !readable[g.Stage()] || action == ActionRedact && !redactsRealtime(resolvedRule{guardrail: g, action: action}, g.Stage()) {
 				continue
 			}
 			bound.rules[g.Stage()] = append(bound.rules[g.Stage()], resolvedRule{
@@ -452,10 +532,14 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 }
 
 // validateRealtimeRules refuses a session whose blocking checks could not
-// decide: an invalid threshold, or a checker that is not ready.
+// decide: an invalid threshold, or a checker that is not ready. It also refuses
+// one with a check that redacts what the client sends (redactsRealtime).
 func validateRealtimeRules(bound *RealtimePolicy) *models.APIError {
-	for _, rules := range bound.rules {
+	for stage, rules := range bound.rules {
 		for _, rule := range rules {
+			if redactsRealtime(rule, Stage(stage)) {
+				return realtimeUnsupported("a guardrail with the action redact applies, and this session cannot rewrite text; use the action block or log for it")
+			}
 			if rule.action != ActionBlock {
 				continue
 			}

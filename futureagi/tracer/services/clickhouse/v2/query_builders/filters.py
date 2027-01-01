@@ -52,8 +52,10 @@ from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
 )
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
 from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
-from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
-from tracer.utils.input_output_search import INPUT_OUTPUT_SEARCH_COLUMN
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    ENTITY_TRACE,
+)
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
@@ -428,124 +430,6 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
 
-    # Trajectory store (RD-7/RD-11): while the read state is READY a filter or
-    # sort over a span's content or length reads the logical (dedup-off)
-    # value; NOT_READY emits exactly the dev SQL; KILLED refuses. A project
-    # scope without compacted rows keeps the dev SQL in every state
-    # (``trajectory_sql.require_logical_reads_for``). Emptiness predicates
-    # stay on the stored column (a compacted side keeps a non-empty preview
-    # exactly when its content is non-empty).
-    _CONTENT_EMPTINESS_OPS = frozenset({"is_null", "is_not_null"})
-    # Session aggregates over a span's input. Their filters and sorts have no
-    # logical rewrite yet, so they refuse while READY rather than compare a
-    # preview.
-    _SESSION_MESSAGE_COLUMNS = frozenset({"first_message", "last_message"})
-    # The rewrite below replaces the v1 refusal of content comparisons.
-    _TRAJECTORY_LOGICAL_CONTENT = True
-
-    def _build_column_condition(
-        self,
-        column: str,
-        filter_type: str | None,
-        filter_op: str | None,
-        filter_value: Any,
-    ) -> str | None:
-        from tracer.services.clickhouse.v2 import trajectory_sql
-
-        base = super()._build_column_condition
-        side = trajectory_sql.CONTENT_SIDES.get(column)
-        length_side = trajectory_sql.LENGTH_SIDES.get(column)
-        message = column in self._SESSION_MESSAGE_COLUMNS
-        if (side is None and length_side is None and not message) or (
-            (side is not None or message) and filter_op in self._CONTENT_EMPTINESS_OPS
-        ):
-            return base(column, filter_type, filter_op, filter_value)
-        if length_side is not None:
-            # The envelope carries the logical length, so lengths need no
-            # item and stay exact under the kill switch too.
-            if not trajectory_sql.logical_lengths_readable():
-                return base(column, filter_type, filter_op, filter_value)
-            return base(
-                trajectory_sql.logical_length_sql(length_side),
-                filter_type,
-                filter_op,
-                filter_value,
-            )
-        state = trajectory_sql.trajectory_read_state()
-        if not trajectory_sql.require_logical_reads_for(self.project_ids, state):
-            plain = base(column, filter_type, filter_op, filter_value)
-            if (
-                side is None
-                or plain is None
-                or state is trajectory_sql.TrajectoryReadState.NOT_READY
-            ):
-                return plain
-            # The scope has no item: the stored column is the content, but a
-            # compacted row the gate could not see fails rather than match.
-            return trajectory_sql.inline_scope_guard_sql(
-                side, plain, project_sql=self._project_scope_predicate()
-            )
-        if message:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-
-            raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
-        assert side is not None
-        # The relation always reads the physical spans table: ``self.table``
-        # can name a caller's candidate relation, which need not carry every
-        # compacted row or the pointer columns.
-        return trajectory_sql.logical_text_predicate(
-            side,
-            lambda expression: base(expression, filter_type, filter_op, filter_value),
-            project_sql=self._project_scope_predicate(),
-        )
-
-    def _refuse_system_metric_content_filter(self, filter_op: str | None) -> None:
-        """The input/output system-metric filter compares the stored column,
-        which holds a preview on a compacted side, and has no logical rewrite
-        yet: while the store is readable it refuses (503) in a scope that can
-        hold compacted rows, like the session message aggregates. NOT_READY
-        keeps the dev SQL. Emptiness predicates stay exact."""
-        if filter_op in self._CONTENT_EMPTINESS_OPS:
-            return
-        from tracer.services.clickhouse.v2 import trajectory_sql
-
-        state = trajectory_sql.trajectory_read_state()
-        if state is trajectory_sql.TrajectoryReadState.NOT_READY:
-            return
-        if trajectory_sql.require_logical_reads_for(self.project_ids, state):
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-
-            raise TrajectoryHydrationUnavailable(
-                "logical_system_metric_content_unsupported"
-            )
-
-    def _system_metric_content_guard(
-        self, col_id: str, inner: str | None
-    ) -> str | None:
-        """The input/output system-metric comparison in a scope the gate found
-        without items (a compacted scope has refused by then,
-        ``_refuse_system_metric_content_filter``): the dev predicate under the
-        inline-scope guard, as for the column filter, so a compacted row the
-        gate could not see fails rather than match its preview. NOT_READY
-        keeps the dev SQL."""
-        from tracer.services.clickhouse.v2 import trajectory_sql
-
-        if (
-            not inner
-            or trajectory_sql.trajectory_read_state()
-            is trajectory_sql.TrajectoryReadState.NOT_READY
-        ):
-            return inner
-        return trajectory_sql.inline_scope_guard_sql(
-            trajectory_sql.CONTENT_SIDES[col_id],
-            inner,
-            project_sql=self._project_scope_predicate(),
-        )
-
     # Environment and release read the stored column when it holds a value and
     # otherwise the OTEL attributes (ENVIRONMENT_READ_SQL / RELEASE_READ_SQL):
     # rows stored with the 028 constants keep matching after 039.
@@ -569,10 +453,6 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         filter_op: str | None,
         filter_value: Any,
     ) -> str | None:
-        if col_id in ("input", "output"):
-            self._refuse_system_metric_content_filter(filter_op)
-        elif col_id == INPUT_OUTPUT_SEARCH_COLUMN:
-            self._refuse_system_metric_content_filter("contains")
         if col_id in ("environment", "release"):
             expr = (
                 self._environment_expr()
@@ -669,6 +549,32 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                     ) AS sv
                       ON ing.project_id = sv.project_id
                      AND toString(ing.id) = sv.entity_id"""
+
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
+        """Match span tags, honoring live saved_tags overrides when enabled."""
+        if not saved_tags_joinable():
+            return super()._span_own_tags_condition(values)
+        saved_scope = self._project_scope_predicate() if self.project_ids else "0 = 1"
+        saved_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_SPAN}'",
+        )
+        identity = "(project_id, toString(id))" if self._org_scoped else "toString(id)"
+        saved_identity = "project_id, entity_id" if self._org_scoped else "entity_id"
+        saved_match = self._tags_contains_predicate("latest_tags", values, "span_tags")
+        ingested_match = super()._span_own_tags_condition(values)
+        return f"""(
+            {identity} IN (
+                SELECT {saved_identity}
+                FROM ({saved_sql})
+                WHERE toString(JSONType(latest_tags)) = 'Array'
+                  AND ({saved_match})
+            )
+            OR (
+                {identity} NOT IN (SELECT {saved_identity} FROM ({saved_sql}))
+                AND {ingested_match}
+            )
+        )"""
 
     def _score_resolved_span_columns_sql(self) -> str:
         return "project_id, id, trace_id, start_time, observation_type, service_name"
@@ -913,6 +819,12 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             " AND start_time < %(end_date)s + INTERVAL 1 DAY"
         )
 
+    def _live_error_date_filter(self) -> str:
+        """Use CH25's indexed ``start_time`` lower bound with no ``end_date`` cap."""
+        if not self.span_date_scope:
+            return ""
+        return " AND start_time >= toStartOfHour(%(start_date)s - INTERVAL 1 DAY)"
+
     def _scoped_spans_date_filter(self) -> str:
         """Use CH25's indexed event time for Score-to-span resolution."""
 
@@ -939,49 +851,8 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         result = super().translate_sort(sort_params, *args, **kwargs)
         if isinstance(result, tuple):
             sql, *rest = result
-            return (self._logical_sort_sql(rewrite_v1_sql_to_v2(sql)), *rest)
-        return self._logical_sort_sql(rewrite_v1_sql_to_v2(result))
-
-    _SORT_TERM_RE = re.compile(r"(?:^ORDER BY |, )([A-Za-z_][A-Za-z0-9_.]*) (ASC|DESC)")
-
-    def _logical_sort_sql(self, order_by: str) -> str:
-        """Sort on logical lengths while READY; refuse a sort on content.
-
-        ``translate_sort`` emits ``ORDER BY <column> <dir>, ...`` with
-        sanitized column names, so each term is one identifier. A length term
-        becomes the logical length; a content term (``input``, ``output``,
-        session messages) has no per-row logical value in SQL and refuses
-        rather than order by previews, unless the project scope has no
-        compacted row. NOT_READY returns ``order_by`` as is.
-        """
-        if not order_by:
-            return order_by
-        from tracer.services.clickhouse.v2 import trajectory_sql
-
-        terms = self._SORT_TERM_RE.findall(order_by)
-        columns = {column for column, _direction in terms}
-        content = columns & (
-            set(trajectory_sql.CONTENT_SIDES) | self._SESSION_MESSAGE_COLUMNS
-        )
-        lengths = columns & set(trajectory_sql.LENGTH_SIDES)
-        if content and trajectory_sql.require_logical_reads_for(self.project_ids):
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-
-            raise TrajectoryHydrationUnavailable("logical_sort_unsupported")
-        if not lengths or not trajectory_sql.logical_lengths_readable():
-            return order_by
-
-        def _term(match: re.Match[str]) -> str:
-            prefix = match.group(0)[: match.start(1) - match.start(0)]
-            column, direction = match.group(1), match.group(2)
-            if column not in lengths:
-                return match.group(0)
-            side = trajectory_sql.LENGTH_SIDES[column]
-            return f"{prefix}{trajectory_sql.logical_length_sql(side)} {direction}"
-
-        return self._SORT_TERM_RE.sub(_term, order_by)
+            return (rewrite_v1_sql_to_v2(sql), *rest)
+        return rewrite_v1_sql_to_v2(result)
 
 
 class ExactGraphTraceFilterBuilderV2(ClickHouseFilterBuilderV2):

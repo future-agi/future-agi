@@ -6,12 +6,25 @@ import {
   cleanCategories,
   readsFor,
 } from "./instantEvalPayloads";
+import { compactCount } from "./page/viz/askAnswers";
 
 // What Instant eval knows about each view it asks about (traces, spans,
 // sessions or users): its words, what Jev reads of each row, and the
 // question drafts and times the page shows.
 
 export const unitMeta = (unit) => UNITS[unit] || UNITS.traces;
+
+// The words the Insights hub uses for a project's traces: an agent's runs
+// and a voice project's calls, as the design names them ("Ask about these
+// runs"). `unitWord` is the hub's word for the project's unit ("session",
+// "run" or "call"); every other view and unit keeps its own words.
+const HUB_TRACE_WORDS = new Set(["run", "call"]);
+
+export function hubUnitMeta(unit, unitWord) {
+  const meta = unitMeta(unit);
+  if (meta.key !== "traces" || !HUB_TRACE_WORDS.has(unitWord)) return meta;
+  return { ...meta, noun: unitWord, plural: `${unitWord}s` };
+}
 
 export const defaultReads = (unit) => readsFor(unit)[0];
 
@@ -28,6 +41,20 @@ export function splitScopeFilters(scopeFilters = []) {
 
 export const formatCount = (count, lowerBound) =>
   `${Number(count || 0).toLocaleString()}${lowerBound ? "+" : ""}`;
+
+/**
+ * What Ask reads of the rows in view, as Evaluate's tip names it: "a random
+ * 1,000 of these 2.1k or every one" past 5,000 rows, "every one of these
+ * 340" up to it, and "a sample or every session in view" while the count
+ * is not known.
+ */
+export function askScopeWords(count, noun) {
+  if (!Number.isFinite(count) || count <= 0)
+    return `a sample or every ${noun} in view`;
+  if (count > 5000)
+    return `a random 1,000 of these ${compactCount(count)} or every one`;
+  return `every one of these ${count.toLocaleString()}`;
+}
 
 export const emptyDraft = () => ({
   question: "",

@@ -10,6 +10,7 @@ itself and so its own lookup is the cost the amount came from.
 """
 
 import importlib
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -17,6 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt import model_pricing
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.tests.test_unknown_model_cost_billing import (
@@ -36,9 +38,9 @@ TOKENS = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
 NOT_COLLECTED = {"total_cost": None, "pricing_source": "not_collected"}
 
 
-def _assert_fee_only(event):
-    """The event charges the per-run fee alone."""
-    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+def _assert_fee_only(event, amount=PER_RUN_FEE * 100):
+    """The event carries the per-run fee alone as its cost."""
+    assert event.amount == pytest.approx(amount)
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
 
 
@@ -79,13 +81,13 @@ def _cell_event(cost, token_usage=None):
 def test_a_cell_whose_cost_nobody_collected_is_not_flagged_unknown(cost):
     event = _cell_event(dict(cost))
     assert "pricing_source" not in event.properties
-    _assert_fee_only(event)
+    _assert_fee_only(event, amount=1)  # the row is sent as one run
 
 
 def test_a_cell_with_an_unknown_cost_is_flagged_and_bills_the_fee_alone():
     event = _cell_event(dict(UNKNOWN))
     assert event.properties["pricing_source"] == "unknown"
-    _assert_fee_only(event)
+    _assert_fee_only(event, amount=1)  # the row is sent as one run
 
 
 # --- the sender in views/utils/evals.py -------------------------------------
@@ -113,7 +115,7 @@ def run_event(monkeypatch, child_template, organization, workspace):
     from model_hub.views.utils.evals import run_eval_func
     from tfc.constants.api_calls import APICallStatusChoices
 
-    def run(*, source, cost, token_usage, model=UNPRICED_MODEL):
+    def run(*, source, cost, token_usage, model=UNPRICED_MODEL, own_key=False):
         captured = []
 
         class FakeEvalInstance:
@@ -134,6 +136,8 @@ def run_event(monkeypatch, child_template, organization, workspace):
                     ]
                 )
 
+        if own_key:
+            FakeEvalInstance.ran_only_on_own_key = lambda _self: True
         FakeEvalInstance.cost = cost
         FakeEvalInstance.token_usage = token_usage
         log_row = SimpleNamespace(
@@ -263,6 +267,28 @@ def test_a_composite_child_with_an_unknown_cost_on_a_priced_model_is_not_flagged
     assert event.amount == pytest.approx(float(raw_cost) * 100)
 
 
+@pytest.mark.parametrize(("held", "expected"), [(True, 0.75), (False, 1.5)])
+def test_a_composite_child_is_priced_from_its_tokens_at_the_held_price(
+    run_event, settings, monkeypatch, held, expected
+):
+    """Gemini 3.7 Flash costs twice as much from 1 January 2027;
+    PLATFORM_AI_PRICES_AT keeps the price of the evaluation."""
+    settings.PLATFORM_AI_PRICES_AT = (
+        datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+    )
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
+    event = run_event(
+        source="composite_eval",
+        cost={"total_cost": 0},
+        token_usage={"prompt_tokens": 1_000_000, "completion_tokens": 0},
+        model="gemini/gemini-3.7-flash",
+    )
+    assert event.properties["llm_cost_usd"] == str(expected)
+    assert event.amount == pytest.approx((expected + PER_RUN_FEE) * 100)
+
+
 # --- the cost the amount came from, when the lookup cannot answer -----------
 
 
@@ -364,7 +390,7 @@ def test_a_tracer_eval_with_an_unknown_cost_is_flagged_and_bills_the_fee_alone()
     _assert_fee_only(uncollected)
 
 
-def test_the_gateway_logs_an_unknown_price_and_charges_nothing_for_it():
+def test_the_gateway_reports_an_unknown_price_and_charges_nothing_for_it():
     from agentcc.services import log_ingestion
 
     entry = {
@@ -374,9 +400,8 @@ def test_the_gateway_logs_an_unknown_price_and_charges_nothing_for_it():
         "prompt_tokens": 100,
         "completion_tokens": 20,
     }
-    logger = Mock()
+    unpriced_models = set()
     with (
-        patch.object(log_ingestion, "logger", logger),
         patch(
             "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
             return_value=dict(UNKNOWN),
@@ -386,7 +411,5 @@ def test_the_gateway_logs_an_unknown_price_and_charges_nothing_for_it():
             return_value=None,
         ),
     ):
-        assert log_ingestion._compute_cost(entry) == 0
-    logger.warning.assert_called_once()
-    assert logger.warning.call_args.args[0].startswith("gateway_unknown_model_pricing")
-    assert logger.warning.call_args.args[1] == UNPRICED_MODEL
+        assert log_ingestion._compute_cost(entry, unpriced_models) == 0
+    assert unpriced_models == {UNPRICED_MODEL}

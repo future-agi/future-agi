@@ -41,6 +41,9 @@ async function main() {
     "Workspace eval summary API did not return numeric total cost/count.",
   );
 
+  const deployment = await auth.client.get(apiPath("/api/deployment-info/"));
+  const isCloud = deployment?.mode === "cloud";
+
   const apiFailures = [];
   const pageErrors = [];
   const evidence = {
@@ -50,6 +53,7 @@ async function main() {
     year,
     workspace_overall_count: activeWorkspace.overall?.count,
     workspace_eval_count: evalSummary.total.count,
+    deployment_mode: deployment?.mode,
   };
 
   const browser = await puppeteer.launch({
@@ -80,54 +84,43 @@ async function main() {
   );
   page.on("response", (response) => {
     const url = response.url();
-    if (
-      (url.includes("/usage/workspace-usage-summary/") ||
-        url.includes("/usage/workspace-eval-summary/")) &&
-      response.status() >= 400
-    ) {
+    if (isCloud && url.includes("/usage/v2/") && response.status() >= 400) {
       apiFailures.push(`${response.status()} ${url}`);
     }
   });
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
   try {
-    const usageTotalsResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes("/usage/workspace-usage-summary/") &&
-        response.status() < 400,
+    // An old link to the usage page of one workspace. Off cloud, Usage is offered
+    // only with gateway credits; without them it leads on to another settings page.
+    const oldPath = `/dashboard/settings/workspace/${auth.workspaceId}/usage`;
+    await page.goto(`${APP_BASE}${oldPath}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(
+      ({ from, onUsage }) => {
+        const { pathname } = window.location;
+        return onUsage
+          ? pathname === "/dashboard/settings/usage-summary"
+          : pathname.startsWith("/dashboard/settings/") && pathname !== from;
+      },
       { timeout: 60000 },
+      { from: oldPath, onUsage: isCloud },
     );
-    const evalSummaryResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes("/usage/workspace-eval-summary/") &&
-        response.status() < 400,
-      { timeout: 60000 },
-    );
-
-    await page.goto(
-      `${APP_BASE}/dashboard/settings/workspace/${auth.workspaceId}/usage`,
-      { waitUntil: "domcontentloaded" },
-    );
-    await usageTotalsResponse;
-    await evalSummaryResponse;
-
-    await waitForVisibleText(page, "Usage Summary", { exact: true });
-    await waitForVisibleText(page, "Workspace usage summary", { exact: true });
-    await waitForVisibleText(page, "Month", { exact: true });
-    await waitForVisibleText(page, "Evaluation Cost Usage Breakdown", {
-      exact: true,
-    });
-    await waitForVisibleText(page, "Detailed cost usage by evaluation", {
-      exact: true,
-    });
-    await waitForVisibleText(page, "Cost", { exact: true });
-    await waitForVisibleText(page, "Count", { exact: true });
-    await waitForVisibleText(page, "Evaluations", { exact: true });
-    await waitForVisibleText(page, "Total", { exact: true });
+    if (isCloud) {
+      // The page shows this heading only when its amounts could be read. The
+      // Settings menu has the same words, so only a heading counts.
+      await page.waitForFunction(
+        () =>
+          Array.from(document.querySelectorAll("h4")).some(
+            (heading) => heading.textContent.trim() === "Usage & Billing",
+          ),
+        { timeout: 30000 },
+      );
+    }
 
     await waitForNoVisibleText(page, "Invalid Date");
     await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true });
     evidence.screenshot = SCREENSHOT_PATH;
+    evidence.landed_on = new URL(page.url()).pathname;
 
     assert(apiFailures.length === 0, `API failures: ${apiFailures.join("; ")}`);
     assert(pageErrors.length === 0, `Page errors: ${pageErrors.join("; ")}`);
@@ -168,36 +161,6 @@ async function installRuntimeConfig(page, auth) {
     }
     request.continue();
   });
-}
-
-async function waitForVisibleText(
-  page,
-  text,
-  { exact = false, timeout = 30000 } = {},
-) {
-  await page.waitForFunction(
-    ({ text: expectedText, exact: exactMatch }) => {
-      const normalized = (value) => String(value || "").trim();
-      const isVisible = (element) => {
-        const style = window.getComputedStyle(element);
-        const rect = element.getBoundingClientRect();
-        return (
-          style.visibility !== "hidden" &&
-          style.display !== "none" &&
-          rect.width > 0 &&
-          rect.height > 0
-        );
-      };
-      return Array.from(document.querySelectorAll("body *")).some((element) => {
-        if (!isVisible(element)) return false;
-        const textContent = normalized(element.textContent);
-        if (exactMatch) return textContent === expectedText;
-        return textContent.includes(expectedText);
-      });
-    },
-    { timeout },
-    { text, exact },
-  );
 }
 
 async function waitForNoVisibleText(

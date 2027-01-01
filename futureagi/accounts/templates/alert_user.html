@@ -1,14 +1,20 @@
 {% extends "billing/base_billing.html" %}
-{% block title %}[{{ alert_type }}] {{ alert_name }}{% endblock %}
-{% block preheader %}{{ alert_type }} — {{ alert_name }}{% endblock %}
-{% block txid %}◦ MONITOR / {{ alert_type|upper }}{% endblock %}
+{% block title %}{% if not alert_good %}[{{ alert_type }}] {% endif %}{{ alert_name }}{% endblock %}
+{% block preheader %}{% if alert_good %}Good news{% else %}{{ alert_type }}{% endif %} — {{ alert_name }}{% endblock %}
+{% block txid %}◦ MONITOR / {% if alert_good %}GOOD NEWS{% else %}{{ alert_type|upper }}{% endif %}{% endblock %}
 {% block content %}
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px 0;">
     <tr>
       <td align="left">
+        {% if alert_good %}
+        <span class="eyebrow" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:#86efac; background:rgba(34,197,94,0.08); border:1px solid rgba(34,197,94,0.3); padding:5px 10px; border-radius:999px;">
+          <span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:#22c55e; margin-right:8px; vertical-align:middle; box-shadow:0 0 8px rgba(34,197,94,0.7);"></span>Good news
+        </span>
+        {% else %}
         <span class="eyebrow" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.3); padding:5px 10px; border-radius:999px;">
           <span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:#ef4444; margin-right:8px; vertical-align:middle; box-shadow:0 0 8px rgba(239,68,68,0.7);"></span>{{ alert_type }} Alert
         </span>
+        {% endif %}
       </td>
       <td align="right">
         <span style="font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; color:#71717a; letter-spacing:0.1em; text-transform:uppercase;">
@@ -24,7 +30,7 @@
 
   <div class="log" style="background-color:#0a0a0a; border:1px solid #27272a; border-radius:10px; padding:20px 22px; margin:24px 0 20px 0; font-family:'Inter',sans-serif; color:#c7c7cc;">
     <p class="log-hdr" style="margin:0 0 12px 0; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; color:#a1a1aa;">
-      <span style="display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:10px; vertical-align:middle; background:#ef4444; box-shadow:0 0 8px rgba(239,68,68,0.55);"></span>Alert<span style="color:#71717a; font-weight:500; margin-left:6px;">· Details</span>
+      <span style="display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:10px; vertical-align:middle; {% if alert_good %}background:#22c55e; box-shadow:0 0 8px rgba(34,197,94,0.55);{% else %}background:#ef4444; box-shadow:0 0 8px rgba(239,68,68,0.55);{% endif %}"></span>Alert<span style="color:#71717a; font-weight:500; margin-left:6px;">· Details</span>
     </p>
     <p style="margin:0; font-family:'Inter',sans-serif; font-size:14px; line-height:1.6; color:#c7c7cc;">
       {{ alert_message }}
@@ -32,10 +38,15 @@
   </div>
 
   <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:20px 0 16px 0;">
-    Open the monitor in your dashboard to inspect recent traces, adjust thresholds, or silence the alert.
+    {% if alert_hint %}{{ alert_hint }}{% elif alert_url %}Open it in your dashboard to see what changed.{% else %}Open the monitor in your dashboard to inspect recent traces, adjust thresholds, or silence the alert.{% endif %}
   </p>
 
   <div style="margin: 8px 0 0 0;">
-    {% include "billing/_button.html" with url=base_url|add:"/dashboard/alerts" text="Open monitor" variant="primary" %}
+    {% if alert_url %}
+      {% firstof alert_action alert_button "Open details" as alert_button_text %}
+      {% include "billing/_button.html" with url=alert_url text=alert_button_text variant="primary" %}
+    {% else %}
+      {% include "billing/_button.html" with url=base_url|add:"/dashboard/alerts" text="Open monitor" variant="primary" %}
+    {% endif %}
   </div>
 {% endblock %}

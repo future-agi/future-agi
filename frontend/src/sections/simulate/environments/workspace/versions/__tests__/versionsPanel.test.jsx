@@ -464,6 +464,42 @@ describe("VersionsPanel", () => {
     expect(within(detail).getByRole("table")).toHaveTextContent("billing");
   });
 
+  it("shows restored scenarios apart from the added ones", async () => {
+    state.diffs["s2:"] = {
+      summary: "1 scenario added, 2 scenarios restored",
+      diff: {
+        added: ["late-delivery"],
+        restored: ["old-refund", "wrong-item"],
+        removed: [],
+        changed: {},
+      },
+    };
+    render(<VersionsPanel env={ENV} />);
+    await userEvent.setup().click(row("suite", "v2"));
+
+    expect(
+      screen.getByTestId("diff-group-Scenarios restored"),
+    ).toHaveTextContent("Restored: old-refund, wrong-item");
+    expect(screen.getByTestId("diff-group-Scenarios added")).toHaveTextContent(
+      /Added: late-delivery$/,
+    );
+  });
+
+  it("shows a version whose only change is a restored scenario", async () => {
+    state.diffs["s2:"] = {
+      summary: "1 scenario restored",
+      diff: { added: [], restored: ["old-refund"], removed: [], changed: {} },
+    };
+    render(<VersionsPanel env={ENV} />);
+    await userEvent.setup().click(row("suite", "v2"));
+
+    expect(
+      screen.getByTestId("diff-group-Scenarios restored"),
+    ).toHaveTextContent("old-refund");
+    expect(screen.queryByText("Nothing changed.")).toBeNull();
+    expect(screen.queryByTestId("diff-group-Scenarios added")).toBeNull();
+  });
+
   it("works out the change from the previous version when none was saved", async () => {
     const user = userEvent.setup();
     state.diffs["e2:"] = { summary: "", diff: null };

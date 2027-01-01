@@ -13,10 +13,10 @@ function humanizeEvalKey(key) {
 // Pure adapters for the Runs summary — the populated Runs tab's graph + table.
 //
 // A summary row is one completed run, read against the environment's applied
-// evals. Real columns (pass rate, tasks, avg duration) come from the executions
-// row; per-eval scores come from that run's kpis (or, under the QA switch, from
-// the mock run itself). Tokens and cost have no field on the runs list, so they
-// are null here and render as a dashed cell, never a fabricated number.
+// evals. Real columns (pass rate, tasks, avg duration, tokens, cost) come from
+// the executions row; per-eval scores come from that run's kpis (or, under the
+// QA switch, from the mock run itself). When a run has no tokens or cost, they
+// stay null and render as a dashed cell, never a fabricated number.
 
 // One run → the summary table's row shape. `scores` is the run's {evalId: 0–100}
 // map (kpis-derived for a real run, inline for a mock one); absent → {}.
@@ -55,6 +55,8 @@ export function buildSummaryRow(run, scores) {
     trials: run?.trials ?? 1,
     // Null when no call passed or failed.
     passRate: run?.passRate,
+    passPassed: run?.passPassed ?? null,
+    passMeasured: run?.passMeasured ?? null,
     scenarioPassRate: run?.scenarioPassRate ?? null,
     scenarioCounts: run?.scenarioCounts ?? null,
     previousRunId: run?.previousRunId ?? null,
@@ -63,8 +65,11 @@ export function buildSummaryRow(run, scores) {
     defaultBaseline: run?.defaultBaseline ?? null,
     durationS: run?.durationS ?? null,
     scores: scores || {},
-    tokens: null,
-    cost: null,
+    tokens:
+      typeof run?.tokens === "number" && Number.isFinite(run.tokens)
+        ? run.tokens
+        : null,
+    cost: run?.cost ?? null,
   };
 }
 

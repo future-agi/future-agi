@@ -650,6 +650,107 @@ def test_a_factor_too_small_or_large_to_divide_by_gives_no_factors(row):
     assert result["before"] is not None
 
 
+# A cost change that two changes landing together carry: a prompt version
+# and a model switch, in one joint step of the waterfall.
+JOINT = [
+    {"kind": "anchor", "label": "Before", "value": 0.10},
+    {
+        "kind": "joint",
+        "label": "Prompt v2.4 + claude-haiku-5-5",
+        "d": 0.022,
+        "event_ids": ["prompt:v24", "model:haiku"],
+        "sources": ["prompt", "model"],
+    },
+    {"kind": "anchor", "label": "After", "value": 0.122},
+]
+
+
+def cost_split(tokens=0.09, price=0.12, key="split"):
+    factors = {
+        decompose.TOKENS_PER_TRACE: {"before": 1000, "after": 1090, "change": tokens},
+        decompose.COST_PER_TOKEN: {"before": 1e-4, "after": 1.12e-4, "change": price},
+    }
+    return {"segment_key": None, key: {"before": 0.1, "factors": factors}}
+
+
+def named(saved, key="split"):
+    factors = saved[key]["factors"]
+    return {
+        name: (factor.get("event_id"), factor.get("lane"))
+        for name, factor in factors.items()
+    }
+
+
+def test_changes_that_landed_together_each_name_the_factor_they_can_move():
+    found = decompose.attribute_factors(cost_split(), JOINT)
+    # The prompt moves the tokens a run takes, the model the price per token.
+    assert named(found) == {
+        decompose.TOKENS_PER_TRACE: ("prompt:v24", "prompt"),
+        decompose.COST_PER_TOKEN: ("model:haiku", "model"),
+    }
+    # The factors' numbers are kept as saved.
+    tokens = found["split"]["factors"][decompose.TOKENS_PER_TRACE]
+    assert tokens["change"] == 0.09 and tokens["after"] == 1090
+    # A topic's cost keeps its factors beside its split, under "factors".
+    topic = decompose.attribute_factors(cost_split(key="factors"), JOINT)
+    assert named(topic, "factors")[decompose.COST_PER_TOKEN][1] == "model"
+
+
+def test_a_factor_two_changes_could_move_or_one_that_barely_moved_is_unnamed():
+    two_models = [
+        {
+            "kind": "joint",
+            "event_ids": ["model:a", "gateway:b"],
+            "sources": ["model", "gateway"],
+        }
+    ]
+    found = decompose.attribute_factors(cost_split(), two_models)
+    # Two changes can move the price, and none the tokens.
+    assert named(found) == {
+        decompose.TOKENS_PER_TRACE: (None, None),
+        decompose.COST_PER_TOKEN: (None, None),
+    }
+    # Tokens per run that moved under 1% moved with no change.
+    found = decompose.attribute_factors(cost_split(tokens=0.004), JOINT)
+    assert named(found)[decompose.TOKENS_PER_TRACE] == (None, None)
+    assert named(found)[decompose.COST_PER_TOKEN] == ("model:haiku", "model")
+
+
+@pytest.mark.django_db
+def test_the_verdict_of_changes_that_landed_together_saves_the_named_factors(
+    observe_project, monkeypatch
+):
+    from tracer.models.why import WhyExplanation
+    from tracer.services.why import explain, explanations
+
+    def overlap(*args, **kwargs):
+        return {"verdict": {"kind": explain.OVERLAP}, "waterfall": JOINT}
+
+    monkeypatch.setattr(explain, "explain", overlap)
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        request=explanations.request_for(
+            COST, "Cost", T0, T0 + timedelta(days=11), "day"
+        ),
+        result={"decompose": cost_split()},
+    )
+    explanations.decide(str(explanation.id))
+    explanation.refresh_from_db()
+    assert named(explanation.result["decompose"]) == {
+        decompose.TOKENS_PER_TRACE: ("prompt:v24", "prompt"),
+        decompose.COST_PER_TOKEN: ("model:haiku", "model"),
+    }
+
+
+def test_without_changes_that_landed_together_or_a_cost_split_nothing_is_named():
+    one = [{"kind": "step", "event_id": "prompt:v24", "source": "prompt", "d": 1}]
+    assert decompose.attribute_factors(cost_split(), one) is None
+    assert decompose.attribute_factors(None, JOINT) is None
+    assert decompose.attribute_factors({"split": {"segments": []}}, JOINT) is None
+
+
 @pytest.mark.parametrize("metric", [ERROR_RATE, MEAN_SCORE, PASS_RATE])
 def test_other_metrics_have_no_factors(metric):
     result = split(ROWS, metric)
@@ -755,6 +856,45 @@ def test_decompose_reads_are_bounded(key):
     assert params["kept_segments"] == why_decompose.KEPT_SEGMENTS
     assert params["min_units"] == decompose.MIN_UNITS
     assert params["value_chars"] == why_decompose.MAX_VALUE_CHARS
+
+
+def test_a_segment_read_never_reads_the_project_s_whole_history():
+    # Newer versions outside the windows are looked for a day either side. With
+    # no bound on them the read costs as much as the project is old, and a
+    # project with a long history is refused for any window.
+    reach = {
+        "start": ("start_reach", datetime(2026, 11, 19)),
+        "trace_start": ("trace_start_reach", datetime(2026, 11, 18)),
+    }
+    for sql, params, starts in (
+        (
+            *why_decompose.span_segments_query(
+                "p1", "error_rate", BEFORE, AFTER, "attr:channel"
+            ),
+            ("start", "trace_start"),
+        ),
+        (
+            *why_decompose.span_segments_query(
+                "p1", "error_rate", BEFORE, AFTER, "service_name"
+            ),
+            ("start",),
+        ),
+        (
+            *why_decompose.eval_segments_query(
+                "p1", "c1", PASS_FAIL, BEFORE, AFTER, "attr:channel"
+            ),
+            ("trace_start",),
+        ),
+    ):
+        assert sql.count("AND NOT (") == len(starts)
+        assert params["end_reach"] == datetime(2026, 12, 2)
+        for start in starts:
+            name, value = reach[start]
+            assert params[name] == value
+            assert (
+                f"start_time >= %({name})s AND start_time < %(end_reach)s "
+                f"AND NOT (start_time >= %({start})s" in sql
+            )
 
 
 def test_attribute_keys_are_bound_never_written_into_the_statement():

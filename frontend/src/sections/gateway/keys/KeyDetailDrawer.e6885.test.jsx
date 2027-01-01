@@ -21,6 +21,7 @@ const { axiosGet, keyState } = vi.hoisted(() => ({
 }));
 
 vi.mock("./hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({
     data: keyState.data,
     error: null,
@@ -93,7 +94,7 @@ describe("KeyDetailDrawer usage refresh", () => {
     await waitFor(() => expect(requests()).toHaveTextContent("5"));
 
     vi.setSystemTime(T0 + 60 * 1000);
-    await userEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => expect(requests()).toHaveTextContent("6"));
     expect(screen.getByText(/Updated \d+ s ago/)).toBeInTheDocument();

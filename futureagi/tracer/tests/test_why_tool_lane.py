@@ -15,7 +15,6 @@ import pytest
 from clickhouse_driver.errors import ErrorCodes, ServerException
 from rest_framework import status
 
-from accounts.models.organization_membership import OrganizationMembership
 from analytics.posthog_util import posthog_tracker
 from conftest import (
     WorkspaceAwareAPIClient,
@@ -34,7 +33,6 @@ from tracer.tests.test_why_markers import (
     EDITOR,
     _Client,
     _member,
-    _other_organization,
     _other_workspace,
     _project_in,
 )
@@ -180,17 +178,79 @@ def test_noise_a_step_before_the_window_and_a_faster_tool_give_no_event(tool_on)
 
 def test_a_step_seen_only_in_hours_with_few_calls_is_not_read(tool_on):
     after = STEP_AT.replace(tzinfo=None)
+    # Three days after the step, so the readable hours after it hold the
+    # calls a side needs (MIN_SIDE_CALLS).
+    end = START + 4 * DAY
 
     def slower(calls):
         """A well-sampled tool that gets slower, with ``calls`` an hour after."""
-        rows = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0))
+        rows = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0), end=end)
         return [{**row, "n": calls} if row["hour"] >= after else row for row in rows]
 
-    _, found = tool.collect(Project(), START, END, Reads(slower(tool.MIN_CALLS - 1)))
+    _, found = tool.collect(Project(), START, end, Reads(slower(tool.MIN_CALLS - 1)))
     assert found == []
     # The same hours with enough calls show the step.
-    _, found = tool.collect(Project(), START, END, Reads(slower(tool.MIN_CALLS)))
+    _, found = tool.collect(Project(), START, end, Reads(slower(tool.MIN_CALLS)))
     assert [(e["label"], e["at"]) for e in found] == [("search slower", STEP_AT)]
+
+
+def test_a_step_with_too_few_calls_on_one_side_is_not_an_event(tool_on):
+    # A tool first seen seven hours before a step, 5 calls an hour failing
+    # none, then 20 an hour failing a fifth: 35 calls before the step, too
+    # few to tell it from the tool's usual errors.
+    rows = []
+    for i in range(-7, 24):
+        hour = STEP_AT + i * HOUR
+        calls, failed = (tool.MIN_CALLS, 0) if i < 0 else (20, 4)
+        rows.append(trow(hour, "search", calls, failed, 1200.0))
+    _, found = tool.collect(Project(), START, END, Reads(rows))
+    assert found == []
+    # A step at the end of the data is held to the same: 30 calls after it.
+    late = END - 6 * HOUR
+    rows = []
+    for row in tool_rows():
+        if row["hour"] >= late.replace(tzinfo=None):
+            row = {**row, "n": tool.MIN_CALLS, "errors": 2}
+        rows.append(row)
+    _, found = tool.collect(Project(), START, END, Reads(rows))
+    assert found == []
+    # With enough calls on both sides the same step is read.
+    _, found = tool.collect(
+        Project(), START, END, Reads(tool_rows(errors=step_up(STEP_AT, 0, 4)))
+    )
+    assert [e["label"] for e in found] == ["search errors up"]
+    sides = found[0]["diff"]["before"]["n"], found[0]["diff"]["after"]["n"]
+    assert min(sides) >= tool.MIN_SIDE_CALLS
+
+
+def test_a_tool_called_too_rarely_to_read_by_the_hour_is_read_by_day(tool_on):
+    end = START + 4 * DAY
+    slower = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0), end=end)
+    # Three calls an hour: no hour can be read, every day can, and the three
+    # days after the step hold the calls a side needs.
+    rows = [{**row, "n": 3} for row in slower]
+    _, found = tool.collect(Project(), START, end, Reads(rows))
+    assert [(e["label"], e["at"]) for e in found] == [("search slower", STEP_AT)]
+    diff = found[0]["diff"]
+    assert diff["bucket"] == tool.BY_DAY
+    assert diff["before"]["p95_ms"] == pytest.approx(1200.0, abs=25)
+    assert diff["after"]["p95_ms"] == pytest.approx(3100.0, abs=25)
+    assert {point["n"] for point in diff["series"]} == {72}
+    # A tool read by the hour says so.
+    _, hourly = tool.collect(Project(), START, end, Reads(slower))
+    assert hourly[0]["diff"]["bucket"] == tool.BY_HOUR
+
+
+def test_a_day_reads_the_calls_weighted_median_of_its_hours():
+    hours = [
+        {"t": STEP_AT + HOUR * i, "n": n, "errors": 1, "p95_ms": p95}
+        for i, (n, p95) in enumerate(((1, 9000.0), (3, 1000.0), (2, 1100.0)))
+    ]
+    assert tool.by_day(hours)
+    # Half the calls sit at or under 1,000 ms; the one slow call does not move it.
+    assert tool.days_of(hours) == [
+        {"t": STEP_AT, "n": 6, "errors": 3, "p95_ms": 1000.0}
+    ]
 
 
 def test_every_step_of_one_tool_becomes_its_own_event(tool_on):
@@ -405,19 +465,15 @@ def _tool_state(response):
 
 
 @pytest.mark.django_db
-def test_hosted_the_tool_read_runs_only_for_the_flagged_organization_and_project(
+def test_hosted_the_tool_read_follows_the_setting_and_ignores_posthog(
     auth_client, observe_project, licensed, settings, monkeypatch
 ):
-    # Hosted, the setting does not matter: only the flag does.
     settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.WHY_EXPLAINER = True
-    other, theirs = _other_organization()
-    owner = OrganizationMembership.no_workspace_objects.get(organization=other).user
-    enabled = {gate.ORGANIZATION_GROUP: str(other.id)}
+    asked: list = []
 
     def flag(name, distinct_id, groups=None, **_):
-        # Only the other organization's group has the explainer.
-        return name == gate.FLAG and groups == enabled
+        asked.append((name, groups))
+        return False
 
     monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
     reads: list[dict] = []
@@ -430,15 +486,16 @@ def test_hosted_the_tool_read_runs_only_for_the_flagged_organization_and_project
 
     monkeypatch.setattr(events, "clickhouse_rows", run)
 
-    mine = auth_client.get(EVENTS, _window_query(observe_project))
-    assert _tool_state(mine) == lanes.NOT_CONNECTED
+    settings.WHY_EXPLAINER = False
+    disabled = auth_client.get(EVENTS, _window_query(observe_project))
+    assert _tool_state(disabled) == lanes.NOT_CONNECTED
     assert reads == []
 
-    client = _Client()
-    client.force_authenticate(user=owner)
-    answered = client.get(EVENTS, _window_query(theirs))
-    assert _tool_state(answered) == lanes.CONNECTED
-    assert [read["project_id"] for read in reads] == [str(theirs.id)]
+    settings.WHY_EXPLAINER = True
+    enabled = auth_client.get(EVENTS, _window_query(observe_project))
+    assert _tool_state(enabled) == lanes.CONNECTED
+    assert [read["project_id"] for read in reads] == [str(observe_project.id)]
+    assert asked == []
 
 
 @pytest.mark.django_db

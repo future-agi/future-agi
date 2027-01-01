@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agexs-brain
+version: 1.0.0
+name: agexs brain
+description: Shared team memory and rules for Claude Code, Codex, Cursor and other MCP agents.
+vendor:
+  name: agexs brain
+  domains:
+  - agexs.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://agexs.dev/docs/brain
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agexs.dev/docs/brain
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

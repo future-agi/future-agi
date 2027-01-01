@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/api/harness/harness", () => ({
   createHarnessJob: vi.fn(),
@@ -53,7 +54,12 @@ const {
   environmentRunTestKey,
   SIMULATE_ENVIRONMENTS_KEY,
   myEnvironmentsQueryKey,
+  readListedEnvironmentsTotal,
+  useListedEnvironmentsTotal,
 } = await import("../environments");
+const { EMPTY_ENV_FILTERS } = await import(
+  "src/api/simulate-environments/environmentListParams"
+);
 
 // The paginated harness-environments payload the hook maps into table rows.
 const HARNESS_ENVS = {
@@ -123,10 +129,13 @@ describe("useMyEnvironments", () => {
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     // The endpoint is 1-indexed; the table pager is 0-indexed.
-    expect(listHarnessEnvironments).toHaveBeenCalledWith({
-      page: 1,
-      limit: 25,
-    });
+    expect(listHarnessEnvironments).toHaveBeenCalledWith(
+      {
+        page: 1,
+        limit: 25,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(result.current.data.total).toBe(2);
     expect(result.current.data.rows).toHaveLength(2);
     expect(result.current.data.rows[0]).toMatchObject({
@@ -215,10 +224,13 @@ describe("useMyEnvironments", () => {
       wrapper: Wrapper,
     });
     await waitFor(() =>
-      expect(listHarnessEnvironments).toHaveBeenCalledWith({
-        page: 3,
-        limit: 10,
-      }),
+      expect(listHarnessEnvironments).toHaveBeenCalledWith(
+        {
+          page: 3,
+          limit: 10,
+        },
+        { signal: expect.any(AbortSignal) },
+      ),
     );
   });
 
@@ -280,6 +292,40 @@ describe("useMyEnvironments", () => {
       });
       expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
+    });
+
+    it("polls with the live socket connected too, since a design's chat moves its row without a job update", async () => {
+      const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+        connected: true,
+        workspaceConnected: true,
+      });
+      try {
+        const page = (row) => ({
+          ...HARNESS_ENVS,
+          count: 1,
+          results: [{ ...HARNESS_ENVS.results[1], ...row }],
+        });
+        const design = { source_kind: "design", stage: "authoring" };
+        listHarnessEnvironments.mockResolvedValue(
+          page({ ...design, status: "designing" }),
+        );
+        const { queryClient, query, unmount } = await renderList();
+        expect(query.options.refetchInterval(query)).toBe(10000);
+        queryClient.setQueryData(
+          query.queryKey,
+          page({ ...design, status: "awaiting_approval" }),
+        );
+        expect(query.options.refetchInterval(query)).toBe(10000);
+
+        queryClient.setQueryData(
+          query.queryKey,
+          page({ status: "completed", stage: "completed" }),
+        );
+        expect(query.options.refetchInterval(query)).toBe(false);
+        unmount();
+      } finally {
+        socket.mockRestore();
+      }
     });
 
     it("polls while one row is running among finished ones", async () => {
@@ -402,6 +448,67 @@ describe("useMyEnvironments", () => {
   });
 });
 
+describe("useListedEnvironmentsTotal", () => {
+  const failedOnly = { ...EMPTY_ENV_FILTERS, status: "failed" };
+
+  it("reads the unfiltered total from a filtered page", () => {
+    const { queryClient } = makeWrapper();
+    queryClient.setQueryData(myEnvironmentsQueryKey(0, 25, failedOnly), {
+      count: 1,
+      listed_total: 9,
+      results: [],
+    });
+    expect(readListedEnvironmentsTotal(queryClient)).toEqual({
+      total: 9,
+      isError: false,
+    });
+  });
+
+  it("falls back to the count only of an unfiltered page", () => {
+    const { queryClient } = makeWrapper();
+    queryClient.setQueryData(myEnvironmentsQueryKey(0, 25, failedOnly), {
+      count: 1,
+      results: [],
+    });
+    expect(readListedEnvironmentsTotal(queryClient).total).toBeNull();
+    queryClient.setQueryData(myEnvironmentsQueryKey(1, 25), {
+      count: 4,
+      results: [],
+    });
+    expect(readListedEnvironmentsTotal(queryClient).total).toBe(4);
+  });
+
+  it("follows the list as its pages load, without a request of its own", async () => {
+    const { queryClient, Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useListedEnvironmentsTotal(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.total).toBeNull();
+
+    act(() => {
+      queryClient.setQueryData(myEnvironmentsQueryKey(0, 25, failedOnly), {
+        count: 0,
+        listed_total: 3,
+        results: [],
+      });
+    });
+
+    await waitFor(() => expect(result.current.total).toBe(3));
+    expect(listHarnessEnvironments).not.toHaveBeenCalled();
+  });
+
+  it("leaves the list unread while disabled", async () => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () => useMyEnvironments({ page: 0, pageSize: 25, enabled: false }),
+      { wrapper: Wrapper },
+    );
+    await act(async () => {});
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(listHarnessEnvironments).not.toHaveBeenCalled();
+  });
+});
+
 describe("useDeleteEnvironment", () => {
   it("deletes by id and invalidates the list so the page refetches", async () => {
     const { queryClient, Wrapper } = makeWrapper();
@@ -422,6 +529,9 @@ describe("useDeleteEnvironment", () => {
     // filtered in place.
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "list"],
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["agents", "connected"],
     });
   });
 });
@@ -872,7 +982,9 @@ describe("useEnvironmentRunTest", () => {
       { wrapper: Wrapper },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenCalledWith("/simulate/run-tests/rt-1/");
+    expect(axios.get).toHaveBeenCalledWith("/simulate/run-tests/rt-1/", {
+      signal: expect.any(AbortSignal),
+    });
     expect(result.current.data).toEqual([
       { id: "c1", name: "a", template_id: "t1", mapping: {} },
     ]);

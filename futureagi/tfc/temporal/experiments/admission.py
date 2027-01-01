@@ -49,6 +49,25 @@ async def _ensure_targets_admitted(workflow_input, http_admission_id=None):
     )
 
 
+def _clear_eval_stop_flags_sync(experiment_id, eval_template_ids=None):
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
+
+    close_old_connections()
+    try:
+        clear_eval_stop_flags(experiment_id, eval_template_ids)
+    finally:
+        close_old_connections()
+
+
+async def clear_eval_stop_flags_async(experiment_id, eval_template_ids=None):
+    """Run clear_eval_stop_flags on a pool thread (see _ensure_targets_admitted)."""
+    from tfc.telemetry import otel_sync_to_async
+
+    await otel_sync_to_async(_clear_eval_stop_flags_sync, thread_sensitive=False)(
+        experiment_id, eval_template_ids
+    )
+
+
 async def admit_v2_workflow(
     workflow_input, admission_id, task_queue, *, http_admission_id=None
 ):
@@ -81,6 +100,9 @@ async def admit_v2_workflow(
             # An HTTP mutation executes only its committed sources and rows, not
             # unrelated saved prompt/agent configurations with empty selectors.
             await _ensure_targets_admitted(workflow_input, http_admission_id)
+        # Only a new start reaches this line, so a Stop pressed after this
+        # submission was admitted keeps its flag.
+        await clear_eval_stop_flags_async(str(workflow_input.experiment_id))
         try:
             admitted = await client.start_workflow(
                 RunExperimentV2Workflow.run,

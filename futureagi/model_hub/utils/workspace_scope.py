@@ -270,15 +270,20 @@ def require_request_workspace(request):
     return workspace
 
 
-def scoped_dataset_queryset_for_stored_workspace(workspace):
-    """Return active datasets for an already-authorized stored workspace."""
+def stored_workspace_filter(workspace, field_name="workspace"):
+    """Constrain an already-authorized stored scope after reloading its owner."""
     current = _active_workspace(workspace, getattr(workspace, "organization_id", None))
     if current is None:
-        return Dataset.no_workspace_objects.none()
+        return Q(pk__in=[])
+    return workspace_filter(current, field_name) & Q(
+        **{_org_lookup_for(field_name): current.organization}
+    )
+
+
+def scoped_dataset_queryset_for_stored_workspace(workspace):
+    """Return active datasets for an already-authorized stored workspace."""
     return Dataset.no_workspace_objects.filter(
-        workspace_filter(current),
-        organization_id=current.organization_id,
-        deleted=False,
+        stored_workspace_filter(workspace), deleted=False
     )
 
 

@@ -25,6 +25,7 @@ from django.db.models import Case, Count, IntegerField, OuterRef, Subquery, Valu
 
 from tracer.models.topics import Topic, TopicStatus
 from tracer.services.topics import store
+from tracer.services.topics.map_read import short_summary
 
 logger = structlog.get_logger(__name__)
 
@@ -329,15 +330,24 @@ def _broke_reply(fact) -> str:
     turn = fact.broke_turn
     if turn is None:
         return ""
-    for quote in fact.quotes or []:
-        if isinstance(quote, dict) and _int(quote.get("turn")) == turn:
-            return str(quote.get("quote") or "")[:QUOTE_CHARS]
-    return ""
+    # A run or a call is one exchange: its user's ask and the reply that
+    # broke share turn 1, the reply last.
+    at_turn = [
+        str(quote.get("quote") or "")
+        for quote in fact.quotes or []
+        if isinstance(quote, dict) and _int(quote.get("turn")) == turn
+    ]
+    if not at_turn or (turn == 1 and len(at_turn) == 1):
+        return ""
+    return at_turn[-1][:QUOTE_CHARS]
 
 
 def _asks(project, unit: str, unit_ids: list[str]) -> dict[str, str]:
     """Each unit's first user message (``UnitText.excerpt``), read for these
-    few ids only; {} when the reader is absent or the read fails."""
+    few ids only; {} when the reader is absent or the read fails. A unit
+    whose full content could not be read (lost or corrupt deduplicated
+    items, the kill switch) has no excerpt to give and is left out, as an
+    unread unit is, so its card falls back to its reading."""
     if not unit_ids:
         return {}
     try:
@@ -350,10 +360,10 @@ def _asks(project, unit: str, unit_ids: list[str]) -> dict[str, str]:
     except Exception:  # noqa: BLE001 - best-effort excerpt
         logger.warning("topics cross: example text unavailable", exc_info=True)
         return {}
-    return {
-        _key(unit_id): str(getattr(text, "excerpt", "") or "")
-        for unit_id, text in (texts or {}).items()
-    }
+    asks: dict[str, str] = {}
+    for unit_id, text in (texts or {}).items():
+        asks[_key(unit_id)] = str(getattr(text, "excerpt", "") or "")
+    return asks
 
 
 def example_cards(project, unit: str, picks) -> list[dict]:
@@ -370,7 +380,7 @@ def example_cards(project, unit: str, picks) -> list[dict]:
             "ask": asks.get(_key(fact.unit_id), ""),
             "broke_reply": _broke_reply(fact),
             "broke_turn": fact.broke_turn,
-            "summary": (fact.summary or "")[:SUMMARY_CHARS],
+            "summary": short_summary(fact.summary, SUMMARY_CHARS),
             "moved_out": False,
         }
         for fact in facts

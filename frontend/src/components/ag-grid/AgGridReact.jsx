@@ -201,6 +201,22 @@ function CommunitySelectAllHeader({ api }) {
 
 CommunitySelectAllHeader.propTypes = { api: PropTypes.object };
 
+// Enterprise draws its select-all checkbox beside a header that the grid
+// brings for the selection column, so a blank one still has the checkbox.
+function CommunitySelectionHeader({ ownHeader: OwnHeader, ...props }) {
+  return (
+    <>
+      <CommunitySelectAllHeader api={props.api} />
+      <OwnHeader {...props} />
+    </>
+  );
+}
+
+CommunitySelectionHeader.propTypes = {
+  api: PropTypes.object,
+  ownHeader: PropTypes.elementType.isRequired,
+};
+
 const BUILT_IN_MENU_ITEMS = {
   sortAscending: (api, column) => ({
     name: "Sort Ascending",
@@ -379,6 +395,41 @@ CommunityStatusBar.propTypes = {
   api: PropTypes.object,
 };
 
+function CommunityLoadErrorCell({ api }) {
+  const getLocaleText = api?.getGridOption?.("getLocaleText");
+  const localeText = api?.getGridOption?.("localeText");
+  const text =
+    (typeof getLocaleText === "function"
+      ? getLocaleText({
+          key: "loadingError",
+          defaultValue: "Unable to load rows",
+        })
+      : undefined) ??
+    localeText?.loadingError ??
+    "Unable to load rows";
+  return <span className="ag-loading-error">{text}</span>;
+}
+
+CommunityLoadErrorCell.propTypes = {
+  api: PropTypes.object,
+};
+
+function redrawUnloadedRange(gridApi, startRow, endRow) {
+  if (!gridApi || gridApi.isDestroyed?.()) return;
+  const rowCount = gridApi.getDisplayedRowCount?.() ?? 0;
+  const upper = Math.min(endRow, rowCount);
+  const rowNodes = [];
+  for (let i = Math.max(0, startRow); i < upper; i += 1) {
+    const node = gridApi.getDisplayedRowAtIndex?.(i);
+    if (node && node.data === undefined) {
+      rowNodes.push(node);
+    }
+  }
+  if (rowNodes.length) {
+    gridApi.redrawRows?.({ rowNodes });
+  }
+}
+
 const CommunityAgGridReact = forwardRef(
   function CommunityAgGridReact(props, ref) {
     const baseRef = useRef(null);
@@ -406,6 +457,7 @@ const CommunityAgGridReact = forwardRef(
     const serverSide = gridState.current;
     const caches = useRef({
       colDefs: new WeakMap(),
+      plainColDefs: new WeakMap(),
       datasources: new WeakMap(),
       menus: new WeakMap(),
       menusByColId: new Map(),
@@ -415,23 +467,70 @@ const CommunityAgGridReact = forwardRef(
       () => ({
         infinite: isServerSide,
         loadingCell: "agSkeletonCellRenderer",
+        failedCell: isServerSide ? CommunityLoadErrorCell : undefined,
+        isFailedRow: isServerSide ? serverSide.isFailedRow : undefined,
         wrapHeader: withCommunityColumnMenu,
         groupCell: masterDetail ? CommunityMasterCell : undefined,
         menus: caches.menus,
         menusByColId: caches.menusByColId,
         cache: caches.colDefs,
       }),
-      [isServerSide, masterDetail, caches],
+      [isServerSide, masterDetail, caches, serverSide],
     );
+
+    const columnDefsOptions = useMemo(
+      () => ({
+        ...columnOptions,
+        applyFailedToPlainCells: isServerSide,
+        cache: caches.plainColDefs,
+      }),
+      [columnOptions, isServerSide, caches],
+    );
+
+    const propDatasource =
+      props.serverSideDatasource ?? props.gridOptions?.serverSideDatasource;
+    const prevPropDatasourceRef = useRef(propDatasource);
+    if (prevPropDatasourceRef.current !== propDatasource) {
+      prevPropDatasourceRef.current = propDatasource;
+      if (propDatasource !== undefined) {
+        serverSide.serverSideDatasource = propDatasource;
+        serverSide.clearFailedRanges();
+      }
+    }
 
     const toDatasource = useCallback(
       (datasource) => {
         if (!datasource || typeof datasource !== "object") return datasource;
+        serverSide.serverSideDatasource ??= datasource;
         let adapted = caches.datasources.get(datasource);
         if (!adapted) {
+          const isCurrent = (loadToken) =>
+            serverSide.serverSideDatasource === datasource &&
+            loadToken === serverSide.loadEpoch;
           adapted = toInfiniteDatasource(datasource, {
             beforeLoad: (gridApi) => installServerSideApi(gridApi, serverSide),
             afterLoad: () => serverSide.syncLoadedRows(),
+            onLoadStart: (gridApi, startRow, endRow) => {
+              const loadToken = serverSide.loadEpoch;
+              if (serverSide.serverSideDatasource !== datasource) {
+                return loadToken;
+              }
+              const hadFailed = serverSide.failedRanges.length > 0;
+              serverSide.clearFailedRange(startRow, endRow);
+              if (hadFailed) redrawUnloadedRange(gridApi, startRow, endRow);
+              return loadToken;
+            },
+            onLoadSuccess: (_gridApi, startRow, endRow, loadToken) => {
+              if (!isCurrent(loadToken)) return;
+              serverSide.clearFailedRange(startRow, endRow);
+            },
+            onFail: (gridApi, startRow, endRow, loadToken) => {
+              if (!isCurrent(loadToken)) return;
+              serverSide.markFailedRange(startRow, endRow);
+              if (!gridApi || gridApi.isDestroyed?.()) return;
+              gridApi.hideOverlay?.();
+              redrawUnloadedRange(gridApi, startRow, endRow);
+            },
           });
           caches.datasources.set(datasource, adapted);
         }
@@ -440,8 +539,8 @@ const CommunityAgGridReact = forwardRef(
       [caches, serverSide],
     );
     const toColumnDefs = useCallback(
-      (columnDefs) => toCommunityColumnDefs(columnDefs, columnOptions),
-      [columnOptions],
+      (columnDefs) => toCommunityColumnDefs(columnDefs, columnDefsOptions),
+      [columnDefsOptions],
     );
     const toColDef = useCallback(
       (colDef) => toCommunityColDef(colDef, columnOptions),
@@ -496,7 +595,7 @@ const CommunityAgGridReact = forwardRef(
       [autoGroupColumnDef, toColDef],
     );
     // The infinite row model has no header checkbox; a server-side grid that
-    // had one gets the select-all header instead, unless it brings its own.
+    // had one gets the select-all header instead, beside any header of its own.
     const selectAllHeader =
       isServerSide &&
       rowSelection !== null &&
@@ -508,10 +607,21 @@ const CommunityAgGridReact = forwardRef(
         selectionColumnDef === undefined
           ? undefined
           : toColDef(selectionColumnDef);
-      if (!selectAllHeader || translated?.headerComponent) return translated;
+      const ownHeader = translated?.headerComponent;
+      // A registered header is known to AG Grid by its name only.
+      if (!selectAllHeader || typeof ownHeader === "string") return translated;
+      if (!ownHeader)
+        return {
+          ...(translated ?? {}),
+          headerComponent: CommunitySelectAllHeader,
+        };
       return {
-        ...(translated ?? {}),
-        headerComponent: CommunitySelectAllHeader,
+        ...translated,
+        headerComponent: CommunitySelectionHeader,
+        headerComponentParams: {
+          ...translated.headerComponentParams,
+          ownHeader,
+        },
       };
     }, [selectionColumnDef, toColDef, selectAllHeader]);
     const translatedRowSelection = useMemo(
@@ -554,14 +664,24 @@ const CommunityAgGridReact = forwardRef(
             caches.menusByColId.get(String(column.getColId())) ??
             current.defaultColDef?.mainMenuItems ??
             current.getMainMenuItems;
-          if (source === undefined) return false;
+          // A filterable column without items of its own keeps the Community
+          // filter popup; any other gets AG Grid's default menu, as on
+          // Enterprise, where a column that can't be sorted has no sort items.
+          if (source === undefined && column.isFilterAllowed?.()) return false;
           const params = {
             api: gridApi,
             context: gridApi.getGridOption("context"),
             column,
             defaultItems: [...COMMUNITY_DEFAULT_MENU_ITEMS],
           };
-          const items = typeof source === "function" ? source(params) : source;
+          const items =
+            typeof source === "function"
+              ? source(params)
+              : source ??
+                params.defaultItems.filter(
+                  (item) =>
+                    !item.startsWith("sort") || column.isSortable?.() !== false,
+                );
           const entries = toMenuEntries(items, gridApi, column);
           if (!entries.length) return false;
           setMenu({ anchor, api: gridApi, column, entries });
@@ -694,7 +814,11 @@ const CommunityAgGridReact = forwardRef(
             }}
           >
             <Detail
+              // One panel serves every row. A new row gets a new panel, so
+              // nothing it holds (a role choice) carries over to the next.
+              key={expanded.id}
               {...(props.detailCellRendererParams ?? {})}
+              belowGrid
               api={api}
               node={detailNode}
               data={detailData}

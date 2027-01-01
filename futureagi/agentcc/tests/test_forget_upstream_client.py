@@ -54,7 +54,7 @@ def _settings(settings, monkeypatch):
 def purges():
     calls = []
 
-    def purge(org_id, server_id, user_id=None):
+    def purge(org_id, server_id, user_id=None, *, disconnected=False):
         calls.append((org_id, server_id, user_id))
         return True
 
@@ -257,3 +257,19 @@ def test_after_it_the_next_sign_in_registers_a_new_client(
     renewed = AgentccMCPUpstreamClient.objects.get()
     assert (renewed.issuer, renewed.redirect_uri) == (ISSUER, CALLBACK)
     assert renewed.client_id == again
+
+
+def test_it_names_the_address_a_vendor_has_for_itself():
+    own = connect.own_address(CALLBACK, ISSUER)
+    row = _seed(ISSUER, own, "test-client-own-address")
+    _seed(OTHER_ISSUER, connect.own_address(CALLBACK, OTHER_ISSUER), "test-client-kept")
+
+    said = _forget(issuer=ISSUER, redirect=CALLBACK)
+    assert said == (
+        _no_op(ISSUER, CALLBACK).rstrip()
+        + f" (its client is stored with redirect {own})\n"
+    )
+    assert row.pk in _pks()
+
+    _forget(issuer=ISSUER, redirect=own)
+    assert row.pk not in _pks() and len(_pks()) == 1

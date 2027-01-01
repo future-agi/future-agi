@@ -1,15 +1,27 @@
+from typing import cast
+
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.http import Http404
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.routers import uses_db
-from tfc.temporal.simulate import start_create_graph_scenario_workflow_sync
+from tfc.temporal.common.client import _run_async_in_sync_context
+from tfc.temporal.eval_tasks.client import WF_ABSENT
+from tfc.temporal.insights.client import describe_insight_run_async
+from tfc.temporal.simulate import (
+    create_graph_scenario_workflow_id,
+    start_create_graph_scenario_workflow_sync,
+)
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
@@ -18,8 +30,14 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.db_routing import DATABASE_FOR_REPLAY_SESSION_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
-from tracer.models.replay_session import ReplaySession, ReplaySessionStep
+from tracer.models.replay_session import (
+    ReplaySession,
+    ReplaySessionStep,
+    ReplayType,
+)
 from tracer.serializers.replay_session import (
+    STALE_SELECT_ALL_MESSAGE,
+    CreateReplaySessionResponseSerializer,
     CreateReplaySessionSerializer,
     GenerateScenarioSerializer,
     ReplaySessionListSerializer,
@@ -30,10 +48,13 @@ from tracer.utils.replay_session import (
     _build_trace_query,
     _extract_voice_trace_original_config,
     _is_voice_trace_query,
+    _session_alias_map,
     create_scenario,
+    fail_replay_scenario,
     get_agent_suggestions,
     get_or_create_agent_definition,
     get_transcripts,
+    resolve_replay_session_ids,
 )
 from tracer.utils.workspace_scope import (
     project_queryset_for_request,
@@ -148,8 +169,11 @@ class ReplaySessionView(ViewSet):
             serializer = self.get_serializer(replay_session)
             return self._gm.success_response(serializer.data)
 
-        except ReplaySession.DoesNotExist:
+        except (ReplaySession.DoesNotExist, DjangoValidationError, ValueError):
             return self._gm.not_found(get_error_message("REPLAY_SESSION_NOT_FOUND"))
+
+        except (Http404, APIException):
+            raise
 
         except Exception as e:
             logger.exception("Error retrieving replay session", error=str(e))
@@ -157,6 +181,7 @@ class ReplaySessionView(ViewSet):
                 get_error_message("FAILED_TO_GET_REPLAY_SESSION")
             )
 
+    @swagger_auto_schema(responses={201: CreateReplaySessionResponseSerializer})
     def create(self, request: Request) -> Response:
         """
         Create a new replay session in INIT state.
@@ -164,8 +189,10 @@ class ReplaySessionView(ViewSet):
         Request body:
             project_id: uuid (required)
             replay_type: "session" or "trace" (default: "session")
-            ids: list of uuids (required if select_all=false)
+            ids: list of uuids (required if select_all=false; with
+                select_all, the rows left out)
             select_all: bool (default: false)
+            filters: the grid's filter list (required with a session select_all)
 
         Returns:
             Created replay session with suggested agent_name, agent_description, scenario_name.
@@ -183,6 +210,16 @@ class ReplaySessionView(ViewSet):
         project = serializer.context.get("project")
 
         try:
+            if select_all and replay_type == ReplayType.SESSION:
+                # Store the resolved sessions so every later read uses this set.
+                ids = resolve_replay_session_ids(
+                    project=project,
+                    filters=validated_data["filters"],
+                    exclude_ids=[str(i) for i in ids],
+                    user=request.user,
+                )
+                select_all = False
+
             exists, suggestions, agent_def = get_agent_suggestions(
                 project=project,
                 replay_type=replay_type,
@@ -213,12 +250,16 @@ class ReplaySessionView(ViewSet):
 
             return self._gm.create_response(response_data)
 
+        except ValidationError as e:
+            return cast(Response, self._gm.bad_request(format_validation_error(e)))
+
         except Exception as e:
             logger.exception("Error creating replay session", error=str(e))
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_CREATE_REPLAY_SESSION")
             )
 
+    @swagger_auto_schema(responses={200: ReplaySessionResponseSerializer})
     @action(detail=True, methods=["post"], url_path="generate-scenario")
     def generate_scenario(self, request: Request, pk=None) -> Response:
         """
@@ -253,8 +294,18 @@ class ReplaySessionView(ViewSet):
 
         try:
             replay_session = self.get_queryset().select_related("project").get(id=pk)
+            # A legacy session select-all row has no stored set; reading it
+            # would replay the whole project.
+            if (
+                replay_session.select_all
+                and replay_session.replay_type == ReplayType.SESSION
+            ):
+                return cast(Response, self._gm.bad_request(STALE_SELECT_ALL_MESSAGE))
 
             project = replay_session.project
+            check_ee_feature(
+                EEFeature.SYNTHETIC_DATA, org_id=str(project.organization_id)
+            )
             agent_name = validated_data["agent_name"]
             agent_description = validated_data.get("agent_description", "")
             agent_type = validated_data.get("agent_type", "text")
@@ -265,11 +316,19 @@ class ReplaySessionView(ViewSet):
             graph = validated_data.get("graph")
             generate_graph = validated_data.get("generate_graph", True)
 
+            # One remap read for every trace read of this request.
+            aliases = _session_alias_map(
+                replay_session.replay_type,
+                replay_session.ids or [],
+                replay_session.select_all,
+            )
             transcripts = get_transcripts(
                 project_id=str(project.id),
                 replay_type=replay_session.replay_type,
                 ids=replay_session.ids or [],
                 select_all=replay_session.select_all,
+                limit=no_of_rows,
+                aliases=aliases,
             )
 
             # Pass original voice config if available from the replay session's suggestions
@@ -280,12 +339,14 @@ class ReplaySessionView(ViewSet):
                     replay_session.replay_type,
                     replay_session.ids or [],
                     replay_session.select_all,
+                    aliases=aliases,
                 )
                 if _is_voice_trace_query(trace_query):
                     original_voice_config = _extract_voice_trace_original_config(
                         trace_query
                     )
 
+            previous_step = replay_session.current_step
             with transaction.atomic():
                 agent_def = get_or_create_agent_definition(
                     project=project,
@@ -317,10 +378,29 @@ class ReplaySessionView(ViewSet):
                 "transcripts": transcripts,
             }
 
-            workflow_id = start_create_graph_scenario_workflow_sync(
-                validated_data=workflow_data,
-                scenario_id=str(scenario.id),
-            )
+            try:
+                workflow_id = start_create_graph_scenario_workflow_sync(
+                    validated_data=workflow_data,
+                    scenario_id=str(scenario.id),
+                )
+            except Exception as exc:
+                try:
+                    presence = _run_async_in_sync_context(
+                        lambda: describe_insight_run_async(
+                            create_graph_scenario_workflow_id(str(scenario.id))
+                        ),
+                        timeout=5,
+                    )
+                    if presence == WF_ABSENT:
+                        fail_replay_scenario(scenario, exc)
+                        replay_session.current_step = previous_step
+                        replay_session.save(update_fields=["current_step"])
+                except Exception:
+                    logger.exception(
+                        "Could not mark replay scenario failed",
+                        scenario_id=str(scenario.id),
+                    )
+                raise exc
 
             logger.info(
                 "Started scenario generation for replay session",
@@ -346,6 +426,9 @@ class ReplaySessionView(ViewSet):
                 ),
                 status=exc.status_code,
             )
+
+        except FeatureUnavailable:
+            raise
 
         except Exception as e:
             logger.exception("Error generating scenario", error=str(e))
@@ -373,9 +456,12 @@ class ReplaySessionView(ViewSet):
         try:
             project = project_queryset_for_request(request).get(id=project_id)
 
+            # Creating the simulation refuses a deleted template, so an eval
+            # that still points at one is not offered.
             custom_eval_configs = CustomEvalConfig.no_workspace_objects.filter(
                 project=project,
                 project__deleted=False,
+                eval_template__deleted=False,
             ).select_related("eval_template")
 
             eval_configs_data = []

@@ -21,6 +21,7 @@ from simulate.services.harness_build_checkpoint import (
     build_checkpoint_of,
     build_parked,
     normalize_resume_point,
+    own_checkpoint_key,
     parked_build_attempt_stopping,
 )
 from simulate.services.harness_design_review import (
@@ -33,7 +34,21 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.harness_held_builds import ended_at_hold
 from simulate.services.harness_reviewed_builds import sourced
-from simulate.services.hosted_harness import HostedHarnessError, next_run_cycle
+from simulate.services.hosted_harness import (
+    HOSTED_JOB_SCHEMA_VERSION,
+    HostedHarnessError,
+    next_run_cycle,
+    revoke_prior_attempt_credentials,
+    still_stopping_error,
+)
+
+_NON_HARNESS_JOB_SCHEMAS = frozenset({"futureagi.skills-native-run.v1"})
+
+
+def _is_harness_build_schema(job: HostedHarnessJob) -> bool:
+    schema = getattr(job, "schema_version", HOSTED_JOB_SCHEMA_VERSION)
+    return schema not in _NON_HARNESS_JOB_SCHEMAS
+
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -74,7 +89,8 @@ def retryable(job: HostedHarnessJob) -> bool:
     design was approved, or that had no design to approve. A build parked for a
     typed question is resumable, not retryable."""
     return (
-        job.environment_id is None
+        _is_harness_build_schema(job)
+        and job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
         and not _frozen_source_refused(job)
@@ -217,11 +233,9 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             retryable=True,
         ) from exc
     if workflow_running:
-        raise HostedHarnessError(
-            "build_still_stopping",
+        raise still_stopping_error(
+            "build",
             "This build is still stopping; try again in a moment",
-            status_code=409,
-            retryable=True,
         )
 
 
@@ -252,9 +266,9 @@ def _prepare_resume_metadata(
     orphan_key: str | None = None
     now = timezone.now()
     if start_over:
-        existing_cp = metadata.pop(BUILD_CHECKPOINT_KEY, None)
-        if isinstance(existing_cp, dict) and existing_cp.get("object_key"):
-            orphan_key = str(existing_cp["object_key"])
+        # Only the archive stored for this build is left without an owner here.
+        orphan_key = own_checkpoint_key(locked) or None
+        metadata.pop(BUILD_CHECKPOINT_KEY, None)
         metadata.pop(BUILD_RESUME_KEY, None)
     else:
         metadata[BUILD_RESUME_KEY] = {
@@ -279,7 +293,7 @@ def _require_retryable_job(
     for_resume: bool = False,
     start_over: bool = False,
 ) -> None:
-    if job.environment_id is not None:
+    if job.environment_id is not None or not _is_harness_build_schema(job):
         if for_resume:
             raise HostedHarnessError(
                 "build_resume_not_a_build",
@@ -304,11 +318,9 @@ def _require_retryable_job(
             status_code=409,
         )
     if parked_build_attempt_stopping(job):
-        raise HostedHarnessError(
-            "build_still_stopping",
+        raise still_stopping_error(
+            "build",
             "The previous build attempt is still stopping. Try again in a moment.",
-            status_code=409,
-            retryable=True,
         )
     if _read_for_good(job):
         raise HostedHarnessError(
@@ -431,7 +443,8 @@ def _queue_and_start(
         browser_gate(
             version_runtime(locked.agent_version_id)
             if locked.agent_version_id
-            else None
+            else None,
+            payload=locked.payload,
         )
         if probed is not None:
             applied = persist_build_inputs(locked, probed, user=user)
@@ -440,6 +453,7 @@ def _queue_and_start(
         # by no retry or resume, as no new build of it is. Checked inside the
         # same transaction so 409 rolls back any newly created AgentVersion.
         refuse_unready_pin(locked)
+        revoke_prior_attempt_credentials(locked)
 
         previous = {
             "state": locked.state,
@@ -603,9 +617,10 @@ def retry_failed_build(
 
         # Before any write: a re-queued Vapi or phone build would only fail at launch.
         _refuse_if_saved_telephony_paused(job.payload or {})
-    # A version read as a browser agent would fail its sandbox the same way again.
+    # A version read as a browser agent without a browser sandbox would fail again.
     browser_gate(
-        version_runtime(job.agent_version_id) if job.agent_version_id else None
+        version_runtime(job.agent_version_id) if job.agent_version_id else None,
+        payload=job.payload,
     )
     fail_stale_reading(job)
     from simulate.services.harness_versioning.first_build import rebase_moved_build
@@ -652,7 +667,7 @@ def resume_build_with_inputs(
     parent_runtime = (
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
-    browser_gate(parent_runtime)
+    browser_gate(parent_runtime, payload=job.payload)
     fail_stale_reading(job)
     _require_retryable_job(job, for_resume=True, start_over=start_over)
     _refuse_while_workflow_exits(job)
@@ -724,7 +739,7 @@ def resume_parked_build(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if locked.environment_id is not None:
+        if locked.environment_id is not None or not _is_harness_build_schema(locked):
             raise HostedHarnessError(
                 "build_resume_not_a_build",
                 "Only an environment's build can be resumed.",
@@ -743,15 +758,14 @@ def resume_parked_build(
                 status_code=409,
             )
         if _parked_attempt_stopping(locked):
-            raise HostedHarnessError(
-                "build_still_stopping",
+            raise still_stopping_error(
+                "build",
                 "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
             )
 
         previous_payload = dict(locked.payload or {})
         previous_stage = locked.current_stage
+        revoke_prior_attempt_credentials(locked)
         point: ResumePoint = resume_point(locked)
         metadata.pop("build_parked", None)
         metadata.update(next_run_cycle(locked))

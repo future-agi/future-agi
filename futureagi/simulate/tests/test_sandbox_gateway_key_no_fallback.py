@@ -1,6 +1,7 @@
 """Regression tests proving reading, authoring, reviewed-build, and chat sandboxes
 never fall back to the shared platform harness gateway key when ephemeral key
-issuance returns None.
+issuance returns None, on a Cloud deployment with per-run keys configured. The last
+tests cover Cloud with none of the per-run key settings.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from simulate.services.hosted_harness_gateway import (
     _SIMULATOR_SECRETS_PATH,
     HostedHarnessGateway,
 )
+from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 
 _GATEWAY = "simulate.services.hosted_harness_gateway"
@@ -175,6 +177,8 @@ class _AuthoringMeterGatewayClient:
 @pytest.fixture(autouse=True)
 def _platform_env(monkeypatch, settings):
     settings.CLOUD_DEPLOYMENT = "US"
+    # Turns per-run keys on for Cloud (per_run_keys_configured).
+    settings.RL_METERING_PLATFORM_ORG_ID = str(uuid.uuid4())
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
     settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
     settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
@@ -351,6 +355,56 @@ def test_launch_with_slot_reading_and_reviewed_never_inject_shared_key_when_ephe
 
 
 @pytest.mark.django_db
+def test_cleanup_revokes_the_launched_attempts_token_and_not_its_replacements(
+    organization, monkeypatch
+):
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
+        lambda **_kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": "retell_chat", "config": {}, "secret_refs": {}}
+    payload["metadata"] = {"certify_only": True, "agent_reading": "only"}
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="cleanup-own-token"
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+    gateway = _make_gateway(client)
+    attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+    [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
+    own = json.loads(sim_body)["AGENTCC_API_KEY"]
+    assert reading_model_credentials.authorize(own)
+    # A replacement's launch mints for the same job ahead of registering its attempt.
+    replacing, _expires_at = reading_model_credentials.mint(
+        organization_id=organization.id,
+        models=["openai/gpt-4o-mini"],
+        run_seconds=600,
+        label=f"job-{job.id}",
+    )
+    reading_model_credentials.remember_run_token(f"job-{job.id}", replacing, 600)
+
+    def gone(*_args, **_kwargs):
+        raise SandboxNotFoundError("gone")
+
+    monkeypatch.setattr(client, "get", gone)
+    gateway._delete_and_record(attempt, retry_pending=True)
+
+    with pytest.raises(HostedHarnessError):
+        reading_model_credentials.authorize(own)
+    assert reading_model_credentials.authorize(replacing)
+
+
+@pytest.mark.django_db
 def test_launch_with_slot_reading_refuses_with_503_before_create_when_token_store_unavailable(
     organization, monkeypatch
 ):
@@ -475,7 +529,7 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
-# None: the setting is unset, so the Cloud default (CLOUD_DEPLOYMENT=US) applies.
+# None: the setting is unset, so the default of a configured Cloud region applies.
 @pytest.mark.parametrize("require_value", ["true", None])
 def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephemeral_returns_none(
     organization, monkeypatch, connector, require_value
@@ -680,7 +734,7 @@ def _configure_launch_mode(monkeypatch, mode: str) -> tuple[dict[str, Any], str]
         payload["metadata"] = {"certify_only": True}
         monkeypatch.setattr(
             f"{_GATEWAY}._prepare_assembly",
-            lambda _job: (
+            lambda _job, _launch: (
                 LaunchAssembly(
                     outcome="miss",
                     key="assembled/test",
@@ -1144,4 +1198,71 @@ def test_require_ephemeral_sandbox_key_falls_back_when_platform_org_missing_and_
     assert key_id is None
     assert updated["AGENTCC_API_KEY"] == _SHARED_HARNESS_KEY
     assert updated["ALK_CLAUDE_GATEWAY_API_KEY"] == _SHARED_HARNESS_KEY
+    assert admin.created_calls == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("platform_org_found", [True, False])
+@pytest.mark.parametrize(
+    "mode", ["normal_build_retell_chat", "release", "certify_prove", "reading"]
+)
+def test_cloud_without_per_run_key_settings_launches_on_the_harness_key(
+    organization, settings, monkeypatch, mode, platform_org_found
+):
+    """With none of the per-run key settings, Cloud mints no key, not even where the
+    harness key names a platform organization, and starts every launch."""
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    admin = _install_control_plane_admin(monkeypatch)
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=uuid.uuid4()) if platform_org_found else None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload, label = _configure_launch_mode(monkeypatch, mode)
+    if mode == "reading":
+        payload["metadata"] = {"certify_only": True, "agent_reading": "only"}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"cloud-unconfigured-{label}-{platform_org_found}",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    attempt = _make_gateway(client).launch(
+        job, endpoint_base_url="https://platform.example.com"
+    )
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert admin.created_calls == []
+    [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
+    sim_env = json.loads(sim_body)
+    assert sim_env["AGENTCC_API_KEY"] == _SHARED_HARNESS_KEY
+    assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == _SHARED_HARNESS_KEY
+    assert sim_env["AGENTCC_BASE_URL"] == "https://gateway.example.test"
+
+
+@pytest.mark.parametrize("deployment", ["US", "EU"])
+def test_cloud_without_per_run_key_settings_keeps_the_harness_key_for_chats(
+    settings, monkeypatch, deployment
+):
+    settings.CLOUD_DEPLOYMENT = deployment
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    admin = _install_control_plane_admin(monkeypatch)
+    simulator_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
+        "ALK_CLAUDE_GATEWAY_API_KEY": _SHARED_HARNESS_KEY,
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+    }
+
+    assert hosted_harness_gateway._require_scoped_model_sandbox_env(
+        dict(simulator_env),
+        run_id="chat-unconfigured",
+        ttl_seconds=600,
+        organization_id=uuid.uuid4(),
+    ) == (simulator_env, None, None)
     assert admin.created_calls == []

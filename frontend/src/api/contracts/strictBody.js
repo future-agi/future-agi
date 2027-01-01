@@ -12,36 +12,118 @@
 // strictRoutes.generated.js holds every [method, path] whose handler on this
 // branch is validated_request(..., reject_unknown_fields=True), and
 // futureagi/model_hub/tests/test_dsx_contract_parity.py fails when it differs
-// from what the URL resolver serves (it also writes it). Which fields a route
-// accepts is read from the generated contract (openapi-contract.generated.js,
-// built from api_contracts/openapi/swagger.json, which drf-yasg builds from
-// the same serializers); the parity test proves the two agree for every
-// strict route the UI calls. __tests__/dsxRequestSweep.test.js checks every
+// from what the URL resolver serves (it also writes it). The compact generated
+// request-body manifest contains the route matcher and only the schema shape
+// needed for field checks. __tests__/dsxRequestSweep.test.js checks every
 // call site of every strict route against it.
-import { OPENAPI_CONTRACT } from "./openapi-contract.generated";
-import { findOpenApiEndpoint } from "./openapi-contract";
+import { STRICT_BODY_CONTRACT } from "./strict-body.generated";
 import { STRICT_ROUTES } from "./strictRoutes.generated";
 
 export const DSX_STRICT_ROUTES = Object.freeze(
   STRICT_ROUTES.map(([method, path]) => Object.freeze({ method, path })),
 );
 
+const PARAM_RE = /\{([^}]+)\}/g;
 const REF_RE = /^#\/definitions\/(.+)$/;
+
+function pathTemplateToRegex(template) {
+  let pattern = "^";
+  let lastIndex = 0;
+  for (const match of template.matchAll(PARAM_RE)) {
+    pattern += escapeRegExp(template.slice(lastIndex, match.index));
+    pattern += "[^/]+";
+    lastIndex = match.index + match[0].length;
+  }
+  pattern += escapeRegExp(template.slice(lastIndex));
+  pattern += "$";
+  return new RegExp(pattern);
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function pathSpecificity(template) {
+  const segments = template.split("/").filter(Boolean);
+  const paramCount = (template.match(PARAM_RE) || []).length;
+  return {
+    staticSegmentCount: segments.length - paramCount,
+    paramCount,
+    length: template.length,
+  };
+}
+
+function comparePathSpecificity(a, b) {
+  const left = pathSpecificity(a);
+  const right = pathSpecificity(b);
+
+  if (left.staticSegmentCount !== right.staticSegmentCount) {
+    return right.staticSegmentCount - left.staticSegmentCount;
+  }
+  if (left.paramCount !== right.paramCount) {
+    return left.paramCount - right.paramCount;
+  }
+  return right.length - left.length;
+}
+
+const endpointMatchersByGroup = STRICT_BODY_CONTRACT.paths
+  .slice()
+  .sort(([left], [right]) => comparePathSpecificity(left, right))
+  .reduce((groups, [template, methods]) => {
+    const groupName = template.split("/").filter(Boolean)[0] || "root";
+    groups[groupName] ||= [];
+    groups[groupName].push({
+      template,
+      methods,
+      regex: pathTemplateToRegex(template),
+    });
+    return groups;
+  }, {});
+
+function normalizeRequestPath(url) {
+  if (!url) return "";
+  try {
+    return new URL(String(url), "http://futureagi.local").pathname;
+  } catch {
+    const [path] = String(url).split("?");
+    return path.startsWith("/") ? path : `/${path}`;
+  }
+}
+
+function lowerMethod(method) {
+  return String(method || "get").toLowerCase();
+}
+
+function findStrictBodyEndpoint(url, method = "get") {
+  const pathname = normalizeRequestPath(url);
+  const httpMethod = lowerMethod(method);
+  const groupName = pathname.split("/").filter(Boolean)[0] || "root";
+  const endpointMatchers = endpointMatchersByGroup[groupName] || [];
+  const match = endpointMatchers.find((endpoint) =>
+    endpoint.regex.test(pathname),
+  );
+  if (!match || !match.methods.includes(httpMethod)) return null;
+  return { template: match.template, method: httpMethod };
+}
 
 function definitionOfRef(ref) {
   const m = REF_RE.exec(String(ref ?? ""));
   return m ? m[1] : null;
 }
 
+function requestBodyOf(method, path) {
+  const key = String(method).toLowerCase();
+  return STRICT_BODY_CONTRACT.requestBodies?.[path]?.[key];
+}
+
 /** The contract schema of a definition name (null when absent). */
 export function definitionSchema(name) {
-  return (name && OPENAPI_CONTRACT.definitions?.[name]) || null;
+  return (name && STRICT_BODY_CONTRACT.definitions?.[name]) || null;
 }
 
 /** The request-body definition name of a contracted route, or null. */
 export function bodyDefinitionOf(method, path) {
-  const ep = OPENAPI_CONTRACT.endpoints?.[path]?.[String(method).toLowerCase()];
-  return definitionOfRef(ep?.requestBody?.$ref);
+  return definitionOfRef(requestBodyOf(method, path)?.$ref);
 }
 
 /** The top-level field names dev's serializer accepts for a definition. */
@@ -56,7 +138,7 @@ export function acceptedFields(definition) {
  * @returns {{method: string, path: string, definition: string|null}|null}
  */
 export function strictRouteOf(method, url) {
-  const ep = findOpenApiEndpoint(url, method);
+  const ep = findStrictBodyEndpoint(url, method);
   if (!ep) return null;
   const hit = DSX_STRICT_ROUTES.find(
     (r) => r.method === ep.method && r.path === ep.template,
@@ -65,7 +147,7 @@ export function strictRouteOf(method, url) {
   return {
     method: hit.method,
     path: hit.path,
-    definition: definitionOfRef(ep.contract?.requestBody?.$ref),
+    definition: definitionOfRef(requestBodyOf(ep.method, ep.template)?.$ref),
   };
 }
 

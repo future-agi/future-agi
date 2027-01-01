@@ -191,6 +191,55 @@ def test_get_unlaunched_call_ids_caps_page_at_max_calls_per_orchestrator(
     assert collected == all_ids
 
 
+def test_get_unlaunched_call_ids_returns_empty_page_when_no_calls_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing run or an execution without pending calls remains an empty page."""
+    from simulate.models.test_execution import CallExecution
+    from simulate.temporal.activities import test_execution as te_act
+
+    class _EmptyManager:
+        def filter(self, **_kwargs: Any) -> _FakeQuerySet:
+            return _FakeQuerySet([])
+
+    monkeypatch.setattr(CallExecution, "objects", _EmptyManager(), raising=False)
+    monkeypatch.setattr(te_act, "close_old_connections", lambda: None)
+
+    output = asyncio.run(
+        te_act.get_unlaunched_call_ids(
+            GetUnlaunchedCallsInput(test_execution_id="missing-execution")
+        )
+    )
+
+    assert output.call_ids == []
+    assert output.has_more is False
+    assert output.next_after_call_id is None
+
+
+def test_get_unlaunched_call_ids_propagates_database_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Database failures must reach Temporal so the activity retry policy applies."""
+    from django.db import DatabaseError
+
+    from simulate.models.test_execution import CallExecution
+    from simulate.temporal.activities import test_execution as te_act
+
+    class _FailingManager:
+        def filter(self, **_kwargs: Any) -> _FakeQuerySet:
+            raise DatabaseError("temporary database outage")
+
+    monkeypatch.setattr(CallExecution, "objects", _FailingManager(), raising=False)
+    monkeypatch.setattr(te_act, "close_old_connections", lambda: None)
+
+    with pytest.raises(DatabaseError, match="temporary database outage"):
+        asyncio.run(
+            te_act.get_unlaunched_call_ids(
+                GetUnlaunchedCallsInput(test_execution_id="exec-1")
+            )
+        )
+
+
 def test_workflow_pages_calls_by_test_execution_id_without_full_id_list_payload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -381,7 +430,7 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
             self._items = list(items)
             self._it = iter(self._items)
 
-        def order_by(self, _field: str) -> _RowQS:
+        def order_by(self, *_fields: str) -> _RowQS:
             return self
 
         def values_list(self, _field: str, flat: bool = False) -> _RowQS:

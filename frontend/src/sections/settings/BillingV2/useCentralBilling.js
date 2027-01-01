@@ -109,6 +109,9 @@ export function useCentralBilling({ enabled = true } = {}) {
     credits: creditsAvailable ? credits.data : null,
     creditsAvailable,
     platformWalletAvailable,
+    // The summary of any wallet Billing shows, also before the organization
+    // opts in to managed models (`credits` is null until then).
+    wallet: platformWalletAvailable ? credits.data : null,
     creditsError,
     retryCredits: credits.refetch,
     creditsRetrying: credits.isFetching,

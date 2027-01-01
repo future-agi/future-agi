@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: maxfusion
+version: 1.0.0
+name: Maxfusion
+description: 'Agentic creative OS: research, generate and edit ads and videos from Claude, ChatGPT or any agent.'
+vendor:
+  name: Maxfusion
+  domains:
+  - maxfusion.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://maxfusion.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://maxfusion.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
