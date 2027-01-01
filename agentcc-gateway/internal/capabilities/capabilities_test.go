@@ -172,7 +172,8 @@ func TestOpenAICompatibleUpstreamIsProviderDependent(t *testing.T) {
 func TestAdapterFeaturesFollowTranslation(t *testing.T) {
 	m := Build(Inputs{Providers: builtinProviders(t), Audience: AudienceAdmin, Now: time.Now()})
 	chat := func(p string) Features { return cellOf(t, m, EndpointChat, p).Features }
-	// Anthropic and Bedrock drop input_audio; Gemini maps it.
+	// Anthropic refuses input_audio (400 unsupported_content) and leaves it out of a tool
+	// result (input_audio_unsupported); Bedrock drops it; Gemini maps it.
 	if chat("anthropic").AudioInput || chat("bedrock").AudioInput || !chat("gemini").AudioInput {
 		t.Errorf("audio_input: anthropic %v, bedrock %v, gemini %v", chat("anthropic").AudioInput, chat("bedrock").AudioInput, chat("gemini").AudioInput)
 	}
