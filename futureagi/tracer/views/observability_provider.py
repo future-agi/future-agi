@@ -34,6 +34,7 @@ from tracer.models.observability_provider import (
 )
 from tracer.models.project import ProjectSourceChoices
 from tracer.serializers.observability_provider import (
+    ObservabilityProviderListResponseSerializer,
     ObservabilityProviderSerializer,
     VerifyApiKeyRequestSerializer,
     VerifyAssistantIdRequestSerializer,
@@ -138,6 +139,7 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             queryset = queryset.filter(project_id=project_id)
         return queryset
 
+    @validated_request(responses={200: ObservabilityProviderListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()

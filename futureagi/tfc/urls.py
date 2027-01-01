@@ -15,6 +15,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+import json
 import threading
 from functools import wraps
 
@@ -69,12 +70,170 @@ info_api = openapi.Info(
         name="Apache 2.0", url="http://www.apache.org/licenses/LICENSE-2.0.html"
     ),
 )
-SWAGGER_URL = "http://localhost:8000"
 schema_view = get_schema_view(
-    info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
+    info_api, public=True, permission_classes=[APISchemaAccess]
 )
 _schema_build_lock = threading.Lock()
 _SCHEMA_CACHE_TIMEOUT_SECONDS = 24 * 60 * 60
+# Stand-ins written into cached bytes once at build time so warm hits swap only
+# the validated host and scheme without reparsing multi-MB schema payloads.
+_HOST_MARK = "schema-host-mark.invalid"
+_SCHEME_MARK = "schema-scheme-mark"
+_QUOTED_HOST_MARK_BYTES = b'"schema-host-mark.invalid"'
+_QUOTED_SCHEME_MARK_BYTES = b'"schema-scheme-mark"'
+_YAML_SCHEMA_MEDIA_TYPES = frozenset(
+    {"application/yaml", "application/x-yaml", "text/yaml"}
+)
+
+
+def _yaml_quote_scalar(value: str) -> str:
+    """Encode ``value`` as a YAML double-quoted scalar."""
+    return json.dumps(value)
+
+
+def _is_json_schema_media_type(media_type: str) -> bool:
+    return media_type == "application/json" or media_type.endswith("+json")
+
+
+def _is_yaml_schema_media_type(media_type: str) -> bool:
+    return media_type in _YAML_SCHEMA_MEDIA_TYPES or media_type.endswith("+yaml")
+
+
+def _is_rewritable_schema_media_type(media_type: str) -> bool:
+    if _is_json_schema_media_type(media_type):
+        return True
+    return _is_yaml_schema_media_type(media_type)
+
+
+def _yaml_top_level_key(line: str) -> str | None:
+    if not line or line[0] in (" ", "\t", "#", "-"):
+        return None
+    key, sep, _ = line.partition(":")
+    if not sep:
+        return None
+    stripped = key.strip()
+    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ("'", '"'):
+        stripped = stripped[1:-1]
+    return stripped
+
+
+def _rewrite_json_schema_origin(content: bytes, *, scheme: str, host: str) -> bytes:
+    """Return OpenAPI JSON bytes with per-request ``host`` and ``schemes``."""
+    try:
+        payload = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return content
+    if not isinstance(payload, dict):
+        return content
+    if host:
+        payload["host"] = host
+    else:
+        payload.pop("host", None)
+    payload["schemes"] = [scheme]
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def _rewrite_yaml_schema_origin(content: bytes, *, scheme: str, host: str) -> bytes:
+    """Return OpenAPI YAML bytes with per-request ``host`` and ``schemes``."""
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return content
+
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return content
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    host_line = f"host: {_yaml_quote_scalar(host)}{newline}" if host else ""
+    schemes_block = f"schemes:{newline}- {_yaml_quote_scalar(scheme)}{newline}"
+
+    out: list[str] = []
+    skipping: str | None = None
+    wrote_host = not host
+    wrote_schemes = False
+
+    for line in lines:
+        if skipping is not None:
+            stripped = line.lstrip(" \t")
+            is_indented = len(stripped) < len(line)
+            is_blank = stripped in ("", "\n", "\r\n")
+            is_seq_item = skipping == "schemes" and (
+                line.startswith("- ") or line in ("-\n", "-\r\n", "-")
+            )
+            if is_indented or is_seq_item or is_blank:
+                continue
+            skipping = None
+
+        top_key = _yaml_top_level_key(line)
+        if top_key == "host":
+            skipping = "host"
+            if host_line and not wrote_host:
+                out.append(host_line)
+                wrote_host = True
+            continue
+        if top_key == "schemes":
+            skipping = "schemes"
+            if not wrote_schemes:
+                out.append(schemes_block)
+                wrote_schemes = True
+            continue
+        out.append(line)
+
+    if not wrote_host or not wrote_schemes:
+        missing: list[str] = []
+        if host_line and not wrote_host:
+            missing.append(host_line)
+        if not wrote_schemes:
+            missing.append(schemes_block)
+        insert_at = 1 if out and out[0].strip() == "---" else 0
+        out[insert_at:insert_at] = missing
+
+    return "".join(out).encode("utf-8")
+
+
+def _rewrite_schema_origin(
+    content: bytes,
+    *,
+    media_type: str,
+    scheme: str,
+    host: str,
+) -> bytes:
+    """Apply per-request ``host`` and ``schemes`` without mutating cached bytes."""
+    if _is_json_schema_media_type(media_type):
+        return _rewrite_json_schema_origin(content, scheme=scheme, host=host)
+    if _is_yaml_schema_media_type(media_type):
+        return _rewrite_yaml_schema_origin(content, scheme=scheme, host=host)
+    return content
+
+
+def _apply_cached_schema_origin(
+    entry: dict,
+    *,
+    media_type: str,
+    scheme: str,
+    host: str,
+) -> bytes:
+    """Swap pre-templated origin markers or fall back to full rewrite."""
+    raw: bytes = entry["content"]
+    if (
+        entry.get("origin_templated")
+        and host
+        and _HOST_MARK not in scheme
+        and _QUOTED_HOST_MARK_BYTES in raw
+        and _QUOTED_SCHEME_MARK_BYTES in raw
+    ):
+        if _is_json_schema_media_type(media_type):
+            host_bytes = json.dumps(host, ensure_ascii=False).encode("utf-8")
+            scheme_bytes = json.dumps(scheme, ensure_ascii=False).encode("utf-8")
+            body = raw.replace(_QUOTED_SCHEME_MARK_BYTES, scheme_bytes, 1)
+            return body.replace(_QUOTED_HOST_MARK_BYTES, host_bytes, 1)
+        if _is_yaml_schema_media_type(media_type):
+            host_bytes = _yaml_quote_scalar(host).encode("utf-8")
+            scheme_bytes = _yaml_quote_scalar(scheme).encode("utf-8")
+            body = raw.replace(_QUOTED_SCHEME_MARK_BYTES, scheme_bytes, 1)
+            return body.replace(_QUOTED_HOST_MARK_BYTES, host_bytes, 1)
+    return _rewrite_schema_origin(raw, media_type=media_type, scheme=scheme, host=host)
 
 
 def _cache_public_schema(view_factory, *args):
@@ -98,13 +257,21 @@ def _cache_public_schema(view_factory, *args):
             resp["Pragma"] = "no-cache"
         return resp
 
-    def _response_from_cached(entry, *, is_public, head=False):
+    def _response_from_cached(entry, *, is_public, scheme, host, head=False):
+        content_type = entry["content_type"]
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        body = _apply_cached_schema_origin(
+            entry,
+            media_type=media_type,
+            scheme=scheme,
+            host=host,
+        )
         resp = HttpResponse(
-            b"" if head else entry["content"],
-            content_type=entry["content_type"],
+            b"" if head else body,
+            content_type=content_type,
             status=entry.get("status", 200),
         )
-        resp["Content-Length"] = str(entry.get("content_length", len(entry["content"])))
+        resp["Content-Length"] = str(len(body))
         return _apply_browser_cache_headers(resp, is_public=is_public)
 
     def _render_schema(request, *args, **kwargs):
@@ -176,20 +343,30 @@ def _cache_public_schema(view_factory, *args):
         renderer, raw_media_type = negotiated
         media_type = raw_media_type.split(";", 1)[0].strip().lower()
         renderer_format = str(getattr(renderer, "format", "") or "").strip().lower()
+        scheme = str(request.scheme or "http").strip().lower() or "http"
+        host = request.get_host().strip()
         cache_key = f"openapi-schema:{cache_namespace}:{renderer_format}:{media_type}"
 
         cache = caches["openapi"]
         cached_entry = cache.get(cache_key)
         if cached_entry is not None:
             return _response_from_cached(
-                cached_entry, is_public=is_public, head=is_head
+                cached_entry,
+                is_public=is_public,
+                scheme=scheme,
+                host=host,
+                head=is_head,
             )
 
         with _schema_build_lock:
             cached_entry = cache.get(cache_key)
             if cached_entry is not None:
                 return _response_from_cached(
-                    cached_entry, is_public=is_public, head=is_head
+                    cached_entry,
+                    is_public=is_public,
+                    scheme=scheme,
+                    host=host,
+                    head=is_head,
                 )
             response = _render_schema(request, *args, **kwargs)
             if hasattr(response, "render"):
@@ -198,15 +375,38 @@ def _cache_public_schema(view_factory, *args):
                 return _apply_browser_cache_headers(response, is_public=is_public)
             actual_content_type = response.get("Content-Type", "")
             actual_media_type = actual_content_type.split(";", 1)[0].strip().lower()
+            raw_bytes = bytes(response.content)
+            if _is_rewritable_schema_media_type(actual_media_type):
+                templated = _rewrite_schema_origin(
+                    raw_bytes,
+                    media_type=actual_media_type,
+                    scheme=_SCHEME_MARK,
+                    host=_HOST_MARK,
+                )
+                origin_templated = (
+                    templated.count(_QUOTED_HOST_MARK_BYTES) == 1
+                    and templated.count(_QUOTED_SCHEME_MARK_BYTES) == 1
+                )
+                cached_content = templated if origin_templated else raw_bytes
+            else:
+                cached_content = raw_bytes
+                origin_templated = False
             entry = {
-                "content": bytes(response.content),
+                "content": cached_content,
                 "content_type": actual_content_type,
-                "content_length": len(response.content),
+                "content_length": len(cached_content),
                 "status": response.status_code,
+                "origin_templated": origin_templated,
             }
             if actual_media_type == media_type:
                 cache.set(cache_key, entry, _SCHEMA_CACHE_TIMEOUT_SECONDS)
-            return _response_from_cached(entry, is_public=is_public, head=is_head)
+            return _response_from_cached(
+                entry,
+                is_public=is_public,
+                scheme=scheme,
+                host=host,
+                head=is_head,
+            )
 
     return serve_schema
 

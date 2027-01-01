@@ -29,6 +29,7 @@ from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
+    AgentccProviderCredentialListResponseSerializer,
     AgentccProviderCredentialSerializer,
     AgentccProviderCredentialUpdateSerializer,
     ProviderConnectionTestResponseSerializer,
@@ -634,6 +635,7 @@ class AgentccProviderCredentialViewSet(
             queryset = queryset.filter(provider_name=provider)
         return queryset
 
+    @validated_request(responses={200: AgentccProviderCredentialListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
