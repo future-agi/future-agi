@@ -19,6 +19,11 @@ spans (``ingest`` and ``platform_emit``) are refused by the API. Simulation
 spans reach storage only through the collector.
 
 If lookup fails, redact projects whose settings could not be resolved.
+
+A project with redaction on also has a mode. ``hide_io`` hides content instead of
+masking the values found in it (``pii_hide_io``), and it is name-wide too: a name
+hides when any project that redacts it chose ``hide_io``. A mode that cannot be
+read leaves the name masked.
 """
 
 from collections.abc import Iterable
@@ -47,6 +52,8 @@ _NULL_WORKSPACE_KEY = "null"
 # The workspace fields that decide which workspace is the active default one.
 _WORKSPACE_FLAGS = frozenset({"is_default", "is_active"})
 _INVALIDATION_CHUNK = 1000  # cache keys per delete_many call
+_HIDE_IO_MODE = "hide_io"
+_MASK_MODE = "mask_pii"
 
 
 class _NullWorkspace(Enum):
@@ -59,9 +66,33 @@ class _NullWorkspace(Enum):
 NULL_WORKSPACE: Final = _NullWorkspace.NULL
 
 
+class PIISettings(dict[str, bool]):
+    """project_name → pii_redaction_enabled, with the names that use ``hide_io``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hide_io: set[str] = set()
+
+
+def hides_io(settings: dict[str, bool], project_name: str | None) -> bool:
+    """Whether *project_name* is redacted by *settings* in the ``hide_io`` mode."""
+    return (
+        isinstance(settings, PIISettings)
+        and project_name is not None
+        and project_name in settings.hide_io
+        and bool(settings.get(project_name))
+    )
+
+
 def _cache_key(org_id: str, workspace: str, project_name: str) -> str:
     # The name goes last: it is the only part that can contain ":".
     return f"pii_redaction:v3:{org_id}:{workspace}:{project_name}"
+
+
+def _mode_cache_key(org_id: str, workspace: str, project_name: str) -> str:
+    # The mode of a redacted name, beside its v3 entry: that one stays a bool, as
+    # older workers read it as one during a rolling deploy.
+    return f"pii_redaction_mode:v1:{org_id}:{workspace}:{project_name}"
 
 
 def _typed_cache_key(
@@ -97,7 +128,7 @@ def _lookup(
     names: set[str],
     org_id: str,
     workspace_id: UUID | str | _NullWorkspace | None,
-) -> dict[str, bool]:
+) -> PIISettings:
     """Read the setting of each name in the batch's workspace, any trace type."""
     # Hidden simulation projects count too: every live project with the name.
     rows = Project.with_simulation.filter(
@@ -119,7 +150,8 @@ def _lookup(
         rows = rows.filter(workspace__is_default=True, workspace__is_active=True)
 
     # A successful lookup also resolves missing projects (redaction off).
-    resolved = dict.fromkeys(names, False)
+    resolved = PIISettings()
+    resolved.update(dict.fromkeys(names, False))
     for row in rows.values("name", "metadata"):
         name = row["name"]
         if name in resolved:
@@ -127,15 +159,25 @@ def _lookup(
             enabled = bool(metadata.get("pii_redaction_enabled", False))
             # Any project with the name that has redaction on redacts the name.
             resolved[name] = resolved[name] or enabled
+            if enabled and metadata.get("pii_redaction_mode") == _HIDE_IO_MODE:
+                resolved.hide_io.add(name)
     return resolved
+
+
+def _cache_setting(key: str, value: bool | str, ttl: int) -> None:
+    try:
+        cache.set(key, value, ttl)
+    except Exception:  # noqa: BLE001 - cache writes are best effort
+        logger.warning("pii_settings_cache_write_failed")
 
 
 def get_pii_settings_for_projects(
     projects: set[tuple[str, str | None]],
     org_id: str,
     workspace_id: UUID | str | _NullWorkspace | None = None,
-) -> dict[str, bool]:
-    """Return a mapping of project_name → pii_redaction_enabled.
+) -> PIISettings:
+    """Return a mapping of project_name → pii_redaction_enabled, whose
+    ``hide_io`` holds the names that use that mode (see ``hides_io``).
 
     *projects* holds the batch's (project_name, project_type) pairs and
     *workspace_id* its workspace (``None`` is the organization's default one,
@@ -150,36 +192,76 @@ def get_pii_settings_for_projects(
     workspace = _workspace_key(workspace_id)
     # The DB compares names as strings, so a non-string name must match as one too.
     names = {str(name) for name, _kind in projects}
-    settings: dict[str, bool] = {}
+    settings = PIISettings()
     uncached: set[str] = set()
+    # Redacted names whose mode is not cached, such as an older worker's entry.
+    modeless: set[str] = set()
 
     # 1. Check cache
     for name in names:
         cached = cache.get(_cache_key(org_id, workspace, name))
         if cached is not None:
             settings[name] = cached
+            if cached:
+                mode = cache.get(_mode_cache_key(org_id, workspace, name))
+                if mode is None:
+                    modeless.add(name)
+                elif mode == _HIDE_IO_MODE:
+                    settings.hide_io.add(name)
         else:
             uncached.add(name)
 
     # 2. Bulk DB lookup for cache misses
-    if uncached:
+    if uncached or modeless:
         try:
-            resolved = _lookup(uncached, org_id, workspace_id)
+            resolved = _lookup(uncached | modeless, org_id, workspace_id)
         except Exception:  # noqa: BLE001 - failure redacts this batch
             logger.warning("pii_settings_lookup_failed")
             # Redact unresolved projects for this batch only; retry lookup next time.
-            resolved = dict.fromkeys(uncached, True)
+            settings.update(dict.fromkeys(uncached, True))
         else:
             for name, enabled in resolved.items():
-                key = _cache_key(org_id, workspace, name)
-                ttl = _CACHE_TTL if enabled else _OFF_CACHE_TTL
-                try:
-                    cache.set(key, enabled, ttl)
-                except Exception:  # noqa: BLE001 - cache writes are best effort
-                    logger.warning("pii_settings_cache_write_failed")
-        settings.update(resolved)
+                if name in uncached:
+                    settings[name] = enabled
+                    ttl = _CACHE_TTL if enabled else _OFF_CACHE_TTL
+                    _cache_setting(_cache_key(org_id, workspace, name), enabled, ttl)
+                if enabled:
+                    # A name that only masks is re-read soon, for the reason a
+                    # name that is not redacted is (``_OFF_CACHE_TTL``).
+                    hides = name in resolved.hide_io
+                    mode = _HIDE_IO_MODE if hides else _MASK_MODE
+                    ttl = _CACHE_TTL if hides else _OFF_CACHE_TTL
+                    _cache_setting(_mode_cache_key(org_id, workspace, name), mode, ttl)
+            settings.hide_io |= resolved.hide_io
 
     return settings
+
+
+def project_ingest_hides_io(project: Project) -> bool:
+    """Whether what is stored in *project*, which redacts, hides its content.
+
+    True when the project's own mode is ``hide_io`` or, as redaction itself is
+    decided, when that of another redacting project with its name is. A mode that
+    cannot be read leaves the content masked.
+    """
+    try:
+        metadata = project.metadata
+        if (
+            isinstance(metadata, dict)
+            and metadata.get("pii_redaction_enabled")
+            and metadata.get("pii_redaction_mode") == _HIDE_IO_MODE
+        ):
+            return True
+        name = str(project.name)
+        settings = get_pii_settings_for_projects(
+            {(name, project.trace_type)},
+            str(project.organization_id),
+            project_workspace(project),
+        )
+    except Exception as exc:  # noqa: BLE001 - the caller still masks
+        logger.warning("pii_mode_lookup_failed", error_type=type(exc).__name__)
+        return False
+    return hides_io(settings, name)
 
 
 def _name_cache_keys(
@@ -195,9 +277,11 @@ def _name_cache_keys(
     keys = [
         _legacy_cache_key(org_id, project_name),
         _cache_key(org_id, _NULL_WORKSPACE_KEY, project_name),
+        _mode_cache_key(org_id, _NULL_WORKSPACE_KEY, project_name),
     ]
     for workspace in workspaces:
         keys.append(_cache_key(org_id, workspace, project_name))
+        keys.append(_mode_cache_key(org_id, workspace, project_name))
         for trace_type in _TRACE_TYPES:
             keys.append(_typed_cache_key(org_id, workspace, trace_type, project_name))
     return keys

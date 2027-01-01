@@ -4,7 +4,9 @@ These tests exercise the real internal HTTP endpoint and Streamable HTTP ASGI
 transport without ``pytest.mark.e2e`` so standard backend CI shards run them.
 """
 
+import time
 from contextlib import asynccontextmanager
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
@@ -15,7 +17,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from accounts.models.user import OrgApiKey
-from mcp_server import mcp_app
+from mcp_server import mcp_app, rate_limiter
+from mcp_server.constants import RATE_LIMITS
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
 
@@ -80,8 +83,9 @@ def quota_protocol_client(user, workspace, monkeypatch):
 
 @pytest.mark.django_db
 def test_internal_disabled_tool_preserves_shared_daily_quota(
-    auth_client, mcp_connection, other_workspace_member, seed_call_counts
+    auth_client, mcp_connection, other_workspace_member, seed_call_counts, monkeypatch
 ):
+    monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
     config = mcp_connection.tool_config
     config.enabled_groups = [g for g in config.enabled_groups if g != "datasets"]
     config.save(update_fields=["enabled_groups"])
@@ -109,8 +113,14 @@ def test_internal_disabled_tool_preserves_shared_daily_quota(
 
 @pytest.mark.django_db(transaction=True)
 async def test_streamable_disabled_tool_preserves_shared_daily_quota(
-    quota_protocol_client, user, workspace, other_workspace_member, seed_call_counts
+    quota_protocol_client,
+    user,
+    workspace,
+    other_workspace_member,
+    seed_call_counts,
+    monkeypatch,
 ):
+    monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
     async with quota_protocol_client() as client:
         first = await client.call_tool("list_datasets", {})
         assert not first.isError, first
@@ -165,15 +175,16 @@ def test_internal_daily_limit_distinguishes_enterprise_from_lower_tiers(
     _set_subscription(organization, plan=plan, legacy_tier=legacy_tier)
     _, day = seed_call_counts(daily_limit - 1)
 
-    admitted = _call_tool(auth_client, "whoami")
-    assert admitted.status_code == 200
-    assert admitted.json()["result"]["data"]["id"] == str(user.id)
-    assert cache.get(day) == daily_limit
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+        admitted = _call_tool(auth_client, "whoami")
+        assert admitted.status_code == 200
+        assert admitted.json()["result"]["data"]["id"] == str(user.id)
+        assert cache.get(day) == daily_limit
 
-    limited = _call_tool(auth_client, "whoami")
-    assert limited.status_code == 429
-    assert f"{daily_limit} calls/day" in limited.json()["error"]
-    assert cache.get(day) == daily_limit
+        limited = _call_tool(auth_client, "whoami")
+        assert limited.status_code == 429
+        assert f"{daily_limit} calls/day" in limited.json()["error"]
+        assert cache.get(day) == daily_limit
 
 
 @pytest.mark.requires_ee
@@ -202,16 +213,82 @@ async def test_streamable_daily_limit_distinguishes_enterprise_from_lower_tiers(
     )
     _, day = seed_call_counts(daily_limit - 1)
 
-    async with quota_protocol_client() as client:
-        admitted = await client.call_tool("whoami", {})
-        assert not admitted.isError, admitted
-        assert admitted.structuredContent["id"] == str(user.id)
-        assert cache.get(day) == daily_limit
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+        async with quota_protocol_client() as client:
+            admitted = await client.call_tool("whoami", {})
+            assert not admitted.isError, admitted
+            assert admitted.structuredContent["id"] == str(user.id)
+            assert cache.get(day) == daily_limit
 
-        limited = await client.call_tool("whoami", {})
-        assert limited.isError
-        assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
-        assert (
-            f"{daily_limit} calls/day" in limited.structuredContent["error"]["message"]
+            limited = await client.call_tool("whoami", {})
+            assert limited.isError
+            assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
+            assert (
+                f"{daily_limit} calls/day"
+                in limited.structuredContent["error"]["message"]
+            )
+            assert cache.get(day) == daily_limit
+
+
+@pytest.mark.django_db
+def test_self_hosted_internal_transport_allows_calls_beyond_free_caps(
+    auth_client, seed_call_counts, user
+):
+    assert rate_limiter._plan_rate_limit_applies() is False
+    minute_key, day_key = seed_call_counts(RATE_LIMITS["free"]["per_day"])
+    now = time.time()
+    cache.set(
+        minute_key,
+        [now - i * 0.1 for i in range(RATE_LIMITS["free"]["per_minute"])],
+        timeout=120,
+    )
+
+    for _ in range(2):
+        response = _call_tool(auth_client, "whoami")
+        assert response.status_code == 200
+        assert response.json()["result"]["data"]["id"] == str(user.id)
+    assert cache.get(day_key) == RATE_LIMITS["free"]["per_day"]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_self_hosted_streamable_transport_allows_calls_beyond_free_caps(
+    quota_protocol_client, seed_call_counts, user
+):
+    assert rate_limiter._plan_rate_limit_applies() is False
+    minute_key, day_key = seed_call_counts(RATE_LIMITS["free"]["per_day"])
+    now = time.time()
+    cache.set(
+        minute_key,
+        [now - i * 0.1 for i in range(RATE_LIMITS["free"]["per_minute"])],
+        timeout=120,
+    )
+
+    async with quota_protocol_client() as client:
+        for _ in range(2):
+            result = await client.call_tool("whoami", {})
+            assert not result.isError, result
+            assert result.structuredContent["id"] == str(user.id)
+    assert cache.get(day_key) == RATE_LIMITS["free"]["per_day"]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_cloud_internal_transport_enforces_free_minute_and_day_caps(
+    auth_client, seed_call_counts
+):
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+        minute_key, _ = seed_call_counts(0)
+        now = time.time()
+        cache.set(
+            minute_key,
+            [now - i * 0.1 for i in range(RATE_LIMITS["free"]["per_minute"])],
+            timeout=120,
         )
-        assert cache.get(day) == daily_limit
+        minute_limited = _call_tool(auth_client, "whoami")
+        assert minute_limited.status_code == 429
+        assert "200 calls/minute" in minute_limited.json()["error"]
+
+        seed_call_counts(RATE_LIMITS["free"]["per_day"])
+        day_limited = _call_tool(auth_client, "whoami")
+        assert day_limited.status_code == 429
+        assert "5000 calls/day" in day_limited.json()["error"]

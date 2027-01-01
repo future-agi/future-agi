@@ -487,6 +487,14 @@ backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
 {{- else if hasKey ($v.config.extraEnv | default dict) $attachments -}}
 {{- $_ := set $plain $attachments (get $v.config.extraEnv $attachments | toString) -}}
 {{- end -}}
+{{- /* Cloud deployment region: the collector follows config.extraEnv so Cloud
+Helm installs enable Cloud free-tier hard caps on fi-collector automatically;
+fiCollector.extraEnv still wins, and self-hosted installs emit nothing. */ -}}
+{{- if not (hasKey $overrides "CLOUD_DEPLOYMENT") -}}
+{{- with (get ($v.config.extraEnv | default dict) "CLOUD_DEPLOYMENT") -}}
+{{- $_ := set $plain "CLOUD_DEPLOYMENT" (toString .) -}}
+{{- end -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
