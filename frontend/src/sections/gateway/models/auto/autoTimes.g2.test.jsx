@@ -1,7 +1,16 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { decisionColumns } from "./decisionColumns";
+
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => vi.useRealTimers());
 
 // A decision's time is an event: the ruled absolute format, in a <time>.
 describe("auto routing decision time (G2)", () => {

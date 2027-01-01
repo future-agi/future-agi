@@ -46,11 +46,16 @@ const blockedStorage = () => ({
   },
 });
 
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   vi.stubGlobal("sessionStorage", memoryStorage());
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
