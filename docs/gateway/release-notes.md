@@ -10,16 +10,25 @@ no test is not listed here as a feature.
 ### Async jobs in Redis keep their fallback settings and large answers
 
 - A job that waits in Redis runs with the fallback settings of its request.
-- The answer of a job with a large request is kept. Before, a request and an answer that
-  were over the size limit together ended the job as `job_interrupted`.
-- An answer that is over the limit alone ends the job with the error `result_too_large`
-  (507).
+- The record of a job that ended no longer has the request. When it is still over the size limit,
+  the routing options and the metadata are left out, too, before the answer is. Before, a large
+  request could end a job as `job_interrupted` although its answer had come.
+- The size limit is on the whole record as it is stored, in JSON. When a job's answer does not fit,
+  the job fails. `GET /v1/async/{job_id}` still answers HTTP 200, with `"status": "failed"`. The job's
+  `error` has `Status` 507 and `Code` `result_too_large`.
+- A provider's error that does not fit is made shorter and keeps its status and code.
+- The log tells how a job was saved. It no longer says `async job completed` for one that was not.
 
-**Who notices:** callers of async chat on a gateway with Redis. **What to do:** after
-`result_too_large`, ask for a shorter answer, or send the request without async.
+**Who notices:** callers of async chat on a gateway with Redis. **What to do:** read the `error` of a
+failed job, not only the HTTP status. After `result_too_large`, ask for a shorter answer, or send the
+request without async.
 
 Proof: `TestStoredJobKeepsTheFallbackPolicy`, `TestAFallbackPolicyIsAJobRoutingOption`,
-`TestRedisWorkerRunsWithTheFallbackPolicy`, `TestRedisWorkerKeepsTheAnswerOfALargeRequest`.
+`TestRedisWorkerRunsWithTheFallbackPolicy`, `TestRedisWorkerKeepsTheAnswerOfALargeRequest`,
+`TestAnAnswerTakesTheRoomOfWhatTheRunNeeded`, `TestARecordWithRoomKeepsItsMetadata`,
+`TestAnOversizedProviderErrorKeepsItsStatusAndCode`,
+`TestTheLogSaysHowTheJobWasSaved`, `TestAnInterruptedJobNearTheLimitEnds`,
+`TestAsyncResultTooLargeIsAFailedJobInA200`.
 
 ### The gateway keeps the last token counts of a stream
 

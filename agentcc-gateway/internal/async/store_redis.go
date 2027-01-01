@@ -144,6 +144,15 @@ func encodeStoredJob(j *Job) ([]byte, error) {
 	return json.Marshal(rec)
 }
 
+// endedJob is j, which has ended, without what its run needed: the request, its options and
+// the metadata. Whose job it is, its times and its result stay, which is all that
+// ToResponse reads.
+func endedJob(j *Job) *Job {
+	ended := *j
+	ended.Request, ended.Metadata, ended.CallerMetadataKeys, ended.Routing = nil, nil, nil, nil
+	return &ended
+}
+
 // storedRouting returns r, decoded from a record, with its unset raw JSON fields
 // nil. Such a field is encoded as null and decodes to the bytes "null", which
 // readers would take for a value the caller sent.
@@ -779,7 +788,7 @@ func (b *redisBackend) reapExpiredLeases(now time.Time) (int, error) {
 		}
 		job.ExpiresAt = completedAt.Add(ttl)
 
-		payload, err := encodeStoredJob(job)
+		payload, err := encodeStoredJob(endedJob(job))
 		if err != nil || len(payload) > b.payloadLimit() {
 			continue
 		}
