@@ -82,12 +82,18 @@ export function getPromptTemplateId(obj) {
   return obj?.prompt_template_id || obj?.promptTemplateId;
 }
 
-// The whole text of a column without content: nothing, `null`, an empty list,
-// or a placeholder such as `[redacted]` or `[REDACTED: could not be scanned]`.
+// The whole text of a present column without content: `null`, an empty list, or
+// a placeholder such as `[redacted]` or `[REDACTED: could not be scanned]`.
 const NO_CONTENT_TEXT =
-  /^(?:null|\[\s*\]|\[redacted(?::[^\]]*)?\]|<redacted>)?$/i;
+  /^(?:null|\[\s*\]|\[redacted(?::[^\]]*)?\]|<redacted>)$/i;
 
-// A present column that is null, empty or redacted. An absent one is undefined.
+// An unset column is stored as empty text, so blank text is absent too.
+function isAbsent(column) {
+  if (typeof column === "string") return column.trim() === "";
+  return column === undefined;
+}
+
+// A present column that is null, an empty list or redacted.
 function hasNoContent(column) {
   if (typeof column === "string") return NO_CONTENT_TEXT.test(column.trim());
   return column === null || (Array.isArray(column) && column.length === 0);
@@ -105,12 +111,12 @@ export function getLlmData(flatResponse = {}, type = "input") {
 
   // A present column is authoritative: the unindexed native attributes are only
   // read when it is absent, and one without content reads no attribute at all.
-  // The flattened attributes still give the messages of any other column.
+  // The flattened attributes still give the messages of any other column, and
+  // of an absent one without native attributes.
   const column = flatResponse[type];
-  const nativeMessages =
-    column !== undefined
-      ? parseNativeGenAIMessages(column)
-      : nativeAttributeMessages(attributes, type);
+  const nativeMessages = isAbsent(column)
+    ? nativeAttributeMessages(attributes, type)
+    : parseNativeGenAIMessages(column);
   const message =
     nativeMessages.length || hasNoContent(column)
       ? nativeMessages
