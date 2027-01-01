@@ -211,6 +211,8 @@ type piiOutcome struct {
 	// saved, when set, receives the pricing names of the walked spans before
 	// the walk. It belongs to the request, not to this attempt.
 	saved *pricingname.SavedNames
+	// hideIO holds the redacting projects whose mode is hide_io.
+	hideIO map[string]bool
 }
 
 func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
@@ -274,6 +276,12 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 			walk = true
 		case piiRedact:
 			walk = true
+			if readings[id].HideIO {
+				if out.hideIO == nil {
+					out.hideIO = make(map[string]bool)
+				}
+				out.hideIO[id] = true
+			}
 		case piiGracePass:
 			out.project(id).GracePasses++
 		}
@@ -374,6 +382,9 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		c := caches[id]
 		if c == nil {
 			c = piiscrub.NewProjectCacheWithPhoneMatcher(budget, id, s.pii.cfg.IDKeys, s.pii.cfg.PhoneMatcher)
+			if out.hideIO[id] {
+				c.HideIO()
+			}
 			caches[id] = c
 		}
 		st, err := walk(resources.At(i), c)

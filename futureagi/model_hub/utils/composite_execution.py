@@ -16,11 +16,13 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from evaluations.engine.instance import resolve_pass_threshold
 from evaluations.usage_step import UsageStep, log_unreadable_step
-from model_hub.models.choices import ModelChoices
+from model_hub.models.choices import ModelChoices, OwnerChoices
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from model_hub.types import CompositeChildResult
+from model_hub.utils.code_eval_signature import inputs_left_unmapped
 from model_hub.utils.composite_aggregation import (
     aggregate_error_localizers,
     aggregate_scores,
@@ -106,6 +108,30 @@ class CompositeRunOutcome:
     error_localizer_results: dict | None
     log_id: str | None = field(default=None)
     jury_report: dict | None = field(default=None)
+
+
+def incomplete_composite_reason(
+    parent: EvalTemplate, outcome: CompositeRunOutcome
+) -> str | None:
+    """Why ``outcome`` is not a result of the whole composite, or None.
+
+    An aggregated composite with a failed child has only a score of its other
+    children, so callers record an error, not that score. A jury settles a
+    missing judge itself, and with aggregation off each child stands alone.
+    """
+    if not parent.aggregation_enabled or (parent.config or {}).get("jury"):
+        return None
+    failed = [cr for cr in outcome.child_results if cr.status == "failed"]
+    if not failed:
+        return None
+    # A failed child holds only fixed texts, never a provider's reply.
+    reasons = "; ".join(
+        f"{cr.child_name}: {cr.reason or cr.error or 'unknown error'}" for cr in failed
+    )
+    return (
+        f"{len(failed)} of {len(outcome.child_results)} child evaluations failed. "
+        f"{reasons}"
+    )
 
 
 def resolve_child_weights(
@@ -262,6 +288,42 @@ def _run_child(run_eval_func, config, mapping, template, org, **kwargs) -> Any:
     return result
 
 
+def _require_code_child_input(
+    child_template: EvalTemplate,
+    runtime_config: dict[str, Any],
+    mapping: dict[str, Any],
+    config: dict[str, Any],
+) -> None:
+    """Refuse a user's code child whose inputs the composite's mapping leaves out.
+
+    The child would run on empty values and still return a verdict. Its
+    template declares no required keys, so nothing earlier can notice.
+    """
+    child_config = getattr(child_template, "config", None)
+    if (
+        not isinstance(child_config, dict)
+        or child_config.get("eval_type_id") != "CustomCodeEval"
+        or getattr(child_template, "owner", None) == OwnerChoices.SYSTEM.value
+    ):
+        return
+    params = runtime_config.get("params")
+    provided = {*(mapping or {}), *(params if isinstance(params, dict) else {})}
+    if not mapping:
+        # run_eval_func then reads the inputs from the caller's flat config,
+        # where "output" is the output type.
+        provided.update(key for key in config if key != "output")
+    unmapped = inputs_left_unmapped(
+        runtime_config.get("code") or child_config.get("code"),
+        runtime_config.get("language") or child_config.get("language"),
+        provided,
+    )
+    if unmapped:
+        raise EvalConfigError(
+            "This evaluation is missing input. Map each of these variables: "
+            f"{', '.join(unmapped)}."
+        )
+
+
 def _execute_child(
     *,
     child_template: EvalTemplate,
@@ -295,6 +357,7 @@ def _execute_child(
         runtime_config, effective_model = resolve_child_binding(
             link, config, model, child_template=child_template
         )
+        _require_code_child_input(child_template, runtime_config, mapping, config)
         effective_error_localizer = bool(
             error_localizer
             or (
@@ -486,9 +549,11 @@ def _log_composite_usage(
                 exc_info=True,
             )
 
+        # A partial score is no result of an aggregated composite.
+        incomplete = parent.aggregation_enabled and failed > 0
         status = (
             APICallStatusChoices.SUCCESS.value
-            if completed > 0
+            if completed > 0 and not incomplete
             else APICallStatusChoices.ERROR.value
         )
 
@@ -553,7 +618,8 @@ def execute_composite_children_sync(
     - Aggregate only when `parent.aggregation_enabled`; otherwise return
       raw child results with a null aggregate. The per-child summary is
       built either way.
-    - Defer pass/fail until a numeric aggregate is actually available.
+    - Defer pass/fail until a numeric aggregate is actually available, and
+      never pass when a child failed: the score covers only the others.
 
     The caller is responsible for:
     - Filtering / validating children against `composite_child_axis` if the
@@ -673,6 +739,8 @@ def execute_composite_children_sync(
                 parent.pass_threshold if parent.pass_threshold is not None else 0.5
             )
             aggregate_pass = determine_pass_fail(aggregate_score, parent_threshold)
+            if any(cr.status == "failed" for cr in child_results):
+                aggregate_pass = False
 
     # Built in both modes: with aggregation off there is no aggregate, and
     # every caller (tracer span/trace/session, dataset cell, external eval)

@@ -53,6 +53,7 @@ from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.utils.composite_execution import (
     CompositeRunOutcome,
     execute_composite_children_sync,
+    incomplete_composite_reason,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from tfc.utils.safe_traceback import sanitized_exception_traceback
@@ -403,18 +404,24 @@ class CompositeEvaluationRunner:
         reason cell in lockstep prevents the UI from leaving a loading
         skeleton next to a finished composite.
         """
-        if self.template.aggregation_enabled and outcome.aggregate_score is not None:
-            cell_value: str = f"{outcome.aggregate_score:.4f}"
+        assert self.template is not None
+        value_infos = self.value_infos(outcome)
+        incomplete = incomplete_composite_reason(self.template, outcome)
+        if incomplete is not None:
+            # A child failed: the score of the others is not this row's result.
+            cell_value: str = CellStatus.ERROR.value
+            cell_status = CellStatus.ERROR.value
+            value_infos["reason"] = incomplete
+        elif self.template.aggregation_enabled and outcome.aggregate_score is not None:
+            cell_value = f"{outcome.aggregate_score:.4f}"
             cell_status = CellStatus.PASS.value
         else:
-            # Aggregation off (or all children failed) — store the summary
+            # Aggregation off (or no child was scored) — store the summary
             # string. Pass/fail is surfaced in value_infos for the UI; the
             # Cell model only has pass/running/error, so the cell itself
             # is marked PASS once the run finishes cleanly.
             cell_value = outcome.summary or ""
             cell_status = CellStatus.PASS.value
-
-        value_infos = self.value_infos(outcome)
 
         Cell.objects.update_or_create(
             dataset=self.dataset,
@@ -448,13 +455,13 @@ class CompositeEvaluationRunner:
 
         reason_text = self.reason_text(outcome)
 
-        # If every child errored, mark the reason cell ERROR so the UI can
-        # style it consistently with the children's error cells. Otherwise
+        # If every child errored, or one did and the row has no result, mark the
+        # reason cell ERROR so the UI can style it consistently. Otherwise
         # the composite produced usable output (even if NaN aggregate), so
         # PASS is the right terminal state.
         reason_status = (
             CellStatus.ERROR.value
-            if self.all_children_failed(outcome)
+            if incomplete is not None or self.all_children_failed(outcome)
             else CellStatus.PASS.value
         )
 
@@ -481,13 +488,18 @@ class CompositeEvaluationRunner:
         linkage for drill-down.
         """
         user = self.user_eval_metric.user
+        assert self.template is not None
+        incomplete = incomplete_composite_reason(self.template, outcome)
 
         parent_row = Evaluation.objects.create(
             user=user,
             organization=self.organization,
             workspace=self.workspace,
             eval_template=self.template,
-            status=StatusChoices.COMPLETED,
+            status=(
+                StatusChoices.COMPLETED if incomplete is None else StatusChoices.FAILED
+            ),
+            error_message=incomplete,
             input_data={"row_id": str(row.id)},
             eval_config={
                 # The dataset jury report finds a run's rows by this key.
