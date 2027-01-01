@@ -14,6 +14,7 @@ from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT_REASON,
     _credential_plan,
     classify_oauth_readiness,
+    classify_one_click_mode,
     enrich_app_one_click,
     is_rest_provider,
     search_and_paginate_catalog,
@@ -503,3 +504,55 @@ def test_lane_k_declared_rest_oauth_pilots_are_byo_ready_and_platform_one_click(
         provider = next(p for p in app["providers"] if p["id"] == "futureagi-rest")
         assert provider["connect"]["one_click_ready"] is True, app_id
         assert classify_oauth_readiness(provider) == "ready", app_id
+
+
+def test_flagship_platform_oauth_readiness_with_and_without_clients(monkeypatch):
+    _clear_platform_oauth_env(monkeypatch)
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    groups = {"youtube": "google", "linkedin": "linkedin", "spotify": "spotify"}
+    for app_id, group in groups.items():
+        provider = next(
+            p for p in by_id[app_id]["providers"] if p.get("id") == "futureagi-rest"
+        )
+        assert (
+            classify_one_click_mode(
+                app_id,
+                provider,
+                rest_runtime_configured=True,
+                upstream_oauth=True,
+                k2_apps=True,
+                clients={},
+            )
+            is None
+        )
+        installed = {
+            group: connector_oauth_readiness.PlatformOAuthClient(
+                group=group,
+                client_id=f"{group}-platform-id",
+                client_secret=f"{group}-platform-secret",
+            )
+        }
+        assert (
+            classify_one_click_mode(
+                app_id,
+                provider,
+                rest_runtime_configured=True,
+                upstream_oauth=True,
+                k2_apps=True,
+                clients=installed,
+            )
+            == "oauth_platform"
+        )
+
+
+def test_flagship_pilot_records_keep_platform_admission_and_pkce_contract(monkeypatch):
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    expected = {"youtube": True, "linkedin": False, "spotify": True}
+    for app_id, pkce in expected.items():
+        provider = next(
+            p for p in by_id[app_id]["providers"] if p.get("id") == "futureagi-rest"
+        )
+        assert connector_k2.pilot({}, provider=provider).pkce is pkce
+        assert connector_k2.gateway_admits(provider)

@@ -17,7 +17,7 @@ const STEPS: SetupStep[] = [
   },
   {
     title: "2. Or install the Future AGI CLI",
-    body: "Or run it without installing: put npx @future-agi/cli in place of fagi.",
+    body: "Or run it without installing: put npx -p @future-agi/cli fagi in place of fagi.",
     code: "npm install -g @future-agi/cli",
   },
   {

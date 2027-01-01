@@ -179,6 +179,22 @@ def _detail_tables(ch_client, monkeypatch, *, legacy_evals=False):
         ) ENGINE = MergeTree ORDER BY (id, _peerdb_version)
         """
     )
+    # Voice content replay joins the v2 traces table for ingested tags. Keep
+    # this integration schema self-contained without leaking a cut-down table.
+    created_traces = ch_client.execute("EXISTS TABLE traces") == [(0,)]
+    if created_traces:
+        ch_client.execute(
+            """
+            CREATE TABLE IF NOT EXISTS traces (
+                id UUID,
+                project_id UUID,
+                tags String DEFAULT '[]',
+                is_deleted UInt8 DEFAULT 0,
+                _version UInt64
+            ) ENGINE = ReplacingMergeTree(_version, is_deleted)
+            ORDER BY (project_id, id)
+            """
+        )
     monkeypatch.setattr(TraceDetailReadBuilder, "TABLE", spans)
     monkeypatch.setattr(TraceDetailReadBuilder, "SCORE_TABLE", scores)
     try:
@@ -189,6 +205,8 @@ def _detail_tables(ch_client, monkeypatch, *, legacy_evals=False):
         ch_client.execute(f"DROP TABLE {spans}")
         ch_client.execute(f"DROP TABLE {evals}")
         ch_client.execute(f"DROP TABLE {scores}")
+        if created_traces:
+            ch_client.execute("DROP TABLE IF EXISTS traces")
 
 
 @pytest.fixture()
@@ -339,6 +357,11 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
 ):
     project = "00000000-0000-4000-8000-000000000001"
     other = "00000000-0000-4000-8000-000000000002"
+    trace_a = "00000000-0000-4000-8000-0000000000a1"
+    trace_b = "00000000-0000-4000-8000-0000000000b1"
+    trace_deleted = "00000000-0000-4000-8000-0000000000d1"
+    trace_miss = "00000000-0000-4000-8000-0000000000e1"
+    trace_foreign = "00000000-0000-4000-8000-0000000000f1"
     start = datetime(2026, 7, 30, 10, 0)
     a_time = start.replace(microsecond=123456)
     b_time = (start + timedelta(seconds=1)).replace(microsecond=654321)
@@ -346,7 +369,7 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
     rows = [
         _span_row(
             project_id=project,
-            trace_id="trace-a",
+            trace_id=trace_a,
             span_id="shared-root",
             started_at=a_time,
             input_value="a-old",
@@ -354,7 +377,7 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
         ),
         _span_row(
             project_id=project,
-            trace_id="trace-a",
+            trace_id=trace_a,
             span_id="shared-root",
             started_at=a_time,
             version=2,
@@ -363,7 +386,7 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
         ),
         _span_row(
             project_id=project,
-            trace_id="trace-b",
+            trace_id=trace_b,
             span_id="shared-root",
             started_at=b_time,
             input_value="b",
@@ -371,13 +394,13 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
         ),
         _span_row(
             project_id=project,
-            trace_id="trace-deleted",
+            trace_id=trace_deleted,
             span_id="deleted-root",
             started_at=deleted_time,
         ),
         _span_row(
             project_id=project,
-            trace_id="trace-deleted",
+            trace_id=trace_deleted,
             span_id="deleted-root",
             started_at=deleted_time,
             version=2,
@@ -385,14 +408,14 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
         ),
         _span_row(
             project_id=project,
-            trace_id="trace-miss",
+            trace_id=trace_miss,
             span_id="miss-root",
             started_at=start + timedelta(seconds=3),
             final_status="Approved",
         ),
         _span_row(
             project_id=other,
-            trace_id="foreign",
+            trace_id=trace_foreign,
             span_id="shared-root",
             started_at=start + timedelta(seconds=4),
         ),
@@ -421,13 +444,13 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
         deadline_ms=5000,
     )
     assert page.complete is True
-    assert [row["trace_id"] for row in page.rows] == ["trace-a"]
+    assert [row["trace_id"] for row in page.rows] == [trace_a]
     selected = page.rows[0]
     expected_rows = [
         selected,
         {
             "project_id": project,
-            "trace_id": "trace-b",
+            "trace_id": trace_b,
             "root_span_id": "shared-root",
             "start_time": b_time,
             "_root_observation_type": "conversation",
@@ -440,7 +463,7 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
     epoch = datetime(1970, 1, 1)
     assert root_identities[0] == (
         project,
-        "trace-a",
+        trace_a,
         "shared-root",
         (a_time - epoch) // timedelta(microseconds=1),
         "conversation",
@@ -468,8 +491,8 @@ def test_voice_page_n_and_content_use_physical_latest_identity(
         (row["trace_id"], row["span_id"], row["attrs_string"]["raw_log"])
         for row in content
     } == {
-        ("trace-a", "shared-root", '{"call":"a-latest"}'),
-        ("trace-b", "shared-root", '{"call":"b"}'),
+        (trace_a, "shared-root", '{"call":"a-latest"}'),
+        (trace_b, "shared-root", '{"call":"b"}'),
     }
 
 

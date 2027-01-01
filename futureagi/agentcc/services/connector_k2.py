@@ -53,6 +53,7 @@ class Pilot:
     revocation_url: str
     scopes: tuple[str, ...]
     authorize_params: tuple[tuple[str, str], ...]
+    pkce: bool = True
 
 
 def _allow_insecure_runtime_url() -> bool:
@@ -270,6 +271,9 @@ def pilot(
     client_group = group if isinstance(group, str) and group else app_id
     if clients.is_excluded_oauth_name(client_group):
         return None
+    pkce = oauth2.get("pkce", True)
+    if type(pkce) is not bool:
+        return None
     return Pilot(
         app_id=app_id,
         client_group=client_group,
@@ -279,6 +283,7 @@ def pilot(
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes_list),
         authorize_params=params,
+        pkce=pkce,
     )
 
 
@@ -332,6 +337,7 @@ PILOT_GROUPS = {
     "google-forms": "google",
     "gcp-gcs": "google",
     "gcp-pubsub": "google",
+    "youtube": "google",
     "microsoft_teams": "microsoft",
     "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
@@ -359,10 +365,12 @@ PROVIDER_ID = "futureagi-rest"
 # internal/mcp/vendors/served_set.go) and refuses any other.
 DECLARED_PILOTS = {
     "discord": "oauth",
+    "linkedin": "futureagi-rest",
     "outreach": "futureagi-rest",
     "quickbooks": "futureagi-rest",
     "reddit": "futureagi-rest",
     "salesloft": "futureagi-rest",
+    "spotify": "futureagi-rest",
     "zoho-crm": "futureagi-rest",
     "zoho-desk": "futureagi-rest",
 }
@@ -617,5 +625,6 @@ def sign_in(org, server_id: str, entry):
         resource="",
         scopes=declared.scopes,
         authorize_params=declared.authorize_params,
+        pkce=getattr(declared, "pkce", True),
     )
     return found, chosen

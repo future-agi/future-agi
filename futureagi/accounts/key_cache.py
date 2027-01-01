@@ -265,6 +265,24 @@ def revoke_keys_on_commit(queryset: Any, *, disable: bool) -> int:
     return updated
 
 
+def disable_member_org_keys_on_commit(user_id: Any, organization: Any) -> int:
+    """Disable all non-system API keys held or minted by ``user_id`` in
+    ``organization`` and evict them from collector caches once the current
+    transaction commits. Returns the number of keys disabled."""
+    from django.db.models import Q
+
+    from accounts.models.user import OrgApiKey
+
+    organization_id = getattr(organization, "pk", organization)
+    return revoke_keys_on_commit(
+        OrgApiKey.no_workspace_objects.filter(
+            Q(user_id=user_id) | Q(minted_by_id=user_id),
+            organization_id=organization_id,
+        ).exclude(type="system"),
+        disable=True,
+    )
+
+
 def schedule_deleted_user_key_revocations(
     user_id: Any, *, using: str = "default"
 ) -> None:

@@ -184,3 +184,60 @@ func TestLaneKDeclaredOAuthPilotAdmission(t *testing.T) {
 		})
 	}
 }
+
+// TestFlagshipOAuthAdmission pins the three flagship records to the same
+// catalog-backed admission path used by quick-connect.
+func TestFlagshipOAuthAdmission(t *testing.T) {
+	var bundle struct {
+		Providers []json.RawMessage
+	}
+	if err := json.Unmarshal(connectors.BundleJSON(), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	const runtime = "https://runtime.example.test"
+	for _, appID := range []string{"youtube", "linkedin", "spotify"} {
+		t.Run(appID, func(t *testing.T) {
+			app := &manifest.App{ID: appID}
+			for _, raw := range bundle.Providers {
+				var head struct{ App, ID string }
+				if json.Unmarshal(raw, &head) != nil || head.App != appID || head.ID != "futureagi-rest" {
+					continue
+				}
+				p := &manifest.Provider{}
+				if err := json.Unmarshal(raw, p); err != nil {
+					t.Fatal(err)
+				}
+				app.Providers = append(app.Providers, p)
+			}
+			p := app.Provider("futureagi-rest")
+			if p == nil {
+				t.Fatal("missing flagship REST provider")
+			}
+			if k2ClientSource(p) != "org+platform" || !connectionEnabled(p) {
+				t.Fatalf("provider is not platform-enabled: source=%q enablement=%v", k2ClientSource(p), p.XGateway)
+			}
+			if appID == "youtube" {
+				if !googleProvider(p) || !p.Auth.OAuth2.PKCE {
+					t.Fatal("YouTube must remain a PKCE Google provider")
+				}
+			} else if !declaredOAuthProvider(p) {
+				t.Fatal("flagship provider is not admitted as a declared OAuth provider")
+			} else if appID == "linkedin" && p.Auth.OAuth2.PKCE {
+				t.Fatal("LinkedIn's confidential token endpoint requires pkce=false")
+			} else if appID == "spotify" && !p.Auth.OAuth2.PKCE {
+				t.Fatal("Spotify must remain a PKCE provider")
+			}
+			gate, err := NewClientAdmission(&manifest.Catalog{Apps: []*manifest.App{app}}, runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := gate.AdmitClient(mcp.ClientAdmissionRequest{
+				OrgID: "org-a", CatalogRef: appID + "/futureagi-rest@" + p.Version,
+				URL: runtime + "/" + appID + "/mcp", CredentialMode: "per_user",
+			})
+			if got.Denial != nil {
+				t.Fatalf("platform-enabled flagship was refused: %+v", got.Denial)
+			}
+		})
+	}
+}

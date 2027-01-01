@@ -235,13 +235,7 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 			"mode": s.CredentialMode, "id": s.Credential.CredentialID, "state": s.CredentialState,
 			"header": s.Credential.Header, "secret": secretVersion(s.Credential.Secret, s.Credential.Header),
 		},
-		"legacy_auth":     legacyAuthVersion(s.Auth),
-		"timeout_ms":      s.TimeoutMs,
-		"forward_headers": s.ForwardHeaders,
-		"propagate_depth": s.PropagateDepth,
-	}
-	if s.TimeoutSet {
-		fp["timeout_set"] = true
+		"legacy_auth": legacyAuthVersion(s.Auth),
 	}
 	if s.Credential.ExpiresAt != "" {
 		fp["credential_expiry"] = s.Credential.ExpiresAt
@@ -342,13 +336,10 @@ func staticSpecs(m config.MCPConfig, redactor *privacy.Redactor) (map[string]spe
 			credentialRequired: sc.Auth.Type != "" && sc.Auth.Type != "none",
 			fp: fingerprint(map[string]any{
 				"url": sc.URL, "command": sc.Command, "args": sc.Args, "transport": transport, "era": era,
-				"auth":            legacyAuthVersion(&tenant.MCPAuthOrgConfig{Type: sc.Auth.Type, Token: sc.Auth.Token, Header: sc.Auth.Header, Key: sc.Auth.Key}),
-				"env":             envVersion(sc.Env),
-				"env_from_host":   sc.EnvFromHost,
-				"timeout_ms":      sc.TimeoutMS,
-				"forward_headers": sc.ForwardHeaders,
-				"propagate_depth": sc.PropagateDepth,
-				"stdio":           []any{m.Stdio.Enabled, m.Stdio.Launcher, m.Stdio.BaseEnv, m.Stdio.Grace, m.Stdio.MaxMessageBytes, m.Stdio.StderrMaxLineBytes},
+				"auth":          legacyAuthVersion(&tenant.MCPAuthOrgConfig{Type: sc.Auth.Type, Token: sc.Auth.Token, Header: sc.Auth.Header, Key: sc.Auth.Key}),
+				"env":           envVersion(sc.Env),
+				"env_from_host": sc.EnvFromHost,
+				"stdio":         []any{m.Stdio.Enabled, m.Stdio.Launcher, m.Stdio.BaseEnv, m.Stdio.Grace, m.Stdio.MaxMessageBytes, m.Stdio.StderrMaxLineBytes},
 			}),
 		}
 	}

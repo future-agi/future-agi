@@ -70,6 +70,7 @@ CLEANUP_MARKER = "experiment-child-failure-cleanup-v1"
 NATIVE_ADMISSION_MARKER = "native-admission-ack-v1"
 AGENT_ROW_SETTLEMENT_MARKER = "agent-row-settlement-v1"
 AGENT_ROW_BATCHING_MARKER = "agent-experiment-row-batching-v1"
+COMPLETE_CONTROL_NO_LATE_STOP_MARKER = "complete-control-no-late-stop-v1"
 FAILED_ROW = "row-1"
 V1_ROWS = ["r-0", "r-1", "r-2"]
 V2_ROWS = ["row-0", "row-1", "row-2", "row-3"]
@@ -1970,3 +1971,223 @@ async def test_agent_batched_continue_as_new_history_replays(
     for history in (first_history, last_history):
         replay = await _replay(wf.ProcessAgentWorkflow, history)
         assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_experiment_v2_late_stop_during_final_batch_completes_and_allows_rerun(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    """A stop signal arriving during the final batch must let the child and
+    parent experiment workflows complete and close without waiting for resume,
+    so an immediate re-run on the same experiment workflow ID succeeds."""
+    admitted_rows = ["row-a", "row-b"]
+    native_runs = _plan_native_runs()
+    parent_workflow_id = "experiment-late-stop-rerun"
+    bound_child: dict[str, str] = {}
+    persisted_phases: list[str] = []
+    dispatched_rows: list[str] = []
+    row_b_started = asyncio.Event()
+    release_row_b = asyncio.Event()
+    gate_final_batch = True
+
+    @activity.defn(name="bind_experiment_run_activity")
+    async def record_bind(arg: dict[str, Any]) -> dict[str, Any]:
+        bound_child["workflow_id"] = arg["workflow_id"]
+        bound_child["workflow_run_id"] = arg["workflow_run_id"]
+        return {"status": "BOUND"}
+
+    @activity.defn(name="process_row_activity")
+    async def gated_process_row(arg: dict[str, Any]) -> dict[str, Any]:
+        dispatched_rows.append(arg["row_id"])
+        if gate_final_batch and arg["row_id"] == "row-b":
+            row_b_started.set()
+            await asyncio.wait_for(release_row_b.wait(), timeout=15)
+        return {
+            "row_id": arg["row_id"],
+            "column_id": arg["column_id"],
+            "status": "COMPLETED",
+        }
+
+    @activity.defn(name="persist_experiment_run_state_activity")
+    async def record_persist_state(arg: dict[str, Any]) -> dict[str, Any]:
+        persisted_phases.append(arg["phase"])
+        return {"status": "OK"}
+
+    activities: list[Callable[..., Awaitable[Any]]] = [
+        _cleanup(fails=False),
+        _reply(
+            "setup_experiment_activity",
+            status="READY",
+            dataset_id="ds-1",
+            prompt_configs=["epc-1"],
+            agent_configs=[],
+            eval_template_ids=[],
+            has_base_column=False,
+        ),
+        _reply("mark_experiment_running_activity", status="READY"),
+        _reply(
+            "analyze_dependencies_activity",
+            independent_eval_ids=[],
+            dependent_eval_ids=[],
+        ),
+        _reply("resolve_edt_columns_activity", edt_column_ids=[], row_ids=[]),
+        _reply("run_base_evaluation_activity", status="COMPLETED"),
+        _reply("process_batch_template_eval_activity", status="COMPLETED"),
+        _reply("check_experiment_status_activity", status="COMPLETED"),
+        _reply("stop_experiment_cleanup_activity", status="COMPLETED"),
+        _reply("mark_experiment_failed_activity"),
+        _setup("setup_prompt_v2_activity", admitted_rows),
+        gated_process_row,
+        _reply("create_error_eval_cells_activity", status="COMPLETED"),
+        _reply("check_column_status_activity", status="COMPLETED"),
+        _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+        record_bind,
+        record_persist_state,
+    ]
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=TASK_QUEUE,
+            workflows=[wf.RunExperimentV2Workflow, wf.ProcessPromptV2Workflow],
+            activities=activities,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            first_handle = await env.client.start_workflow(
+                wf.RunExperimentV2Workflow.run,
+                RunExperimentInput(
+                    experiment_id="exp-late-stop",
+                    max_concurrent_rows=1,
+                    task_queue=TASK_QUEUE,
+                    native_runs=native_runs,
+                ),
+                id=parent_workflow_id,
+                task_queue=TASK_QUEUE,
+            )
+            await asyncio.wait_for(row_b_started.wait(), timeout=15)
+            child_handle = env.client.get_workflow_handle(
+                bound_child["workflow_id"],
+                run_id=bound_child["workflow_run_id"],
+            )
+            await child_handle.signal("set_run_stopped", True)
+            release_row_b.set()
+
+            first_result = await asyncio.wait_for(first_handle.result(), timeout=30)
+            assert first_result.status == "COMPLETED"
+            assert first_result.total_rows_processed == 2
+            assert dispatched_rows == admitted_rows
+            assert persisted_phases == ["COMPLETED"]
+
+            child_history = await child_handle.fetch_history()
+            assert _has_marker(child_history, COMPLETE_CONTROL_NO_LATE_STOP_MARKER)
+            replay = await _replay(wf.ProcessPromptV2Workflow, child_history)
+            assert replay.replay_failure is None
+
+            # Because parent and child workflows closed cleanly, an immediate
+            # re-run using the exact same parent workflow ID starts without
+            # WorkflowAlreadyStartedError and finishes normally.
+            gate_final_batch = False
+            rerun_handle = await env.client.start_workflow(
+                wf.RunExperimentV2Workflow.run,
+                RunExperimentInput(
+                    experiment_id="exp-late-stop",
+                    max_concurrent_rows=1,
+                    task_queue=TASK_QUEUE,
+                    native_runs=native_runs,
+                ),
+                id=parent_workflow_id,
+                task_queue=TASK_QUEUE,
+            )
+            rerun_result = await asyncio.wait_for(rerun_handle.result(), timeout=30)
+            assert rerun_result.status == "COMPLETED"
+            assert rerun_result.total_rows_processed == 2
+            assert persisted_phases == ["COMPLETED", "COMPLETED"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_agent_late_stop_during_final_batch_completes_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    """A late stop during the final agent batch must skip the post-loop and
+    complete_control pauses so ProcessAgentWorkflow finishes and replays."""
+    persisted_phases: list[str] = []
+    row_2_started = asyncio.Event()
+    release_row_2 = asyncio.Event()
+
+    @activity.defn(name="prepare_agent_row_activity")
+    async def gated_prepare_agent(arg: dict[str, Any]) -> dict[str, Any]:
+        row_id = arg["row_id"]
+        if row_id == "row-2":
+            row_2_started.set()
+            await asyncio.wait_for(release_row_2.wait(), timeout=15)
+        return {
+            "status": "READY",
+            "graph_execution_id": f"ge-{row_id}",
+            "input_payload": {"row_id": row_id},
+        }
+
+    @activity.defn(name="persist_experiment_run_state_activity")
+    async def record_persist_state(arg: dict[str, Any]) -> dict[str, Any]:
+        persisted_phases.append(arg["phase"])
+        return {"status": "OK"}
+
+    activities: list[Callable[..., Awaitable[Any]]] = [
+        _reply("bind_experiment_run_activity", status="OK"),
+        record_persist_state,
+        _reply(
+            "setup_agent_activity",
+            status="READY",
+            experiment_dataset_id="edt-agent-late-stop",
+            graph_version_id="gv-1",
+            node_column_mapping={"node-1": "col-agent-1"},
+            terminal_column_ids=["col-agent-1"],
+            row_ids=["row-1", "row-2"],
+        ),
+        gated_prepare_agent,
+        _reply("process_batch_template_eval_activity", status="COMPLETED"),
+        _reply("create_error_eval_cells_activity", status="COMPLETED"),
+        _reply("check_column_status_activity", status="COMPLETED"),
+        _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+    ]
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=TASK_QUEUE,
+            workflows=[wf.ProcessAgentWorkflow, _SucceedingGraphChild],
+            activities=activities,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                wf.ProcessAgentWorkflow.run,
+                ProcessAgentWorkflowInput(
+                    experiment_id="exp-agent-late-stop",
+                    dataset_id="ds-1",
+                    experiment_agent_config_id="eac-1",
+                    eval_template_ids=["eval-a"],
+                    max_concurrent_rows=1,
+                    task_queue=TASK_QUEUE,
+                ),
+                id="process-agent-late-stop",
+                task_queue=TASK_QUEUE,
+            )
+            await asyncio.wait_for(row_2_started.wait(), timeout=15)
+            await handle.signal("set_run_stopped", True)
+            release_row_2.set()
+
+            result = await asyncio.wait_for(handle.result(), timeout=30)
+            assert result.status == "COMPLETED"
+            assert result.completed_rows == 2
+            assert result.failed_rows == 0
+            assert persisted_phases == ["COMPLETED"]
+
+            history = await handle.fetch_history()
+            assert _has_marker(history, COMPLETE_CONTROL_NO_LATE_STOP_MARKER)
+            replay = await _replay(wf.ProcessAgentWorkflow, history)
+            assert replay.replay_failure is None

@@ -32,6 +32,7 @@ type bedrockStreamState struct {
 	blockIndexToToolCallIndex map[int]int
 	inputs                    common.CallInputs
 	begun                     bool // the model has begun, if only to think, which gives no chunk
+	active                    bool // current event carries non-keepalive model activity
 	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
@@ -207,6 +208,7 @@ type bedrockStreamChunk struct {
 
 // parseStreamPayload parses a Bedrock event stream payload into a StreamChunk.
 func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
+	s.active = false
 	messageType := msg.Headers[":message-type"]
 	if messageType == "exception" {
 		errMsg := common.RedactProviderText(string(msg.Payload), s.secrets...)
@@ -301,6 +303,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 
 	case "content_block_delta":
 		s.begun = true
+		s.active = true
 		if event.Delta == nil {
 			return nil, false, nil
 		}
@@ -350,6 +353,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 
 	case "content_block_start":
 		s.begun = true
+		s.active = true
 		if event.Message != nil {
 			return nil, false, nil
 		}
@@ -385,7 +389,13 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		}
 		return nil, false, nil
 
+	case "content_block_stop":
+		s.begun = true
+		s.active = true
+		return nil, false, nil
+
 	case "message_delta":
+		s.active = true
 		if event.Delta == nil {
 			return nil, false, nil
 		}

@@ -49,8 +49,11 @@ type entry struct {
 	refreshedAt       time.Time
 	// pending is the replacement being built after an upstream change; this
 	// entry serves until pending has listed its tools (Pool.ready).
-	pending *entry
-	retired bool
+	pending     *entry
+	draining    bool
+	inflight    int
+	stopRefresh chan struct{}
+	retired     bool
 	// serverOwned: the MCP server took the shared client (a published static
 	// client), so its Shutdown closes it.
 	serverOwned atomic.Bool
@@ -88,7 +91,7 @@ type userBuild struct {
 
 func newEntry(p *Pool, sp spec) *entry {
 	ctx, cancel := context.WithCancel(p.m.ctx)
-	e := &entry{id: sp.id, pool: p, ctx: ctx, cancel: cancel, firstDone: make(chan struct{}), connectionChanged: make(chan struct{}), listsRead: make(chan struct{}, 1), newTTL: make(chan struct{}, 1), users: map[string]*userClient{}, userBuilds: map[string]*userBuild{}}
+	e := &entry{id: sp.id, pool: p, ctx: ctx, cancel: cancel, firstDone: make(chan struct{}), connectionChanged: make(chan struct{}), listsRead: make(chan struct{}, 1), newTTL: make(chan struct{}, 1), stopRefresh: make(chan struct{}), users: map[string]*userClient{}, userBuilds: map[string]*userBuild{}}
 	e.sp.Store(&sp)
 	e.tools = slices.Clone(sp.inventory)
 	go e.watchExpiry()
@@ -174,7 +177,8 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 		_ = c.Close()
 		return err
 	}
-	follows := e.follow(c, sp, func() { signal(e.listsRead) })
+	follows, appliedTTL := e.followWithTTL(c, sp, func() { signal(e.listsRead) })
+	e.syncCallSettings(c)
 	if err := e.list(c); err != nil {
 		_ = c.Close()
 		return err
@@ -192,6 +196,7 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 		return e.credentialRequired("superseded")
 	}
 	e.client, e.follows = c, follows
+	e.syncClientSettings(c, appliedTTL)
 	close(e.connectionChanged)
 	e.connectionChanged = make(chan struct{})
 	e.lastErr, e.lastFailure = "", ""
@@ -245,8 +250,11 @@ func (e *entry) list(c mcp.UpstreamClient) error {
 func (e *entry) refreshLoop() bool {
 	var ended <-chan struct{}
 	e.mu.Lock()
-	client, follows := e.client, e.follows
+	client, follows, stopRefresh := e.client, e.follows, e.stopRefresh
 	e.mu.Unlock()
+	if stopRefresh == nil {
+		return false
+	}
 	if life, ok := client.(interface{ CredentialLifetime() context.Context }); ok && life.CredentialLifetime() != nil && e.spec().sharedOAuth {
 		ended = life.CredentialLifetime().Done()
 	}
@@ -265,6 +273,8 @@ func (e *entry) refreshLoop() bool {
 	for {
 		select {
 		case <-e.ctx.Done():
+			return false
+		case <-stopRefresh:
 			return false
 		case <-ended:
 			e.mu.Lock()
@@ -313,16 +323,69 @@ func (e *entry) detachShared() {
 	e.mu.Unlock()
 }
 
+func (e *entry) closeStopRefreshLocked() {
+	if e.stopRefresh != nil {
+		close(e.stopRefresh)
+		e.stopRefresh = nil
+	}
+}
+
+// drain stops new calls and background list refreshes on e while allowing calls
+// already in flight to complete, retiring e once inflight reaches 0. Any
+// credential revocation, expiry, rotation, disable, or admission refusal still
+// hard-retires e immediately via retire().
+func (e *entry) drain() {
+	e.mu.Lock()
+	if e.retired {
+		e.pool.removeDraining(e)
+		e.mu.Unlock()
+		return
+	}
+	e.draining = true
+	e.closeStopRefreshLocked()
+	pending := e.pending
+	e.pending = nil
+	if e.inflight == 0 {
+		e.mu.Unlock()
+		if pending != nil {
+			pending.retire()
+		}
+		e.retire()
+		return
+	}
+	e.pool.addDraining(e)
+	e.mu.Unlock()
+	if pending != nil {
+		pending.retire()
+	}
+}
+
+func (e *entry) endInFlight() {
+	e.mu.Lock()
+	if e.inflight > 0 {
+		e.inflight--
+	}
+	done := e.draining && e.inflight == 0 && !e.retired
+	e.mu.Unlock()
+	if done {
+		e.retire()
+	}
+}
+
 // retire stops the entry and closes its clients in the background; the
 // manager's Close waits for them.
 func (e *entry) retire() {
 	e.mu.Lock()
 	if e.retired {
+		e.pool.removeDraining(e)
 		e.mu.Unlock()
 		return
 	}
 	e.pool.m.closing.add()
 	e.retired = true
+	e.draining = false
+	e.closeStopRefreshLocked()
+	e.pool.removeDraining(e)
 	e.cancel()
 	clients := make([]mcp.UpstreamClient, 0, len(e.users)+1)
 	if e.client != nil {

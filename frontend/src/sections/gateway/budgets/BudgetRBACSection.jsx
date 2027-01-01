@@ -857,6 +857,7 @@ export default function BudgetRBACSection() {
     (row) => row.group === "tags" && row.spend !== null,
   );
   const hasOtherLevel = rows.some((row) => row.group !== "org");
+  const hasBlockingLevel = rows.some((row) => row.action === "block");
   const orgPeriod = orgBudgetPeriod(storedBudgets);
 
   // Optimistic: the row goes at once and comes back if the remove fails.
@@ -1109,16 +1110,16 @@ export default function BudgetRBACSection() {
           />
         )}
 
-        {(showsOrgSpend || hasOtherLevel) && (
+        {(showsOrgSpend || hasOtherLevel || hasBlockingLevel) && (
           <Stack spacing={0.75} sx={{ mt: 1.5 }}>
             {showsOrgSpend && (
               <Typography typography="s2" color="text.secondary">
                 {canEdit
-                  ? "Organization spend for each budget's period, from the request logs."
-                  : "Organization spend for each budget's period, from the request logs that are still kept."}
+                  ? "Organization spend for each budget's period, from the request logs and the gateway's live budget counter."
+                  : "Organization spend for each budget's period, including the gateway's live budget counter and from the request logs that are still kept."}
                 <InfoHint
                   label="About budget spend"
-                  title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period."
+                  title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period, or higher when a blocking budget counts calls to models without a price conservatively (at the highest prior call, or the full budget limit if none has been priced yet)."
                 />
               </Typography>
             )}
@@ -1127,6 +1128,28 @@ export default function BudgetRBACSection() {
                 {showsTagSpend
                   ? "Tag spend is the gateway's own count. Team, user and key spend is counted there too and is not shown here."
                   : "Team, user, key and tag spend is counted by the gateway and is not shown here."}
+              </Typography>
+            )}
+            {hasBlockingLevel && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="budgets-unpriced-note"
+              >
+                Blocking budgets count calls to models without a price
+                conservatively (at the highest prior call, or the full budget
+                limit if no priced call has been recorded yet).{" "}
+                <Link
+                  color="text.link"
+                  component={RouterLink}
+                  href={budgetEditorHref}
+                  underline="hover"
+                >
+                  {canEdit
+                    ? "Set custom model prices in Org config"
+                    : "View custom model prices in Org config"}
+                </Link>
+                {canEdit ? " to count them at actual cost." : "."}
               </Typography>
             )}
           </Stack>

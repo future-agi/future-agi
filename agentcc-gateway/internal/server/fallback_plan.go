@@ -265,9 +265,14 @@ func declaresFallbackPlan(rc *models.RequestContext) bool {
 }
 
 // hasOuterFallbackPlan reports whether rc has any configured or caller-declared
-// model fallback plan before routing fixes rc.FallbackRoute().
+// model fallback plan, using rc.FallbackRoute() once routing has fixed it and
+// otherwise checking the pre-route model identity.
 func (h *Handlers) hasOuterFallbackPlan(rc *models.RequestContext) bool {
-	return len(h.effectiveFallbackPlan(rc, h.fallbackRouteFor(rc, rc.Model, rc.Model))) > 0 || len(rc.CallerFallbacks) > 0
+	route := rc.FallbackRoute()
+	if !route.Routed() {
+		route = h.fallbackRouteFor(rc, rc.Model, rc.Model)
+	}
+	return len(h.effectiveFallbackPlan(rc, route)) > 0 || len(rc.CallerFallbacks) > 0
 }
 
 // fallbackChainModel is the model a chat request's model fallback chain is

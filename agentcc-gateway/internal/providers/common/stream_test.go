@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -182,4 +183,176 @@ func TestFirstEvent(t *testing.T) {
 			}
 		}
 	}
+}
+
+type commonRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f commonRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestDoStreamHonorsExplicitTimeoutAboveClientDefault verifies OME-3829 R2a on a
+// deterministic synctest clock (zero real sleeps):
+//   - WithExplicitTimeout > client.Timeout raises DoStream startup and idle ceilings.
+//   - Without WithExplicitTimeout, shorter client.Timeout still bounds the stream.
+//   - Non-streaming client.Do keeps its explicit http.Client.Timeout.
+func TestDoStreamHonorsExplicitTimeoutAboveClientDefault(t *testing.T) {
+	const (
+		clientTimeout = time.Minute
+		explicit      = 4 * time.Minute
+		pause         = 2 * time.Minute
+	)
+
+	t.Run("slow headers past client.Timeout succeed with explicit timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client := &http.Client{
+				Timeout: clientTimeout,
+				Transport: commonRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					timer := time.NewTimer(pause)
+					select {
+					case <-r.Context().Done():
+						timer.Stop()
+						return nil, r.Context().Err()
+					case <-timer.C:
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body:       io.NopCloser(strings.NewReader("data: {\"ok\":true}\n\ndata: [DONE]\n\n")),
+						Request:    r,
+					}, nil
+				}),
+			}
+			ctx, cancel := models.WithStreamLimit(models.WithExplicitTimeout(context.Background(), explicit), explicit)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://upstream.test/v1/chat/completions", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			resp, err := DoStream(client, req)
+			if err != nil {
+				t.Fatalf("DoStream failed after %v: %v", time.Since(began), err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || !strings.Contains(string(body), "[DONE]") {
+				t.Fatalf("read=%q err=%v; want [DONE]", body, err)
+			}
+			if took := time.Since(began); took != pause {
+				t.Errorf("elapsed = %v, want %v", took, pause)
+			}
+		})
+	})
+
+	t.Run("mid-stream thinking pause past client.Timeout succeeds with explicit timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client := &http.Client{
+				Timeout: clientTimeout,
+				Transport: commonRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					pr, pw := io.Pipe()
+					go func() {
+						defer pw.Close()
+						_, _ = io.WriteString(pw, "data: {\"type\":\"start\"}\n\n")
+						timer := time.NewTimer(pause)
+						select {
+						case <-r.Context().Done():
+							timer.Stop()
+							_ = pw.CloseWithError(r.Context().Err())
+							return
+						case <-timer.C:
+						}
+						_, _ = io.WriteString(pw, "data: {\"type\":\"done\"}\n\ndata: [DONE]\n\n")
+					}()
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body:       pr,
+						Request:    r,
+					}, nil
+				}),
+			}
+			ctx, cancel := models.WithStreamLimit(models.WithExplicitTimeout(context.Background(), explicit), explicit)
+			defer cancel()
+			models.StreamStarted(ctx)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://upstream.test/v1/chat/completions", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			resp, err := DoStream(client, req)
+			if err != nil {
+				t.Fatalf("DoStream failed: %v", err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || !strings.Contains(string(body), "[DONE]") {
+				t.Fatalf("read=%q err=%v after %v; want [DONE]", body, err, time.Since(began))
+			}
+			if took := time.Since(began); took != pause {
+				t.Errorf("elapsed = %v, want %v", took, pause)
+			}
+		})
+	})
+
+	t.Run("without explicit timeout shorter client.Timeout still bounds stream", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client := &http.Client{
+				Timeout: clientTimeout,
+				Transport: commonRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					timer := time.NewTimer(pause)
+					select {
+					case <-r.Context().Done():
+						timer.Stop()
+						return nil, r.Context().Err()
+					case <-timer.C:
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+				}),
+			}
+			ctx, cancel := models.WithStreamLimit(context.Background(), explicit)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://upstream.test/v1/chat/completions", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			_, err = DoStream(client, req)
+			if !TimedOut(ctx, err) {
+				t.Fatalf("err = %v, want timeout at client.Timeout", err)
+			}
+			if took := time.Since(began); took != clientTimeout {
+				t.Errorf("elapsed = %v, want %v", took, clientTimeout)
+			}
+		})
+	})
+
+	t.Run("non-streaming client.Do keeps explicit client.Timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client := &http.Client{
+				Timeout: clientTimeout,
+				Transport: commonRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					timer := time.NewTimer(pause)
+					select {
+					case <-r.Context().Done():
+						timer.Stop()
+						return nil, r.Context().Err()
+					case <-timer.C:
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+				}),
+			}
+			ctx := models.WithExplicitTimeout(context.Background(), explicit)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://upstream.test/v1/chat/completions", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			_, err = client.Do(req)
+			if !TimedOut(ctx, err) {
+				t.Fatalf("non-streaming err = %v, want timeout at client.Timeout", err)
+			}
+			if took := time.Since(began); took != clientTimeout {
+				t.Errorf("elapsed = %v, want %v", took, clientTimeout)
+			}
+		})
+	})
 }

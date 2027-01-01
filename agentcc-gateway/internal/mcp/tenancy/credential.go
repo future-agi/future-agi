@@ -127,22 +127,25 @@ func (m *Manager) invalidateCredentials(org string, cfg *tenant.OrgConfig) {
 	if p == nil {
 		return
 	}
-	for _, e := range p.current() {
-		e.mu.Lock()
-		pending := e.pending
-		e.mu.Unlock()
+	checkEntry := func(e *entry) {
 		if e.reasonIn(cfg) != "" {
 			e.retire()
 		}
 		// A binding the admission policy now refuses (a changed catalog_ref or
 		// URL included) ends the entry too, synchronously with the write.
 		_ = e.refusalFor(cfg, true)
+	}
+	for _, e := range p.current() {
+		e.mu.Lock()
+		pending := e.pending
+		e.mu.Unlock()
+		checkEntry(e)
 		if pending != nil {
-			if pending.reasonIn(cfg) != "" {
-				pending.retire()
-			}
-			_ = pending.refusalFor(cfg, true)
+			checkEntry(pending)
 		}
+	}
+	for _, e := range p.drainingEntries() {
+		checkEntry(e)
 	}
 }
 
@@ -202,31 +205,35 @@ func (t *timeoutClient) begin(ctx context.Context) (context.Context, func(), err
 			life, check, personal = uc.ctx, uc.check, uc
 		}
 	}
-	if e.retired || !current {
+	if e.retired || e.draining || !current {
 		e.mu.Unlock()
 		return nil, nil, e.credentialRequired("superseded")
 	}
+	e.inflight++
 	call, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(life, cancel)
 	if life.Err() != nil {
 		cancel()
 	}
 	e.mu.Unlock()
+	cleanup := func() {
+		stop()
+		cancel()
+		e.endInFlight()
+	}
 	if check != nil {
 		if err := check(call); err != nil {
-			stop()
-			cancel()
+			cleanup()
 			e.dropUser(t.userKey, personal)
 			return nil, nil, err
 		}
 	}
 	if life.Err() != nil {
-		stop()
-		cancel()
+		cleanup()
 		return nil, nil, e.credentialRequired("superseded")
 	}
 	call = mcp.GuardUpstreamNotifications(call, func() error { return t.finish(call, nil) })
-	return call, func() { stop(); cancel() }, nil
+	return call, cleanup, nil
 }
 
 func (t *timeoutClient) finish(ctx context.Context, err error) error {

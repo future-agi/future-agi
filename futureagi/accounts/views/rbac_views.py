@@ -2109,6 +2109,7 @@ class MemberRemoveAPIView(APIView):
         )
 
         created_gateway_keys: list[dict[str, str]] = []
+        disabled_api_key_count = 0
         try:
             with transaction.atomic():
                 # Last owner guard: the target's account and the legacy Owner
@@ -2185,17 +2186,11 @@ class MemberRemoveAPIView(APIView):
                     _offers_for_account(target_account, organization).update(
                         status=InviteStatus.CANCELLED
                     )
-                    from accounts.key_cache import publish_key_revocation
-                    from accounts.models.user import OrgApiKey
+                    from accounts.key_cache import disable_member_org_keys_on_commit
 
-                    for api_key, secret_key in OrgApiKey.no_workspace_objects.filter(
-                        user_id=target_account.id,
-                        organization=organization,
-                    ).values_list("api_key", "secret_key"):
-                        if api_key:
-                            transaction.on_commit(
-                                partial(publish_key_revocation, api_key, secret_key)
-                            )
+                    disabled_api_key_count = disable_member_org_keys_on_commit(
+                        target_account.id, organization
+                    )
                     from accounts.services.gateway_key_refs import (
                         revoke_member_gateway_keys_in_atomic,
                         revoke_member_mcp_oauth_grants,
@@ -2314,23 +2309,14 @@ class MemberRemoveAPIView(APIView):
                         # a later invite starts fresh and brings a removed member back.
                         pending_invites.update(status=InviteStatus.CANCELLED)
 
-                        # Evict cached collector snapshots for this member's personal
-                        # keys in this organization on commit without affecting keys
-                        # held in other organizations.
-                        from accounts.key_cache import publish_key_revocation
-                        from accounts.models.user import OrgApiKey
+                    # Permanently disable this member's personal and minted API
+                    # keys in this organization and evict collector caches on
+                    # commit without affecting system keys or other orgs.
+                    from accounts.key_cache import disable_member_org_keys_on_commit
 
-                        for (
-                            api_key,
-                            secret_key,
-                        ) in OrgApiKey.no_workspace_objects.filter(
-                            user_id=target_membership.user_id,
-                            organization=organization,
-                        ).values_list("api_key", "secret_key"):
-                            if api_key:
-                                transaction.on_commit(
-                                    partial(publish_key_revocation, api_key, secret_key)
-                                )
+                    disabled_api_key_count = disable_member_org_keys_on_commit(
+                        target_membership.user_id, organization
+                    )
 
                     from accounts.services.gateway_key_refs import (
                         revoke_member_gateway_keys_in_atomic,
@@ -2362,15 +2348,18 @@ class MemberRemoveAPIView(APIView):
             )
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
+        audit_changes: dict[str, object] = {
+            "role": audit_role,
+            "level": audit_level,
+        }
+        if disabled_api_key_count:
+            audit_changes["disabled_api_keys"] = disabled_api_key_count
         log_audit(
             organization=organization,
             action="member.removed",
             scope="organization",
             target_id=user_id,
-            changes={
-                "role": audit_role,
-                "level": audit_level,
-            },
+            changes=audit_changes,
         )
 
         return gm.success_response(

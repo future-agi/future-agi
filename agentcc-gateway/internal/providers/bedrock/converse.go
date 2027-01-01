@@ -686,8 +686,9 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				return
 			}
 
-			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
+			if msg.Headers[":message-type"] == "event" && strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
 				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
+				models.StreamActivity(ctx)
 			}
 			var chunk *models.StreamChunk
 			var done bool

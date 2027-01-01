@@ -192,8 +192,26 @@ class ControlledRun:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
+    def _should_pause_on_late_stop(self) -> bool:
+        """Return True only when replaying a pre-patch history that paused on
+        a late stop signal after all work had already finished."""
+        if not self._control_stopped:
+            return False
+        return workflow.in_workflow() and not workflow.patched(
+            _COMPLETE_CONTROL_NO_LATE_STOP_PATCH
+        )
+
+    async def post_loop_control_checkpoint(self, pending=()):
+        """Honor legacy post-loop pauses during replay only; new runs finish
+        rather than blocking forever once all rows have completed."""
+        if self._should_pause_on_late_stop():
+            await self.control_checkpoint(pending)
+
     async def complete_control(self):
-        await self.control_checkpoint()
+        if self._should_pause_on_late_stop():
+            await self.control_checkpoint()
+        self._control_stopped = False
+        self._control_drained = False
         self._control_finished = True
         await self.persist_control("COMPLETED")
 
@@ -333,6 +351,12 @@ _AGENT_ROW_SETTLEMENT_PATCH = "agent-row-settlement-v1"
 # across batch hops (skipping setup on continued runs). Checked before the
 # first command so pre-patch histories replay on the legacy path unchanged.
 _AGENT_ROW_BATCHING_PATCH = "agent-experiment-row-batching-v1"
+# A late stop signal arriving during the final batch (or after all rows are
+# already done) must not block completion waiting forever for a resume signal
+# that can never arrive once the run is completed. Pre-patch histories that
+# paused at post-loop or complete_control replay on the old path when this
+# marker is absent.
+_COMPLETE_CONTROL_NO_LATE_STOP_PATCH = "complete-control-no-late-stop-v1"
 
 
 def _should_continue_as_new(batches: int, threshold: int | None) -> bool:
@@ -1806,7 +1830,7 @@ class ProcessAgentWorkflow(ControlledRun):
                     )
                 )
 
-        await self.control_checkpoint(eval_handles)
+        await self.post_loop_control_checkpoint(eval_handles)
 
         # All agent rows are done — update agent output column statuses immediately
         # so the UI reflects completion while evals may still be running
@@ -2020,7 +2044,7 @@ class ProcessAgentWorkflow(ControlledRun):
                                 )
                             )
 
-        await self.control_checkpoint(eval_handles)
+        await self.post_loop_control_checkpoint(eval_handles)
 
         # All agent rows are done — update agent output column statuses immediately
         # so the UI reflects completion while evals may still be running

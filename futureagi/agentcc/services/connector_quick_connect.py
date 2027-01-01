@@ -1090,6 +1090,7 @@ def _declared_oauth2_discovery(
         resource="",
         scopes=scopes,
         authorize_params=extra_params,
+        pkce=bool(oauth2.get("pkce", True)),
     )
     return found, raw_token, client_auth
 

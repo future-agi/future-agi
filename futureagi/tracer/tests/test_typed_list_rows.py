@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime
 
+import pytest
+
 from tracer.serializers.trace import (
     TraceListTableRowSerializer,
     TraceObserveListResponseSerializer,
@@ -140,8 +142,12 @@ def test_trace_list_response_accepts_typed_row_with_dynamic_cells():
     assert serializer.validated_data["result"]["table"][0]["custom"] == {"a": 1}
 
 
-def test_voice_call_no_raw_log_span_attributes_never_clobber_typed_core_cells(
-    monkeypatch,
+@pytest.mark.parametrize(
+    ("trace_tags", "expected_tags"),
+    [('["hot"]', ["hot"]), ("[]", [])],
+)
+def test_voice_call_list_rows_parse_hydrated_tags(
+    monkeypatch, trace_tags, expected_tags
 ):
     import uuid
     from types import SimpleNamespace
@@ -206,6 +212,7 @@ def test_voice_call_no_raw_log_span_attributes_never_clobber_typed_core_cells(
                     "attrs_number": {},
                     "attrs_bool": {},
                     "provider": "vapi",
+                    "trace_tags": trace_tags,
                 },
                 project_id=project_id,
             )
@@ -256,6 +263,7 @@ def test_voice_call_no_raw_log_span_attributes_never_clobber_typed_core_cells(
     for core_key in ("phone_number", "customer_name", "call_summary", "ended_at"):
         assert core_key not in row
     assert row["custom_voice_attr"] == "kept"
+    assert row["tags"] == expected_tags
 
     wire = json.loads(json.dumps(response.data, default=str))
     serializer = TraceVoiceCallListResponseSerializer(data=wire)

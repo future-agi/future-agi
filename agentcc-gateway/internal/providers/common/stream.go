@@ -24,7 +24,17 @@ const StreamBuffer = 16 << 10
 // limit too (models.WithStreamLimit). Every adapter sends its streamed calls with
 // it.
 func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
-	if client.Timeout <= 0 {
+	limit := client.Timeout
+	// An explicit per-model or caller timeout (already clamped to
+	// server.max_request_timeout) raises the stream idle/startup ceiling above a
+	// shorter provider default (e.g. OpenAI 60s, Anthropic/Gemini/Bedrock 120s).
+	// Calls without an explicit timeout keep client.Timeout unchanged.
+	if limit > 0 {
+		if explicit, ok := models.ExplicitTimeout(req.Context()); ok && explicit > limit {
+			limit = explicit
+		}
+	}
+	if limit <= 0 {
 		resp, err := client.Do(req)
 		if err == nil {
 			ctx, cancel := context.WithCancel(req.Context())
@@ -32,7 +42,7 @@ func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 		}
 		return resp, err
 	}
-	ctx, cancel := models.WithStreamLimit(req.Context(), client.Timeout)
+	ctx, cancel := models.WithStreamLimit(req.Context(), limit)
 	unbounded := *client
 	unbounded.Timeout = 0
 	resp, err := unbounded.Do(req.WithContext(ctx))

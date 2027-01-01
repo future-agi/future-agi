@@ -114,7 +114,8 @@ const FIXED_TABS = [
 // ---------------------------------------------------------------------------
 // Sortable wrapper for custom view tabs
 // ---------------------------------------------------------------------------
-const SortableViewTab = ({ tab, idx, canMove, ...tabProps }) => {
+const SortableViewTab = ({ tab, idx, canMove, isRenaming, ...tabProps }) => {
+  const canDrag = Boolean(canMove && !isRenaming);
   const {
     attributes,
     listeners,
@@ -122,25 +123,26 @@ const SortableViewTab = ({ tab, idx, canMove, ...tabProps }) => {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: tab.view.id });
+  } = useSortable({ id: tab.view.id, disabled: !canDrag });
 
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.5 : 1,
     flexShrink: 0,
-    ...(canMove && { cursor: "grab" }),
+    ...(canDrag && { cursor: "grab" }),
   };
 
   return (
     <Box
       ref={setNodeRef}
       style={style}
-      {...(canMove && { ...attributes, ...listeners })}
+      {...(canDrag && { ...attributes, ...listeners })}
     >
       <CustomViewTab
         view={tab.view}
         shortcut={idx + 4 <= 9 ? String(idx + 4) : undefined}
+        isRenaming={isRenaming}
         {...tabProps}
       />
     </Box>
@@ -151,6 +153,7 @@ SortableViewTab.propTypes = {
   tab: PropTypes.object.isRequired,
   idx: PropTypes.number.isRequired,
   canMove: PropTypes.bool,
+  isRenaming: PropTypes.bool,
 };
 
 // ---------------------------------------------------------------------------
