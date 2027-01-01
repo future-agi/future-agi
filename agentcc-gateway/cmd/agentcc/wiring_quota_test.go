@@ -152,7 +152,7 @@ func quotaURL(address string, db int) string {
 // as the Helm chart sets them.
 func TestQuotaPluginSeesAPauseInTheBackendsDatabase(t *testing.T) {
 	address := startTestRedis(t, map[int]map[string]string{
-		0: {"pause:org-1:gateway_requests": "2026-12"},
+		0: {"pause:org-1:gateway_requests": time.Now().UTC().Format("2006-01")},
 	})
 	shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
 	if err != nil {
@@ -236,7 +236,7 @@ func TestQuotaPluginRefusesWhileItsRedisDoesNotAnswer(t *testing.T) {
 // does not know.
 func TestQuotaPluginTakesTheBackendsURLWithItsOptions(t *testing.T) {
 	address := startTestRedis(t, map[int]map[string]string{
-		2: {"pause:org-1:gateway_requests": "2026-12"},
+		2: {"pause:org-1:gateway_requests": time.Now().UTC().Format("2006-01")},
 	})
 	for name, url := range map[string]string{
 		"options":             quotaURL(address, 2) + "?ssl_cert_reqs=required&ssl_ca_certs=/etc/ca.pem&health_check_interval=30&socket_timeout=5&max_connections=10",
