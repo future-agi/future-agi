@@ -7,6 +7,7 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
+import functools
 import threading
 from typing import Any
 
