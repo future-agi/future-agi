@@ -1,3 +1,6 @@
+import { isEqual } from "lodash";
+import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
+import logger from "src/utils/logger";
 import {
   OriginTypes,
   RefreshStatus,
@@ -81,19 +84,113 @@ export function syncColumnStatuses(page, columns) {
   };
 }
 
+const columnsOf = (state) => state?.data?.data?.result?.column_config;
+
+const isActiveColumn = (column) => ACTIVE_STATUSES.has(column?.status);
+
 /**
- * Sync prompt and eval column statuses (and newly created eval columns) into
- * the unfiltered page-0 cache entry so subscribers (grid columns, headers, and
- * DataTabStatusBar) update live while runs are in progress and when they finish,
- * and return whether any column still requires polling.
+ * Whether a run ended between two reads of a dataset's columns: a column is no
+ * longer running or queued, or a prompt/eval column arrived already finished.
  */
-export function syncAndCheckRefresh(
-  client,
-  key,
-  before,
-  columns,
-  cached = false,
-) {
+function hasFinishedRun(before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after)) return false;
+  const previous = new Map(before.map((c) => [c?.id, c]));
+  return after.some((c) => {
+    if (c?.id == null || isActiveColumn(c)) return false;
+    return previous.has(c.id)
+      ? isActiveColumn(previous.get(c.id))
+      : isSyncedJobColumn(c);
+  });
+}
+
+// A metadata update must not make old rows fresh or extend their lifetime.
+function updatePage(client, key, state, update) {
+  const updated = client.setQueryData(key, update, {
+    updatedAt: state.dataUpdatedAt,
+  });
+  if (updated && state.isInvalidated) {
+    client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
+  }
+}
+
+function livePages(key) {
+  const [root, datasetId] = key;
+  return {
+    queryKey: [root, datasetId],
+    predicate: ({ queryKey }) =>
+      queryKey.length === key.length &&
+      Number.isInteger(queryKey[2]) &&
+      queryKey[2] >= 0,
+  };
+}
+
+// The server can reuse a normal page's counts for 30s. Scope protection to
+// the actual first-page query so it expires with the cache entry.
+const freshCountsUntil = new WeakMap();
+const COUNT_CACHE_MS = 30_000;
+
+function mergeCounts(client, key, counts, pollStartedAt) {
+  const query = client.getQueryCache().find({ queryKey: key, exact: true });
+  const result = query?.state.data?.data?.result;
+  if (!result) return;
+  const oneRow = pollStartedAt == null;
+  // Use request time: a poll sent inside the window can arrive after it.
+  // Unchanged counts must not advance the header's dataUpdateCount.
+  if (
+    !oneRow &&
+    (pollStartedAt < (freshCountsUntil.get(query) ?? 0) ||
+      isEqual(result.metadata?.counts, counts))
+  ) {
+    return;
+  }
+
+  updatePage(client, key, query.state, (page) => ({
+    ...page,
+    data: {
+      ...page.data,
+      result: { ...result, metadata: { ...result.metadata, counts } },
+    },
+  }));
+  if (oneRow) freshCountsUntil.set(query, Date.now() + COUNT_CACHE_MS);
+}
+
+async function refreshRunPages(client, key, pages, previousColumns) {
+  client.invalidateQueries({ ...pages, refetchType: "none" });
+  await client.refetchQueries({ queryKey: key, exact: true, type: "active" });
+
+  // While another run is active the server may reuse counts for 30s. Wait
+  // for the normal page first so its cached counts cannot win the race.
+  const before = client.getQueryState(key);
+  const columns = columnsOf(before);
+  if (
+    !columns?.some(needsColumnRefresh) ||
+    !hasFinishedRun(previousColumns, columns)
+  ) {
+    return;
+  }
+  // Page size is absent from the key. Never cache the one-row response.
+  const response = await getDatasetQueryOptions(key[1], 0, [], [], "", {
+    pageSize: 1,
+  }).queryFn();
+  const counts = response?.data?.result?.metadata?.counts;
+  const current = client.getQueryState(key);
+  if (
+    !counts ||
+    current?.data !== before.data ||
+    current.dataUpdateCount !== before.dataUpdateCount ||
+    current.fetchStatus === "fetching"
+  ) {
+    return;
+  }
+
+  mergeCounts(client, key, counts);
+}
+
+const syncPageColumns = (client, key, before, columns, cached) => {
   const current = client.getQueryState(key);
   const headers = current?.data?.data?.result?.column_config ?? [];
   const headerIds = new Set(
@@ -117,22 +214,68 @@ export function syncAndCheckRefresh(
       columns.some((c) => !isTrackedJobColumn(c) && needsColumnRefresh(c))
     );
   }
-  const updated = client.setQueryData(
-    key,
-    (page) => syncColumnStatuses(page, columns),
-    {
-      updatedAt: current.dataUpdatedAt,
-    },
-  );
-  // setQueryData marks the page fresh, but we didn't refresh its rows.
-  if (updated && current.isInvalidated) {
-    client.invalidateQueries({
-      queryKey: key,
-      exact: true,
-      refetchType: "none",
-    });
-  }
+  updatePage(client, key, current, (page) => syncColumnStatuses(page, columns));
   return columns.some(needsColumnRefresh);
+};
+
+/**
+ * Sync prompt and eval column statuses (and newly created eval columns) into
+ * the unfiltered page-0 cache entry so subscribers (grid columns, headers, and
+ * DataTabStatusBar) update live while runs are in progress and when they finish,
+ * and return whether any column still requires polling.
+ *
+ * When a run ends every live page may lack its results. Re-read the
+ * observed first page for the failed count and leave other pages stale
+ * until the grid asks for those rows again.
+ *
+ * - `before`        the unfiltered first page's state before `columns` was read
+ * - `cached`        `columns` may be older than that page's own columns
+ * - `wasRefreshing` the grid was polling a run until this read
+ * - `poll`          counts and request time of an unfiltered page-zero poll
+ */
+export function syncAndCheckRefresh(
+  client,
+  key,
+  before,
+  columns,
+  cached = false,
+  wasRefreshing = false,
+  poll = null,
+) {
+  const current = client.getQueryState(key);
+  const refetched = current?.dataUpdateCount !== before?.dataUpdateCount;
+  // A first page read in the meantime knows better than this response, which
+  // may be from before a rerun.
+  // A cached block can stop the timer based on those headers too. Its own
+  // old statuses must never be evidence that a run ended.
+  const latest = refetched || cached ? columnsOf(current) : columns;
+  const finished =
+    ((refetched || !cached) && hasFinishedRun(columnsOf(before), latest)) ||
+    (wasRefreshing &&
+      Array.isArray(latest) &&
+      !latest.some(needsColumnRefresh));
+  const pages = finished && livePages(key);
+  // Cancellation reverts the query to its pre-fetch state. Do it before
+  // writing statuses, including for a cold first page and idle prefetches.
+  // Cancelled grid reads retry against the new read started below.
+  if (pages) client.cancelQueries(pages);
+  const refreshing = syncPageColumns(client, key, before, columns, cached);
+  if (pages) {
+    refreshRunPages(client, key, pages, columnsOf(before)).catch((error) => {
+      logger.warn("Failed to refresh dataset counts", {
+        message: error?.message,
+      });
+    });
+  } else if (
+    wasRefreshing &&
+    refreshing &&
+    !cached &&
+    !refetched &&
+    poll?.counts
+  ) {
+    mergeCounts(client, key, poll.counts, poll.startedAt);
+  }
+  return refreshing;
 }
 
 /**

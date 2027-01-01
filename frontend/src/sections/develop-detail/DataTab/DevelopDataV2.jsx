@@ -436,6 +436,11 @@ const MAX_CANCELLED_READS = 3;
 // Max immediate re-reads when a cell write commits while a read is in flight.
 const MAX_WRITE_RACE_READS = 2;
 
+// Resolving a saved view's deleted splits can clear `waiting` without
+// changing the request or causing another block read.
+const requestedRowsKey = ({ view, filters, search, sort }) =>
+  JSON.stringify([view, filters, search, sort]);
+
 export const getDataSource = (
   queryClient,
   datasetId,
@@ -447,6 +452,7 @@ export const getDataSource = (
   onReadError = () => {},
   setFailureReason = () => {},
   onTotalRows = () => {},
+  isPollingRun = () => false,
 ) => {
   let active = true;
   let destroyed = false;
@@ -652,6 +658,8 @@ export const getDataSource = (
         }
         const result = data?.data?.result;
         const processingData = getResultIsProcessingData(result);
+        // Capture the old polling mode before this read updates upload state.
+        const wasPollingRun = isLiveRead && isPollingRun();
 
         useProcessingStore.getState().setIsProcessingData(processingData);
 
@@ -716,19 +724,6 @@ export const getDataSource = (
           setFailureReason(null);
         }
 
-        updateRefreshing(
-          !syntheticFailed &&
-            (processingData ||
-              syncAndCheckRefresh(
-                queryClient,
-                headerKey,
-                before,
-                columnConfig,
-                servedFromCache || cachedState?.fetchStatus === "fetching",
-              )),
-          hasRowsToCome(result),
-        );
-
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
         // import) narrows the pending rows too.
         const onlyIds = versioned ? getDataGridView(datasetId).rowIds : [];
@@ -745,12 +740,33 @@ export const getDataSource = (
           versioned,
           sort: gridSort(params.api),
         });
-        if (now.key === shown.key) {
+        const sameRequest =
+          now.key === shown.key ||
+          requestedRowsKey(now) === requestedRowsKey(shown);
+        // A saved version cannot start or stop a live run.
+        if (isLiveRead && sameRequest) {
+          updateRefreshing(
+            !syntheticFailed &&
+              (processingData ||
+                syncAndCheckRefresh(
+                  queryClient,
+                  headerKey,
+                  before,
+                  columnConfig,
+                  servedFromCache || cachedState?.fetchStatus === "fetching",
+                  wasPollingRun,
+                )),
+            hasRowsToCome(result),
+            wasPollingRun,
+          );
+        }
+        // When no split survived, this is also the resolved view's count.
+        if (now.key === shown.key || (sameRequest && !now.waiting)) {
           params.api.setGridOption("context", {
             totalRowCount: (totalRows ?? 0) + pendingRows.length,
             filteredRowCount: totalRows ?? 0,
             datasetId,
-            shownKey: processingData || generating ? null : shown.key,
+            shownKey: processingData || generating ? null : now.key,
           });
         }
 
@@ -872,14 +888,13 @@ export const getDataSource = (
         }
         // A refusal can arrive after the filter, search, sort or version it was
         // for is gone: the rows asked for since then stay on the page.
-        // (`waiting` is left out: its end does not always read again.)
-        const asked = ({ view, filters, search, sort }) =>
-          JSON.stringify([view, filters, search, sort]);
         const now = describeShownRows(datasetId, {
           versioned,
           sort: gridSort(params.api),
         });
-        if (asked(now) === asked(shown)) onReadError({ datasetId, error: e });
+        if (requestedRowsKey(now) === requestedRowsKey(shown)) {
+          onReadError({ datasetId, error: e });
+        }
         logger.error("[getRows] failed", {
           message: e instanceof Error ? e.message : String(e),
           stack: e instanceof Error ? e.stack : undefined,
@@ -1334,6 +1349,10 @@ const DevelopDataV2 = ({
     EVALS_LIST_WARMUP_OPTIONS,
   );
   const isRefreshingColumns = useRef(false);
+  const polls = useRef({ issued: 0, accepted: 0 });
+  const supersedePolls = useCallback(() => {
+    polls.current.accepted = ++polls.current.issued;
+  }, []);
   const areRowsComing = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
   const setEditCell = useEditCellStoreShallow((s) => s.setEditCell);
@@ -1354,10 +1373,38 @@ const DevelopDataV2 = ({
     [setProcessingComplete],
   );
 
-  const updateRefreshing = useCallback((val, rowsComing) => {
-    isRefreshingColumns.current = val || rowsComing;
-    areRowsComing.current = rowsComing;
-  }, []);
+  const isPollingRun = useCallback(
+    () =>
+      isRefreshingColumns.current &&
+      !areRowsComing.current &&
+      !useProcessingStore.getState().isProcessingData &&
+      !isProcessingSyntheticData.current,
+    [],
+  );
+
+  const updateRefreshing = useCallback(
+    (val, rowsComing, wasPollingRun) => {
+      if (wasPollingRun && !val && !rowsComing) {
+        // A block saw completion before the next poll. Retire pending polls
+        // and refresh the other visible blocks after this one calls success.
+        supersedePolls();
+        const generation = polls.current.accepted;
+        const api = gridApiRef.current?.api;
+        Promise.resolve().then(() => {
+          if (
+            polls.current.accepted === generation &&
+            gridApiRef.current?.api === api &&
+            isGridApiLive(api)
+          ) {
+            api.refreshServerSide({ purge: false });
+          }
+        });
+      }
+      isRefreshingColumns.current = val || rowsComing;
+      areRowsComing.current = rowsComing;
+    },
+    [supersedePolls],
+  );
 
   const cellHeight = useDevelopCellHeight((s) => s.cellHeight);
   const {
@@ -1433,6 +1480,8 @@ const DevelopDataV2 = ({
       if (next === previous) return;
       shownKeyRef.current = next;
       if (previous === null) return;
+      // Even a switch away and back supersedes the previous view's poll.
+      supersedePolls();
       // A refused read was of the earlier rows: read the ones asked for now.
       setReadFailure(null);
       if (!useDevelopSelectedRowsStore.getState().selectAll) return;
@@ -1457,14 +1506,15 @@ const DevelopDataV2 = ({
       useAsOfViewStore,
     ].map((store) => store.subscribe(clearSelectAll));
     return () => stops.forEach((stop) => stop());
-  }, [dataset, versioned, versionParam]);
+  }, [dataset, versioned, versionParam, supersedePolls]);
 
   const activeDataSourceRef = useRef(null);
 
   const destroyActiveDataSource = useCallback(() => {
+    supersedePolls();
     activeDataSourceRef.current?.destroy?.();
     activeDataSourceRef.current = null;
-  }, []);
+  }, [supersedePolls]);
 
   const attachDataSource = useCallback(
     (api) => {
@@ -1481,6 +1531,7 @@ const DevelopDataV2 = ({
         setReadFailure,
         setFailureReason,
         setDatasetTotalRows,
+        isPollingRun,
       );
       activeDataSourceRef.current = dataSource;
       api.setGridOption("serverSideDatasource", dataSource);
@@ -1489,6 +1540,7 @@ const DevelopDataV2 = ({
     [
       dataset,
       destroyActiveDataSource,
+      isPollingRun,
       queryClient,
       setFailedToGenerateData,
       setFailureReason,
@@ -1846,12 +1898,20 @@ const DevelopDataV2 = ({
   const refreshRowsManual = useCallback(async () => {
     const api = gridApiRef.current?.api;
     if (!isGridApiLive(api)) return;
-    const shown = describeShownRows(dataset, {
-      versioned,
-      sort: gridSort(api),
-    });
+    const currentView = () =>
+      describeShownRows(dataset, { versioned, sort: gridSort(api) });
+    const shown = currentView();
     // This reads the latest table; a version's saved rows never change.
     if (shown.view) return;
+    // Compare with the newest accepted response. If every read takes
+    // longer than one tick, a newer pending request must not starve the grid.
+    const generation = ++polls.current.issued;
+    const isCurrent = () =>
+      generation >= polls.current.accepted &&
+      gridApiRef.current?.api === api &&
+      isGridApiLive(api) &&
+      currentView().key === shown.key;
+    const pollingRun = isPollingRun();
     const cacheBlockState = api.getCacheBlockState();
 
     // Get only loaded/active blocks
@@ -1895,7 +1955,13 @@ const DevelopDataV2 = ({
         search,
         {},
       );
-      queryClient.invalidateQueries({ queryKey });
+      // A run poll reads the page directly below. A concurrent observer
+      // refetch could overwrite a fresh failed count with a cached one.
+      queryClient.invalidateQueries({
+        queryKey,
+        exact: true,
+        refetchType: pollingRun ? "none" : "active",
+      });
     }
 
     // Process pages in batches of 3 to avoid overwhelming the server
@@ -1918,15 +1984,25 @@ const DevelopDataV2 = ({
             search,
             {},
           );
-          queryClient.invalidateQueries({
-            queryKey: queryOptions.queryKey,
-          });
           const headerKey = getDatasetQueryKey(dataset, 0, [], [], "");
           const before = queryClient.getQueryState(headerKey);
+          // A previous block in this batch may already have ended the run
+          // and started the first-page refetch. Still paint the other blocks.
+          const wasPollingRun = pollingRun && isRefreshingColumns.current;
           const writeVersionBefore = getCellWriteDatasetVersion(dataset);
+          const startedAt = Date.now();
           const data = await queryOptions.queryFn();
-          // A page belongs only to the grid that requested it.
-          if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
+          // Direct polls bypass Query cancellation. Discard old rows before
+          // changing the timer, headers, synthetic state or grid nodes.
+          if (!isCurrent()) return;
+          if (
+            wasPollingRun &&
+            queryClient.getQueryState(headerKey)?.dataUpdateCount !==
+              before?.dataUpdateCount
+          ) {
+            return;
+          }
+          polls.current.accepted = generation;
           const result = data?.data?.result;
           const processingData = getResultIsProcessingData(result);
           const rows = processingData
@@ -1964,8 +2040,17 @@ const DevelopDataV2 = ({
           const wereComing = areRowsComing.current;
           areRowsComing.current = hasRowsToCome(result);
           isRefreshingColumns.current =
-            syncAndCheckRefresh(queryClient, headerKey, before, columnConfig) ||
-            areRowsComing.current;
+            syncAndCheckRefresh(
+              queryClient,
+              headerKey,
+              before,
+              columnConfig,
+              false,
+              wasPollingRun && !processingData,
+              p === 0 && shown.plain
+                ? { counts: result?.metadata?.counts, startedAt }
+                : null,
+            ) || areRowsComing.current;
 
           if (!isRefreshingColumns.current) {
             refreshAverage();
@@ -2017,10 +2102,11 @@ const DevelopDataV2 = ({
             return;
           }
 
+          if (!isCurrent()) return;
           api.applyServerSideTransaction(transaction);
         }
       } catch (e) {
-        if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
+        if (!isCurrent()) return;
         // Surface enough context to distinguish this error from other
         // AG-Grid spam when `debug` is enabled — tagged so a
         // "refreshRowsManual" console filter finds it.
@@ -2033,6 +2119,7 @@ const DevelopDataV2 = ({
     }
   }, [
     dataset,
+    isPollingRun,
     queryClient,
     refreshAverage,
     setFailedToGenerateData,
@@ -2040,9 +2127,14 @@ const DevelopDataV2 = ({
     versioned,
   ]);
 
+  const savedVersionId =
+    versioned && asOfLink.isAsOf ? asOfLink.version?.id : null;
   useEffect(() => {
+    if (liveRowsHeld || savedVersionId) {
+      supersedePolls();
+      return undefined;
+    }
     const interval = setInterval(() => {
-      if (liveRowsHeld) return;
       if (
         isRefreshingColumns.current ||
         isProcessingSyntheticData.current ||
@@ -2052,7 +2144,13 @@ const DevelopDataV2 = ({
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [averageMetaData?.isProcessingData, liveRowsHeld, refreshRowsManual]);
+  }, [
+    averageMetaData?.isProcessingData,
+    liveRowsHeld,
+    savedVersionId,
+    refreshRowsManual,
+    supersedePolls,
+  ]);
 
   useEffect(() => {
     if (wasProcessingData.current && !averageMetaData?.isProcessingData) {
