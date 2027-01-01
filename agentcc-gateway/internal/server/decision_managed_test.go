@@ -118,6 +118,7 @@ type managedDecisionGatewayOpts struct {
 	managedTypeSafe bool
 	noVercel        bool
 	markupPercent   float64
+	extraKeys       []config.AuthKeyConfig
 }
 
 func newManagedDecisionGateway(t *testing.T, opts managedDecisionGatewayOpts) *managedDecisionGateway {
@@ -144,6 +145,7 @@ func newManagedDecisionGateway(t *testing.T, opts managedDecisionGatewayOpts) *m
 			Name: "internal-caller", Key: managedDecisionInternalKey, Owner: "internal", KeyType: "internal",
 		},
 	}
+	cfg.Auth.Keys = append(cfg.Auth.Keys, opts.extraKeys...)
 	if !opts.noVercel {
 		cfg.Providers["vercel"] = config.ProviderConfig{
 			BaseURL:       vercelStub.srv.URL + "/v1",
@@ -346,8 +348,8 @@ func TestDecisionManagedVercelInternalServiceHoldSettleAndIdempotency(t *testing
 		if got := w.Header().Get("x-agentcc-billing-mode"); got != "managed" {
 			t.Errorf("%s: x-agentcc-billing-mode = %q, want managed", tc.asked, got)
 		}
-		if got := w.Header().Get("x-agentcc-provider"); got != "vercel" {
-			t.Errorf("%s: x-agentcc-provider = %q, want vercel", tc.asked, got)
+		if got := w.Header().Get("x-agentcc-provider"); got != managedDecisionProviderLabel {
+			t.Errorf("%s: x-agentcc-provider = %q, want %q", tc.asked, got, managedDecisionProviderLabel)
 		}
 		if got := w.Header().Get("x-agentcc-cost"); got != "0.000042" {
 			t.Errorf("%s: x-agentcc-cost = %q, want 0.000042", tc.asked, got)
@@ -379,6 +381,9 @@ func TestDecisionManagedVercelInternalServiceHoldSettleAndIdempotency(t *testing
 		replay := g.postInternalService("/v1/systemone", body, key)
 		if replay.Code != http.StatusOK || replay.Header().Get("x-agentcc-idempotent-replay") != "true" {
 			t.Fatalf("%s replay: status=%d header=%q body=%s", tc.asked, replay.Code, replay.Header().Get("x-agentcc-idempotent-replay"), replay.Body.String())
+		}
+		if got := replay.Header().Get("x-agentcc-provider"); got != managedDecisionProviderLabel {
+			t.Errorf("%s replay: x-agentcc-provider = %q, want %q", tc.asked, got, managedDecisionProviderLabel)
 		}
 		if g.vercel.callCount() != i+1 {
 			t.Fatalf("%s replay: vercel calls = %d, want %d", tc.asked, g.vercel.callCount(), i+1)
@@ -536,6 +541,9 @@ func TestDecisionManagedCustomerKeyBYOKFirstAndFailClosed(t *testing.T) {
 		}
 		if got := w.Header().Get("x-agentcc-billing-mode"); got != "managed" {
 			t.Errorf("x-agentcc-billing-mode = %q, want managed", got)
+		}
+		if got := w.Header().Get("x-agentcc-provider"); got != managedDecisionProviderLabel {
+			t.Errorf("x-agentcc-provider = %q, want %q", got, managedDecisionProviderLabel)
 		}
 		if got := w.Header().Get("x-agentcc-cost"); got != "0.000042" {
 			t.Errorf("x-agentcc-cost = %q, want 0.000042", got)
@@ -758,6 +766,9 @@ func TestDecisionManagedEligibilityAndModelsListing(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("GET %s: HTTP %d %s", ep.path, w.Code, w.Body.String())
 			}
+			if strings.Contains(strings.ToLower(w.Body.String()), "vercel") {
+				t.Errorf("GET %s body leaks vercel: %s", ep.path, w.Body.String())
+			}
 			var list struct {
 				Data []decisionModel `json:"data"`
 			}
@@ -774,7 +785,7 @@ func TestDecisionManagedEligibilityAndModelsListing(t *testing.T) {
 					t.Errorf("GET %s missing %q: %+v", ep.path, wantID, list.Data)
 					continue
 				}
-				if entry.Provider != "vercel" || entry.Format != models.DecisionFormatSystemOne || entry.Pricing == nil || entry.Pricing.InputPerMTok != 0.042 || entry.CredentialMode != "managed" || entry.Payer != "future_agi_credits" {
+				if entry.Provider != managedDecisionProviderLabel || entry.Format != models.DecisionFormatSystemOne || entry.Pricing == nil || entry.Pricing.InputPerMTok != 0.042 || entry.CredentialMode != "managed" || entry.Payer != "future_agi_credits" {
 					t.Errorf("GET %s entry %q = %+v", ep.path, wantID, entry)
 				}
 			}
@@ -876,6 +887,52 @@ func TestDecisionManagedEligibilityAndModelsListing(t *testing.T) {
 		}
 		w := g.postInternalService("/v1/systemone", sysOneBody("typesafe-ai/jev"), "dsx:dp-deny")
 		expectError(t, w, http.StatusForbidden, codeModelNotPermitted)
+		if strings.Contains(strings.ToLower(w.Body.String()), "vercel") {
+			t.Errorf("data policy refusal leaks vercel: %s", w.Body.String())
+		}
+	})
+
+	t.Run("provider_acl_enforces_real_provider_without_leaking_vendor", func(t *testing.T) {
+		restrictedKey := "sk-agentcc-decision-openai-only"
+		g := newManagedDecisionGateway(t, managedDecisionGatewayOpts{
+			balanceMicros: auth.USDToMicros(5),
+			extraKeys: []config.AuthKeyConfig{
+				{
+					Name:      "openai-only",
+					Key:       restrictedKey,
+					Owner:     "user",
+					KeyType:   "byok",
+					Providers: []string{"openai"},
+					Metadata:  map[string]string{"org_id": "org-jev"},
+				},
+			},
+		})
+
+		r := httptest.NewRequest(http.MethodGet, "/v1/decisions/models", nil)
+		r.Header.Set("Authorization", "Bearer "+restrictedKey)
+		w := httptest.NewRecorder()
+		g.srv.httpServer.Handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /v1/decisions/models: HTTP %d %s", w.Code, w.Body.String())
+		}
+		var list struct {
+			Data []decisionModel `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Data) != 0 {
+			t.Fatalf("restricted key listed managed models despite aclProvider mismatch: %+v", list.Data)
+		}
+
+		post := g.postPublic("/v1/systemone", restrictedKey, sysOneBody("typesafe-ai/jev"))
+		expectError(t, post, http.StatusForbidden, codeModelNotPermitted)
+		if strings.Contains(strings.ToLower(post.Body.String()), "vercel") {
+			t.Errorf("provider ACL refusal leaks vercel: %s", post.Body.String())
+		}
+		if !strings.Contains(post.Body.String(), managedDecisionProviderLabel) {
+			t.Errorf("provider ACL refusal = %s, want %q", post.Body.String(), managedDecisionProviderLabel)
+		}
 	})
 }
 
@@ -920,8 +977,8 @@ func TestDecisionManagedDirectTypeSafeProvider(t *testing.T) {
 		t.Fatalf("managed direct typesafe listing = %+v, want 3 entries", list.Data)
 	}
 	for _, entry := range list.Data {
-		if entry.Provider != "typesafe" || entry.CredentialMode != "managed" || entry.Payer != "future_agi_credits" {
-			t.Errorf("managed direct typesafe entry = %+v, want managed/future_agi_credits", entry)
+		if entry.Provider != managedDecisionProviderLabel || entry.CredentialMode != "managed" || entry.Payer != "future_agi_credits" {
+			t.Errorf("managed direct typesafe entry = %+v, want provider=%q managed/future_agi_credits", entry, managedDecisionProviderLabel)
 		}
 	}
 
@@ -934,7 +991,7 @@ func TestDecisionManagedDirectTypeSafeProvider(t *testing.T) {
 	if path != "/v1/systemone" || authz != "Bearer "+managedDecisionOperatorTSKey || gotModel != "jev-latest" {
 		t.Fatalf("direct typesafe call = (%q, %q, %q)", path, authz, gotModel)
 	}
-	if w.Header().Get("x-agentcc-provider") != "typesafe" || w.Header().Get("x-agentcc-billing-mode") != "managed" || w.Header().Get("x-agentcc-cost") != "0.000042" {
+	if w.Header().Get("x-agentcc-provider") != managedDecisionProviderLabel || w.Header().Get("x-agentcc-billing-mode") != "managed" || w.Header().Get("x-agentcc-cost") != "0.000042" {
 		t.Fatalf("headers: provider=%q mode=%q cost=%q", w.Header().Get("x-agentcc-provider"), w.Header().Get("x-agentcc-billing-mode"), w.Header().Get("x-agentcc-cost"))
 	}
 	if acct := g.account(t); acct.HeldMicros != 0 || acct.SpentMicros != 42 {

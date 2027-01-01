@@ -103,7 +103,7 @@ const isManagedJevEntry = (canonicalId, item) => {
   if (!item || !String(canonicalId ?? "").startsWith("typesafe/")) return false;
   if (readCredentialMode(item) === CREDENTIAL_MODE.MANAGED) return true;
   return (
-    item.provider === "vercel" &&
+    (item.provider === "decision_model" || item.provider === "vercel") &&
     Object.hasOwn(MANAGED_JEV_CANONICAL_ID, item.id)
   );
 };

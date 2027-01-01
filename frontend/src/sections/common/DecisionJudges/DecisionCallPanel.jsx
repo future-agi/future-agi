@@ -87,7 +87,8 @@ export default function DecisionCallPanel({ decision, error }) {
   const usage = decision.usage ?? {};
   const isManagedJevCall =
     (decision.provider === "typesafe" ||
-      (decision.provider === "vercel" &&
+      ((decision.provider === "decision_model" ||
+        decision.provider === "vercel") &&
         decisionModelOf(decision.model)?.provider === "typesafe")) &&
     (decision.billing_mode === CREDENTIAL_MODE.MANAGED ||
       decision.credential_mode === CREDENTIAL_MODE.MANAGED ||

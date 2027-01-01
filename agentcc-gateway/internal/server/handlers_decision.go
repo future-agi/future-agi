@@ -29,6 +29,11 @@ import (
 // decision is a state and some questions, never megabytes of media.
 const maxDecisionBodyBytes = 32 << 20
 
+// managedDecisionProviderLabel is the external provider label returned in
+// x-agentcc-provider, GET /v1/decisions/models, and managed decision refusal
+// messages so callers do not see the underlying managed gateway vendor.
+const managedDecisionProviderLabel = "decision_model"
+
 // decisionBodyLimit is the most a decision body may be.
 func (h *Handlers) decisionBodyLimit() int64 {
 	return min(h.maxBodySize, maxDecisionBodyBytes)
@@ -316,6 +321,9 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	}
 
 	h.setAgentccHeadersForProvider(w, rc, target.provider)
+	if target.managed {
+		w.Header().Set("x-agentcc-provider", managedDecisionProviderLabel)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	sendAnswer(ctx, w, rc.DecisionResponse.Body)
@@ -356,7 +364,11 @@ func checkDecisionProviderACL(rc *models.RequestContext) error {
 	if !ok || authpkg.MatchesPatternCSV(allowed, rc.Provider) {
 		return nil
 	}
-	return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
+	displayProvider := rc.Provider
+	if rc.Metadata["billing_mode"] == billingManaged {
+		displayProvider = managedDecisionProviderLabel
+	}
+	return models.ErrForbidden("API key does not have access to provider: " + displayProvider)
 }
 
 // decisionModel is one entry of GET /v1/decisions/models.
@@ -368,6 +380,18 @@ type decisionModel struct {
 	Pricing        *decisionModelPricing `json:"pricing,omitempty"`
 	CredentialMode string                `json:"credential_mode,omitempty"`
 	Payer          string                `json:"payer,omitempty"`
+
+	// aclProvider holds the real internal provider ID when Provider is
+	// white-labeled (e.g. managedDecisionProviderLabel) so key provider ACL
+	// filtering still evaluates the underlying provider.
+	aclProvider string
+}
+
+func (d decisionModel) aclProviderID() string {
+	if d.aclProvider != "" {
+		return d.aclProvider
+	}
+	return d.Provider
 }
 
 type decisionModelPricing struct {
@@ -396,7 +420,7 @@ func (h *Handlers) DecisionModels(w http.ResponseWriter, r *http.Request) {
 		if orgID, orgCfg := h.resolveOrgConfig(rc); orgID != "" && orgCfg != nil && key != nil && key.KeyType != "internal" {
 			entries = h.orgAndManagedDecisionModels(orgCfg)
 			entries = slices.DeleteFunc(entries, func(entry decisionModel) bool {
-				return !key.CanAccessProvider(entry.Provider) || !key.CanAccessModel(entry.ID)
+				return !key.CanAccessProvider(entry.aclProviderID()) || !key.CanAccessModel(entry.ID)
 			})
 		}
 	}

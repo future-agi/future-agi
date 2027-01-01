@@ -361,7 +361,7 @@ func (h *Handlers) managedDecisionTarget(rc *models.RequestContext, header http.
 			if !v.OK {
 				restoreBillingMode(rc, prevMode, hadMode)
 				if firstRefusal == nil {
-					firstRefusal = refusal(&v).apiError()
+					firstRefusal = sanitizeManagedDecisionError(refusal(&v).apiError(), mp.ID)
 				}
 				continue
 			}
@@ -410,7 +410,7 @@ func (h *Handlers) managedDecisionTarget(rc *models.RequestContext, header http.
 			if !v.OK {
 				restoreBillingMode(rc, prevMode, hadMode)
 				if firstRefusal == nil {
-					firstRefusal = refusal(&v).apiError()
+					firstRefusal = sanitizeManagedDecisionError(refusal(&v).apiError(), mp.ID)
 				}
 				continue
 			}
@@ -540,6 +540,33 @@ func errManagedDecisionNotOffered(model string) *models.APIError {
 	}
 }
 
+// sanitizeManagedDecisionError replaces internal managed provider IDs (such as
+// "vercel") in eligibility refusal messages with managedDecisionProviderLabel
+// so callers never see the underlying gateway vendor while model IDs such as
+// "typesafe-ai/jev" remain untouched.
+func sanitizeManagedDecisionError(err *models.APIError, providerID string) *models.APIError {
+	if err == nil || providerID == "" || providerID == managedDecisionProviderLabel {
+		return err
+	}
+	msg := err.Message
+	for _, pair := range [][2]string{
+		{"provider: " + providerID, "provider: " + managedDecisionProviderLabel},
+		{"provider " + providerID + "'s", "provider " + managedDecisionProviderLabel + "'s"},
+		{"provider " + providerID + " ", "provider " + managedDecisionProviderLabel + " "},
+	} {
+		msg = strings.ReplaceAll(msg, pair[0], pair[1])
+	}
+	if strings.HasSuffix(msg, "provider "+providerID) {
+		msg = strings.TrimSuffix(msg, "provider "+providerID) + "provider " + managedDecisionProviderLabel
+	}
+	if msg == err.Message {
+		return err
+	}
+	cp := *err
+	cp.Message = msg
+	return &cp
+}
+
 // managedDecisionModels returns the native Jev System One models eligible for
 // orgCfg through Future AGI's managed Vercel or managed TypeSafe providers.
 func (h *Handlers) managedDecisionModels(orgCfg *tenant.OrgConfig) []decisionModel {
@@ -597,7 +624,7 @@ func (h *Handlers) managedDecisionModels(orgCfg *tenant.OrgConfig) []decisionMod
 				entries = append(entries, decisionModel{
 					ID:       m.vercelID,
 					Object:   "model",
-					Provider: mp.ID,
+					Provider: managedDecisionProviderLabel,
 					Format:   models.DecisionFormatSystemOne,
 					Pricing: &decisionModelPricing{
 						InputPerMTok:  perMTok(card.Prompt),
@@ -605,6 +632,7 @@ func (h *Handlers) managedDecisionModels(orgCfg *tenant.OrgConfig) []decisionMod
 					},
 					CredentialMode: billingManaged,
 					Payer:          "future_agi_credits",
+					aclProvider:    mp.ID,
 				})
 			}
 			continue
@@ -661,7 +689,7 @@ func (h *Handlers) managedDecisionModels(orgCfg *tenant.OrgConfig) []decisionMod
 				entries = append(entries, decisionModel{
 					ID:       id,
 					Object:   "model",
-					Provider: mp.ID,
+					Provider: managedDecisionProviderLabel,
 					Format:   models.DecisionFormatSystemOne,
 					Pricing: &decisionModelPricing{
 						InputPerMTok:  perMTok(prompt),
@@ -669,6 +697,7 @@ func (h *Handlers) managedDecisionModels(orgCfg *tenant.OrgConfig) []decisionMod
 					},
 					CredentialMode: billingManaged,
 					Payer:          "future_agi_credits",
+					aclProvider:    mp.ID,
 				})
 			}
 		}

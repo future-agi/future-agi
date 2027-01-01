@@ -1439,7 +1439,7 @@ def test_agentcc_decision_model_serializer_accepts_optional_managed_fields():
         data={
             "id": "typesafe-ai/jev",
             "object": "model",
-            "provider": "vercel",
+            "provider": "decision_model",
             "format": "systemone",
             "credential_mode": "managed",
             "payer": "future_agi_credits",
