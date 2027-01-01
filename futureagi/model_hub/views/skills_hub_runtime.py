@@ -11,6 +11,7 @@ from model_hub.serializers.skills_hub_runtime import (
     RuntimeFilterValuesResult,
     RuntimeUsageQuery,
     RuntimeUsageResult,
+    SkillReleaseVerdict,
 )
 from model_hub.serializers.skills_schema import NullableResultRefInspector
 from model_hub.services.skills_hub.errors import SkillsHubError
@@ -62,6 +63,20 @@ class SkillRuntimeComparisonView(SkillsView):
     )
     def get(self, request):
         """Compare a label move or two explicit windows, same agents first."""
+        if getattr(request, "mcp_response", False):
+            from model_hub.services.skills_hub.release_verdict import release_verdict
+
+            query = request.validated_query_data
+            data = release_verdict(
+                principal=request.skill_principal,
+                workspace=request.workspace,
+                skill=self.skill(request, query["resource_id"]),
+                label=query["label"],
+            )
+            response = self.output(request, SkillReleaseVerdict, data)
+            response["Cache-Control"] = "private, no-store"
+            return response
+
         from model_hub.services.skills_hub.runtime_api import comparison
 
         return self.output(

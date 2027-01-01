@@ -34,6 +34,7 @@ from model_hub.services.skills_hub.types import Actor
 from model_hub.services.skills_hub.versions import create_skill, publish_by_name
 
 SKILL_READS = {
+    "get_skill_release_verdict",
     "preview_skill_release_request",
     "list_skills",
     "get_skill",
@@ -47,6 +48,7 @@ SKILL_READS = {
     "get_latest_skill_load",
 }
 SKILL_WRITES = {
+    "rollback_skill_label",
     "publish_skill",
     "set_skill_label",
     "replace_skill_version_labels",
@@ -67,13 +69,13 @@ def test_skills_registry_count_and_default_group():
     manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
     assert registry.count() == manifest["tool_count"] == len(manifest["tools"]) > 0
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
-    assert len(SKILL_READS) == 11 and len(SKILL_WRITES) == 5
+    assert len(SKILL_READS) == 12 and len(SKILL_WRITES) == 6
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
     for name in SKILLS:
         tool = required_tool(registry, name)
         assert tool.annotations["readOnlyHint"] == (name in SKILL_READS)
         assert tool.annotations["destructiveHint"] == (
-            name == "submit_skill_release_request"
+            name in {"submit_skill_release_request", "rollback_skill_label"}
         )
         assert not tool.annotations["openWorldHint"]
         if name in {"preview_skill_release_request", "submit_skill_release_request"}:

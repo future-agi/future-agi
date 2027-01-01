@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Skill release</title>
+  <style>
+    [hidden] {
+      display: none !important;
+    }
+    :root {
+      color-scheme: light dark;
+      font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+      color: var(--color-text-primary, CanvasText);
+    }
+    body {
+      margin: 0;
+      padding: 16px;
+      overflow-wrap: anywhere;
+    }
+    header,
+    nav {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 18px;
+      margin: 0 auto 0 0;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 16px 0 0;
+    }
+    p {
+      margin: 5px 0;
+    }
+    small,
+    #identity {
+      color: var(--color-text-secondary, GrayText);
+      font-size: 12px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-variant-numeric: tabular-nums;
+      margin: 12px 0;
+    }
+    th,
+    td {
+      padding: 5px 0;
+      text-align: right;
+      border-bottom: 1px solid var(--color-border-tertiary, ButtonFace);
+    }
+    th:first-child,
+    td:first-child {
+      text-align: left;
+    }
+    button,
+    input {
+      font: inherit;
+      border: 1px solid var(--color-border-secondary, GrayText);
+      background: transparent;
+      color: inherit;
+      border-radius: 7px;
+      padding: 6px 12px;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 550;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.5;
+    }
+    button:enabled:hover {
+      filter: brightness(0.85);
+    }
+    #promote,
+    #confirm {
+      background: CanvasText;
+      color: Canvas;
+    }
+    #confirm.undo {
+      background: var(--color-background-danger, CanvasText);
+      color: var(--color-text-danger, Canvas);
+    }
+    nav,
+    section {
+      margin-top: 12px;
+    }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+    }
+    #status {
+      font-weight: 550;
+    }
+    .bad {
+      color: var(--color-text-danger, light-dark(firebrick, salmon));
+    }
+    .good {
+      color: var(--color-text-success, light-dark(darkgreen, lightgreen));
+    }
+  </style>
+  <header>
+    <h1 id="name">Skill release</h1>
+    <button id="refresh" disabled>Refresh</button>
+  </header>
+  <div id="identity"></div>
+  <main hidden>
+    <p id="versions"></p>
+    <h2 id="verdict"></h2>
+    <p id="scope"></p>
+    <table hidden>
+      <thead>
+        <tr>
+          <th>Matched agents (pooled)</th>
+          <th>Before</th>
+          <th>After</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <small id="note"></small>
+    <nav><button id="promote">Promote</button><button id="rollback">Rollback</button></nav>
+    <section hidden>
+      <p id="question"></p>
+      <label hidden
+        >Reviewer user ID<input
+          required
+          pattern="[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+          autocomplete="off"
+      /></label>
+      <nav><button id="confirm">Confirm</button><button id="cancel" type="button">Cancel</button></nav>
+    </section>
+  </main>
+  <p role="status" id="status">Loading release…</p>
+  <script>
+    'use strict';
+    const $ = (selector) => document.querySelector(selector);
+    const pending = new Map();
+    let serial = 0,
+      connected = false,
+      tools = false,
+      card,
+      action,
+      busy = false,
+      locked = false;
+    const send = (data) => window.parent.postMessage({ jsonrpc: '2.0', ...data }, '*');
+    function rpc(method, params) {
+      return new Promise((resolve, reject) => {
+        const id = ++serial;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error('timeout'));
+        }, 30000);
+        pending.set(id, (message) => {
+          clearTimeout(timer);
+          pending.delete(id);
+          if (message.error) reject(new Error('host'));
+          else resolve(message.result);
+        });
+        send({ id, method, params });
+      });
+    }
+    window.addEventListener('message', (event) => {
+      const m = event.data;
+      if (event.source !== window.parent || m?.jsonrpc !== '2.0') return;
+      if (!m.method) return pending.get(m.id)?.(m);
+      if (m.method === 'ping' || m.method === 'ui/resource-teardown') return send({ id: m.id, result: {} });
+      if (connected && !card && m.method === 'ui/notifications/tool-cancelled') {
+        $('#status').textContent = 'Release lookup cancelled. Run the tool again to retry.';
+        return;
+      }
+      if (connected && !card && m.method === 'ui/notifications/tool-result') {
+        if (m.params?.isError || !m.params?.structuredContent?.skill_id)
+          $('#status').textContent = 'Cannot read this skill. Check access and try again.';
+        else render(m.params.structuredContent);
+      }
+    });
+    const labels = {
+      better: 'Improved',
+      no_change: 'No regression detected',
+      worse: 'Regression detected',
+      worse_so_far: 'Regression so far',
+      watching: 'Still observing',
+      not_enough_data: 'Insufficient evidence',
+    };
+    const metricNames = {
+      traces: 'Traces',
+      failed_requests: 'Failed requests',
+      latency_p95: 'P95 latency (ms)',
+      cost_per_trace: 'Cost per trace',
+      eval: 'Evaluation',
+    };
+    const reviews = new Map();
+    // Restoring a version can give two distinct release targets the same digest.
+    const operation = (undo, target) =>
+      [
+        card.skill_id,
+        card.label,
+        card.release_revision,
+        undo ? 'rollback' : 'promote',
+        target?.version_id,
+        target?.digest,
+      ].join('/');
+    const version = (n) => (n ? 'v' + n : 'Unassigned');
+    function render(data) {
+      card = data;
+      const c = data.comparison;
+      $('main').hidden = false;
+      $('#name').textContent = data.name;
+      $('#identity').textContent =
+        data.skill_id + ' · ' + data.label + ' · Revision ' + data.release_revision;
+      $('#versions').textContent =
+        'Current ' +
+        version(data.current_version) +
+        ' · Candidate ' +
+        (data.candidate ? version(data.candidate.version) : 'none');
+      $('#verdict').textContent = c
+        ? (labels[c.verdict] || 'Verdict unavailable') + (c.truncated ? ' in sampled projects' : '')
+        : 'No evaluation data';
+      $('#verdict').className = c?.verdict.startsWith('worse')
+        ? 'bad'
+        : !c?.truncated && ['better', 'no_change'].includes(c?.verdict)
+          ? 'good'
+          : '';
+      $('#scope').textContent = c
+        ? [
+            version(c.from_version) + ' → ' + version(c.to_version),
+            c.window,
+            c.agents + ' matched agents',
+            c.trigger &&
+              (metricNames[c.trigger.metric] || c.trigger.metric) + ' · ' + c.trigger.agents + ' affected',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'No current label move to compare.';
+      $('table').hidden = !c;
+      $('tbody').replaceChildren();
+      for (const metric of c?.metrics || []) {
+        const row = $('tbody').insertRow();
+        const format = (n) =>
+          n == null
+            ? '—'
+            : n.toLocaleString('en', {
+                maximumSignificantDigits: 4,
+                ...(metric.metric === 'failed_requests' ? { style: 'percent' } : {}),
+              });
+        for (const value of [
+          (metricNames[metric.metric] || metric.metric) + (metric.low_sample ? ' (low sample)' : ''),
+          format(metric.before),
+          format(metric.after),
+        ])
+          row.insertCell().textContent = value;
+      }
+      $('#status').textContent = '';
+      controls();
+    }
+    function controls() {
+      const has = (name) => tools && card.available_tools?.includes(name);
+      const review = card.protected,
+        undo = card.rollback;
+      const preview = !review || has('preview_skill_release_request');
+      const previous = (isRollback, target) =>
+        reviews.get(operation(isRollback, target))?.submitted && 'already submitted for review';
+      const promote =
+        previous(false, card.candidate) ||
+        card.promotion_blocked ||
+        (!preview || !has(review ? 'submit_skill_release_request' : 'set_skill_label')
+          ? 'tool unavailable'
+          : '');
+      const rollback = !undo
+        ? 'no previous version'
+        : previous(true, undo) ||
+          undo.blocked ||
+          (!preview || !has('rollback_skill_label') ? 'tool unavailable' : '');
+      $('#note').textContent = [
+        review && 'Protected label. Actions require review.',
+        promote && 'Promote unavailable (' + promote.replaceAll('_', ' ') + ').',
+        rollback && 'Rollback unavailable (' + rollback.replaceAll('_', ' ') + ').',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      $('#refresh').disabled = busy || !tools;
+      $('#promote').disabled = busy || locked || !!promote;
+      $('#rollback').disabled = busy || locked || !!rollback;
+      $('#rollback').textContent = undo ? 'Rollback to v' + undo.version : 'Rollback';
+      $('main nav').hidden = !!action;
+      $('section').hidden = !action;
+      $('#cancel').disabled = $('#confirm').disabled = busy;
+    }
+    function choose(undo) {
+      if (busy || locked || action) return;
+      const target = undo ? card.rollback : card.candidate;
+      action = { undo, target };
+      $('label').hidden = $('input').disabled = !card.protected;
+      $('input').value = '';
+      $('#question').textContent =
+        (card.protected ? 'Request review to ' : 'Confirm to ') +
+        (undo ? 'roll back ' : 'promote ') +
+        card.name +
+        ' · ' +
+        card.label +
+        ' from ' +
+        version(card.current_version) +
+        ' to v' +
+        target.version +
+        '?' +
+        (card.protected ? ' This may supersede a stale request.' : '');
+      $('#confirm').className = undo ? 'undo' : '';
+      $('#confirm').textContent = card.protected
+        ? 'Send for review'
+        : undo
+          ? 'Confirm rollback'
+          : 'Confirm promotion';
+      controls();
+      $(card.protected ? 'input' : '#cancel').focus();
+    }
+    $('#promote').onclick = () => choose(false);
+    $('#rollback').onclick = () => choose(true);
+    $('#cancel').onclick = () => {
+      action = null;
+      controls();
+    };
+    async function call(name, args) {
+      const response = await rpc('tools/call', { name, arguments: args });
+      if (response.isError || !response.structuredContent)
+        throw new Error(response.structuredContent?.error?.code || 'unknown');
+      return response.structuredContent;
+    }
+    async function refresh() {
+      const next = await call('get_skill_release_verdict', { resource_id: card.skill_id, label: card.label });
+      if (next.skill_id !== card.skill_id || next.label !== card.label) throw new Error('invalid');
+      render(next);
+    }
+    async function run(write) {
+      if (busy || (write && (!action || locked))) return;
+      busy = true;
+      const selected = action;
+      action = null;
+      controls();
+      $('#status').textContent = write ? 'Checking release…' : 'Refreshing…';
+      let sent = false,
+        receipt = '',
+        newReviewKey = null;
+      try {
+        if (write) {
+          const { undo, target } = selected;
+          const args = {
+            skill_id: card.skill_id,
+            label: card.label,
+            expected_version: card.current_version,
+            expected_release_revision: card.release_revision,
+            expected_digest: target.digest,
+          };
+          const review = {};
+          if (card.protected) {
+            const { packet, fingerprint } = await call('preview_skill_release_request', {
+              kind: 'skill',
+              resource_id: card.skill_id,
+              label: card.label,
+              candidate_version_id: target.version_id,
+            });
+            const move = packet.transition;
+            if (
+              packet.subject_id !== card.skill_id ||
+              packet.candidate_version_id !== target.version_id ||
+              packet.candidate_digest !== target.digest ||
+              move.label !== card.label ||
+              move.expected_version !== card.current_version ||
+              move.expected_release_revision !== card.release_revision ||
+              move.version !== target.version
+            )
+              throw new Error('HTTP_409');
+            Object.assign(review, {
+              packet,
+              expected_fingerprint: fingerprint,
+              recipient_ids: [$('input').value],
+            });
+          }
+          // A review request does not move the label. Keep the same key on
+          // refresh and never retry an uncertain request with changed terms.
+          const key = operation(undo, target);
+          if (card.protected) {
+            const terms = JSON.stringify([undo, review.expected_fingerprint, review.recipient_ids]);
+            const prior = reviews.get(key);
+            if (prior && prior.terms !== terms) throw new Error('pending');
+            if (!prior) {
+              reviews.set(key, { terms, id: crypto.randomUUID() });
+              newReviewKey = key;
+            }
+            review.idempotency_key = reviews.get(key).id;
+          } else if (undo) review.idempotency_key = crypto.randomUUID();
+          sent = true;
+          const result = undo
+            ? await call('rollback_skill_label', { ...args, event_id: target.event_id, ...review })
+            : card.protected
+              ? await call('submit_skill_release_request', review)
+              : await call('set_skill_label', { ...args, version: target.version });
+          if (card.protected) reviews.get(key).submitted = true;
+          receipt = card.protected
+            ? 'Submitted for review. Request ' + (result.request || result).id + '.'
+            : 'Label updated.';
+        }
+        await refresh();
+        locked = false;
+        $('#status').textContent = receipt;
+      } catch (error) {
+        locked = true;
+        const code = error.message;
+        const refusals = {
+          pending:
+            'A previous submission has an unknown outcome. Check pending requests before retrying with the original reviewer.',
+          HTTP_409: 'Release changed or request conflicted. Refresh before continuing.',
+          HTTP_403: 'Permission denied. Check access and refresh.',
+          FORBIDDEN: 'This tool is disabled or outside the granted scope. Check access and refresh.',
+          UNAUTHENTICATED: 'Sign in again and refresh.',
+          SESSION_REVOKED: 'Reconnect and refresh.',
+          RATE_LIMITED: 'Too many requests. Wait and refresh.',
+          HTTP_429: 'Too many requests. Wait and refresh.',
+        };
+        const rejection =
+          refusals[code] ||
+          (/^HTTP_4(00|04|22|28)$/.test(code) && 'Invalid request. Check the details and refresh.');
+        if (receipt) {
+          $('#status').textContent = receipt + ' Refresh failed. Refresh before continuing.';
+        } else if (rejection) {
+          if (newReviewKey) reviews.delete(newReviewKey);
+          $('#status').textContent = rejection;
+        } else {
+          $('#status').textContent = sent
+            ? 'Outcome unknown. Check the label and pending requests before retrying. Refresh to continue.'
+            : 'Unable to load release details. Refresh to try again.';
+        }
+      } finally {
+        busy = false;
+        controls();
+      }
+    }
+    $('#confirm').onclick = () => {
+      if (!card.protected || $('input').reportValidity()) run(true);
+    };
+    $('#refresh').onclick = () => run(false);
+    rpc('ui/initialize', {
+      protocolVersion: '2026-01-26',
+      appInfo: { name: 'Skill release', version: '1.0.0' },
+      appCapabilities: { availableDisplayModes: ['inline'] },
+    })
+      .then((host) => {
+        if (host.protocolVersion !== '2026-01-26') throw new Error('protocol');
+        tools = !!host.hostCapabilities?.serverTools;
+        connected = true;
+        send({ method: 'ui/notifications/initialized', params: {} });
+        new ResizeObserver(() =>
+          send({
+            method: 'ui/notifications/size-changed',
+            params: { height: document.body.offsetHeight, width: document.body.offsetWidth },
+          }),
+        ).observe(document.body);
+      })
+      .catch(() => {
+        $('#status').textContent = 'This host could not open the release card.';
+      });
+  </script>
+</html>

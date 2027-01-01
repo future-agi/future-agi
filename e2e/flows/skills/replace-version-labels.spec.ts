@@ -56,6 +56,7 @@ test('SKILLS-E2E-141: an MCP client sets the exact labels of one skill version a
       'sign in through the login page, click Skills, search the library for the skill and open it',
       'click the Versions tab and read the labels and the v1 and v2 rows',
       'open an MCP session with the org key pair, read release_revision with list_skills and call replace_skill_version_labels on v2 with staging and qa',
+      'read the staging release verdict and check the rollback target against the move',
       'reload, click Versions and read the labels and the v1 and v2 rows',
       'open History for staging, then Label settings, History, and filter it to canary',
       'call replace_skill_version_labels with the stale revision, then with production on v2 at the current revision',
@@ -182,6 +183,18 @@ test('SKILLS-E2E-141: an MCP client sets the exact labels of one skill version a
     expect(added.map(row => row.release_revision).sort((a, b) => a - b))
       .toEqual([revision + 1, revision + 2, revision + 3]);
     return rows;
+  });
+
+  await test.step('MCP release verdict identifies the staging move and its rollback target', async () => {
+    const card = await session.callTool<{
+      comparison: { event_id: string }; rollback: { event_id: string };
+    }>('get_skill_release_verdict', { resource_id: id, label: 'staging' });
+    expect(card).toMatchObject({
+      skill_id: id, label: 'staging', current_version: 2, release_revision: replaced.release_revision,
+      candidate: { version: 2, digest: seeded.v2.digest },
+      comparison: { from_version: 1, to_version: 2, event_id: expect.any(String) },
+      rollback: { version: 1, event_id: card.comparison.event_id },
+    });
   });
 
   await test.step('reload, click Versions: qa and staging on v2, production on v1, no canary', async () => {
