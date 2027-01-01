@@ -126,7 +126,7 @@ print(res.stdout)  # 42`,
         install: "pip install futureagi",
         code: `${cliEnvSetup}
 # Run a command inside this sandbox (requires sandbox ID)
-futureagi sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
+futureagi-py sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
       },
     };
   }
@@ -152,8 +152,8 @@ with Sandbox.create(
       install: "pip install futureagi",
       code: `${cliEnvSetup}
 # Create an isolated sandbox and capture its sandbox ID
-SBX_ID=$(futureagi sandbox create --template base --format id)
-futureagi sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
+SBX_ID=$(futureagi-py sandbox create --template base --format id)
+futureagi-py sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
     },
   };
 }

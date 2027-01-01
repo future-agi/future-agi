@@ -139,7 +139,7 @@ describe("Sandbox API quickstart HTTP snippet", () => {
     expect(modal.textContent).toContain(
       'export FI_SECRET_KEY="${FI_SECRET_KEY:-',
     );
-    expect(modal.textContent).toContain("futureagi sandbox create");
+    expect(modal.textContent).toContain("futureagi-py sandbox create");
   });
 
   it("sets FI_BASE_URL before SDK import and CLI invocation in both create and connect modes", () => {
@@ -168,7 +168,7 @@ describe("Sandbox API quickstart HTTP snippet", () => {
       const cliSecretKeyIdx = cliCode.indexOf(
         'export FI_SECRET_KEY="${FI_SECRET_KEY:-',
       );
-      const cliCmdIdx = cliCode.indexOf("futureagi sandbox ");
+      const cliCmdIdx = cliCode.indexOf("futureagi-py sandbox ");
       expect(cliEnvIdx).toBeGreaterThan(-1);
       expect(cliApiKeyIdx).toBeGreaterThan(cliEnvIdx);
       expect(cliSecretKeyIdx).toBeGreaterThan(cliApiKeyIdx);
