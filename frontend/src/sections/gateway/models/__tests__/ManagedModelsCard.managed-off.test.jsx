@@ -5,7 +5,6 @@ import { render, screen } from "src/utils/test-utils";
 import ManagedModelsCard from "../ManagedModelsCard";
 
 vi.mock("../hooks/useManagedModels", () => ({
-  useSetManagedModelsEnabled: () => ({ mutate: vi.fn(), isPending: false }),
   useSetManagedDataCollection: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -16,9 +15,9 @@ const status = {
   markup_percent: 5,
 };
 
-describe("F2 organization-disabled managed card", () => {
-  it.each([false, undefined])(
-    "states the off state without credit controls when enabled is %s",
+describe("F2 hosted managed card is always active without a toggle", () => {
+  it.each([false, undefined, true])(
+    "renders the active balance card without an enable/disable checkbox when enabled is %s",
     (enabled) => {
       render(
         <ManagedModelsCard
@@ -27,32 +26,18 @@ describe("F2 organization-disabled managed card", () => {
           gatewayId="default"
         />,
       );
+      expect(screen.getByText("Model usage balance (USD)")).toBeInTheDocument();
       expect(
-        screen.getByText("Model usage balance is off for this organization."),
+        screen.getByText(/Call eligible catalog models/),
       ).toBeInTheDocument();
+      expect(screen.getByText("Usage balance (USD)")).toBeInTheDocument();
+      expect(screen.getByText("$25.00")).toBeInTheDocument();
       expect(
-        screen.queryByText(/one key for every model|Call eligible/),
+        screen.queryByRole("checkbox", { name: "Model usage balance (USD)" }),
       ).toBeNull();
-      expect(screen.queryByText("Usage balance (USD)")).toBeNull();
-      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(
+        screen.queryByText("Model usage balance is off for this organization."),
+      ).toBeNull();
     },
   );
-
-  it("offers eligible models, not every model, to an enabled organization", () => {
-    render(
-      <ManagedModelsCard
-        status={{ ...status, enabled: true }}
-        canWrite
-        gatewayId="default"
-      />,
-    );
-    expect(screen.getByText("Model usage balance (USD)")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Call eligible catalog models/),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/one key for every model/)).toBeNull();
-    expect(
-      screen.getByRole("checkbox", { name: "Model usage balance (USD)" }),
-    ).toBeChecked();
-  });
 });

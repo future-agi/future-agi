@@ -70,10 +70,13 @@ export const ACCESS = {
 
 // Access names the billing modes a model can be called on, by their one
 // name on every screen (utils/providerLabel.js).
+export const RETIRED_ACCESS_LABEL = "Retired";
+export const NOT_SYNCED_ACCESS_LABEL = "Not synced";
+
 export const ACCESS_OPTIONS = [
   { value: ACCESS.MANAGED, label: MANAGED_MODE_LABEL },
   { value: ACCESS.OWN_KEY, label: OWN_KEY_LABEL },
-  { value: ACCESS.NONE, label: "Not callable" },
+  { value: ACCESS.NONE, label: "Requires API key" },
   { value: ACCESS.UNKNOWN, label: "Access not verified" },
 ];
 
@@ -81,7 +84,7 @@ export const ACCESS_LABELS = {
   [ACCESS.MANAGED]: MANAGED_MODE_LABEL,
   [ACCESS.OWN_KEY]: OWN_KEY_LABEL,
   [ACCESS.BOTH]: `${MANAGED_MODE_LABEL} + ${OWN_KEY_LABEL.toLowerCase()}`,
-  [ACCESS.NONE]: "Not callable",
+  [ACCESS.NONE]: "Requires API key",
   [ACCESS.UNKNOWN]: "Access not verified",
 };
 
@@ -263,6 +266,7 @@ export function managedVerdict(model, { now = Date.now() } = {}) {
   if (Number.isFinite(expires) && now >= expires) {
     return {
       sold: false,
+      retired: true,
       reason: `This model was retired on ${model.expiration_date}, so the gateway refuses it.`,
     };
   }
@@ -443,7 +447,14 @@ export function buildCatalogRows(
         : undefined,
       offered,
       onCredits: verdict.sold,
-      accessLabel: ACCESS_LABELS[access],
+      accessLabel:
+        access === ACCESS.NONE
+          ? verdict.retired
+            ? RETIRED_ACCESS_LABEL
+            : !ownCallable && ownRoutes.length
+              ? NOT_SYNCED_ACCESS_LABEL
+              : ACCESS_LABELS[ACCESS.NONE]
+          : ACCESS_LABELS[access],
       accessReason:
         providerAccessState !== "ready"
           ? "Own-provider access is not verified. Try the provider read again before using an own-key route."
@@ -452,7 +463,7 @@ export function buildCatalogRows(
             : verdict.sold
               ? ""
               : verdict.reason,
-      managedOn: verdict.sold ? Boolean(managedStatus?.enabled) : false,
+      managedOn: verdict.sold,
       ownRoutes,
       // Inclusive dimensions do not have a scalar token price. Null keeps
       // them out of Free/under-$X facets and price sorting; never use the

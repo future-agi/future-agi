@@ -181,23 +181,27 @@ class AgentccManagedModelsViewSet(ViewSet):
         ).first()
         result = {
             "available": False,
-            "enabled": _managed_models_enabled(active),
+            "enabled": False,
             "balance_usd": None,
         }
         managed_models = getattr(active, "managed_models", None)
-        if (
-            isinstance(managed_models, dict)
-            and "allow_data_collection" in managed_models
-        ):
-            result["allow_data_collection"] = bool(
-                managed_models["allow_data_collection"]
-            )
         try:
             credits = get_gateway_client().get_org_credits(str(org.id))
+            # Whenever the gateway offers managed models (hosted/cloud), model
+            # usage balance is always enabled for the org. Self-hosted installs
+            # hit 404 managed_models_disabled and stay available=False, enabled=False.
             result.update(
                 available=True,
+                enabled=True,
                 balance_usd=credits.get("balance_usd"),
             )
+            if (
+                isinstance(managed_models, dict)
+                and "allow_data_collection" in managed_models
+            ):
+                result["allow_data_collection"] = bool(
+                    managed_models["allow_data_collection"]
+                )
         except GatewayClientError as e:
             logger.info(
                 "managed_models_unavailable", code=e.code, status_code=e.status_code

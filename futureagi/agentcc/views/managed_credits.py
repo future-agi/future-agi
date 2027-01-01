@@ -129,6 +129,7 @@ from agentcc.services.auto_reload_consent import (
 from agentcc.services.gateway_admin import credits as gateway_credits
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.managed_credit_entries import credit_entries, credit_entries_page
+from agentcc.services.managed_models_default import hosted_managed_models_deployment
 from tfc.ee_gating import wallet_after_current_month
 from tfc.logging.checkout_format import SESSION_ID as CHECKOUT_SESSION_ID
 from tfc.utils.api_contracts import validated_request
@@ -571,9 +572,13 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
     ledger account already reads as zero totals and default settings below.
     """
     config = _active_config(org)
-    opted_in = _opted_in(config)
     account = ledger.get_account(org)
     state, warning = _gateway_account(org)
+    # Whenever the gateway answers its credits route (hosted/cloud), managed
+    # models are always enabled for the org. On self-hosted (404
+    # managed_models_disabled) both available and enabled stay False.
+    gateway_offers_managed = state is not None
+    opted_in = gateway_offers_managed or _opted_in(config)
     if state is not None and opted_in and _gateway_lacks_account(state, account):
         # Preserve the warning without writing an account or pushing gateway state.
         state, warning = None, "syncing"
@@ -590,7 +595,15 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         # behind the ledger is drift, which the reconciler reports, not credit.
         pending = usd(max(state["spent_micros"] - balance.settled_spend_micros, 0))
     settings = _settings(account, _min_topup_usd(config))
-    managed_enabled = _managed_models(config).get("enabled") is True
+    managed_available = state is not None or warning == "syncing"
+    if warning == "managed_models_disabled":
+        managed_enabled = False
+    elif managed_available:
+        managed_enabled = True
+    else:
+        managed_enabled = hosted_managed_models_deployment() or (
+            _managed_models(config).get("enabled") is True
+        )
     # The wallet stays visible where credits cannot be bought.
     wallet_enabled = bool(
         managed_enabled

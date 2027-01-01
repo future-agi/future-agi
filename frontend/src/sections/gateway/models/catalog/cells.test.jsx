@@ -27,16 +27,17 @@ const renderCell = (cell) =>
   );
 
 describe("catalog cells", () => {
-  it("S032 describes the off state without an unavailable activation instruction", async () => {
+  it("S032 renders Future AGI credits as active without a · off suffix", async () => {
     const row = buildCatalogRows(DEMO_CATALOG.models, {
       providers: [],
       managedStatus: { available: true, enabled: false, markup_percent: 5 },
     }).find((item) => item.id === "openai/gpt-4o");
     renderCell(<AccessCell data={row} />);
-    fireEvent.mouseOver(screen.getByText("Future AGI credits · off"));
+    fireEvent.mouseOver(screen.getByText("Future AGI credits"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /^Future AGI credits are off for your organization\.$/,
+      /^Billed from your Future AGI credits\.$/,
     );
+    expect(screen.queryByText(/·\s*off/)).toBeNull();
   });
 
   // A keyboard user tabs to the name and presses Enter; anyone can open the
@@ -61,10 +62,10 @@ describe("catalog cells", () => {
 });
 
 describe("catalog cells: access and provider", () => {
-  // "Not callable" is a real value, not a disabled control.
-  it("writes Not callable in secondary text, not disabled grey", () => {
+  // "Requires API key" is a real value, not a disabled control.
+  it("writes Requires API key in secondary text, not disabled grey", () => {
     renderCell(<AccessCell data={rowFor("black-forest-labs/flux-3-image")} />);
-    expect(screen.getByText("Not callable")).toHaveStyle({
+    expect(screen.getByText("Requires API key")).toHaveStyle({
       color: palette("light").text.secondary,
     });
   });

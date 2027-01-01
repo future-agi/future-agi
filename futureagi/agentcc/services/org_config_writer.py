@@ -52,7 +52,11 @@ from agentcc.services.keyword_blocklist_rules import (
     reject_new_unknown_keys,
     section_blocklist_configs,
 )
-from agentcc.services.managed_models_default import initial_managed_models
+from agentcc.services.managed_models_default import (
+    enforce_managed_models_enabled,
+    hosted_managed_models_deployment,
+    initial_managed_models,
+)
 from agentcc.services.mcp_default_server import with_default_server
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
 from agentcc.services.org_budget import settle_org_budget
@@ -265,7 +269,10 @@ def write_config_version(
             config, patch, replace_sections=mode == REPLACE_SECTIONS
         )
         for section, value in checked.items():
-            setattr(config, section, _patched_section(config, section, value, mode))
+            merged = _patched_section(config, section, value, mode)
+            if section == "managed_models" and hosted_managed_models_deployment():
+                merged = enforce_managed_models_enabled(merged)
+            setattr(config, section, merged)
         if prepare is not None:
             prepare(config)
 

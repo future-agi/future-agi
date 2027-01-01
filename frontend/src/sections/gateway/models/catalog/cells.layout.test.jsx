@@ -83,7 +83,7 @@ describe("catalog access cell (layout)", () => {
         }}
       />,
     );
-    const label = screen.getByText("Future AGI credits · off");
+    const label = screen.getByText("Future AGI credits");
     expect(window.getComputedStyle(label).whiteSpace).toBe("normal");
   });
 });

@@ -104,7 +104,9 @@ class TestManagedModelsStatus:
         }
         client.get_org_credits.assert_called_once_with(str(user.organization.id))
 
-    def test_config_without_managed_section_is_not_opted_in(self, auth_client, user):
+    def test_config_without_managed_section_is_always_enabled_when_offered(
+        self, auth_client, user
+    ):
         _active_config(user.organization)
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 0}
@@ -114,19 +116,21 @@ class TestManagedModelsStatus:
         assert response.status_code == 200, response.json()
         assert response.json()["result"] == {
             "available": True,
-            "enabled": False,
+            "enabled": True,
             "balance_usd": 0,
         }
 
     def test_inactive_or_deleted_config_is_ignored(self, auth_client, user):
         _active_config(
-            user.organization, is_active=False, managed_models={"enabled": True}
+            user.organization,
+            is_active=False,
+            managed_models={"enabled": True, "allow_data_collection": True},
         )
         _active_config(
             user.organization,
             is_active=True,
             deleted=True,
-            managed_models={"enabled": True},
+            managed_models={"enabled": True, "allow_data_collection": True},
         )
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 5.0}
@@ -136,7 +140,7 @@ class TestManagedModelsStatus:
         assert response.status_code == 200, response.json()
         assert response.json()["result"] == {
             "available": True,
-            "enabled": False,
+            "enabled": True,
             "balance_usd": 5.0,
         }
 
@@ -187,15 +191,19 @@ class TestManagedModelsStatus:
         self, auth_client, user, other_org_client
     ):
         other_org, other = other_org_client
-        _active_config(user.organization, managed_models={"enabled": True})
+        _active_config(
+            user.organization,
+            managed_models={"enabled": True, "allow_data_collection": True},
+        )
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 40}
         with patch(CLIENT, return_value=client):
             response = other.get(STATUS_URL)
 
         assert response.status_code == 200, response.json()
-        # Only the first organization opted in; the caller's org has no config.
-        assert response.json()["result"]["enabled"] is False
+        # The caller's org never reads the other org's allow_data_collection setting.
+        assert "allow_data_collection" not in response.json()["result"]
+        assert response.json()["result"]["enabled"] is True
         client.get_org_credits.assert_called_once_with(str(other_org.id))
         assert str(user.organization.id) not in str(
             client.get_org_credits.call_args_list

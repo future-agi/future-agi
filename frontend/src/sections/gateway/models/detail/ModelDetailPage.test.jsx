@@ -430,7 +430,7 @@ describe("model page", () => {
   // A model managed credits cannot buy shows why, never a markup.
   it("is honest about a model it cannot call", async () => {
     open("/dashboard/gateway/models/black-forest-labs/flux-3-image");
-    expect(await screen.findByText("Not callable")).toBeInTheDocument();
+    expect(await screen.findByText("Requires API key")).toBeInTheDocument();
     expect(
       screen.getAllByText(/Future AGI credits pay for chat models only/).length,
     ).toBeGreaterThan(0);
@@ -536,7 +536,7 @@ describe("provider read recovery", () => {
       [endpoints.gateway.providers("default")]: new Error("Provider GET failed"),
     });
     await screen.findByText("Could not verify your providers");
-    expect(screen.queryByText("Not callable")).toBeNull();
+    expect(screen.queryByText("Requires API key")).toBeNull();
     expect(screen.queryByText("This model cannot be tried here")).toBeNull();
     expect(screen.queryByRole("button", { name: "Go to Providers" })).toBeNull();
   });
@@ -600,19 +600,19 @@ describe.skip("Try it next actions", () => {
 });
 
 describe("model page: API tab", () => {
-  it("S053 states the disabled request is refused without promising Catalog activation", async () => {
+  it("S053 keeps API instructions active without a credits-off banner on hosted deployments", async () => {
     open(`${HAIKU}?tab=api`, {
       [endpoints.gateway.managedModels]: {
         status: true,
         result: { ...MANAGED_ON, enabled: false },
       },
     });
+    expect(await screen.findByText("Call this model")).toBeInTheDocument();
     expect(
-      await screen.findByText(
+      screen.queryByText(
         "Future AGI credits are off for your organization, so the gateway refuses this request.",
       ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Call this model")).toBeInTheDocument();
+    ).toBeNull();
     expect(screen.queryByText(/turned on in the Catalog page/)).toBeNull();
   });
 
