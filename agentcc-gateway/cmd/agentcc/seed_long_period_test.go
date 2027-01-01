@@ -36,11 +36,12 @@ func longTotal(plane *periodPlane, status func(read, part string) int) (parts fu
 	}
 }
 
-// aMonthAgo is in the month before the current one, and partOf the part of a
-// total that has it.
+// aMonthAgo is in a completely settled past month (two months before the current
+// one, so SpendReader never clamps its upper bound at settled during the first
+// hour of the 1st of a month), and partOf the part of a total that has it.
 func aMonthAgo() time.Time {
 	now := time.Now().UTC()
-	return time.Date(now.Year(), now.Month()-1, 10, 12, 0, 0, 0, time.UTC)
+	return time.Date(now.Year(), now.Month()-2, 10, 12, 0, 0, 0, time.UTC)
 }
 
 func partOf(t time.Time) string {
