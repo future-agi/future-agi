@@ -114,9 +114,9 @@ func (c stubManagedPartsCatalog) CredentialParts(app, provider string) (string, 
 
 func TestManagedVendorOrgServerUsesCatalogCredentialPlacement(t *testing.T) {
 	cat := stubManagedPartsCatalog{
-		"ref/managed": {{In: credtemplate.InHeader, Name: "x-ref-api-key", Secret: true}},
+		"ref/managed":         {{In: credtemplate.InHeader, Name: "x-ref-api-key", Secret: true}},
 		"browserbase/managed": {{In: credtemplate.InQuery, Name: "browserbaseApiKey", Secret: true}},
-		"elevenlabs/managed": {},
+		"elevenlabs/managed":  {},
 	}
 
 	// 1. ref/managed passes header x-ref-api-key placement to ManagedAuthWithPlacement.

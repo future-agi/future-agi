@@ -176,6 +176,7 @@ def test_credential_plan_managed_listing_auth_preserves_card_contract() -> None:
     rest_secret = rest_plan.managed_secret("xi-test-key-789")
     assert rest_plan.listing_auth(rest_secret) == {
         "type": "bearer",
+        "header": "Authorization",
         "value": "xi-test-key-789",
     }
 

@@ -1345,13 +1345,13 @@ def _credential_plan(
         if not rest:
             raw_parts = auth.get("credentialParts")
             if isinstance(raw_parts, list) and raw_parts:
-                secret_parts = [
+                managed_secret_parts = [
                     p
                     for p in raw_parts
                     if isinstance(p, Mapping) and p.get("secret") is True
                 ]
-                if len(secret_parts) == 1:
-                    part = secret_parts[0]
+                if len(managed_secret_parts) == 1:
+                    part = managed_secret_parts[0]
                     where = _text(part.get("in", "")).lower()
                     name = _text(part.get("name", ""))
                     raw_prefix = part.get("prefix")
