@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   drawnVolume,
@@ -7,6 +7,15 @@ import {
   volumeTitleParts,
   volumeWindow,
 } from "../requestVolume";
+
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => vi.useRealTimers());
 
 // The strip's window reads like the From / To chips beside it, in the ruled
 // event time shape: "Oct 19, 11:30 AM", no seconds or milliseconds.

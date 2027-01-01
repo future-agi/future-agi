@@ -183,11 +183,17 @@ const callsTo = (url) =>
     .filter(([u]) => u === url)
     .map(([, cfg]) => cfg?.params || {});
 
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   gatewayReport.data = {};
   mockGet.mockReset();
   mockGet.mockImplementation(answer);
 });
+
+afterEach(() => vi.useRealTimers());
 
 const A = new Date(2026, 10, 20, 10, 0, 0);
 const B = new Date(2026, 10, 21, 10, 0, 0);
