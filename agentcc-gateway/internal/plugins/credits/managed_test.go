@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -290,35 +291,65 @@ func (l ctxCheckingLedger) Void(ctx context.Context, org, holdID string, rec bil
 }
 
 func TestFinalizerVoidsOnTimeout(t *testing.T) {
+	// Fake time advances only when the request blocks waiting for its deadline.
+	synctest.Test(t, testFinalizerVoidsOnTimeout)
+}
+
+func testFinalizerVoidsOnTimeout(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
 	g.plugin.SetOrgLedger(NewOrgLedger(ctxCheckingLedger{g.mem}), true)
-	rc := managedRequest("req-1", 100)
-	defer rc.Release()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	defer cancel()
-	g.plugin.ProcessRequest(ctx, rc)
-	<-ctx.Done() // the request timed out; its handler exits without post-plugins
-	rc.RunFinalizers()
-	if a := g.account(t); a.HeldMicros != 0 {
-		t.Fatalf("held %d after the timeout, want the hold voided", a.HeldMicros)
+	checkHold := func(ctx context.Context, rc *models.RequestContext) {
+		t.Helper()
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("%s ended before the hold check: %v", rc.RequestID, err)
+		}
+		held := g.account(t).HeldMicros
+		if !rc.Billing.Reserved || held <= 0 || held != rc.Billing.HoldMicros {
+			t.Fatalf("%s before timeout: held %d (rc %d, reserved %v)", rc.RequestID, held, rc.Billing.HoldMicros, rc.Billing.Reserved)
+		}
 	}
 
-	// Through the pipeline: a request that times out before its provider
-	// call runs the post-plugins, which void the hold.
+	rc := managedRequest("req-1", 100)
+	defer rc.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if res := g.plugin.ProcessRequest(ctx, rc); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	checkHold(ctx, rc)
+	<-ctx.Done() // the request timed out; its handler exits without post-plugins
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("request ended with %v, want deadline exceeded", ctx.Err())
+	}
+	rc.RunFinalizers()
+	if a := g.account(t); a.HeldMicros != 0 || a.SpentMicros != 0 {
+		t.Fatalf("account after timeout = %+v, want the hold voided", a)
+	}
+	if out := g.mem.Outbox(testOrg); len(out) != 1 || out[0]["request_id"] != "req-1" || out[0]["kind"] != billing.KindVoid {
+		t.Fatalf("outbox = %v, want one void for req-1", out)
+	}
+
+	// Through the pipeline, the post-plugins void the hold when the provider times out.
 	engine := pipeline.NewEngine(g.plugin)
 	rc2 := managedRequest("req-2", 100)
 	defer rc2.Release()
-	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Millisecond)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
 	defer cancel2()
-	err := engine.Process(ctx2, rc2, func(ctx context.Context, _ *models.RequestContext) error {
+	providerCalled := false
+	err := engine.Process(ctx2, rc2, func(ctx context.Context, rc *models.RequestContext) error {
+		providerCalled = true
+		checkHold(ctx, rc)
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	if err == nil {
-		t.Fatal("the provider call did not time out")
+	if !providerCalled {
+		t.Fatal("the pipeline skipped the provider call")
 	}
-	if a := g.account(t); a.HeldMicros != 0 {
-		t.Fatalf("held %d after a timed-out provider call", a.HeldMicros)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("provider call returned %v, want deadline exceeded", err)
+	}
+	if a := g.account(t); a.HeldMicros != 0 || a.SpentMicros != 0 {
+		t.Fatalf("account after provider timeout = %+v, want the hold voided", a)
 	}
 	if out := g.mem.Outbox(testOrg); len(out) != 2 || out[1]["request_id"] != "req-2" || out[1]["kind"] != billing.KindVoid {
 		t.Fatalf("outbox = %v", out)
