@@ -31,6 +31,7 @@ import {
   isAbsentChartPoint,
   isDistributionQuery,
   isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   buildHorizontalBarRows,
   getSeriesScalar,
   getSuggestedUnitConfig,
@@ -1437,6 +1438,7 @@ export default function WidgetChart({
         speed: 400,
       },
       events: {
+        beforeMount: patchApexTimeScaleMidnightTick,
         mouseMove: (event, chartContext, config) => {
           const el = chartContext?.el;
           if (!el) return;
