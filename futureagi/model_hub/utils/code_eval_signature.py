@@ -16,6 +16,7 @@ import ast
 import json
 import math
 import re
+from collections.abc import Container
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,11 +38,14 @@ class EvaluateSignature:
     ``mapping_vars`` are row variables (mapped to columns). ``config_params``
     maps a static parameter name to its literal default. ``accepts_extra`` is
     true when the signature takes ``**kwargs`` (Python) or ``...rest`` (JS).
+    ``optional_vars`` maps each row variable that has a default to whether that
+    default is a value, not ``None``/``null``.
     """
 
     mapping_vars: list[str] = field(default_factory=list)
     config_params: dict[str, Any] = field(default_factory=dict)
     accepts_extra: bool = False
+    optional_vars: dict[str, bool] = field(default_factory=dict)
 
     @property
     def names(self) -> set[str]:
@@ -126,20 +130,22 @@ def _parse_js_default(raw: str) -> Any:
     return _NO_DEFAULT
 
 
-def _parse_python_evaluate(code: str) -> EvaluateSignature | None:
+def _python_evaluate(code: str) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
     try:
         tree = ast.parse(code)
     except SyntaxError:
         return None
-
-    fn: ast.FunctionDef | ast.AsyncFunctionDef | None = None
     for node in tree.body:
         if (
             isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
             and node.name == "evaluate"
         ):
-            fn = node
-            break
+            return node
+    return None
+
+
+def _parse_python_evaluate(code: str) -> EvaluateSignature | None:
+    fn = _python_evaluate(code)
     if fn is None:
         return None
 
@@ -161,6 +167,7 @@ def _parse_python_evaluate(code: str) -> EvaluateSignature | None:
 
     mapping_vars: list[str] = []
     config_params: dict[str, Any] = {}
+    optional_vars: dict[str, bool] = {}
     seen: set[str] = set()
     for name, default_node in ordered:
         if not name or name in RESERVED_CODE_PARAMS or name in seen:
@@ -173,10 +180,13 @@ def _parse_python_evaluate(code: str) -> EvaluateSignature | None:
             except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
                 default = _NO_DEFAULT
         _classify(name, default, mapping_vars, config_params)
+        if default_node is not None and name not in config_params:
+            optional_vars[name] = default is not None
     return EvaluateSignature(
         mapping_vars=mapping_vars,
         config_params=config_params,
         accepts_extra=args.kwarg is not None,
+        optional_vars=optional_vars,
     )
 
 
@@ -187,6 +197,7 @@ def _parse_javascript_evaluate(code: str) -> EvaluateSignature | None:
     raw = _JS_LINE_COMMENT_RE.sub("", _JS_BLOCK_COMMENT_RE.sub("", match.group(1)))
     mapping_vars: list[str] = []
     config_params: dict[str, Any] = {}
+    optional_vars: dict[str, bool] = {}
     seen: set[str] = set()
     accepts_extra = False
     for part in _split_top_level_commas(raw):
@@ -208,10 +219,13 @@ def _parse_javascript_evaluate(code: str) -> EvaluateSignature | None:
         seen.add(name)
         default = _parse_js_default(right) if has_eq else _NO_DEFAULT
         _classify(name, default, mapping_vars, config_params)
+        if has_eq and name not in config_params:
+            optional_vars[name] = right.strip() not in ("null", "undefined")
     return EvaluateSignature(
         mapping_vars=mapping_vars,
         config_params=config_params,
         accepts_extra=accepts_extra,
+        optional_vars=optional_vars,
     )
 
 
@@ -227,6 +241,61 @@ def parse_evaluate_signature(
     if lang == "javascript":
         return _parse_javascript_evaluate(code)
     return None
+
+
+def _reads_other_inputs(
+    code: str, language: str | None, signature: EvaluateSignature
+) -> bool:
+    """Whether the code can read a value its named row variables don't hold:
+    the row's ``context``, or an extra key through ``**kwargs``/``...rest``."""
+    if (language or "python").strip().lower() != "python":
+        return signature.accepts_extra or bool(re.search(r"\bcontext\b", code))
+    fn = _python_evaluate(code)
+    if fn is None:
+        return True
+    others = {"context"}
+    others.update(arg.arg for arg in (fn.args.vararg, fn.args.kwarg) if arg)
+    return any(
+        isinstance(node, ast.Name) and node.id in others
+        for statement in fn.body
+        for node in ast.walk(statement)
+    )
+
+
+def inputs_left_unmapped(
+    code: str | None, language: str | None, provided: Container[str]
+) -> list[str]:
+    """The row variables of ``evaluate(...)`` that ``provided`` must name and
+    does not.
+
+    A run hands an unmapped variable to the code as an empty value. So every row
+    variable without a default is required, whether or not the code also takes
+    ``context`` or extra keys. ``expected`` can be empty by the starter code's own
+    contract, so it is required only when it is the one variable.
+
+    Code whose variables all have a default is refused only when it would judge
+    nothing: none is provided, each default is empty, and it reads nothing else.
+    """
+    signature = parse_evaluate_signature(code, language)
+    if signature is None or not isinstance(code, str):
+        return []
+    names = signature.mapping_vars
+    missing = [
+        name
+        for name in names
+        if name not in provided
+        and name not in signature.optional_vars
+        and (name != "expected" or names == ["expected"])
+    ]
+    if missing:
+        return missing
+    if (
+        any(name in provided for name in names)
+        or any(signature.optional_vars.values())
+        or _reads_other_inputs(code, language, signature)
+    ):
+        return []
+    return names
 
 
 def build_function_params_schema(

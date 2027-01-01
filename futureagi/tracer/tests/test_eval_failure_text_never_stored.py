@@ -17,6 +17,7 @@ from structlog.testing import capture_logs
 
 import model_hub.tasks  # noqa: F401 -- breaks the tracer.utils.eval import cycle
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
+from model_hub.types import CompositeChildResult
 from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
 from tfc.constants.api_calls import APICallStatusChoices
 from tracer.models.observation_span import EvalLogger
@@ -644,6 +645,68 @@ def test_a_failed_session_composite_row_holds_the_fixed_reason(
 
     assert_fixed_composite_row(row)
     assert PROVIDER_MARKER not in repr(logs)
+
+
+@pytest.mark.parametrize("target", ["span", "trace", "session"])
+def test_a_composite_with_a_failed_child_stores_an_error_and_no_score(
+    mocker, failing_composite, target
+):
+    from tracer.utils import eval as eval_module
+
+    children = [
+        CompositeChildResult(child_id="1", child_name="tone", order=0, score=1.0),
+        CompositeChildResult(
+            child_id="2",
+            child_name="facts",
+            order=1,
+            status="failed",
+            error=EVALUATION_FAILED_REASON,
+        ),
+    ]
+    mocker.patch(
+        "model_hub.utils.composite_execution.execute_composite_children_sync",
+        return_value=SimpleNamespace(
+            aggregate_score=1.0,
+            aggregate_pass=False,
+            summary="one failed",
+            child_results=children,
+        ),
+    )
+    config = MagicMock()
+    config.eval_template = SimpleNamespace(
+        id="parent", aggregation_enabled=True, aggregation_function="avg", config={}
+    )
+
+    if target == "span":
+        mocker.patch.object(eval_module, "CustomEvalConfig", MagicMock())
+        using = eval_module.CustomEvalConfig.objects.using
+        using.return_value.get.return_value = config
+        row = eval_module._execute_composite_on_span(
+            "span-1", "config-1", None, observation_span=failing_composite
+        )
+    elif target == "trace":
+        row = eval_module._execute_composite_on_trace(
+            trace=failing_composite,
+            anchor_span=MagicMock(),
+            custom_eval_config=config,
+            eval_task_id=None,
+        )
+    else:
+        row = eval_module._execute_composite_on_session(
+            trace_session=failing_composite,
+            custom_eval_config=config,
+            eval_task_id=None,
+        )
+
+    reason = f"1 of 2 child evaluations failed. facts: {EVALUATION_FAILED_REASON}"
+    assert (row["error"], row["output_str"]) == (True, "ERROR")
+    assert row["error_message"] == f"Composite eval failed: {reason}"
+    assert "output_float" not in row
+    assert row["output_metadata"]["error"] == reason
+    assert [child["status"] for child in row["output_metadata"]["children"]] == [
+        "completed",
+        "failed",
+    ]
 
 
 # -- 10. Class-only handlers log the class, not the error text ----------------
