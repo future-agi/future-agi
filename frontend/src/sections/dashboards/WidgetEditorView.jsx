@@ -145,6 +145,7 @@ import {
   getDashboardMetricSeriesState,
   isDistributionQuery,
   isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   getPlottedChartSeries,
   getChartTimeWindow,
   getTableBucketPlan,
@@ -4616,6 +4617,7 @@ function WidgetEditorBody() {
           speed: 400,
         },
         events: {
+          beforeMount: patchApexTimeScaleMidnightTick,
           mouseMove: (event, chartContext, config) => {
             const el = chartContext?.el;
             if (!el || !config) return;

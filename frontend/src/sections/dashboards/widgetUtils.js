@@ -1628,3 +1628,101 @@ export function getTableDateFormat(granularity) {
   if (gran === "week") return "'W'w MMM d";
   return "MMM d";
 }
+
+const PATCHED_APEX_CTX = Symbol("patchedApexMidnightTickCtx");
+const PATCHED_APEX_TIMESCALE = Symbol("patchedApexMidnightTickScale");
+
+/**
+ * Repair ApexCharts 3.49.1 TimeScale.generateHourScale when minX falls in
+ * 23:00:01..23:59:59 of the axis timezone: firstTickValue remains 24 after
+ * rolling hour 24 to 00:00 of the next day (rendering "Jan 24" / "Dec 24"),
+ * and Dec 31 -> Jan 1 keeps the previous year on that first tick.
+ */
+export function fixApexMidnightHourTick(
+  timeScaleArray,
+  params,
+  startIndex = 0,
+) {
+  const first = Array.isArray(timeScaleArray)
+    ? timeScaleArray[startIndex]
+    : null;
+  if (!first || first.unit !== "day" || first.hour !== 0) return;
+  if (first.value !== 24) return;
+  if (!Number.isInteger(first.day) || first.day < 1 || first.day > 31) return;
+  const firstVal = params?.firstVal;
+  if (!firstVal || firstVal.minHour !== 23) return;
+  if (!Number.isFinite(firstVal.minMinute)) return;
+  const minSecond = Number.isFinite(firstVal.minSecond)
+    ? firstVal.minSecond
+    : 0;
+  const remainingMins = 60 - (firstVal.minMinute + minSecond / 60);
+  if (remainingMins === 60) return;
+
+  first.value = first.day;
+  if (
+    params.currentMonth === 11 &&
+    first.month === 0 &&
+    Number.isInteger(params.currentYear) &&
+    first.year === params.currentYear
+  ) {
+    first.year = params.currentYear + 1;
+  }
+}
+
+function wrapTimeScaleGenerateHourScale(timeScale) {
+  if (
+    !timeScale ||
+    typeof timeScale.generateHourScale !== "function" ||
+    timeScale[PATCHED_APEX_TIMESCALE]
+  ) {
+    return;
+  }
+  const originalGenerateHourScale = timeScale.generateHourScale;
+  timeScale[PATCHED_APEX_TIMESCALE] = true;
+  timeScale.generateHourScale = function patchedGenerateHourScale(params) {
+    const startIndex = Array.isArray(this.timeScaleArray)
+      ? this.timeScaleArray.length
+      : 0;
+    const result = originalGenerateHourScale.call(this, params);
+    fixApexMidnightHourTick(this.timeScaleArray, params, startIndex);
+    return result;
+  };
+}
+
+/**
+ * Intercept per-chart TimeScale creation on an ApexCharts instance so every
+ * render, update, resize, and zoom repairs the midnight hour-rollover tick
+ * before labels, widths, and duplicate suppression are computed.
+ */
+export function patchApexTimeScaleMidnightTick(chartContext) {
+  if (!chartContext || typeof chartContext !== "object") return;
+  if (chartContext[PATCHED_APEX_CTX]) return;
+
+  const existing = Object.getOwnPropertyDescriptor(chartContext, "timeScale");
+  if (existing && existing.configurable === false) {
+    wrapTimeScaleGenerateHourScale(chartContext.timeScale);
+    return;
+  }
+
+  let currentTimeScale = chartContext.timeScale;
+  const existingGet = existing?.get;
+  const existingSet = existing?.set;
+
+  Object.defineProperty(chartContext, "timeScale", {
+    configurable: true,
+    enumerable: existing ? existing.enumerable : true,
+    get() {
+      return existingGet ? existingGet.call(this) : currentTimeScale;
+    },
+    set(nextTimeScale) {
+      wrapTimeScaleGenerateHourScale(nextTimeScale);
+      if (existingSet) {
+        existingSet.call(this, nextTimeScale);
+      } else {
+        currentTimeScale = nextTimeScale;
+      }
+    },
+  });
+  chartContext[PATCHED_APEX_CTX] = true;
+  wrapTimeScaleGenerateHourScale(currentTimeScale);
+}
