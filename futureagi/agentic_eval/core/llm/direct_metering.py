@@ -73,7 +73,7 @@ def _pricing_signature(model_name: str) -> tuple[object, ...] | None:
             pricing.get("cache_creation_per_1M_tokens"),
             pricing.get("input_per_image", pricing.get("image_input_per_image")),
         )
-    except Exception:
+    except (ImportError, KeyError, TypeError, ValueError, ArithmeticError):
         return None
 
 
@@ -290,7 +290,7 @@ async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
         choice = response.choices[0] if getattr(response, "choices", None) else None
         if getattr(choice, "finish_reason", None) != "stop":
             raise ValueError("Prompt provider did not confirm completion")
-        if not call.has_usage or call.row["actual_cost"] is None:
+        if call.row["actual_cost"] is None:
             raise ValueError("Prompt provider did not report billable usage")
         return response
     except asyncio.CancelledError:

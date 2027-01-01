@@ -92,7 +92,7 @@ def _is_cloud_deployment() -> bool:
         from ee.usage.deployment import DeploymentMode
 
         return bool(DeploymentMode.is_cloud())
-    except Exception:
+    except (ImportError, AttributeError, RuntimeError):
         return False
 
 
@@ -103,7 +103,7 @@ def _has_platform_gateway() -> bool:
 
         base_url, api_key, mode = _resolve_gateway_config()
         return bool(base_url and api_key and mode in ("cloud", "ee"))
-    except Exception:
+    except (ImportError, AttributeError, RuntimeError):
         return bool((os.getenv("AGENTCC_INTERNAL_API_KEY") or "").strip())
 
 

@@ -210,7 +210,9 @@ def _transport(answers, calls):
                     message=SimpleNamespace(content=answer), finish_reason="stop"
                 )
             ],
-            usage=None,
+            usage=SimpleNamespace(
+                prompt_tokens=10, completion_tokens=5, total_tokens=15
+            ),
         )
 
     return reply

@@ -759,9 +759,7 @@ class LLM:
                         location=vertex_location,
                         http_options=HttpOptions(api_version="v1"),
                     )  # type: ignore[assignment]
-                except Exception as exc:
-                    # Invalid/placeholder local Vertex credentials must not prevent
-                    # gateway-backed LLM instances from initializing.
+                except Exception as exc:  # noqa: BLE001 - invalid/placeholder local Vertex credentials must not block gateway-backed init
                     self._vertex_client_init_error = exc
                     self.llm_client = None  # type: ignore[assignment]
                     self.llm_client_async = None  # type: ignore[assignment]
@@ -1194,7 +1192,7 @@ class LLM:
             from ee.usage.deployment import DeploymentMode
 
             return bool(DeploymentMode.is_cloud())
-        except Exception:
+        except (ImportError, AttributeError, RuntimeError):
             return False
 
     def _should_fail_closed_on_cloud_gateway(
@@ -1284,8 +1282,8 @@ class LLM:
             if header_err is not None:
                 try:
                     raw_resp.http_response.close()
-                except Exception:
-                    pass
+                except (OSError, RuntimeError):
+                    logger.debug("gateway_response_close_failed", exc_info=True)
                 raise ValueError(header_err)
             response = raw_resp.parse()
         else:
@@ -1315,8 +1313,8 @@ class LLM:
             if header_err is not None:
                 try:
                     await raw_resp.http_response.aclose()
-                except Exception:
-                    pass
+                except (OSError, RuntimeError):
+                    logger.debug("gateway_response_close_failed", exc_info=True)
                 raise ValueError(header_err)
             response = raw_resp.parse()
         else:
@@ -1947,7 +1945,7 @@ class LLM:
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
-                    logger.exception(f"An error occurred during streaming: {str(e)}")
+                    logger.exception("llm_stream_error", error=str(e))
                     raise e
                 finally:
                     i += 1
@@ -2514,7 +2512,9 @@ class LLM:
                 ):
                     gateway_fail_closed = e
                     logger.exception(
-                        f"{self.provider} API error: {str(e)}",
+                        "llm_api_error",
+                        provider=self.provider,
+                        error=str(e),
                         attempt=attempt,
                         payload={**payload, "messages": "[REDACTED]"},
                     )
