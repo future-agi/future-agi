@@ -47,13 +47,43 @@ def _strip_known_prefixes(model_name: str) -> str:
     return cleaned
 
 
-def models_match(requested: str, served: str | None) -> bool:
-    """Return True when ``served`` identifies the same model as ``requested``.
+def _split_provider_prefix(model_name: str) -> tuple[str | None, str]:
+    cleaned = model_name.strip().lower()
+    if "/" in cleaned:
+        prefix, rest = cleaned.split("/", 1)
+        if prefix in _KNOWN_MODEL_PREFIXES and rest:
+            return prefix, rest
+    return None, cleaned
 
-    Allows stripping provider prefixes (e.g., ``vertex_ai/gemini-3.8-flash`` vs
-    ``gemini-3.8-flash``) or numeric/date snapshot suffixes (e.g.,
-    ``gpt-4o`` vs ``gpt-4o-2024-08-06``), while rejecting cross-model
-    substitutions such as ``vertex_ai/gemini-4-neon`` -> ``gemini-3.7-flash``.
+
+def _pricing_signature(model_name: str) -> tuple[object, ...] | None:
+    try:
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_pricing,
+        )
+
+        pricing = platform_model_pricing(model_name)
+        if not isinstance(pricing, dict):
+            return None
+        return (
+            pricing.get("input_per_1M_tokens"),
+            pricing.get("output_per_1M_tokens"),
+            pricing.get("cache_read_per_1M_tokens"),
+            pricing.get("cache_creation_per_1M_tokens"),
+        )
+    except Exception:
+        return None
+
+
+def models_match(requested: str, served: str | None) -> bool:
+    """Return True when ``served`` identifies the exact same model and rate as ``requested``.
+
+    Allows omitting a matching provider prefix (e.g.,
+    ``vertex_ai/gemini-3.8-flash`` -> ``gemini-3.8-flash``) or a numeric/date
+    snapshot suffix ONLY when no conflicting provider prefix is present AND the
+    catalog pricing rates match identically (rejecting cross-provider swaps like
+    ``vertex_ai/`` -> ``openrouter/`` and differently priced snapshots such as
+    ``gpt-4o-2024-05-13``).
     """
     if not isinstance(served, str) or not served.strip():
         return True
@@ -61,15 +91,34 @@ def models_match(requested: str, served: str | None) -> bool:
     srv_raw = served.strip().lower()
     if not req_raw or req_raw == srv_raw:
         return True
-    req_base = _strip_known_prefixes(req_raw)
-    srv_base = _strip_known_prefixes(srv_raw)
-    if req_base == srv_base:
-        return True
-    if srv_base.startswith(f"{req_base}-"):
-        suffix = srv_base[len(req_base) + 1 :]
-        if suffix and all(ch.isdigit() or ch == "-" for ch in suffix):
-            return True
-    return False
+
+    req_prefix, req_rest = _split_provider_prefix(req_raw)
+    srv_prefix, srv_rest = _split_provider_prefix(srv_raw)
+
+    # Reject any conflicting explicit provider prefix (e.g., vertex_ai vs openrouter).
+    if srv_prefix is not None and srv_prefix != req_prefix:
+        return False
+
+    same_base = req_rest == srv_rest
+    if not same_base:
+        req_leaf = _strip_known_prefixes(req_raw)
+        srv_leaf = _strip_known_prefixes(srv_raw) if srv_prefix is None else srv_rest
+        if srv_prefix is None and req_leaf == srv_leaf:
+            same_base = True
+        elif srv_prefix is None and srv_leaf.startswith(f"{req_leaf}-"):
+            suffix = srv_leaf[len(req_leaf) + 1 :]
+            if suffix and all(ch.isdigit() or ch == "-" for ch in suffix):
+                same_base = True
+        elif srv_prefix == req_prefix and srv_rest.startswith(f"{req_rest}-"):
+            suffix = srv_rest[len(req_rest) + 1 :]
+            if suffix and all(ch.isdigit() or ch == "-" for ch in suffix):
+                same_base = True
+
+    if not same_base:
+        return False
+
+    # Any non-identical model name must carry identical catalog pricing rates.
+    return _pricing_signature(requested) == _pricing_signature(served)
 
 
 def has_unresolved_call(job) -> bool:

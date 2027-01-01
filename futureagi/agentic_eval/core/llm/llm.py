@@ -1224,11 +1224,30 @@ class LLM:
 
     def _gateway_request_headers(self, *, disable_fallback: bool) -> dict[str, str]:
         headers: dict[str, str] = {}
-        if getattr(self, "org_id", None):
-            headers["X-Org-Id"] = self.org_id
+        org_id = getattr(self, "org_id", None)
+        if isinstance(org_id, str) and org_id:
+            headers["X-Org-Id"] = org_id
         if disable_fallback:
             headers["x-agentcc-config"] = '{"fallback":{"enabled":false}}'
         return headers
+
+    @staticmethod
+    def _gateway_header_substitution_error(
+        headers: Any, *, requested_model: str
+    ) -> str | None:
+        if headers is None:
+            return None
+        if str(headers.get("x-agentcc-fallback-used") or "").strip().lower() == "true":
+            return "Internal AI Gateway substituted a fallback model"
+        header_model = str(headers.get("x-agentcc-model-used") or "").strip()
+        if header_model and not direct_metering.models_match(
+            requested_model, header_model
+        ):
+            return (
+                f"Internal AI Gateway substituted model {header_model!r} "
+                f"for requested {requested_model!r}"
+            )
+        return None
 
     @staticmethod
     def _validate_gateway_served_model(
@@ -1259,17 +1278,15 @@ class LLM:
     ) -> Any:
         if reject_fallback and isinstance(client, OpenAI):
             raw_resp = client.chat.completions.with_raw_response.create(**kwargs)
-            if (
-                str(raw_resp.headers.get("x-agentcc-fallback-used") or "")
-                .strip()
-                .lower()
-                == "true"
-            ):
+            header_err = cls._gateway_header_substitution_error(
+                raw_resp.headers, requested_model=requested_model
+            )
+            if header_err is not None:
                 try:
                     raw_resp.http_response.close()
                 except Exception:
                     pass
-                raise ValueError("Internal AI Gateway substituted a fallback model")
+                raise ValueError(header_err)
             response = raw_resp.parse()
         else:
             response = client.chat.completions.create(**kwargs)
@@ -1292,17 +1309,15 @@ class LLM:
     ) -> Any:
         if reject_fallback and isinstance(client, AsyncOpenAI):
             raw_resp = await client.chat.completions.with_raw_response.create(**kwargs)
-            if (
-                str(raw_resp.headers.get("x-agentcc-fallback-used") or "")
-                .strip()
-                .lower()
-                == "true"
-            ):
+            header_err = cls._gateway_header_substitution_error(
+                raw_resp.headers, requested_model=requested_model
+            )
+            if header_err is not None:
                 try:
                     await raw_resp.http_response.aclose()
                 except Exception:
                     pass
-                raise ValueError("Internal AI Gateway substituted a fallback model")
+                raise ValueError(header_err)
             response = raw_resp.parse()
         else:
             response = await client.chat.completions.create(**kwargs)

@@ -2194,6 +2194,132 @@ async def test_gateway_disables_fallback_and_rejects_model_substitution(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_gateway_rejects_differently_priced_aliases_and_model_used_header(
+    monkeypatch,
+):
+    """Cross-provider aliases, differently priced snapshots, and x-agentcc-model-used
+    header substitutions (even without fallback flag or body model) must be rejected."""
+    import httpx
+    from openai import AsyncOpenAI, OpenAI
+
+    from agentic_eval.core.llm import direct_metering
+    from agentic_eval.core.llm.llm import LLM
+
+    _clear_provider_env(monkeypatch)
+
+    # 1. Provider-prefix mismatch & differently priced snapshot must be rejected.
+    assert (
+        direct_metering.models_match(
+            "vertex_ai/gemini-3.8-flash", "openrouter/gemini-3.8-flash"
+        )
+        is False
+    )
+    assert (
+        direct_metering.models_match("openrouter/openai/gpt-4o", "gpt-4o-2024-05-13")
+        is False
+    )
+    # Exact model and identically priced prefixless Vertex alias still match.
+    assert (
+        direct_metering.models_match("vertex_ai/gemini-3.8-flash", "gemini-3.8-flash")
+        is True
+    )
+
+    # 2. x-agentcc-model-used header mismatch with NO fallback flag and NO body model
+    #    must be rejected across sync, async non-streaming, and streaming paths.
+    def _header_only_handler(request: httpx.Request) -> httpx.Response:
+        headers = {"x-agentcc-model-used": "gemini-3.7-flash"}
+        if b'"stream":true' in request.content or b'"stream": true' in request.content:
+            headers["content-type"] = "text/event-stream"
+            body = (
+                b'data: {"id":"1","object":"chat.completion.chunk","created":1,'
+                b'"choices":[{"index":0,"delta":{"content":"sub"},"finish_reason":"stop"}],'
+                b'"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}\n\n'
+                b"data: [DONE]\n\n"
+            )
+            return httpx.Response(200, headers=headers, content=body)
+        return httpx.Response(
+            200,
+            headers=headers,
+            json={
+                "id": "chatcmpl-hdr",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "sub"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 500,
+                    "total_tokens": 1500,
+                },
+            },
+        )
+
+    sync_client = OpenAI(
+        base_url="http://gateway.test/v1",
+        api_key="gw-internal-test-key",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(_header_only_handler)),
+    )
+    async_client = AsyncOpenAI(
+        base_url="http://gateway.test/v1",
+        api_key="gw-internal-test-key",
+        max_retries=0,
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(_header_only_handler)
+        ),
+    )
+    with (
+        patch(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            return_value=sync_client,
+        ),
+        patch(
+            "ee.usage.services.gateway_llm_client.get_async_gateway_client",
+            return_value=async_client,
+        ),
+    ):
+        llm = LLM(
+            provider="vertex_ai",
+            model_name="vertex_ai/gemini-4-neon",
+            api_key=None,
+            org_id=None,
+            require_gateway=True,
+        )
+
+    with (
+        patch.object(LLM, "_is_cloud_deployment", return_value=True),
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+    ):
+        with pytest.raises(ValueError, match="substituted"):
+            llm._get_completion_content(messages=[{"role": "user", "content": "hi"}])
+        with pytest.raises(ValueError, match="substituted"):
+            await llm._get_completion_content_async(
+                messages=[{"role": "user", "content": "Plan"}],
+                streaming=False,
+                ws_manager=None,
+            )
+        ws_stream = AsyncMock(direct_job=None)
+        with pytest.raises(ValueError, match="substituted"):
+            await llm._get_completion_content_async(
+                messages=[{"role": "user", "content": "Write"}],
+                streaming=True,
+                type="generation_id",
+                uuid="gen-hdr-sub",
+                current_activity="generate_initial_prompt",
+                ws_manager=ws_stream,
+            )
+        ws_stream.send_generate_prompt_activity_message.assert_not_awaited()
+
+    sync_client.close()
+    await async_client.close()
+
+
+@pytest.mark.asyncio
 async def test_non_direct_generate_rejects_planning_missing_usage():
     gen: Any = PromptGenerator.__new__(PromptGenerator)
     gen.organization_id = "org-1"
