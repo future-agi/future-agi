@@ -39,6 +39,8 @@ import { APP_CONSTANTS } from "src/utils/constants";
 import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 
 const ISSUES_BLOCK_SIZE = 10;
+// One poll runs at a time, so a request that hangs must not stop the rest.
+const ISSUES_POLL_TIMEOUT_MS = 30000;
 
 // Below sm the issues panel is about 320 px wide. Shared out by flex, the Issue
 // column fell to 36 px and its header read "I". On a phone every column keeps a
@@ -379,10 +381,15 @@ export default function Issues() {
     };
   }, [openSheetView]);
 
+  const pollControllerRef = useRef(null);
+
+  // Reads the first page only, however many blocks the grid has loaded.
   const refreshRowsManual = useCallback(async () => {
-    const totalPages = Object.keys(
-      gridRef?.current?.api?.getCacheBlockState(),
-    ).length;
+    const api = gridRef?.current?.api;
+    const poll = pollControllerRef.current;
+    const isPolling = poll && !poll.signal.aborted;
+    // A block the grid is loading is at least as fresh as this read.
+    if (!api || isPolling || alertControllersRef.current.size > 0) return;
 
     const sortModel =
       gridRef?.current?.api
@@ -395,41 +402,66 @@ export default function Issues() {
 
     const { sort_by, sort_direction } = sortModel;
 
-    const requestedAlertId = openSheetView;
-    for (let p = 0; p < totalPages; p++) {
-      try {
-        const rawParams = {
-          page_number: p,
-          page_size: ISSUES_BLOCK_SIZE,
-          search_text: debouncedSearchTerm,
-          sort_by: sort_by || undefined,
-          sort_direction,
-          ...extractedFilterObject,
-        };
-        const { data } = await axios.get(
-          endpoints.project.getAlertDetails(requestedAlertId),
-          {
-            params: rawParams,
-          },
-        );
-        if (activeAlertIdRef.current !== requestedAlertId) {
-          return;
-        }
+    const controller = new AbortController();
+    pollControllerRef.current = controller;
+    try {
+      const rawParams = {
+        page_number: 0,
+        page_size: ISSUES_BLOCK_SIZE,
+        search_text: debouncedSearchTerm,
+        sort_by: sort_by || undefined,
+        sort_direction,
+        ...extractedFilterObject,
+      };
+      const { data } = await axios.get(
+        endpoints.project.getAlertDetails(openSheetView),
+        {
+          params: rawParams,
+          signal: controller.signal,
+          timeout: ISSUES_POLL_TIMEOUT_MS,
+        },
+      );
+      if (controller.signal.aborted) return;
 
-        const rows = data?.result?.logs?.results ?? [];
+      const rows = data?.result?.logs?.results ?? [];
+      const total = data?.result?.logs?.metadata?.total_rows;
+      if (!Number.isInteger(total)) return;
 
-        const transaction = {
-          update: rows,
-        };
+      const newRows = rows.filter((row) => !api.getRowNode(row.id));
+      const addIndex = rows.indexOf(newRows[0]);
+      const isOneRun = newRows.every((row, i) => row === rows[addIndex + i]);
+      const addedCount = total - api.getDisplayedRowCount();
 
-        if (gridRef?.current?.api) {
-          gridRef?.current?.api?.applyServerSideTransaction(transaction);
-        }
-      } catch (e) {
-        logger.error("Failed to refresh rows", e);
+      if (isOneRun && addedCount === newRows.length) {
+        // Every row the grid is missing is on this page, at its own index.
+        api.applyServerSideTransaction({
+          update: rows.filter((row) => !newRows.includes(row)),
+          ...(newRows.length > 0 && { add: newRows, addIndex }),
+        });
+      } else if (addedCount !== 0 || newRows.length < rows.length) {
+        // Some are past this page, so the loaded rows no longer line up with
+        // the server's. Drop them; the grid loads only the blocks in view.
+        // While that leaves out the first block, none of these rows is known
+        // but the count matches, so the next poll does not drop them again.
+        api.refreshServerSide({ purge: true });
+        api.setRowCount(total, true);
+      }
+      if (addedCount !== 0) setTotalRows(total);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      logger.error("Failed to refresh rows", e);
+    } finally {
+      if (pollControllerRef.current === controller) {
+        pollControllerRef.current = null;
       }
     }
-  }, [debouncedSearchTerm, extractedFilterObject, gridRef, openSheetView]);
+  }, [
+    debouncedSearchTerm,
+    extractedFilterObject,
+    gridRef,
+    openSheetView,
+    setTotalRows,
+  ]);
 
   // Server-side dataSource
   const dataSource = useMemo(
@@ -455,6 +487,8 @@ export default function Issues() {
         const controller = new AbortController();
         const controllers = alertControllersRef.current;
         controllers.add(controller);
+        // A poll sent before this load may answer for an older sort or list.
+        pollControllerRef.current?.abort();
 
         try {
           const { data } = await axios.get(
@@ -625,12 +659,19 @@ export default function Issues() {
   }, []);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (openSheetView) {
-        refreshRowsManual();
-      }
-    }, 10000);
-    return () => clearInterval(interval);
+    if (!openSheetView) return undefined;
+    // Runs every 10 s, and once when a hidden tab is shown again.
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "hidden") return;
+      refreshRowsManual();
+    };
+    const interval = setInterval(refreshIfVisible, 10000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      pollControllerRef.current?.abort();
+    };
   }, [openSheetView, refreshRowsManual]);
 
   return (
