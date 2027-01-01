@@ -5,6 +5,7 @@ import inspect
 import io
 import json
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -228,6 +229,28 @@ class TestStorageDocumentAndExtensions:
         assert mp3_url.endswith("/audio/ds-1/clip2.mp3")
         assert mp3_dur is None
 
+    def test_upload_document_rejects_active_html_and_xml(self):
+        with pytest.raises(ValueError, match="not supported"):
+            storage.upload_document_to_s3(
+                "data:text/html;base64,"
+                + base64.b64encode(b"<script>alert(1)</script>").decode("ascii"),
+                object_key="documents/ds-1/xss",
+            )
+        with pytest.raises(ValueError, match="not supported"):
+            storage.upload_document_to_s3(
+                "data:application/xml;base64,"
+                + base64.b64encode(b"<svg/>").decode("ascii"),
+                object_key="documents/ds-1/xml",
+            )
+
+    def test_sniff_audio_format_distinguishes_mp3_from_aac_adts(self):
+        # AAC ADTS header has layer bits == 00 (0xFF 0xF1 / 0xFF 0xF9)
+        assert storage._sniff_audio_format(b"\xff\xf1\x50\x80\x00\x1f\xfc") is None
+        assert storage._sniff_audio_format(b"\xff\xf9\x50\x80\x00\x1f\xfc") is None
+        # MPEG-1 Layer III MP3 frame sync (0xFF 0xFB) and ID3 tag
+        assert storage._sniff_audio_format(b"\xff\xfb\x90\x00\x00\x00") == "mp3"
+        assert storage._sniff_audio_format(b"ID3\x03\x00\x00") == "mp3"
+
 
 class TestDatasetCellMediaCleanup:
     def test_bucket_is_upload_bucket_and_records_extended_keys(self):
@@ -341,6 +364,57 @@ class TestDetermineDataTypeAndMediaUrls:
             "https://bucket.s3.amazonaws.com/clip.m4a?X-Amz-Signature=abc"
         )
         assert is_audio_url("https://bucket.s3.amazonaws.com/clip.flac?sig=1")
+
+    def test_jsonl_image_array_full_import_path(self):
+        from model_hub.utils.image_utils import parse_image_urls
+        from model_hub.views.datasets.create.file_upload import handle_columns_bulk
+
+        urls = ["https://cdn.example.com/a.png", "https://cdn.example.com/b.jpg"]
+        df = pd.DataFrame({"gallery": [urls]})
+        assert determine_data_type(df["gallery"]) == DataTypeChoices.IMAGES.value
+        assert parse_image_urls(urls) == urls
+
+        created_cells: list = []
+        fake_col = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="gallery",
+            data_type=DataTypeChoices.IMAGES.value,
+            status="Running",
+            save=MagicMock(),
+        )
+        dataset_id = str(uuid.uuid4())
+        with (
+            patch(
+                "model_hub.views.datasets.create.file_upload.close_old_connections",
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Column.objects.get",
+                return_value=fake_col,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Cell",
+                side_effect=lambda **kw: SimpleNamespace(**kw),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Cell.objects.bulk_create",
+                side_effect=lambda batch, **_kw: created_cells.extend(batch),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Column.objects.filter",
+                return_value=MagicMock(),
+            ),
+        ):
+            handle_columns_bulk(
+                dataset_id,
+                data={"gallery": {0: urls}},
+                column_mapping={"gallery": fake_col.id},
+                row_mapping={0: uuid.uuid4()},
+            )
+
+        assert len(created_cells) == 1
+        stored = created_cells[0].value
+        assert stored == json.dumps(urls)
+        assert parse_image_urls(stored) == urls
 
     def test_is_document_url_rejects_html_and_json_and_accepts_charset_txt(
         self, monkeypatch
@@ -575,6 +649,37 @@ class TestUpdateCellValueHelpersAndBehavior:
         assert cell.value == "https://storage.test/keep.wav"
         cell.save.assert_not_called()
 
+    def test_malformed_media_payloads_return_400_and_preserve_cell(self):
+        for data_type, bad_value, existing in [
+            (DataTypeChoices.AUDIO.value, {}, "https://storage.test/keep.wav"),
+            (DataTypeChoices.AUDIO.value, 123, "https://storage.test/keep.wav"),
+            (DataTypeChoices.IMAGE.value, ["bad"], "https://storage.test/keep.png"),
+            (DataTypeChoices.IMAGE.value, 123, "https://storage.test/keep.png"),
+            (DataTypeChoices.IMAGES.value, [None], '["https://storage.test/k.png"]'),
+            (DataTypeChoices.IMAGES.value, [""], '["https://storage.test/k.png"]'),
+            (DataTypeChoices.IMAGES.value, [123], '["https://storage.test/k.png"]'),
+            (DataTypeChoices.IMAGES.value, "{}", '["https://storage.test/k.png"]'),
+            (DataTypeChoices.IMAGES.value, 123, '["https://storage.test/k.png"]'),
+        ]:
+            resp, cell = self._run_update(data_type, bad_value, existing_value=existing)
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, (
+                data_type,
+                bad_value,
+            )
+            assert cell.value == existing
+            cell.save.assert_not_called()
+
+        # Explicit clear for images (`[]` and `"[]"`) still succeeds
+        for clear_val in ([], "[]"):
+            resp, cell = self._run_update(
+                DataTypeChoices.IMAGES.value,
+                clear_val,
+                existing_value='["https://storage.test/k.png"]',
+            )
+            assert resp.status_code == status.HTTP_200_OK
+            assert cell.value is None
+            cell.save.assert_called_once()
+
     def test_document_invalid_text_returns_400_instead_of_200_wipe(self):
         resp, cell = self._run_update(
             DataTypeChoices.DOCUMENT.value,
@@ -643,6 +748,12 @@ class TestUpdateCellValueHelpersAndBehavior:
         mock_cell_cls = MagicMock(return_value=created_cell)
         mock_cell_cls.objects.select_related.return_value = empty_matches
         mock_cell_cls.objects.filter.return_value = no_conflict
+        no_existing_locked = MagicMock()
+        no_existing_locked.filter.return_value.order_by.return_value.first.return_value = None
+        mock_cell_cls.objects.select_for_update.return_value = no_existing_locked
+
+        locked_row_qs = MagicMock()
+        locked_row_qs.filter.return_value.first.return_value = fake_row
 
         view = UpdateCellValueView()
         with (
@@ -651,8 +762,110 @@ class TestUpdateCellValueHelpersAndBehavior:
                 return_value=qs,
             ),
             patch(
+                "model_hub.views.develop_dataset.transaction.atomic",
+                side_effect=lambda: nullcontext(),
+            ),
+            patch(
                 "model_hub.views.develop_dataset.Row.objects.filter",
                 return_value=MagicMock(first=MagicMock(return_value=fake_row)),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Row.objects.select_for_update",
+                return_value=locked_row_qs,
+            ) as mock_row_lock,
+            patch(
+                "model_hub.views.develop_dataset.Column.objects.filter",
+                return_value=MagicMock(first=MagicMock(return_value=fake_col)),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Cell",
+                mock_cell_cls,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.cell_edit_refusal",
+                return_value=None,
+            ),
+            patch("model_hub.views.develop_dataset.mark_dataset_updated"),
+        ):
+            resp = inspect.unwrap(view.post)(view, req, str(dataset_id))
+
+        assert resp.status_code == status.HTTP_200_OK
+        mock_row_lock.assert_called_once()
+        mock_cell_cls.assert_called_once()
+        assert created_cell.value == "hello sparse"
+        created_cell.save.assert_called_once()
+
+    def test_sparse_cell_concurrent_winner_updates_existing_instead_of_duplicating(
+        self,
+    ):
+        dataset_id = uuid.uuid4()
+        org_id = uuid.uuid4()
+        row_id = uuid.uuid4()
+        col_id = uuid.uuid4()
+        fake_row = SimpleNamespace(id=row_id, dataset_id=dataset_id, deleted=False)
+        fake_col = SimpleNamespace(
+            id=col_id,
+            name="notes",
+            dataset_id=dataset_id,
+            data_type=DataTypeChoices.TEXT.value,
+            source="OTHERS",
+            source_id=None,
+            deleted=False,
+        )
+        created_cell = MagicMock()
+        created_cell.column = fake_col
+        winner_cell = MagicMock()
+        winner_cell.dataset_id = dataset_id
+
+        req = SimpleNamespace(
+            validated_data={
+                "row_id": row_id,
+                "column_id": col_id,
+                "new_value": "second write",
+            },
+            data={"new_value": "second write"},
+            FILES={},
+            organization=SimpleNamespace(id=org_id),
+        )
+        qs = MagicMock()
+        qs.filter.return_value.values_list.return_value.first.return_value = (
+            dataset_id,
+            org_id,
+        )
+        empty_matches = MagicMock()
+        empty_matches.filter.return_value.order_by.return_value.__getitem__.return_value = []
+        no_conflict = MagicMock()
+        no_conflict.exists.return_value = False
+
+        mock_cell_cls = MagicMock(return_value=created_cell)
+        mock_cell_cls.objects.select_related.return_value = empty_matches
+        mock_cell_cls.objects.filter.return_value = no_conflict
+        winner_qs = MagicMock()
+        winner_qs.filter.return_value.order_by.return_value.first.return_value = (
+            winner_cell
+        )
+        mock_cell_cls.objects.select_for_update.return_value = winner_qs
+
+        locked_row_qs = MagicMock()
+        locked_row_qs.filter.return_value.first.return_value = fake_row
+
+        view = UpdateCellValueView()
+        with (
+            patch(
+                "model_hub.views.develop_dataset._request_dataset_queryset",
+                return_value=qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.transaction.atomic",
+                side_effect=lambda: nullcontext(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Row.objects.filter",
+                return_value=MagicMock(first=MagicMock(return_value=fake_row)),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Row.objects.select_for_update",
+                return_value=locked_row_qs,
             ),
             patch(
                 "model_hub.views.develop_dataset.Column.objects.filter",
@@ -671,9 +884,9 @@ class TestUpdateCellValueHelpersAndBehavior:
             resp = inspect.unwrap(view.post)(view, req, str(dataset_id))
 
         assert resp.status_code == status.HTTP_200_OK
-        mock_cell_cls.assert_called_once()
-        assert created_cell.value == "hello sparse"
-        created_cell.save.assert_called_once()
+        created_cell.save.assert_not_called()
+        assert winner_cell.value == "second write"
+        winner_cell.save.assert_called_once()
 
 
 class TestColumnTypeValidationAndConversionMedia:
@@ -681,14 +894,20 @@ class TestColumnTypeValidationAndConversionMedia:
         view = UpdateColumnTypeView()
         cells = [
             SimpleNamespace(value="not-a-url"),
+            SimpleNamespace(value="data:text/html;base64,PHNjcmlwdD4="),
+            SimpleNamespace(value="data:application/xml;base64,PHN2Zy8+"),
             SimpleNamespace(value="https://example.com/report.pdf"),
             SimpleNamespace(value=_pdf_data_uri("r.pdf")),
             SimpleNamespace(value=""),
             SimpleNamespace(value="{}"),
         ]
         doc_res = view._get_validation_result(cells, DataTypeChoices.DOCUMENT.value)
-        assert doc_res["invalid_count"] == 1
-        assert doc_res["invalid_values"] == ["not-a-url"]
+        assert doc_res["invalid_count"] == 3
+        assert doc_res["invalid_values"] == [
+            "not-a-url",
+            "data:text/html;base64,PHNjcmlwdD4=",
+            "data:application/xml;base64,PHN2Zy8+",
+        ]
 
         audio_cells = [
             SimpleNamespace(value="plain text"),

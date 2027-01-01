@@ -22,6 +22,7 @@ import {
   isAllowedDocumentFile,
   legacyDocumentMimeOf,
   MAX_DOCUMENT_FILE_SIZE,
+  normalizeDocumentDataUrl,
   storedDocumentNameOf,
   toPreviewableDocumentUrl,
 } from "./common";
@@ -150,18 +151,25 @@ const FileCellRenderer = ({
     if (!validateFileSize(file) || !validateFileType(file)) {
       return;
     }
-    if (file?.name) {
-      setFileName(file?.name);
-    }
-
     const reader = new FileReader();
-    reader.onloadend = () => {
-      const base64String = reader.result;
+    reader.onload = () => {
+      const rawResult = reader.result;
+      if (typeof rawResult !== "string" || !rawResult) {
+        enqueueSnackbar("Error reading file", { variant: "error" });
+        return;
+      }
+      if (file?.name) {
+        setFileName(file.name);
+      }
+      const base64String = normalizeDocumentDataUrl(rawResult, file?.name);
       onCellValueChanged({
         ...params,
         newValue: base64String,
         fileName: file?.name,
       });
+    };
+    reader.onerror = () => {
+      enqueueSnackbar("Error reading file", { variant: "error" });
     };
     reader.readAsDataURL(file);
   };

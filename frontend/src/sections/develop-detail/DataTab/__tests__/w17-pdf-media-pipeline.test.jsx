@@ -48,7 +48,10 @@ import {
   getColumnConfig,
   onCellValueChangedWrapper,
 } from "src/sections/develop-detail/DataTab/common";
-import { toPreviewableDocumentUrl } from "src/sections/common/DevelopCellRenderer/CellRenderers/common";
+import {
+  normalizeDocumentDataUrl,
+  toPreviewableDocumentUrl,
+} from "src/sections/common/DevelopCellRenderer/CellRenderers/common";
 import { useChangeSetStore } from "src/sections/develop-detail/DataTab/Versions/changeSetStore";
 
 beforeEach(() => {
@@ -136,6 +139,111 @@ describe("FileCellRenderer fixes", () => {
     expect(uploadBtn.tagName).toBe("BUTTON");
     expect(uploadBtn).toHaveAttribute("type", "button");
     expect(container.querySelector('[for="file-upload"]')).toBeNull();
+  });
+
+  it("normalizes empty/octet-stream data URI MIME from allowed document extension", () => {
+    expect(
+      normalizeDocumentDataUrl("data:application/octet-stream;base64,UEsDB", "notes.docx"),
+    ).toBe(
+      "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,UEsDB",
+    );
+    expect(
+      normalizeDocumentDataUrl("data:;base64,JVBERi0=", "spec.pdf"),
+    ).toBe("data:application/pdf;base64,JVBERi0=");
+    expect(
+      normalizeDocumentDataUrl("data:application/pdf;base64,JVBERi0=", "spec.pdf"),
+    ).toBe("data:application/pdf;base64,JVBERi0=");
+  });
+
+  it("does not wipe existing document when FileReader fails with onloadend result=null", async () => {
+    const onCellValueChanged = vi.fn();
+    const OrigFileReader = globalThis.FileReader;
+    class FailingFileReader {
+      readAsDataURL() {
+        this.result = null;
+        this.onerror?.(new Event("error"));
+        this.onloadend?.(new Event("loadend"));
+      }
+    }
+    globalThis.FileReader = FailingFileReader;
+    try {
+      const onClose = vi.fn();
+      render(
+        <EditFile
+          params={{
+            value: "https://storage.test/keep.pdf",
+            fileName: "keep.pdf",
+            fileType: "pdf",
+          }}
+          onClose={onClose}
+          onCellValueChanged={onCellValueChanged}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Replace/i }));
+      const input = document.querySelector('input[type="file"]');
+      const file = new File(["%PDF-1.4"], "broken.pdf", {
+        type: "application/pdf",
+      });
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [file] } });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^Upload$/i }));
+      });
+      const saveBtn = await screen.findByRole("button", { name: /Save/i });
+      fireEvent.click(saveBtn);
+
+      expect(onCellValueChanged).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(snack).toHaveBeenCalledWith(
+        "Error reading file",
+        expect.objectContaining({ variant: "error" }),
+      );
+    } finally {
+      globalThis.FileReader = OrigFileReader;
+    }
+  });
+
+  it("FileCellRenderer does not call onCellValueChanged(null) when FileReader fails", async () => {
+    const onCellValueChanged = vi.fn();
+    const OrigFileReader = globalThis.FileReader;
+    class FailingFileReader {
+      readAsDataURL() {
+        this.result = null;
+        this.onerror?.(new Event("error"));
+        this.onloadend?.(new Event("loadend"));
+      }
+    }
+    globalThis.FileReader = FailingFileReader;
+    try {
+      renderInDatasetRoute(
+        <FileCellRenderer
+          {...baseProps}
+          onCellValueChanged={onCellValueChanged}
+          editable={true}
+          value=""
+        />,
+      );
+      fireEvent.click(screen.getByText("Upload file"));
+      const inputs = document.querySelectorAll('input[type="file"]');
+      const dialogInput = inputs[inputs.length - 1];
+      const file = new File(["%PDF-1.4"], "broken.pdf", {
+        type: "application/pdf",
+      });
+      await act(async () => {
+        fireEvent.change(dialogInput, { target: { files: [file] } });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^Upload$/i }));
+      });
+      expect(onCellValueChanged).not.toHaveBeenCalled();
+      expect(snack).toHaveBeenCalledWith(
+        "Error reading file",
+        expect.objectContaining({ variant: "error" }),
+      );
+    } finally {
+      globalThis.FileReader = OrigFileReader;
+    }
   });
 });
 
@@ -454,6 +562,34 @@ describe("RowMedia / DocumentBlock inline PDF Expand and Preview", () => {
     expect(container.querySelector('object[type="application/pdf"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /Expand/i })).toBeNull();
     expect(screen.getByRole("button", { name: /Preview/i })).toBeInTheDocument();
+  });
+
+  it("memoizes and revokes staged data: document blob URLs on unmount", () => {
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:https://app.test/doc-block-1");
+    URL.revokeObjectURL = vi.fn();
+    try {
+      const stagedPdf = "data:application/pdf;base64,JVBERi0xLjQ=";
+      const { rerender, unmount } = render(
+        <RowMedia value={stagedPdf} dataType="document" fileName="draft.pdf" />,
+      );
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+
+      // Re-rendering with the same URL must NOT allocate a fresh blob URL
+      rerender(
+        <RowMedia value={stagedPdf} dataType="document" fileName="draft.pdf" />,
+      );
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+
+      unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith(
+        "blob:https://app.test/doc-block-1",
+      );
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
   });
 });
 

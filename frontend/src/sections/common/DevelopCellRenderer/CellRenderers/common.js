@@ -55,6 +55,13 @@ export const ALLOWED_DOCUMENT_MIME_TYPES = [
 
 const DOCUMENT_EXTENSION_RE = /\.(pdf|docx|doc|txt)$/i;
 
+const EXT_TO_DOCUMENT_MIME = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  doc: "application/msword",
+  txt: "text/plain",
+};
+
 export const isAllowedDocumentFile = (file) => {
   if (!file) return false;
   const mime = String(file.type || "").toLowerCase();
@@ -65,6 +72,36 @@ export const isAllowedDocumentFile = (file) => {
     return DOCUMENT_EXTENSION_RE.test(String(file.name || ""));
   }
   return false;
+};
+
+/**
+ * Rewrite an empty or `application/octet-stream` data URI MIME prefix using
+ * the allowed document extension so backend storage accepts files whose
+ * browser `file.type` was missing or generic.
+ */
+export const normalizeDocumentDataUrl = (dataUrl, fileName = "") => {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:")) {
+    return dataUrl;
+  }
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return dataUrl;
+  const header = dataUrl.slice(0, commaIdx);
+  const body = dataUrl.slice(commaIdx + 1);
+  const afterScheme = header.slice(5);
+  const semiIdx = afterScheme.indexOf(";");
+  const mime = (semiIdx === -1 ? afterScheme : afterScheme.slice(0, semiIdx))
+    .trim()
+    .toLowerCase();
+  if (mime && mime !== "application/octet-stream") {
+    return dataUrl;
+  }
+  const extMatch = /\.([a-z0-9]+)$/i.exec(String(fileName || "").trim());
+  const inferred = extMatch
+    ? EXT_TO_DOCUMENT_MIME[extMatch[1].toLowerCase()]
+    : "";
+  if (!inferred) return dataUrl;
+  const paramsPart = semiIdx === -1 ? "" : afterScheme.slice(semiIdx);
+  return `data:${inferred}${paramsPart},${body}`;
 };
 
 export const storedDocumentNameOf = (valueInfos) => {

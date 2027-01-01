@@ -3,7 +3,6 @@ the file or asking the user to try again later."""
 
 import base64
 import io
-import json
 import wave
 from unittest.mock import MagicMock, patch
 

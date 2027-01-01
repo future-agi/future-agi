@@ -598,8 +598,11 @@ def is_document_url(url):
                         is not None
                     ):
                         return True
-                except Exception:
-                    pass
+                except (ImportError, ValueError, TypeError):
+                    logger.debug(
+                        "own_document_url_check_failed",
+                        exc_info=True,
+                    )
 
             try:
                 response = safe_fetch(url, method="HEAD")

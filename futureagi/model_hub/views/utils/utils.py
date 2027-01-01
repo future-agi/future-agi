@@ -299,11 +299,7 @@ def validate_file_url(
             )
         return
 
-    expected = (
-        f"'{prefix}*'"
-        if prefix
-        else f"a supported {file_type} content-type"
-    )
+    expected = f"'{prefix}*'" if prefix else f"a supported {file_type} content-type"
     raise ValueError(
         f"URL does not appear to be a {file_type}: content-type '{content_type}' "
         f"is not {expected}"

@@ -269,6 +269,7 @@ from model_hub.services.dataset_append_lock import (
     live_rows_in_batches,
     lock_dataset_for_append,
 )
+from model_hub.services.dataset_cell_media import data_url_name
 from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_grid_rows import (
     REFRESHED_STATUSES,
@@ -398,13 +399,12 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.image_utils import parse_image_urls
 from model_hub.utils.kb_helpers import (
     cancel_kb_ingestion_workflow,
     schedule_dataset_kb_ingestion_on_commit,
     schedule_kb_ingestion_on_commit,
 )
-from model_hub.services.dataset_cell_media import data_url_name
-from model_hub.utils.image_utils import parse_image_urls
 from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
@@ -425,6 +425,7 @@ from model_hub.views.utils.disabled_code import (
 )
 from model_hub.views.utils.evals import process_eval_for_single_row
 from model_hub.views.utils.utils import (
+    SUPPORTED_DOCUMENT_MIME_TYPES,
     get_recommendations,
     update_column_id,
     validate_file_url,
@@ -7387,13 +7388,15 @@ class UpdateCellValueView(APIView):
             if len(matches) == 2 and matches[0].dataset_id == matches[1].dataset_id:
                 return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
 
+            is_sparse_cell = False
             if matches:
                 cell = matches[0]
             else:
                 # Sparse cell materialization: when no conflicting Cell record
                 # exists for (row_id, column_id) under another dataset, verify
                 # both row and column belong to dataset_pk and instantiate a
-                # new Cell (persisted only once validation succeeds).
+                # new Cell (persisted under Row select_for_update lock once
+                # validation and any media uploads succeed).
                 if Cell.objects.filter(row_id=row_id, column_id=column_id).exists():
                     return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
                 row = Row.objects.filter(
@@ -7404,6 +7407,7 @@ class UpdateCellValueView(APIView):
                 ).first()
                 if row is None or column_obj is None:
                     return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                is_sparse_cell = True
                 cell = Cell(
                     dataset_id=dataset_pk,
                     row=row,
@@ -7497,7 +7501,6 @@ class UpdateCellValueView(APIView):
                     cell.value = dt.strftime("%Y-%m-%d %H:%M:%S")
                     cell.value_infos = json.dumps({})
                     cell.status = CellStatus.PASS.value
-                    cell.save()
                 else:
                     return self._gm.bad_request(
                         f"Invalid datetime value. "
@@ -7508,37 +7511,40 @@ class UpdateCellValueView(APIView):
             elif column_data_type == DataTypeChoices.ARRAY.value:
                 try:
                     if isinstance(new_value, list):
-                        json_value = new_value
+                        array_value = new_value
                     elif isinstance(new_value, str) and new_value.strip().startswith(
                         "["
                     ):
-                        json_value = json.loads(new_value)
-                        if not isinstance(json_value, list):
+                        parsed_array = json.loads(new_value)
+                        if not isinstance(parsed_array, list):
                             return self._gm.bad_request(
                                 get_error_message("INVALID_ARRAY")
                             )
+                        array_value = parsed_array
                     else:
                         return self._gm.bad_request(get_error_message("INVALID_ARRAY"))
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(
                         get_error_message("INVALID_ARRAY_VALUE")
                     )
-                cell.value = json.dumps(json_value)
+                cell.value = json.dumps(array_value)
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
             elif column_data_type == DataTypeChoices.JSON.value:
                 try:
+                    json_value: dict[Any, Any] | list[Any]
                     if isinstance(new_value, (dict, list)):
                         json_value = new_value
                     elif isinstance(new_value, str) and new_value.strip().startswith(
                         ("{", "[")
                     ):
-                        json_value = json.loads(new_value)
-                        if not isinstance(json_value, (dict, list)):
+                        parsed_json = json.loads(new_value)
+                        if not isinstance(parsed_json, (dict, list)):
                             return self._gm.bad_request(
                                 get_error_message("INVALID_JSON_FORMAT")
                             )
+                        json_value = parsed_json
                     else:
                         return self._gm.bad_request(
                             get_error_message("INVALID_JSON_FORMAT")
@@ -7552,26 +7558,23 @@ class UpdateCellValueView(APIView):
             elif column_data_type == DataTypeChoices.IMAGE.value:
                 try:
                     if not isinstance(new_value, str):
-                        new_value = self._convert_to_base64(request)
+                        uploaded_b64 = self._convert_to_base64(request)
+                        if not uploaded_b64:
+                            return self._gm.bad_request(
+                                "Invalid image value. Provide a file upload, data URI, or HTTP(S) URL."
+                            )
+                        new_value = uploaded_b64
 
-                    # Handle empty image value
-                    if not new_value or (
-                        isinstance(new_value, str) and new_value.strip() == ""
-                    ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
-                    else:
-                        image_key = f"images/{dataset_id}/{uuid.uuid4()}"
-                        image_url = upload_image_to_s3(
-                            new_value,
-                            bucket_name=UPLOAD_BUCKET_NAME,
-                            object_key=image_key,
-                            org_id=dataset_org_id,
-                        )
-                        cell.value = image_url
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
+                    image_key = f"images/{dataset_id}/{uuid.uuid4()}"
+                    image_url = upload_image_to_s3(
+                        new_value,
+                        bucket_name=UPLOAD_BUCKET_NAME,
+                        object_key=image_key,
+                        org_id=dataset_org_id,
+                    )
+                    cell.value = image_url
+                    cell.value_infos = json.dumps({})
+                    cell.status = CellStatus.PASS.value
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
@@ -7581,51 +7584,43 @@ class UpdateCellValueView(APIView):
                 try:
                     if not isinstance(new_value, str):
                         logger.info("Got AUDIO FILE")
-                        new_value = self._convert_to_base64(request)
+                        uploaded_b64 = self._convert_to_base64(request)
+                        if not uploaded_b64:
+                            return self._gm.bad_request(
+                                "Invalid audio value. Provide a file upload, data URI, or HTTP(S) URL."
+                            )
+                        new_value = uploaded_b64
                     logger.info("GOT AUDIO BASE64")
 
-                    # Handle empty audio value
-                    if not new_value or (
-                        isinstance(new_value, str) and new_value.strip() == ""
-                    ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
-                        cleared_metadata = dict(cell.column_metadata or {})
-                        cleared_metadata.pop("audio_duration_seconds", None)
-                        cell.column_metadata = cleared_metadata
+                    audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
+                    existing_metadata = dict(cell.column_metadata or {})
+                    audio_url, duration = upload_audio_to_s3_duration(
+                        new_value,
+                        bucket_name=UPLOAD_BUCKET_NAME,
+                        object_key=audio_key,
+                        duration_seconds=(
+                            existing_metadata.get("audio_duration_seconds")
+                            if new_value == cell.value
+                            else None
+                        ),
+                        org_id=dataset_org_id
+                        or getattr(cell.dataset, "organization_id", None),
+                        newly_counted=True,
+                    )
+                    value_infos = (
+                        json.loads(cell.value_infos) if cell.value_infos else {}
+                    )
+                    if not isinstance(value_infos, dict):
+                        value_infos = {}
+                    value_infos["audio_url"] = audio_url
+                    cell.value_infos = json.dumps(value_infos)
+                    cell.status = CellStatus.PASS.value
+                    cell.value = audio_url
+                    if duration:
+                        existing_metadata["audio_duration_seconds"] = float(duration)
                     else:
-                        audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
-                        existing_metadata = dict(cell.column_metadata or {})
-                        audio_url, duration = upload_audio_to_s3_duration(
-                            new_value,
-                            bucket_name=UPLOAD_BUCKET_NAME,
-                            object_key=audio_key,
-                            duration_seconds=(
-                                existing_metadata.get("audio_duration_seconds")
-                                if new_value == cell.value
-                                else None
-                            ),
-                            org_id=dataset_org_id
-                            or getattr(cell.dataset, "organization_id", None),
-                            newly_counted=True,
-                        )
-                        value_infos = (
-                            json.loads(cell.value_infos) if cell.value_infos else {}
-                        )
-                        if not isinstance(value_infos, dict):
-                            value_infos = {}
-                        value_infos["audio_url"] = audio_url
-                        cell.value_infos = json.dumps(value_infos)
-                        cell.status = CellStatus.PASS.value
-                        cell.value = audio_url
-                        if duration:
-                            existing_metadata["audio_duration_seconds"] = float(
-                                duration
-                            )
-                        else:
-                            existing_metadata.pop("audio_duration_seconds", None)
-                        cell.column_metadata = existing_metadata
+                        existing_metadata.pop("audio_duration_seconds", None)
+                    cell.column_metadata = existing_metadata
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
@@ -7635,9 +7630,7 @@ class UpdateCellValueView(APIView):
                         or "uv sync" in err_msg
                         or "dependency group" in err_msg
                     ):
-                        err_msg = (
-                            "Audio processing is unavailable for this format on the server."
-                        )
+                        err_msg = "Audio processing is unavailable for this format on the server."
                     return self._gm.bad_request(err_msg)
 
             elif column_data_type == DataTypeChoices.DOCUMENT.value:
@@ -7682,32 +7675,54 @@ class UpdateCellValueView(APIView):
 
             elif column_data_type == DataTypeChoices.IMAGES.value:
                 try:
-                    # Parse the incoming value - could be JSON array of URLs/base64
+                    # Explicit clear is strictly `[]` or `"[]"` (empty/None was
+                    # already handled above). Reject malformed payloads such as
+                    # `[null]`, `[""]`, `{}`, `123`, or non-string list entries
+                    # with HTTP 400 before mutating `cell`.
                     if isinstance(new_value, str):
-                        try:
-                            images_list = json.loads(new_value)
-                            if not isinstance(images_list, list):
-                                images_list = [images_list]
-                        except json.JSONDecodeError:
-                            # Single image as string
-                            images_list = [new_value]
+                        stripped_images = new_value.strip()
+                        if stripped_images.startswith("["):
+                            try:
+                                parsed_images = json.loads(stripped_images)
+                            except json.JSONDecodeError:
+                                return self._gm.bad_request(
+                                    "Invalid images value. Provide a JSON list of image URLs or data URIs."
+                                )
+                            if not isinstance(parsed_images, list):
+                                return self._gm.bad_request(
+                                    "Invalid images value. Provide a list of image URLs or data URIs."
+                                )
+                            images_list = parsed_images
+                        elif stripped_images.startswith("{"):
+                            return self._gm.bad_request(
+                                "Invalid images value. Provide a list of image URLs or data URIs."
+                            )
+                        else:
+                            images_list = [stripped_images]
                     elif isinstance(new_value, list):
                         images_list = new_value
                     else:
-                        images_list = [str(new_value)]
+                        return self._gm.bad_request(
+                            "Invalid images value. Provide a list of image URLs or data URIs."
+                        )
 
-                    filtered_images = [img for img in images_list if img]
-                    if not filtered_images:
+                    if len(images_list) == 0:
                         cell.value = None
                         cell.value_infos = json.dumps({})
                         cell.status = CellStatus.PASS.value
                     else:
-                        # Upload each image to S3
+                        if any(
+                            not isinstance(img, str) or not img.strip()
+                            for img in images_list
+                        ):
+                            return self._gm.bad_request(
+                                "Invalid images value. Every image entry must be a non-empty URL or data URI."
+                            )
                         uploaded_urls = []
-                        for img_value in filtered_images:
+                        for img_value in images_list:
                             image_key = f"images/{dataset_id}/{uuid.uuid4()}"
                             image_url = upload_image_to_s3(
-                                img_value,
+                                img_value.strip(),
                                 bucket_name=UPLOAD_BUCKET_NAME,
                                 object_key=image_key,
                                 org_id=dataset_org_id,
@@ -7728,7 +7743,46 @@ class UpdateCellValueView(APIView):
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
-            cell.save()
+            if is_sparse_cell:
+                with transaction.atomic():
+                    locked_row = (
+                        Row.objects.select_for_update()
+                        .filter(id=row_id, dataset_id=dataset_pk, deleted=False)
+                        .first()
+                    )
+                    if locked_row is None:
+                        return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                    existing_cell = (
+                        Cell.objects.select_for_update()
+                        .filter(
+                            row_id=row_id,
+                            column_id=column_id,
+                            deleted=False,
+                        )
+                        .order_by(F("dataset_id").asc(nulls_last=True))
+                        .first()
+                    )
+                    if existing_cell is not None:
+                        if existing_cell.dataset_id not in (None, dataset_pk):
+                            return self._gm.not_found(
+                                get_error_message("CELL_NOT_FOUND")
+                            )
+                        existing_cell.value = cell.value
+                        existing_cell.value_infos = cell.value_infos
+                        existing_cell.status = cell.status
+                        existing_cell.column_metadata = cell.column_metadata
+                        existing_cell.save()
+                    else:
+                        if Cell.objects.filter(
+                            row_id=row_id, column_id=column_id
+                        ).exists():
+                            return self._gm.not_found(
+                                get_error_message("CELL_NOT_FOUND")
+                            )
+                        cell.row = locked_row
+                        cell.save()
+            else:
+                cell.save()
             mark_dataset_updated(dataset_pk)
             # insert_embeddings_task.delay(cell_id=cell.id)
             return self._gm.success_response("Cell value updated successfully")
@@ -7887,7 +7941,9 @@ class UpdateColumnTypeView(APIView):
             force_update = request.validated_data.get("force_update", False)
 
             # Get dataset and column (scoped to caller's org and workspace)
-            dataset = get_object_or_404(_request_dataset_queryset(request), id=dataset_id)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
             column = get_object_or_404(
                 Column, id=column_id, dataset=dataset, deleted=False
             )
@@ -7904,12 +7960,13 @@ class UpdateColumnTypeView(APIView):
             if preview:
                 return self._validate_conversion(column, new_data_type, force_update)
 
-            # Update column status to running
+            # Update column status to running (preserve value_infos so
+            # DatatypeConverter can retain document_name during conversion).
             column.data_type = new_data_type
             column.status = StatusType.RUNNING.value
             Cell.objects.filter(
                 column=column, deleted=False, row__deleted=False
-            ).update(status=CellStatus.RUNNING.value, value_infos=json.dumps({}))
+            ).update(status=CellStatus.RUNNING.value)
             column.save()
 
             force_update = True
@@ -8141,7 +8198,9 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 url_pattern = r"^(http|https)://"
-                base64_pattern = r"^data:image/(?!svg\+xml)[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                base64_pattern = (
+                    r"^data:image/(?!svg\+xml)[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                )
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     if cell.value is None or not str(cell.value).strip():
@@ -8170,7 +8229,9 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 url_pattern = r"^(http|https)://"
-                base64_pattern = r"^data:image/(?!svg\+xml)[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                base64_pattern = (
+                    r"^data:image/(?!svg\+xml)[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                )
 
                 def _is_valid_image_entry(raw_img: Any) -> bool:
                     text = str(raw_img).strip()
@@ -8226,8 +8287,9 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 url_pattern = r"^(http|https)://"
-                doc_data_pattern = (
-                    r"^data:(?:application|text)/[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                doc_data_pattern = re.compile(
+                    r"^data:([a-zA-Z0-9.+/-]+)(?:;[^;,]*)*;base64,",
+                    re.IGNORECASE,
                 )
 
                 for cell in cells[:100]:
@@ -8236,10 +8298,15 @@ class UpdateColumnTypeView(APIView):
                     stripped = str(cell.value).strip()
                     if stripped in ("{}", "[]"):
                         continue
+                    data_match = doc_data_pattern.match(stripped)
+                    is_allowed_doc_data = bool(
+                        data_match
+                        and data_match.group(1).lower() in SUPPORTED_DOCUMENT_MIME_TYPES
+                    )
                     if (
                         DatatypeConverter._is_own_s3_url(stripped)
                         or re.match(url_pattern, stripped, re.IGNORECASE)
-                        or re.match(doc_data_pattern, stripped, re.IGNORECASE)
+                        or is_allowed_doc_data
                     ):
                         valid_conversion_samples[cell.value] = (
                             "Valid document URL/base64"
@@ -8258,9 +8325,7 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 url_pattern = r"^(http|https)://"
-                audio_data_pattern = (
-                    r"^data:audio/[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
-                )
+                audio_data_pattern = r"^data:audio/[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
 
                 for cell in cells[:100]:
                     if cell.value is None or not str(cell.value).strip():
@@ -8666,9 +8731,7 @@ class DatatypeConverter:
 
     @classmethod
     def _is_own_s3_url(cls, value):
-        buckets = tuple(
-            dict.fromkeys((*cls._OWN_S3_BUCKETS, UPLOAD_BUCKET_NAME))
-        )
+        buckets = tuple(dict.fromkeys((*cls._OWN_S3_BUCKETS, UPLOAD_BUCKET_NAME)))
         return any(is_own_storage_url(value, bucket) for bucket in buckets if bucket)
 
     def _convert_cell_to_image(self, cell):

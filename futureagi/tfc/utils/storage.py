@@ -581,6 +581,8 @@ def _sniff_audio_format(audio_bytes: bytes) -> str | None:
         len(audio_bytes) >= 2
         and audio_bytes[0] == 0xFF
         and (audio_bytes[1] & 0xE0) == 0xE0
+        and (audio_bytes[1] & 0x18) != 0x08
+        and (audio_bytes[1] & 0x06) == 0x02
     ):
         return "mp3"
     if audio_bytes.startswith(b"OggS") and b"OpusHead" in audio_bytes[:64]:
@@ -805,7 +807,11 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
                     resolved_content_type = (
                         content_type_main
                         if content_type_main in valid_doc_types
-                        else format_to_doc_mime.get(detected_format, content_type_main)
+                        else (
+                            format_to_doc_mime.get(detected_format, content_type_main)
+                            if detected_format is not None
+                            else content_type_main
+                        )
                     )
                     logger.info(
                         f"Successfully downloaded document (format: {detected_format}, size: {len(doc_bytes)} bytes)"
@@ -881,8 +887,6 @@ def upload_document_to_s3(
             "text/plain",  # TXT
             "text/rtf",  # RTF
             "application/rtf",  # RTF alternative
-            "text/html",  # HTML
-            "application/xml",  # XML
             "text/csv",  # CSV
         }
 
@@ -1393,13 +1397,13 @@ def upload_audio_to_s3_duration(
 
                 container.close()
 
-            except ImportError as e:
+            except ImportError:
                 # PyAV is in the optional `audio` extra; gracefully skip
-                # duration extraction instead of failing uploads with install
-                # instructions.
+                # duration extraction instead of failing uploads or logging
+                # install instructions.
                 logger.warning(
                     "audio_duration_unavailable_missing_av",
-                    error=str(e),
+                    missing_extra="audio",
                 )
                 duration_seconds = None
             except Exception as e:

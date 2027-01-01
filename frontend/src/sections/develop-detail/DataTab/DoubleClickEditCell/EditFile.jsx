@@ -11,6 +11,7 @@ import _ from "lodash";
 import {
   getFileType,
   MAX_DOCUMENT_FILE_SIZE,
+  normalizeDocumentDataUrl,
   storedDocumentNameOf,
   toPreviewableDocumentUrl,
 } from "../../../common/DevelopCellRenderer/CellRenderers/common";
@@ -117,8 +118,13 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
         }
         // Process the file to base64
         const reader = new FileReader();
-        reader.onloadend = () => {
-          const base64String = reader.result;
+        reader.onload = () => {
+          const rawResult = reader.result;
+          if (typeof rawResult !== "string" || !rawResult) {
+            enqueueSnackbar("Error reading file", { variant: "error" });
+            return;
+          }
+          const base64String = normalizeDocumentDataUrl(rawResult, name);
 
           // Update cell with new file
           onCellValueChanged({

@@ -311,17 +311,28 @@ const previewTypeOfDocument = (item) => {
 };
 
 function DocumentBlock({ item, maxHeight }) {
-  const previewUrl =
-    safeDocumentUrl(item.url) || toPreviewableDocumentUrl(item.url);
+  const directUrl = safeDocumentUrl(item.url);
+  const stagedBlobUrl = useMemo(
+    () => (directUrl ? "" : toPreviewableDocumentUrl(item.url)),
+    [directUrl, item.url],
+  );
+  useEffect(() => {
+    if (!stagedBlobUrl || !stagedBlobUrl.startsWith("blob:")) return undefined;
+    return () => {
+      URL.revokeObjectURL(stagedBlobUrl);
+    };
+  }, [stagedBlobUrl]);
+  const previewUrl = directUrl || stagedBlobUrl;
   const pdf = isInlinePdfRef(item) && pdfInline() && Boolean(previewUrl);
   const openable = /^(https?:|\/|blob:)/i.test(String(item.url ?? ""));
   const handleOpenPreview = () => {
-    if (!previewUrl) return;
+    const drawerUrl = directUrl || toPreviewableDocumentUrl(item.url);
+    if (!drawerUrl) return;
     usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
       isPublic: false,
       name: item.name || docChipText(item),
       type: previewTypeOfDocument(item),
-      url: previewUrl,
+      url: drawerUrl,
     });
   };
   return (
