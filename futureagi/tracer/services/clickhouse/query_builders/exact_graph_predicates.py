@@ -26,12 +26,14 @@ from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
+    TRACE_ERROR_STATUS_PREDICATE,
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
     canonicalize_native_trace_tag_filter,
     normalize_filter_op,
     parse_boolean_meta_filter,
+    trace_status_filter_matches_error,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
@@ -970,6 +972,12 @@ def compile_exact_graph_row_predicates(
 
         # The private conversation-root invariant (voice calls) is a root leaf
         # exactly like the root-only system metrics.
+        is_effective_trace_status = (
+            normalized_observe_type == "trace"
+            and builder is not None
+            and normalized_col_type in {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
+            and column_id == "status"
+        )
         if (
             normalized_observe_type == "trace"
             and builder is not None
@@ -995,6 +1003,21 @@ def compile_exact_graph_row_predicates(
         if duplicate_params:  # pragma: no cover - namespace invariant
             raise AssertionError(f"duplicate graph bind params: {duplicate_params}")
         bound_params.update(predicate_params)
+        if is_effective_trace_status:
+            root_index = len(predicates)
+            error_index = root_index + 1
+            raw_op = config.get("filter_op") or config.get("filterOp")
+            filter_op = str(raw_op) if raw_op is not None else None
+            matches_error = trace_status_filter_matches_error(filter_op, raw_value)
+            predicates.extend((predicate, TRACE_ERROR_STATUS_PREDICATE))
+            output_window_only.extend((structured_attribute, False))
+            required_matches.extend((True, matches_error))
+            if matches_error:
+                match_condition_groups.append(((root_index, True), (error_index, True)))
+            else:
+                match_condition_groups.append(((root_index, True),))
+                match_condition_groups.append(((error_index, False),))
+            continue
         if normalized_observe_type == "trace" and is_internal_trace_root_filter(
             original_item
         ):
