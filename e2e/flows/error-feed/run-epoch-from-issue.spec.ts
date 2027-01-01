@@ -191,6 +191,8 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
     const first = drawer.getByTestId('epoch-pick').first();
     // Each trace is named by what the user said, and the swapped-in one by its own.
     await expect(first.getByRole('link', { name: PICK_MESSAGES[0], exact: true })).toBeVisible({ timeout: UI_READY });
+    // Swap shows, and takes clicks, only while its row is hovered or focused.
+    await first.hover();
     await first.getByRole('button', { name: 'Swap' }).click();
     await expect(first.getByRole('link', { name: PICK_MESSAGES[2], exact: true })).toBeVisible();
     await drawer.getByTestId('epoch-draft-scenarios').click();
