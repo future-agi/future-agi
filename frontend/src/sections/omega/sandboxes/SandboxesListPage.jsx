@@ -50,6 +50,7 @@ import SandboxErrorState from "./components/SandboxErrorState";
 import SandboxIcon from "./components/SandboxIcon";
 import SandboxInstrumentStrip from "./components/SandboxInstrumentStrip";
 import SandboxPageFrame from "./components/SandboxPageFrame";
+import { MultiRegionBanner } from "./components/SandboxRegionSelector";
 import SandboxSdkModal from "./components/SandboxSdkModal";
 import ImageRegistryView from "./images/ImageRegistryView";
 import { isSandboxRouteEnabled } from "./lib/routeCapabilities";
@@ -821,6 +822,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           provider={data?.provider}
           caps={caps}
         />
+        <MultiRegionBanner surface="list_page" sx={{ mb: 2 }} />
         <FilteredList
           sandboxes={sandboxes}
           running={active}
