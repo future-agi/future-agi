@@ -712,3 +712,23 @@ class ScoreOverviewResponseSerializer(serializers.Serializer):
     scores = ScoreOverviewRowSerializer(many=True)
     unscored = ScoreAnalyticsLabelSerializer(many=True)
     last_at = serializers.DateTimeField(allow_null=True)
+
+
+class ScoreAnalyticsEnvelopeSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ScoreAnalyticsResponseSerializer()
+
+
+class ScoreWrittenEnvelopeSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ScoreWrittenPageSerializer()
+
+
+class ScoreWhereEnvelopeSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ScoreWhereSerializer()
+
+
+class ScoreOverviewEnvelopeSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ScoreOverviewResponseSerializer()

@@ -1245,6 +1245,11 @@ class OrgConfigListResponseSerializer(serializers.Serializer):
     )
 
 
+class AgentccOrgConfigActiveResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccOrgConfigSerializer(allow_null=True)
+
+
 def _allowed_as_stored(validate):
     """Let through a section this save sends back just as it is stored.
 

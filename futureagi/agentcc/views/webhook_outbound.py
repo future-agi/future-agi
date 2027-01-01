@@ -16,7 +16,9 @@ from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.request_log_scope import limit_webhook_deliveries
 from agentcc.serializers.webhook import (
     WEBHOOK_NAME_TAKEN,
+    AgentccWebhookEventListResponseSerializer,
     AgentccWebhookEventSerializer,
+    AgentccWebhookListResponseSerializer,
     AgentccWebhookSerializer,
 )
 from agentcc.services.url_safety import (
@@ -40,6 +42,7 @@ from agentcc.services.webhook_delivery import (
     retry_webhook_event,
     shown_delivery_error,
 )
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -63,6 +66,7 @@ class AgentccWebhookViewSet(
             permissions.append(RefusesSupportSession())
         return permissions
 
+    @validated_request(responses={200: AgentccWebhookListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
@@ -285,6 +289,7 @@ class AgentccWebhookEventViewSet(
             qs = qs.filter(event_type=event_type)
         return qs
 
+    @validated_request(responses={200: AgentccWebhookEventListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()[:100]

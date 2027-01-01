@@ -12,12 +12,16 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.serializers.score_analytics import (
+    ScoreAnalyticsEnvelopeSerializer,
     ScoreAnalyticsQuerySerializer,
     ScoreAnalyticsResponseSerializer,
+    ScoreOverviewEnvelopeSerializer,
     ScoreOverviewQuerySerializer,
     ScoreOverviewResponseSerializer,
+    ScoreWhereEnvelopeSerializer,
     ScoreWhereQuerySerializer,
     ScoreWhereSerializer,
+    ScoreWrittenEnvelopeSerializer,
     ScoreWrittenPageSerializer,
     ScoreWrittenQuerySerializer,
 )
@@ -69,7 +73,7 @@ class ScoreAnalyticsView(APIView):
 
     @validated_request(
         query_serializer=ScoreAnalyticsQuerySerializer,
-        responses={200: ScoreAnalyticsResponseSerializer, **ERROR_RESPONSES},
+        responses={200: ScoreAnalyticsEnvelopeSerializer, **ERROR_RESPONSES},
         operation_id="score_analytics_retrieve",
     )
     def get(self, request):
@@ -127,7 +131,7 @@ class ScoreWrittenView(APIView):
 
     @validated_request(
         query_serializer=ScoreWrittenQuerySerializer,
-        responses={200: ScoreWrittenPageSerializer, **ERROR_RESPONSES},
+        responses={200: ScoreWrittenEnvelopeSerializer, **ERROR_RESPONSES},
         operation_id="score_analytics_written",
     )
     def get(self, request):
@@ -161,7 +165,7 @@ class ScoreWhereView(APIView):
 
     @validated_request(
         query_serializer=ScoreWhereQuerySerializer,
-        responses={200: ScoreWhereSerializer, **ERROR_RESPONSES},
+        responses={200: ScoreWhereEnvelopeSerializer, **ERROR_RESPONSES},
         operation_id="score_analytics_where",
     )
     def get(self, request):
@@ -192,7 +196,7 @@ class ScoreOverviewView(APIView):
 
     @validated_request(
         query_serializer=ScoreOverviewQuerySerializer,
-        responses={200: ScoreOverviewResponseSerializer, **ERROR_RESPONSES},
+        responses={200: ScoreOverviewEnvelopeSerializer, **ERROR_RESPONSES},
         operation_id="score_analytics_overview",
     )
     def get(self, request):
