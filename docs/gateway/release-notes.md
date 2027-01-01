@@ -9,14 +9,22 @@ no test is not listed here as a feature.
 
 ### A Bedrock stream that is cut at the start of an event is a failed read
 
-- When the connection closed within the first 8 bytes of an event, the gateway took it for
-  the normal end of the stream. It is now a failed read, as a cut later in an event is. The
-  caller got a 502 before too; its message now says that the connection closed.
-- On credits, a stream that is cut there before any event is charged at its hold, as for a
-  cut later in the first event. Before, it cost nothing.
-- An answer that already has its `finish_reason` stays whole.
+- A cut after 1–7 bytes of an event prelude now counts as a failed read. So does a short
+  HTTP body that returns `io.ErrUnexpectedEOF` even with zero bytes of the next prelude.
+  A zero-byte `io.EOF` at a frame boundary is still a clean end for the decoder.
+- If a cut ends the request before the gateway sends headers, chat still returns HTTP 502.
+  The error changes from `provider_502` (“upstream stream closed before model output”) to
+  `provider_0` (“upstream connection closed”). Under the existing rule for accepted streams,
+  a managed attempt cut before its first event now costs the estimated hold even if you
+  receive no tokens. Previously the gateway released that hold.
+- Once the gateway sends headers for an ordinary chat stream, a mid-answer cut leaves the
+  status at HTTP 200. The stream ends with an SSE error (`provider_0`, “upstream connection
+  closed”) and no `[DONE]`. A cut after the final `finish_reason` leaves the answer intact.
 
-**Who notices:** callers that stream from Amazon Bedrock. **What to do:** nothing.
+**Who notices:** callers streaming from Amazon Bedrock. **What to do:** before retrying on
+credits, check `x-agentcc-charge-known`, `x-agentcc-charge-billable` and `x-agentcc-charge`.
+For a stream that started with HTTP 200, check `error.metadata.charged` on the SSE error.
+A retry needs its own credit hold.
 
 Proof: `TestReadEventStreamMessage_CutPrelude`, `TestABedrockStreamCutAtTheStartOfAMessage`,
 `TestABedrockStreamCutBeforeAnyEventCostsItsHold`.
