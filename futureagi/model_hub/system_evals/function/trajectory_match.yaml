@@ -37,6 +37,8 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
+        from collections import Counter
+
         def _parse(val):
             if val is None:
                 return []
@@ -71,24 +73,44 @@ config:
                     break
             s = common / max(len(exp), len(actual))
             return {"score": float(s), "reason": f"Strict: {common}/{len(exp)} prefix match"}
-        elif mode == "unordered":
-            a_set, e_set = set(actual), set(exp)
-            inter = a_set & e_set
-            union = a_set | e_set
-            s = len(inter) / len(union) if union else 1.0
-            return {"score": float(s), "reason": f"Unordered: {len(inter)}/{len(union)}"}
-        elif mode == "subset":
-            e_set, a_set = set(exp), set(actual)
-            if e_set.issubset(a_set):
+
+        def _key(action):
+            # Keep structured actions distinct from literal strings containing JSON.
+            if isinstance(action, (dict, list)):
+                return (json.dumps(action, sort_keys=True),)
+            return action
+
+        def _describe(counts):
+            # Structured keys can include tool arguments.
+            if any(isinstance(key, tuple) for key in counts):
+                return f"{sum(counts.values())} action(s)"
+            return str(dict(counts))
+
+        actual_counts = Counter(_key(a) for a in actual)
+        expected_counts = Counter(_key(e) for e in exp)
+        if mode == "unordered":
+            matched = sum((actual_counts & expected_counts).values())
+            union = sum((actual_counts | expected_counts).values())
+            return {
+                "score": matched / union,
+                "reason": f"Unordered: {matched}/{union}",
+            }
+
+        if mode == "subset":
+            missing = expected_counts - actual_counts
+            if not missing:
                 return {"score": 1.0, "reason": "All expected found"}
-            missing = e_set - a_set
-            s = 1.0 - len(missing) / len(e_set)
-            return {"score": float(s), "reason": f"Subset: missing {missing}"}
-        elif mode == "superset":
-            a_set, e_set = set(actual), set(exp)
-            if a_set.issubset(e_set):
+            return {
+                "score": (len(exp) - sum(missing.values())) / len(exp),
+                "reason": f"Subset: missing {_describe(missing)}",
+            }
+
+        if mode == "superset":
+            extra = actual_counts - expected_counts
+            if not extra:
                 return {"score": 1.0, "reason": "All actual within expected"}
-            extra = a_set - e_set
-            s = 1.0 - len(extra) / len(a_set)
-            return {"score": float(s), "reason": f"Superset: extra {extra}"}
+            return {
+                "score": (len(actual) - sum(extra.values())) / len(actual),
+                "reason": f"Superset: extra {_describe(extra)}",
+            }
         return {"score": 0.0, "reason": f"Unknown mode: {mode}"}
