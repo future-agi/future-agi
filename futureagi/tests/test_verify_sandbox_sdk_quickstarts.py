@@ -23,7 +23,7 @@ def _load_verifier():
 
 
 def _write_fake_python_package(pkg_dir: Path) -> Path:
-    """Create a minimal installable Python package exposing fi.sandbox and futureagi CLI."""
+    """Create a minimal installable Python package exposing fi.sandbox and futureagi-py CLI."""
     pkg_dir.mkdir(parents=True, exist_ok=True)
     (pkg_dir / "pyproject.toml").write_text(
         """[build-system]
@@ -50,7 +50,7 @@ DATA_SCRIPTS = "futureagi-0.10.0.data/scripts"
 
 METADATA = "Metadata-Version: 2.1\\nName: futureagi\\nVersion: 0.10.0\\n"
 WHEEL = "Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n"
-ENTRY_POINTS = "[console_scripts]\\nfutureagi = fi.cli:main\\n"
+ENTRY_POINTS = "[console_scripts]\\nfutureagi-py = fi.cli:main\\n"
 
 
 def _record_line(name: str, data: bytes) -> str:
@@ -142,7 +142,7 @@ from fi.sandbox import Sandbox
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:2] == ["sandbox", "--help"]:
-        print("usage: futureagi sandbox {create,exec}")
+        print("usage: futureagi-py sandbox {create,exec}")
         return 0
     if args[:2] == ["sandbox", "create"]:
         sb = Sandbox.create(template="base")
