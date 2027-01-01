@@ -326,6 +326,39 @@ secret_path() {
   fi
 }
 
+# Root step: create the backend log handoff before an exec session can run a
+# management command as root. Every file is changed with chown -h so a
+# root-created symlink cannot make this operation follow its target.
+prepare_backend_logs() {
+  local logs_dir="${1:-}" wsgi_log
+  logs_dir="${logs_dir#"${logs_dir%%[![:space:]]*}"}"
+  logs_dir="${logs_dir%"${logs_dir##*[![:space:]]}"}"
+  logs_dir="${logs_dir:-/app/backend/tfc/logs}"
+  wsgi_log="$logs_dir/wsgi.log"
+  if [ -L "$logs_dir" ]; then
+    fail "$logs_dir must not be a symbolic link"
+  fi
+  mkdir -p "$logs_dir" || fail "cannot create $logs_dir"
+  if [ -L "$logs_dir" ]; then
+    fail "$logs_dir must not be a symbolic link"
+  fi
+  if [ -L "$wsgi_log" ]; then
+    fail "$wsgi_log must not be a symbolic link"
+  fi
+  if [ ! -e "$wsgi_log" ]; then
+    : > "$wsgi_log" || fail "cannot create $wsgi_log"
+  fi
+  if [ -L "$wsgi_log" ]; then
+    fail "$wsgi_log must not be a symbolic link"
+  fi
+  chown -h "$STANDALONE_UID:$STANDALONE_GID" "$logs_dir" \
+    || fail "cannot set ownership of $logs_dir to ${STANDALONE_UID}:${STANDALONE_GID}"
+  find "$logs_dir" -mindepth 1 -maxdepth 1 \
+    \( ! -user "$STANDALONE_UID" -o ! -group "$STANDALONE_GID" \) \
+    -exec chown -h "$STANDALONE_UID:$STANDALONE_GID" {} + \
+    || fail "cannot set ownership of files in $logs_dir to ${STANDALONE_UID}:${STANDALONE_GID}"
+}
+
 # Non-root: every path this script or a program writes must be this uid's.
 require_writable() {
   local path
@@ -701,6 +734,9 @@ if [ "$(id -u)" = 0 ]; then
     RUN_AS_ROOT="true"
   else
     resolve_drop_caps
+    # Django always logs to the default. Only the tests, which run this script
+    # outside the image, set another folder.
+    prepare_backend_logs "${FI_STANDALONE_LOG_DIR:-/app/backend/tfc/logs}"
     if [ "$#" -eq 0 ]; then
       hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
