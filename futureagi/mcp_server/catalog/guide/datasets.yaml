@@ -142,7 +142,7 @@ configure_dataset_evaluation:
     name: 'Name of the evaluation and its score column, not in use on the dataset: lowercase letters, digits, - and _, with a letter or digit at both ends. Example: "refund-tone".'
     template_id: 'ID from list_eval_templates.'
     config: 'Which column feeds each of the required_keys, by column name or ID: {"mapping": {"input": "question", "output": "answer"}}. A field of a JSON column: "order.customer.name". A code evaluation takes its settings as "params": {"k": 3}.'
-    model: 'Judge model: turing_large (default), turing_small or turing_flash, or a model whose provider key is in the workspace. A code evaluation uses none.'
+    model: 'Judge model: turing_large (default), turing_small or turing_flash, or a model whose provider key is in the workspace; a jev- model can also run on Future AGI credits. A code evaluation uses none.'
     run: 'true scores every row now, which is billed.'
     kb_id: 'ID of a knowledge base of this workspace that the judge may read.'
     experiment_id: 'ID of an experiment on this dataset. Attaches the evaluation there; output in the mapping then means the answer of each variant.'

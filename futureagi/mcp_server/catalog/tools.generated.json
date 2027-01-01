@@ -787,7 +787,7 @@
           "model": {
             "type": "string",
             "maxLength": 100,
-            "description": "Judge model: turing_large (default), turing_small or turing_flash, or a model whose provider key is in the workspace. A code evaluation uses none."
+            "description": "Judge model: turing_large (default), turing_small or turing_flash, or a model whose provider key is in the workspace; a jev- model can also run on Future AGI credits. A code evaluation uses none."
           },
           "run": {
             "type": "boolean",
@@ -3464,7 +3464,7 @@
             "type": "string",
             "default": "turing_large",
             "minLength": 1,
-            "description": "Judge model. Default turing_large; turing_small and turing_flash also work. Any other, such as gpt-4o-mini, needs that provider's key in the workspace."
+            "description": "Judge model. Default turing_large; turing_small and turing_flash also work. Any other, such as gpt-4o-mini, needs that provider's key in the workspace; a jev- model can also run on Future AGI credits."
           },
           "output_type": {
             "type": "string",
@@ -4333,7 +4333,7 @@
                 "type": "null"
               }
             ],
-            "description": "Judge model. Default turing_large. A provider model needs that provider's key in the workspace."
+            "description": "Judge model. Default turing_large. A provider model needs that provider's key in the workspace; a jev- model can also run on Future AGI credits."
           },
           "criteria": {
             "anyOf": [

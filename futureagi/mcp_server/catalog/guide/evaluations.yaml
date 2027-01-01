@@ -68,7 +68,7 @@ create_eval_template:
     instructions: 'Needed for llm and agent: when to pass and when to fail, with at least one {{variable}}. Example: "Fail if {{output}} promises a refund but {{input}} has no order number."'
     code: 'Needed for code. Example: "def evaluate(output, **kwargs):\n    return len(output) < 500". Its parameters are the inputs; JavaScript gets one object: evaluate({output}). Return a boolean, a score from 0 to 1 or {"score": 1, "reason": "why"}.'
     code_language: 'python (default) or javascript.'
-    model: 'Judge model. Default turing_large; turing_small and turing_flash also work. Any other, such as gpt-4o-mini, needs that provider''s key in the workspace.'
+    model: 'Judge model. Default turing_large; turing_small and turing_flash also work. Any other, such as gpt-4o-mini, needs that provider''s key in the workspace; a jev- model can also run on Future AGI credits.'
     output_type: 'pass_fail (default), percentage (a score from 0 to 1) or deterministic (one label of choice_scores).'
     pass_threshold: 'The score from 0 to 1 at which the result passes. Default 0.5.'
     choice_scores: 'Needed for deterministic: at least two labels with scores from 0 to 1. Example: {"good": 1, "partly": 0.5, "bad": 0}.'
@@ -209,7 +209,7 @@ test_evaluation:
   params:
     name: 'Any label for this try, such as refund-test. Nothing is saved under it.'
     template_type: 'Futureagi for a turing model, Llm for a model of a provider, such as gpt-4o-mini.'
-    model: 'Judge model. Default turing_large. A provider model needs that provider''s key in the workspace.'
+    model: 'Judge model. Default turing_large. A provider model needs that provider''s key in the workspace; a jev- model can also run on Future AGI credits.'
     output_type: 'Pass/Fail, score (0 to 1) or choices. create_eval_template has other names for these.'
     criteria: 'The judge instructions with {{variables}}. Example: "Pass if {{output}} is polite."'
     required_keys: 'The variables used in criteria. Example: ["output"]'
