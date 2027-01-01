@@ -13,9 +13,13 @@ identities, and the SHA-256 of the file.
 - That ElevenLabs source file holds the Simple Icons symbol (SHA-256
   ab5640673a366fa9c181e14849119245d0866fdde4df771978596098a3d47a3b);
   the public elevenlabs.svg here holds the bytes pinned in manifest.json.
-- Deepgram artwork comes from the project's pinned @iconify/json 2.2.548 Simple
-  Icons data, the source frontend/src/sections/common/RunSources/brandLogos.js
-  already uses for brand marks; its CC0-1.0 license is recorded in the manifest.
+- Deepgram artwork (deepgram-2026.svg) is the Simple Icons mark already held in
+  frontend/public/assets/icons/apps/deepgram.svg, with the fill #13ef93 added;
+  its source commit and CC0-1.0 license are recorded in the manifest.
+- deepgram.svg is the earlier Deepgram mark, from @iconify/json 2.2.548 Simple
+  Icons data (CC0-1.0). It is no longer in the manifest. It stays here, unchanged
+  (SHA-256 df235184321867637131a2cd24d7f887cc94d45630389132a3198e071659b76e), for
+  pages loaded before the change.
 - The remaining 25 files are byte-exact copies of the provider-logo objects the
   product already loaded. Three are renamed without "+" so every static server
   maps the path to the same file: vertex-ai.png, nlp-cloud.png and voyage-ai.png.
