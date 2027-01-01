@@ -14,7 +14,7 @@ kubectl exec deploy/<release>-backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_M
 $COMPOSE exec backend env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator \
   python manage.py omega_hub_storage status
 # Standalone compose
-docker compose exec app env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator \
+docker compose exec --user 10001 app env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator \
   python manage.py omega_hub_storage status
 # A local install (ENV_TYPE local or test)
 NO_STARTUP_DB_MUTATIONS=false python manage.py omega_hub_storage status

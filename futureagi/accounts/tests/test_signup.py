@@ -3596,7 +3596,7 @@ class TestOssResetUnavailableMessage:
     @pytest.mark.parametrize(
         "setup, command",
         [
-            ("standalone", "docker compose exec app python manage.py"),
+            ("standalone", "docker compose exec --user 10001 app python manage.py"),
             ("distributed", "docker compose exec backend python manage.py"),
             (
                 "helm",
@@ -3684,7 +3684,7 @@ class TestOssPasswordResetByEmail:
         assert response.status_code == status.HTTP_200_OK
         message = response.json()["result"]["message"]
         assert (
-            "docker compose exec app python manage.py reset_password "
+            "docker compose exec --user 10001 app python manage.py reset_password "
             "--email <address>" in message
         )
         no_outbound_email.assert_not_called()

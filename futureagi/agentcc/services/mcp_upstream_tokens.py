@@ -86,7 +86,7 @@ class TokenAnswer:
     # message).
     message: str | None = None
 
-    metadata: dict = None
+    metadata: dict | None = None
 
     def body(self) -> dict:
         """The response body; the only place the token is in clear."""

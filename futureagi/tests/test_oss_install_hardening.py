@@ -1350,7 +1350,7 @@ def test_installer_gates_the_sign_in_banner_and_exit_code_on_the_account_outcome
     assert "no account was created" in stdout
     assert "1. Sign in" not in stdout
     assert "as abhijai@futureagi.com" not in stdout
-    assert "docker compose exec app python manage.py create_user" in stdout
+    assert "docker compose exec --user 10001 app python manage.py create_user" in stdout
 
 
 def test_installer_rejects_a_control_character_in_the_typed_email_before_create_user(
@@ -1442,6 +1442,8 @@ def test_the_admin_password_reaches_create_user_on_stdin_only(
 BACKFILL_ARGV = [
     "exec",
     "-T",
+    "--user",
+    "10001",
     "-e",
     "SERVICE_TYPE=bootstrap",
     "-e",
@@ -1453,7 +1455,7 @@ BACKFILL_ARGV = [
     "--auto",
 ]
 BACKFILL_RERUN = (
-    "docker compose exec -T -e SERVICE_TYPE=bootstrap"
+    "docker compose exec -T --user 10001 -e SERVICE_TYPE=bootstrap"
     " -e STARTUP_DB_MUTATION_MODE=operator app"
     " python manage.py harness_versions_backfill --auto"
 )
@@ -1547,6 +1549,8 @@ def test_power_shell_installer_runs_the_harness_versions_backfill_after_readines
             "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
             "$AppService = 'app'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             'function Step { param($m) Write-Output "step: $m" }',
             'function Ok { param($m) Write-Output "ok: $m" }',
             'function Warn { param($m) Write-Output "warn: $m" }',
@@ -1623,6 +1627,8 @@ def test_power_shell_installer_pipes_the_admin_password_to_create_user(
         [
             "$ErrorActionPreference = 'Stop'",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $AppService = 'app'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             "function Invoke-Compose { & $DcCmd @DcArgs @args }",
             "$UserEmail = 'abhijai@futureagi.com'; $UserName = 'Abhijai'",
             f"$UserPass = '{ADMIN_PASSWORD}'",
@@ -1789,6 +1795,8 @@ def test_power_shell_installer_prints_a_readiness_heartbeat_with_migration_progr
         [
             "$ErrorActionPreference = 'Stop'",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $AppService = 'app'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             "$IsDistributed = $false; $GateContainers = 'containers to start'",
             f"$LogFile = '{tmp_path / 'install.log'}'",
             "function Invoke-Compose { & $DcCmd @DcArgs @args }",
@@ -1858,7 +1866,7 @@ def test_power_shell_installer_prints_a_readiness_heartbeat_with_migration_progr
     assert applied == sorted(applied)
     # The plan is read in the container, from this directory, as a job.
     exec_argv = _lines(tmp_path / "exec.argv")
-    assert exec_argv[:4] == ["compose", "exec", "-T", "app"]
+    assert exec_argv[:6] == ["compose", "exec", "-T", "--user", "10001", "app"]
     assert any("migration_plan(" in arg for arg in exec_argv)
     assert "all services up, confirming stable" in stdout
     assert "OK: Backend healthy at http://localhost:8000" in stdout
@@ -1955,9 +1963,11 @@ def test_a_standalone_install_runs_the_single_app_stack_without_recording_a_mode
     assert _lines(state / "pull.argv") == ["pull", "app", "clickhouse", "postgres"]
     assert not (state / "build.log").exists()
     # A short telemetry timeout: create_user waits for the registration.
-    assert _lines(state / "create_user.argv")[:5] == [
+    assert _lines(state / "create_user.argv")[:7] == [
         "exec",
         "-T",
+        "--user",
+        "10001",
         "-e",
         "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=2",
         "app",
@@ -8225,8 +8235,8 @@ def test_without_a_render_an_install_that_wipes_nothing_warns_and_continues(
         "(`docker compose config` failed), so the installer cannot confirm it is off."
     ) in stderr
     assert (
-        "docker compose exec app printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS "
-        "FUTURE_AGI_TELEMETRY_DISABLED"
+        "docker compose exec --user 10001 app printenv "
+        "DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
     ) in stdout
     assert "Telemetry: off in the current Compose configuration" not in stdout
 
@@ -9103,6 +9113,8 @@ def _power_shell_install_parts(
             "$NoTelemetry = $false; $NonInteractive = $false",
             "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
             "$ComposeRenders = $true; $AppService = 'app'; $projectName = 'futureagi'",
+            "$AppExecUserArgs = @('--user', '10001')",
+            "$AppExecUserText = '--user 10001 '",
             *parts,
         ]
     )

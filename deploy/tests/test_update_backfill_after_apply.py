@@ -36,7 +36,7 @@ OPERATOR = (
 )
 COMMAND = ("python", "manage.py", "harness_versions_backfill", "--auto")
 RERUN = (
-    "Run it again with: docker compose exec -T -e SERVICE_TYPE=bootstrap"
+    "Run it again with: docker compose exec -T --user 10001 -e SERVICE_TYPE=bootstrap"
     " -e STARTUP_DB_MUTATION_MODE=operator app python manage.py harness_versions_backfill --auto"
 )
 LINE = (
@@ -83,7 +83,10 @@ class BackfillAfterApplyTests(fixtures.UpdaterCase):
 
         self.answer_backfill(returncode, stdout)
         path = self.apply()
-        self.assertEqual(self.backfill_calls(), [OPERATOR + ("app",) + COMMAND])
+        self.assertEqual(
+            self.backfill_calls(),
+            [("exec", "-T", "--user", "10001") + OPERATOR[2:] + ("app",) + COMMAND],
+        )
         self.assertEqual(Path(path), self.state.receipts()[-1])
         self.assertEqual(self.last_receipt()["status"], "succeeded")
         ((receipts, journal),) = self.seen_at_backfill
@@ -253,7 +256,8 @@ class BackfillAfterApplyTests(fixtures.UpdaterCase):
         text = README.read_text(encoding="utf-8")
         self.assertIn("not_started", text)
         self.assertIn(
-            "docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator app "
+            "docker compose exec -T --user 10001 -e SERVICE_TYPE=bootstrap "
+            "-e STARTUP_DB_MUTATION_MODE=operator app "
             "python manage.py harness_versions_backfill --auto",
             text,
         )
