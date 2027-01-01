@@ -31,7 +31,13 @@ import CustomAudioPlayer from "src/components/custom-audio/CustomAudioPlayer";
 import Iconify from "src/components/iconify";
 import { NUM_SX } from "src/sections/common/format/fmt";
 import { callReadServed, useCall } from "src/api/develop/r4";
-import { callOf, mediaRefOf } from "./mediaRef";
+import { callOf, isInlinePdfRef, mediaRefOf } from "./mediaRef";
+import { usePdfPreviewStore } from "src/utils/CommonStores/pdfPreviewStore";
+import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
+import {
+  getFileType,
+  toPreviewableDocumentUrl,
+} from "src/sections/common/DevelopCellRenderer/CellRenderers/common";
 import { personaOf, fittedSize } from "./mediaModel";
 import { claimAudio, onAudioChange, releaseAudio } from "./audioBus";
 import { useSeekableUrls } from "./seekableUrl";
@@ -289,13 +295,50 @@ AudioBlock.propTypes = { item: PropTypes.object.isRequired };
 const pdfInline = () =>
   typeof navigator === "undefined" || navigator.pdfViewerEnabled !== false;
 
+const previewTypeOfDocument = (item) => {
+  if (item.mime === "application/pdf") return "pdf";
+  if (item.mime === "text/plain") return "txt";
+  if (
+    item.mime ===
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  )
+    return "docx";
+  if (item.mime === "application/msword") return "doc";
+  const name = String(item.name ?? "");
+  const m = /\.([a-z0-9]{2,5})$/i.exec(name);
+  if (m) return getFileType(m[1]);
+  return isInlinePdfRef(item) ? "pdf" : "unknown";
+};
+
 function DocumentBlock({ item, maxHeight }) {
-  const pdf = item.mime === "application/pdf" && pdfInline();
+  const previewUrl =
+    safeDocumentUrl(item.url) || toPreviewableDocumentUrl(item.url);
+  const pdf = isInlinePdfRef(item) && pdfInline() && Boolean(previewUrl);
   const openable = /^(https?:|\/|blob:)/i.test(String(item.url ?? ""));
+  const handleOpenPreview = () => {
+    if (!previewUrl) return;
+    usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
+      isPublic: false,
+      name: item.name || docChipText(item),
+      type: previewTypeOfDocument(item),
+      url: previewUrl,
+    });
+  };
   return (
     <Stack gap={0.5} data-media-document="">
-      <Stack direction="row" alignItems="center" gap={1}>
+      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <DocChip mediaRef={item} />
+        {previewUrl ? (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={handleOpenPreview}
+            startIcon={<Iconify icon="solar:eye-linear" width={13} />}
+            sx={{ typography: "s3" }}
+          >
+            Preview
+          </Button>
+        ) : null}
         {openable ? (
           <Button
             size="small"
@@ -316,19 +359,19 @@ function DocumentBlock({ item, maxHeight }) {
       {pdf ? (
         <Box
           component="object"
-          data={item.url}
+          data={previewUrl}
           type="application/pdf"
           aria-label={docChipText(item)}
           sx={{
             width: "100%",
-            height: Math.min(maxHeight, 420),
+            height: Math.min(maxHeight, 480),
             border: "1px solid",
             borderColor: "divider",
             borderRadius: 0.5,
           }}
         >
           <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
-            {"This browser can't show the PDF inline. Use Open in new tab."}
+            {"This browser can't show the PDF inline. Use Preview or Open in new tab."}
           </Typography>
         </Box>
       ) : null}
@@ -377,6 +420,7 @@ export default function MediaValue({
   mediaRef,
   size = "cell",
   columnType,
+  fileName,
   onOpen,
   maxItems = 3,
   dense = false,
@@ -394,8 +438,9 @@ export default function MediaValue({
   );
   const ref = useMemo(
     () =>
-      mediaRef ?? (call || persona ? null : mediaRefOf(value, { columnType })),
-    [mediaRef, call, persona, value, columnType],
+      mediaRef ??
+      (call || persona ? null : mediaRefOf(value, { columnType, fileName })),
+    [mediaRef, call, persona, value, columnType, fileName],
   );
   const h = maxHeight ?? MAX_H[size] ?? 480;
 
@@ -510,6 +555,7 @@ MediaValue.propTypes = {
   mediaRef: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
   size: PropTypes.oneOf(["cell", "row", "card", "lens"]),
   columnType: PropTypes.string,
+  fileName: PropTypes.string,
   onOpen: PropTypes.func,
   maxItems: PropTypes.number,
   dense: PropTypes.bool,

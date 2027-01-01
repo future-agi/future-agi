@@ -42,13 +42,13 @@ def audio_cell(organization, workspace):
     return dataset, row, column, cell
 
 
-def _edit(auth_client, dataset, row, column):
+def _edit(auth_client, dataset, row, column, payload=None):
     return auth_client.post(
         f"/model-hub/develops/{dataset.id}/update_cell_value/",
         {
             "row_id": str(row.id),
             "column_id": str(column.id),
-            "new_value": _wav_data_uri(),
+            "new_value": payload if payload is not None else _wav_data_uri(),
         },
         format="json",
     )
@@ -62,18 +62,19 @@ def _message(response) -> str:
 def test_audio_cell_without_ffmpeg_returns_400_naming_ffmpeg(
     auth_client, audio_cell, tmp_path, monkeypatch
 ):
-    """An image built with FFMPEG_FLAVOR=none and the `audio` extra: PyAV
-    reads the duration, then format detection needs ffmpeg."""
+    """Non-native audio requiring ffmpeg transcoding fails cleanly with 400
+    naming ffmpeg while preserving the existing cell state."""
     dataset, row, column, cell = audio_cell
     monkeypatch.setenv("PATH", str(tmp_path))
     fake_av = MagicMock()
     fake_av.open.return_value = MagicMock(duration=500_000)
+    flac_uri = "data:audio/flac;base64," + base64.b64encode(b"fLaCmockdata").decode()
 
     with (
         patch.object(storage, "av", fake_av),
         patch.object(storage, "get_storage_client") as client,
     ):
-        response = _edit(auth_client, dataset, row, column)
+        response = _edit(auth_client, dataset, row, column, payload=flac_uri)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     message = _message(response)
@@ -82,23 +83,30 @@ def test_audio_cell_without_ffmpeg_returns_400_naming_ffmpeg(
     assert "try again later" not in message.lower()
     client.assert_not_called()
     cell.refresh_from_db()
-    assert cell.status == CellStatus.ERROR.value
-    assert json.loads(cell.value_infos)["reason"] == message
+    assert cell.value is None
 
 
-def test_audio_cell_without_audio_extra_names_the_extra(auth_client, audio_cell):
-    """The default image has no `audio` extra (PyAV): the duration step
-    used to report every upload as a corrupted file."""
+def test_audio_cell_wav_succeeds_without_audio_extra(auth_client, audio_cell):
+    """Without the optional `audio` extra (PyAV), WAV uploads compute duration
+    via stdlib ``wave`` and succeed instead of exposing pip install hints."""
     dataset, row, column, cell = audio_cell
 
     with (
         patch.object(storage, "av", _MissingExtra("av", "audio")),
-        patch.object(storage, "get_storage_client") as client,
+        patch.object(storage, "get_storage_client", return_value=MagicMock()),
+        patch.object(storage, "ensure_bucket"),
+        patch.object(
+            storage,
+            "get_object_url",
+            side_effect=lambda bucket, key: f"https://storage.test/{bucket}/{key}",
+        ),
     ):
         response = _edit(auth_client, dataset, row, column)
 
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    message = _message(response)
-    assert "optional `audio` dependency group" in message
-    assert "corrupted" not in message
-    client.assert_not_called()
+    assert response.status_code == status.HTTP_200_OK
+    cell.refresh_from_db()
+    assert cell.status == CellStatus.PASS.value
+    assert cell.value and cell.value.endswith(".wav")
+    assert cell.column_metadata["audio_duration_seconds"] == pytest.approx(
+        0.5, abs=0.02
+    )

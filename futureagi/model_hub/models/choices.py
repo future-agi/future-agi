@@ -529,15 +529,17 @@ def is_audio_url(url):
     Alternative to HTTP requests for better performance.
     """
     try:
+        parsed = urlparse(url)
+        path_lower = parsed.path.lower()
         url_lower = url.lower()
 
-        # Check file extension
+        # Check file extension on the URL path (ignoring query/fragment)
         audio_extensions = _get_audio_extensions()
-        if any(url_lower.endswith(ext) for ext in audio_extensions):
+        if any(path_lower.endswith(ext) for ext in audio_extensions):
             return True
 
-        # Check MIME type based on URL
-        mime_type, _ = mimetypes.guess_type(url)
+        # Check MIME type based on path (mimetypes.guess_type does not strip ?query)
+        mime_type, _ = mimetypes.guess_type(path_lower or url_lower)
         if mime_type and mime_type.lower() in _get_audio_mime_types():
             return True
 
@@ -583,6 +585,22 @@ def is_document_url(url):
             if not parsed_url.netloc:  # No domain/host
                 return False
 
+            path_lower = parsed_url.path.lower()
+            # Re-imported exports carrying our own stored /documents/<dataset>/<id>
+            # URLs can point at internal MinIO/storage endpoints that safe_fetch blocks.
+            if "/documents/" in path_lower:
+                try:
+                    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+                    from tfc.utils.storage_client import own_bucket_path
+
+                    if (
+                        own_bucket_path(url, UPLOAD_BUCKET_NAME, any_port=True)
+                        is not None
+                    ):
+                        return True
+                except Exception:
+                    pass
+
             try:
                 response = safe_fetch(url, method="HEAD")
             except ValueError:
@@ -591,14 +609,17 @@ def is_document_url(url):
             if response.status_code != 200:
                 return False
 
-            content_type = response.headers.get("content-type", "").lower()
+            content_type = (
+                response.headers.get("content-type", "")
+                .lower()
+                .split(";", 1)[0]
+                .strip()
+            )
             content_length = response.headers.get("content-length")
 
-            # If content-length is 0 or very small, it's probably not a real file
-            if content_length and int(content_length) < 100:
-                return False
-
-            # Use document types from the existing codebase
+            # Use document types matching download_document_from_url / upload_document_to_s3.
+            # Web pages (text/html), APIs (application/json), scripts, archives, and
+            # generic application/octet-stream are intentionally excluded.
             document_mime_types = {
                 "application/pdf",
                 "application/msword",
@@ -610,30 +631,30 @@ def is_document_url(url):
                 "text/plain",
                 "text/rtf",
                 "application/rtf",
-                "text/html",
-                "application/xml",
                 "text/csv",
-                "application/octet-stream",
-                "application/zip",
-                "application/x-zip-compressed",
-                # Additional document types
                 "application/vnd.ms-word.document.12",
                 "application/vnd.ms-excel.12",
                 "application/vnd.ms-powerpoint.12",
                 "text/markdown",
-                "application/json",
-                "application/javascript",
-                "text/javascript",
-                "text/css",
-                "text/xml",
             }
+
+            # Small plain-text files (< 100 bytes) are valid documents; only reject
+            # explicitly empty responses.
+            if content_length and int(content_length) == 0:
+                return False
 
             # Check if content-type indicates it's a document
             if content_type in document_mime_types:
                 return True
 
-            # If content-type doesn't match, check file extensions
-            path_lower = parsed_url.path.lower()
+            # Reject explicit non-document MIME types (e.g. text/html web pages)
+            if content_type and content_type not in {
+                "application/octet-stream",
+                "binary/octet-stream",
+            }:
+                return False
+
+            # If content-type is absent or generic, check document file extensions
             document_extensions = {
                 ".pdf",
                 ".doc",
@@ -645,26 +666,18 @@ def is_document_url(url):
                 ".ppt",
                 ".pptx",
                 ".csv",
-                ".html",
-                ".htm",
-                ".xml",
-                ".zip",
-                ".rar",
-                ".7z",
                 ".md",
                 ".markdown",
-                ".json",
-                ".js",
-                ".css",
             }
 
             if any(path_lower.endswith(ext) for ext in document_extensions):
                 return True
 
-            # If content-type doesn't match, check URL patterns from existing codebase
+            # Check URL patterns from existing codebase for extensionless generic downloads
             url_lower = url.lower()
             document_patterns = [
                 "/document/",
+                "/documents/",
                 "/doc/",
                 "/file/",
                 "/download/",
@@ -691,15 +704,17 @@ def is_image_url(url):
     Alternative to HTTP requests for better performance.
     """
     try:
+        parsed = urlparse(url)
+        path_lower = parsed.path.lower()
         url_lower = url.lower()
 
-        # Check file extension
+        # Check file extension on the URL path (ignoring query/fragment)
         image_extensions = _get_image_extensions()
-        if any(url_lower.endswith(ext) for ext in image_extensions):
+        if any(path_lower.endswith(ext) for ext in image_extensions):
             return True
 
-        # Check MIME type based on URL
-        mime_type, _ = mimetypes.guess_type(url)
+        # Check MIME type based on path (mimetypes.guess_type does not strip ?query)
+        mime_type, _ = mimetypes.guess_type(path_lower or url_lower)
         if mime_type and mime_type.lower() in _get_image_mime_types():
             return True
 
@@ -728,7 +743,7 @@ def _check_for_images(column_values):
     """
     Check if column contains multiple image URLs.
     Supports two formats:
-    1. JSON array of URLs: ["url1", "url2"]
+    1. JSON array of URLs (Python list or JSON string): ["url1", "url2"]
     2. Comma-separated URLs: url1, url2
 
     Returns True if ALL non-null values are lists of valid image URLs.
@@ -741,13 +756,18 @@ def _check_for_images(column_values):
             return False
 
         for val in non_null_values:
-            val_str = str(val).strip()
+            if isinstance(val, list):
+                if len(val) < 2 or not all(isinstance(p, str) for p in val):
+                    return False
+                parts = [p.strip() for p in val if p.strip()]
+            else:
+                val_str = str(val).strip()
 
-            parts = parse_image_urls(val_str)
+                parts = parse_image_urls(val_str)
 
-            # Must contain a comma for comma-separated to be considered multi-image
-            if not val_str.startswith("[") and "," not in val_str:
-                return False
+                # Must contain a comma for comma-separated to be considered multi-image
+                if not val_str.startswith("[") and "," not in val_str:
+                    return False
 
             # Need at least 2 parts to be "images" (multiple)
             if len(parts) < 2:
@@ -1216,6 +1236,11 @@ def determine_data_type(column_values):
     if _check_for_image(column_values):
         return DataTypeChoices.IMAGE.value
 
+    # Check for multiple image URLs (both Python list values from JSONL and
+    # JSON/comma-separated strings from CSV) BEFORE generic list -> ARRAY.
+    if _check_for_images(column_values):
+        return DataTypeChoices.IMAGES.value
+
     # 3. Check if values are Python list/dict objects (parsed JSON from pd.read_json)
     non_null = column_values.dropna()
     if len(non_null) > 0 and all(isinstance(val, (dict, list)) for val in non_null):
@@ -1230,14 +1255,8 @@ def determine_data_type(column_values):
                 return DataTypeChoices.ARRAY.value
         return DataTypeChoices.JSON.value
 
-    # 4. Convert to string for further checks
-    str_values = column_values.astype(str)
-    non_null_strs = [v for v in str_values.dropna() if v]
-
-    # Check if all values are comma-separated image URLs (multiple images)
-    # This must come BEFORE the array check to properly detect image arrays
-    if _check_for_images(column_values):
-        return DataTypeChoices.IMAGES.value
+    # 4. Drop nulls BEFORE stringifying so NaN/None do not become "nan"/"None".
+    non_null_strs = [str(v) for v in non_null if str(v) != ""]
 
     # 5. Check for string representations of primitive types (from CSV)
     # Boolean strings: "true", "false", "True", "False", etc.
