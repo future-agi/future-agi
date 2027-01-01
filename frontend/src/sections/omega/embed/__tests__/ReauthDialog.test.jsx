@@ -280,6 +280,32 @@ describe("an account that signs in with Google, GitHub or Microsoft", () => {
   });
 });
 
+describe("a session the organization's single sign-on started", () => {
+  it("offers nothing the server would refuse, says why, and can be cancelled", async () => {
+    const stepUp = stepUpOf();
+    const readMethods = vi.fn(async () => account({ singleSignOn: true }));
+    const ask = setup(stepUp, readMethods);
+    const answer = ask();
+    expect(
+      await screen.findByText(
+        "Running a command needs a check with a passkey or your password. Your organization's single sign-on started this session, so it can't make that check. To run a command, sign out and sign in with your own password or passkey.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/password/i)).toBeNull();
+    for (const name of ["Confirm", "Use a passkey", "Open profile settings"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    // Coming back to the tab cannot change it.
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(readMethods).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await expect(answer).resolves.toEqual({ state: "cancelled" });
+    expect(stepUp.password).not.toHaveBeenCalled();
+    expect(stepUp.passkey).not.toHaveBeenCalled();
+  });
+});
+
 describe("while the account is being read", () => {
   it("shows no field yet, and can be cancelled", async () => {
     let release;

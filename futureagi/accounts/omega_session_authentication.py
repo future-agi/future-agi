@@ -9,8 +9,9 @@ Two credentials, never combined in one request:
   came from a refresh, makes no difference: Omega opens like every other page. A SAML session
   passes the same live checks as everywhere else (``accounts.saml_credential``) and stays
   bound to its organization. Two kinds of row are not the person's own sign-in and are always
-  refused: a session support started (``401 support_session``) and the row behind a password
-  reset link (a plain ``401``, like a revoked, expired or malformed token).
+  refused: a session support started (``403 support_session``; not a 401, on which the app ends
+  a session that still works everywhere else) and the row behind a password reset link (a plain
+  ``401``, like a revoked, expired or malformed token).
 - A personal API key (``X-Api-Key`` and ``X-Secret-Key``), admitted by
   ``accounts.omega_api_key``. An ``X-Organization-Id`` that is not the key's organization is
   refused ``401 exchange_refused``.
@@ -68,8 +69,9 @@ def is_own_session(token) -> bool:
 def read_browser_session(token_id, user_id):
     """The live access row ``token_id`` of ``user_id`` and, for SAML, its credential.
 
-    Raises ``AuthenticationFailed`` for any row that signs nobody in now. Read from the
-    database each time, so a sign-out or a revocation counts at once.
+    Raises ``PermissionDenied`` for a session support started, and ``AuthenticationFailed``
+    for any other row that signs nobody in now. Read from the database each time, so a
+    sign-out or a revocation counts at once.
     """
     now = timezone.now()
     token = AuthToken.no_workspace_objects.filter(
@@ -84,7 +86,7 @@ def read_browser_session(token_id, user_id):
     if token is None:
         raise AuthenticationFailed("Invalid browser access token")
     if token.auth_origin == SOS_ORIGIN:
-        raise AuthenticationFailed(
+        raise PermissionDenied(
             "A session started by support cannot use Omega.", code=SUPPORT_SESSION
         )
     if not is_own_session(token):

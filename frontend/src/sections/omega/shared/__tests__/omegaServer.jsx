@@ -29,6 +29,10 @@ export const SESSION = Object.freeze({
   ENDED: "ended",
   /** Support started it for the person. */
   SUPPORT: "support",
+  /** A live session that an API older than this app refuses. */
+  OLD_API: "old-api",
+  /** Live, started by the organization's single sign-on. */
+  SAML: "saml",
 });
 
 /** Every sentence of the wall that used to ask a signed-in person to sign in. */
@@ -56,18 +60,28 @@ export function startServer() {
   };
   const answer = (path) => {
     if (path === EXCHANGE) {
-      if (server.session === SESSION.LIVE)
+      if (server.session === SESSION.LIVE || server.session === SESSION.SAML)
         return {
           status: 200,
           data: { accessToken: TOKEN, tokenType: "Bearer", expiresIn: 45 },
         };
-      return server.session === SESSION.SUPPORT
-        ? refusal(
-            401,
-            "support_session",
-            "A session started by support cannot use Omega.",
-          )
-        : refusal(401, "authentication_failed", "Invalid browser access token");
+      if (server.session === SESSION.SUPPORT)
+        return refusal(
+          403,
+          "support_session",
+          "A session started by support cannot use Omega.",
+        );
+      if (server.session === SESSION.OLD_API)
+        return refusal(
+          401,
+          "omega_reauthentication_required",
+          "Sign in again to use Omega.",
+        );
+      return refusal(
+        401,
+        "authentication_failed",
+        "Invalid browser access token",
+      );
     }
     if (path === REFRESH) {
       if (server.session !== SESSION.EXPIRED)
@@ -75,6 +89,12 @@ export function startServer() {
       server.session = SESSION.LIVE;
       return { status: 200, data: { access: "renewed-access" } };
     }
+    if (server.session === SESSION.SAML && path.includes("/step-up/"))
+      return refusal(
+        403,
+        "saml_scoped_session",
+        "Sign in with your password or OAuth to manage authentication factors or connected apps",
+      );
     if (path === STATUS)
       return {
         status: 200,

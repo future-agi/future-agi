@@ -1,5 +1,6 @@
 import axios from "src/utils/axios";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { OLD_API_REAUTH_CODE } from "src/utils/omega-old-api";
 
 // The keys the Console frame receives: customer Omega assertions minted by
 // Future AGI's own backend (POST /accounts/omega/session-exchange/ with
@@ -27,7 +28,7 @@ const MAX_TOKEN_LENGTH = 8192;
 // Same values as lane platform's OMEGA_STATE, plus the viewer & workspace refusals.
 export const MINT_STATE = Object.freeze({
   SIGNED_OUT: "signed-out",
-  // Support started this session for the person (401 support_session). It still
+  // Support started this session for the person (403 support_session). It still
   // works elsewhere in Future AGI, and never opens the Console.
   SUPPORT: "support",
   REFUSED: "refused",
@@ -72,8 +73,12 @@ function describeFailure(error) {
 }
 
 function stateFor(status, code) {
-  if (status === 401 && code === SUPPORT_SESSION_CODE) {
+  if ((status === 401 || status === 403) && code === SUPPORT_SESSION_CODE) {
     return MINT_STATE.SUPPORT;
+  }
+  // The session is live and the API is about to be replaced: ask again.
+  if (status === 401 && code === OLD_API_REAUTH_CODE) {
+    return MINT_STATE.UNAVAILABLE;
   }
   if (status === 401) return MINT_STATE.SIGNED_OUT;
   if (status === 403 && code === VIEWER_REFUSAL_CODE) return MINT_STATE.VIEWER;

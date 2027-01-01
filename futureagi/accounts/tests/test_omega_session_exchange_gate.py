@@ -32,8 +32,13 @@ from accounts.models.auth_token import (
 )
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from accounts.omega_session import AUDIENCE, HostAssertionSigner
+from accounts.omega_session_authentication import (
+    OmegaSessionAuthentication,
+    read_browser_session,
+)
 from accounts.omega_throttles import OmegaApiKeyExchangeThrottle
 from accounts.services.sos_service import start_sos_session
 from accounts.services.token_service import issue_tokens
@@ -228,16 +233,34 @@ class TestBrowserSession:
         claims = claims_of(response.json()["accessToken"])
         assert claims["auth_time"] == int(checked_at.timestamp())
 
-    def test_a_check_dated_in_the_future_is_told_as_now(
+    def test_a_check_dated_in_the_future_is_never_told(
         self, client, user, workspace, signer, rollout
     ):
-        token, _ = browser_token(user, checked_at=timezone.now() + timedelta(minutes=5))
-        response = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
-        )
-        assert response.status_code == 200, response.content
-        claims = claims_of(response.json()["accessToken"])
-        assert claims["auth_time"] == claims["iat"]
+        token, row = browser_token(user, interactive_amr=["pwd"])
+
+        def claims_when_check_is(ahead):
+            checked_at = timezone.now() + ahead
+            AuthToken.no_workspace_objects.filter(pk=row.pk).update(
+                interactive_auth_at=checked_at
+            )
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+            # The session itself is good and still opens Omega.
+            assert response.status_code == 200, response.content
+            return claims_of(response.json()["accessToken"]), checked_at
+
+        # As that time comes nearer, no exchange passes it off as a check made just now.
+        for ahead in (timedelta(minutes=5), timedelta(minutes=2)):
+            claims, _ = claims_when_check_is(ahead)
+            assert "auth_time" not in claims
+            assert "amr" not in claims
+        claims, checked_at = claims_when_check_is(-timedelta(minutes=1))
+        assert claims["auth_time"] == int(checked_at.timestamp())
+        assert claims["amr"] == ["pwd"]
 
     def test_the_old_maximum_age_setting_no_longer_closes_omega(
         self, client, user, workspace, signer, rollout, monkeypatch
@@ -330,7 +353,8 @@ class TestBrowserSession:
         access = start_sos_session(user, source="test")["access"]
         headers = {"HTTP_AUTHORIZATION": f"Bearer {access}"}
         refused = exchange(client, user.organization, workspace, **headers)
-        assert refused.status_code == 401
+        # Not a 401: an open tab of an older app ends the whole session on one.
+        assert refused.status_code == 403
         assert code_of(refused) == "support_session"
         assert "accessToken" not in refused.json()
         assert rollout.calls == []
@@ -345,7 +369,7 @@ class TestBrowserSession:
         response = exchange(
             client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
         )
-        assert response.status_code == 401
+        assert response.status_code == 403
         assert code_of(response) == "support_session"
 
     def test_the_row_behind_a_reset_link_is_refused(
@@ -478,6 +502,79 @@ class TestBrowserSession:
         )
         assert response.status_code == 401
         assert "accessToken" not in response.json()
+
+    def test_a_session_of_an_inactive_user_is_refused(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, row = browser_token(user)
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 401
+        assert "accessToken" not in response.json()
+        assert rollout.calls == []
+        # The row alone would still pass: it is the person who may not sign in.
+        row.refresh_from_db()
+        assert row.is_active
+
+    def test_a_session_revoked_after_sign_in_mints_nothing(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, row = browser_token(user)
+        resolve = OmegaSessionAuthentication._set_workspace_context
+
+        def resolve_then_revoke(self, *args, **kwargs):
+            resolve(self, *args, **kwargs)
+            AuthToken.no_workspace_objects.filter(pk=row.pk).update(is_active=False)
+
+        # The last step of authentication: only the read before minting can see it.
+        with patch.object(
+            OmegaSessionAuthentication, "_set_workspace_context", resolve_then_revoke
+        ):
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+        assert response.status_code == 401
+        assert "accessToken" not in response.json()
+        assert rollout.calls == []
+
+    @pytest.mark.parametrize("unused", [timedelta(0), timedelta(days=1)])
+    def test_a_session_revoked_before_its_use_is_recorded_signs_nobody_in(
+        self, client, user, workspace, signer, rollout, unused
+    ):
+        token, row = browser_token(user)
+        rows = AuthToken.no_workspace_objects.filter(pk=row.pk)
+        last_used_at = timezone.now() - unused
+        rows.update(last_used_at=last_used_at)
+
+        def read_then_revoke(*args):
+            session = read_browser_session(*args)
+            rows.update(is_active=False)
+            return session
+
+        with (
+            patch(
+                "accounts.omega_session_authentication.read_browser_session",
+                read_then_revoke,
+            ),
+            patch("accounts.views.omega_session.read_browser_session") as before_mint,
+        ):
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+        assert response.status_code == 401
+        assert "accessToken" not in response.json()
+        # Authentication itself refused it, and did not bring the row back.
+        before_mint.assert_not_called()
+        row.refresh_from_db()
+        assert (row.is_active, row.last_used_at) == (False, last_used_at)
 
     def test_viewer_is_told_why(self, client, user, workspace, signer, rollout):
         viewer = make_member(

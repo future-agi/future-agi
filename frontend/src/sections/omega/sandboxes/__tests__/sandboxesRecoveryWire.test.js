@@ -557,7 +557,7 @@ const mintError = (code, status, state = "unavailable", extra = {}) =>
 
 it.each([
   ["signed-out", mintError("session_ended", 401, "signed-out"), null],
-  ["session-refused", mintError("support_session", 401, "refused"), null],
+  ["session-refused", mintError("support_session", 403, "refused"), null],
   ["session-unavailable", mintError("session_exchange_unavailable", 503), null],
   ["network", mintError("session_exchange_unavailable", null), null],
   [

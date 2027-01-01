@@ -25,6 +25,7 @@ from accounts.models.auth_token import (
     AuthTokenOrigin,
 )
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.service_grant import ServiceGrant
 from accounts.models.workspace import Workspace
 from accounts.omega_session import HostAssertionSigner
@@ -115,6 +116,24 @@ def theirs():
 
 def _person(company, *, org_level=Level.MEMBER, ws_level=Level.WORKSPACE_MEMBER):
     return make_member(*company, org_level=org_level, ws_level=ws_level)
+
+
+def _saml_binding(organization):
+    """The fields of a row that ``organization``'s single sign-on started."""
+    idp = SAMLMetadataModel.no_workspace_objects.create(
+        organization=organization,
+        identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+        relay_state=f"console-relay-{organization.pk}",
+        is_enabled=True,
+        meta="<EntityDescriptor />",
+    )
+    idp.refresh_from_db()
+    return {
+        "auth_origin": AuthTokenOrigin.SAML.value,
+        "scoped_organization": organization,
+        "origin_idp": idp,
+        "origin_idp_generation": idp.security_generation,
+    }
 
 
 def _headers(company, token=None):
@@ -224,22 +243,10 @@ def test_any_session_of_the_persons_own_may_run_the_models(ours, case):
         "never": {"checked_at": None},
         "stale": {"checked_at": timezone.now() - timedelta(hours=13)},
         "google": {"checked_at": None, "auth_origin": OAUTH_GOOGLE_ORIGIN},
-        "saml": {"checked_at": None, "auth_origin": AuthTokenOrigin.SAML.value},
+        "saml": {"checked_at": None},
     }[case]
     if case == "saml":
-        idp = SAMLMetadataModel.no_workspace_objects.create(
-            organization=organization,
-            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
-            relay_state=f"console-relay-{organization.pk}",
-            is_enabled=True,
-            meta="<EntityDescriptor />",
-        )
-        idp.refresh_from_db()
-        options |= {
-            "scoped_organization": organization,
-            "origin_idp": idp,
-            "origin_idp_generation": idp.security_generation,
-        }
+        options |= _saml_binding(organization)
     token, _ = browser_token(_person(ours), **options)
     headers = _headers(ours, token)
     assert _list(headers).json()["result"]["attestation"]
@@ -255,6 +262,65 @@ def test_a_session_that_does_not_open_the_console(ours, case):
     }[case]
     token, _ = browser_token(_person(ours), auth_origin=origin)
     _refused_both(_headers(ours, token))
+
+
+def _owner_of_both(ours, theirs):
+    """Owner in both organizations; without a selection, requests act in ``theirs``."""
+    person = _person(theirs, org_level=Level.OWNER, ws_level=None)
+    OrganizationMembership.no_workspace_objects.create(
+        user=person, organization=ours[0], role="Owner", level=Level.OWNER
+    )
+    # As after a switch in the app: without it, either membership may come first.
+    person.config = {
+        **(person.config or {}),
+        "currentOrganizationId": str(theirs[0].pk),
+    }
+    person.save(update_fields=["config"])
+    return person
+
+
+@pytest.mark.parametrize("selection", ["explicit", "default"])
+@pytest.mark.parametrize("binding", ["no_idp", "no_generation", "no_origin"])
+def test_a_session_bound_to_one_organization_runs_nothing_in_another(
+    ours, theirs, binding, selection
+):
+    """A bound row whose binding is not whole is no session of its own anywhere."""
+    fields = _saml_binding(ours[0]) | {"auth_origin": None}
+    if binding == "no_idp":
+        fields |= {"origin_idp": None, "origin_idp_generation": None}
+    elif binding == "no_generation":
+        fields |= {"origin_idp_generation": None}
+    token, _ = browser_token(_owner_of_both(ours, theirs), **fields)
+    headers = (
+        _headers(theirs, token)
+        if selection == "explicit"
+        else {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+    )
+    # The rest of the app does act in the other organization here.
+    listed = _list(headers)
+    assert listed.status_code == 200, listed.content
+    result = listed.json()["result"]
+    assert [row["model"] for row in result["models"]] == ["theirs-model"]
+    assert result["attestation"] is None
+    refused = _authorize(headers, "theirs-model")
+    assert refused.status_code == 403, refused.content
+    assert refused.json()["code"] == "console_run_session_required"
+    assert not ServiceGrant.objects.filter(kind="console-run-auth").exists()
+    # Nor in its own, as the Console's sign-in decides too.
+    _refused_both(_headers(ours, token))
+
+
+def test_a_saml_session_runs_models_in_its_own_organization_only(ours, theirs):
+    token, _ = browser_token(
+        _owner_of_both(ours, theirs), checked_at=None, **_saml_binding(ours[0])
+    )
+    _refused_both(_headers(theirs, token), "theirs-model")
+    headers = _headers(ours, token)
+    claims = _claims(_list(headers).json()["result"]["attestation"])
+    assert claims["org_id"] == str(ours[0].pk)
+    assert _authorize(headers, "ours-model").status_code == 200
+    grant = ServiceGrant.objects.get(kind="console-run-auth")
+    assert str(grant.org) == str(ours[0].pk)
 
 
 def test_a_signed_out_session_and_a_refreshed_one(ours):

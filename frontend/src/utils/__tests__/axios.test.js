@@ -687,6 +687,84 @@ describe("user-info refusals and the tab's selection", () => {
     }
   });
 
+  // For one release, this app can meet an API of the release before it, and
+  // tabs of that release meet this API. Neither may end a session that works.
+  it.each([
+    [
+      "an older API, nothing to refresh",
+      401,
+      "omega_reauthentication_required",
+      {},
+    ],
+    [
+      "an older API, remember-me",
+      401,
+      "omega_reauthentication_required",
+      { rememberMe: "true", refreshToken: "synthetic-refresh" },
+    ],
+    [
+      "an older API, a support session",
+      401,
+      "omega_reauthentication_required",
+      { sosMode: "true" },
+    ],
+    ["a support session", 401, "support_session", { sosMode: "true" }],
+    ["a support session", 403, "support_session", { sosMode: "true" }],
+  ])(
+    "keeps a live session the Omega session exchange refuses (%s, %i %s)",
+    async (_name, status, code, stored) => {
+      mocks.resetPostHogUser.mockClear();
+      const kept = { accessToken: "synthetic-live-access", ...stored };
+      for (const [key, value] of Object.entries(kept)) {
+        localStorage.setItem(key, value);
+      }
+      const address = window.location.href;
+      const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
+        data: { access: "synthetic-refreshed-access" },
+      });
+      const config = {
+        url: "/accounts/omega/session-exchange/",
+        method: "post",
+      };
+      try {
+        await expect(
+          rejectedHandler()({
+            config,
+            response: { status, data: { code, detail: "No" }, config },
+          }),
+        ).rejects.toMatchObject({ code, statusCode: status });
+        expect(post).not.toHaveBeenCalled();
+        expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+        for (const [key, value] of Object.entries(kept)) {
+          expect(localStorage.getItem(key)).toBe(value);
+        }
+        expect(window.location.href).toBe(address);
+      } finally {
+        localStorage.clear();
+      }
+    },
+  );
+
+  it("exempts the older API's code only on the Omega session exchange", async () => {
+    localStorage.setItem("accessToken", "synthetic-access");
+    const config = { url: "/accounts/other/", method: "post" };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: {
+            status: 401,
+            data: { code: "omega_reauthentication_required" },
+            config,
+          },
+        }),
+      ).rejects.toBeDefined();
+      expect(localStorage.getItem("accessToken")).toBeNull();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
   it("ends a session the Omega session exchange says is over, as any other 401 does", async () => {
     mocks.resetPostHogUser.mockClear();
     localStorage.setItem("accessToken", "synthetic-revoked-access");
@@ -760,12 +838,12 @@ describe("user-info refusals and the tab's selection", () => {
     };
     const response = { status: 410, data: blob, config };
 
-    await expect(
-      rejectedHandler()({ config, response }),
-    ).rejects.toMatchObject({
-      statusCode: 410,
-      detail: "This result has expired. Run the query again.",
-    });
+    await expect(rejectedHandler()({ config, response })).rejects.toMatchObject(
+      {
+        statusCode: 410,
+        detail: "This result has expired. Run the query again.",
+      },
+    );
     expect(response.data).toBe(blob);
   });
 

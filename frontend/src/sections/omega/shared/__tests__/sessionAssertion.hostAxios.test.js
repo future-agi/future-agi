@@ -190,9 +190,9 @@ describe("the session exchange through the host axios instance", () => {
   it("a support session is no ended session, and the host signs nobody out for it", async () => {
     const error = await mintVia(
       answer(
-        401,
+        403,
         envelope(
-          "authentication_error",
+          "permission_error",
           "support_session",
           "A session started by support cannot use Omega.",
         ),
@@ -200,7 +200,7 @@ describe("the session exchange through the host axios instance", () => {
     );
     expect(error).toMatchObject({
       state: OMEGA_STATE.REFUSED,
-      status: 401,
+      status: 403,
       code: "support_session",
     });
     // One exchange: no token refresh, no second try.

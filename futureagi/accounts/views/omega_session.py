@@ -8,6 +8,7 @@ current organization and workspace. Fail closed at every step:
   ``OMEGA_SQUAD_DELEGATION_KEY_ID`` and ``OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE`` name a usable
   signer, answered before any credential is read or counted.
 - 401 for any credential the exchange does not accept (``accounts.omega_session_authentication``).
+- 403 ``support_session`` for a session support started.
 - 403 ``omega_viewer_not_admitted`` for a viewer.
 - 403 ``omega_not_admitted`` when this build has no rollout app; with it, the rollout's own
   404 ``product_not_admitted`` and 503 ``verification_unavailable`` (``accounts.omega_admission``).
@@ -238,10 +239,13 @@ class OmegaSessionExchangeView(APIView):
             )
             # When Future AGI itself last checked the person's credential, however long ago.
             # A social or SAML sign-in and a refreshed token carry no such check, and then
-            # the assertion claims none.
+            # the assertion claims none. Nor does it for a time still to come (a clock that
+            # was wrong): the signer caps auth_time at iat, so each assertion until then
+            # would claim a check made just now.
             checked_at = browser_token.interactive_auth_at
-            auth_time = int(checked_at.timestamp()) if checked_at else None
-            amr = (browser_token.interactive_amr or None) if checked_at else None
+            if checked_at is not None and checked_at <= timezone.now():
+                auth_time = int(checked_at.timestamp())
+                amr = browser_token.interactive_amr or None
         else:
             raise AuthenticationFailed("Invalid credential")
 

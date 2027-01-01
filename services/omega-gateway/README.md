@@ -333,8 +333,8 @@ opaque FutureAGI browser access token in `Authorization: Bearer …` and the bod
   the key's public id.
 - Any browser session Future AGI itself still accepts is accepted, however the person signed in
   (password, passkey, social, SAML) and however long ago. `auth_time` is present only when Future
-  AGI checked a credential itself, and may be old.
-- Refused: cookies alone, refresh/revoked/expired tokens, sessions support started (`401`, code
+  AGI checked a credential itself, and may be old. A check dated in the future is left out.
+- Refused: cookies alone, refresh/revoked/expired tokens, sessions support started (`403`, code
   `support_session`), password reset links, inactive users, and
   `X-Organization-Id`/`X-Workspace-Id` selections that differ from the resolved context.
 - Off (503) unless `OMEGA_SQUAD_DELEGATION_ISSUER` (https), `OMEGA_SQUAD_DELEGATION_KEY_ID`

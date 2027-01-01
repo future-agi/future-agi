@@ -1,5 +1,6 @@
 import axios from "src/utils/axios";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { OLD_API_REAUTH_CODE } from "src/utils/omega-old-api";
 
 import { OMEGA_STATE, OmegaError, describeBody } from "./omegaStates";
 import { customerCopy, retryAfterSeconds } from "./omegaReasons";
@@ -52,10 +53,10 @@ export function exchangeAnswer(error) {
 
 /**
  * The exchange's refusals in Future AGI copy. 401: the browser session ended
- * (the host's login flow takes over), or, by its code, support started it.
- * 403: a viewer, no compatible role, or a stale or foreign workspace
- * selection. 429: too many sign-ins this minute.
- * 503 or no answer: Omega is not available on this backend right now.
+ * (the host's login flow takes over). 403: support started the session, a
+ * viewer, no compatible role, or a stale or foreign workspace selection.
+ * 429: too many sign-ins this minute. 503, no answer, or an older API that
+ * refuses a live session: Omega is not available on this backend right now.
  */
 function mintFailure({ status, body, headers }) {
   const { code } = describeBody(body);
@@ -67,8 +68,9 @@ function mintFailure({ status, body, headers }) {
       ? headers.get("retry-after")
       : headers?.["retry-after"];
   const retryAfter = retryAfterSeconds(header, body);
-  const isSupport = status === 401 && code === SUPPORT_SESSION_CODE;
-  if (status === 401 && !isSupport) {
+  const isSupport =
+    (status === 401 || status === 403) && code === SUPPORT_SESSION_CODE;
+  if (status === 401 && !isSupport && code !== OLD_API_REAUTH_CODE) {
     return new OmegaError({
       state: OMEGA_STATE.SIGNED_OUT,
       status,

@@ -131,28 +131,38 @@ describe("createAssertionMinter", () => {
       "support_session",
       "A session started by support cannot use Omega.",
     );
-    expect(await run(hostError(401, support))).toMatchObject({
-      state: OMEGA_STATE.REFUSED,
+    for (const status of [401, 403]) {
+      expect(await run(hostError(status, support))).toMatchObject({
+        state: OMEGA_STATE.REFUSED,
+        status,
+        code: "support_session",
+        title: "A support session can't use Omega",
+      });
+    }
+    // An older API refused a live session with this one: try again later.
+    expect(
+      await run(
+        hostError(
+          401,
+          envelope("omega_reauthentication_required", "Sign in again."),
+        ),
+      ),
+    ).toMatchObject({
+      state: OMEGA_STATE.UNAVAILABLE,
       status: 401,
-      code: "support_session",
-      title: "A support session can't use Omega",
+      code: "session_exchange_unavailable",
     });
-    // Any other 401 is an ended session, whatever its code: also the one older
-    // servers sent for a sign-in that was too old.
-    for (const body of [
-      envelope("not_authenticated", "No"),
-      envelope("omega_reauthentication_required", "Sign in again."),
-      {},
-    ]) {
+    // Any other 401 is an ended session, whatever its code.
+    for (const body of [envelope("not_authenticated", "No"), {}]) {
       expect(await run(hostError(401, body))).toMatchObject({
         state: OMEGA_STATE.SIGNED_OUT,
         status: 401,
       });
     }
     // The code counts only together with its status.
-    expect(await run(hostError(403, support))).toMatchObject({
-      state: OMEGA_STATE.REFUSED,
-      code: "session_exchange_refused",
+    expect(await run(hostError(503, support))).toMatchObject({
+      state: OMEGA_STATE.UNAVAILABLE,
+      code: "session_exchange_unavailable",
     });
   });
 

@@ -40,13 +40,23 @@ const ANY_METHOD = Object.freeze({
   password: true,
   passkey: true,
   provider: null,
+  singleSignOn: false,
 });
 
-// What the dialog says and offers. Someone who signs in with Google, GitHub or
+// What the dialog says and offers. A session of the organization's single
+// sign-on can make no such check, so nothing is offered in it, not even for an
+// account that has a password. Someone who signs in with Google, GitHub or
 // Microsoft can have neither a password nor a passkey. Signing in there again
 // is not a step-up, so the dialog does not offer it: a passkey is the way.
 function describeWays({ reason, methods, passkeySupported }) {
-  const { password, provider } = methods;
+  const { password, provider, singleSignOn } = methods;
+  if (singleSignOn) {
+    return {
+      password: false,
+      passkey: false,
+      explanation: `${REAUTH_NEEDS[reason]} Your organization's single sign-on started this session, so it can't make that check. To run a command, sign out and sign in with your own password or passkey.`,
+    };
+  }
   const passkey = methods.passkey && passkeySupported;
   if (passkey || (password && !provider)) return { password, passkey };
   if (password) {
@@ -133,6 +143,7 @@ export function useReauthPrompt({
           password: read.password,
           passkey: read.passkey === true,
           provider: read.provider ?? null,
+          singleSignOn: read.singleSignOn === true,
         };
       }
     } catch {
@@ -216,7 +227,10 @@ export function useReauthPrompt({
 
   // Back on this tab, maybe with the passkey just added in the settings.
   const canGainPasskey =
-    shown?.phase === "choose" && passkeySupported && !ways.passkey;
+    shown?.phase === "choose" &&
+    passkeySupported &&
+    !ways.passkey &&
+    !shown.methods.singleSignOn;
   useEffect(() => {
     if (!canGainPasskey) return undefined;
     const look = () => {

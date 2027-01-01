@@ -244,6 +244,48 @@ it("tells a support session that it can't open the Console, and keeps it signed 
   expect(location.pathname).toBe("/auth/jwt/login");
 });
 
+it("keeps a live session that an API older than this app refuses", async () => {
+  // No refresh token: an ordinary 401 would end this session at once.
+  localStorage.setItem("accessToken", "a-live-access-token");
+  server.session = SESSION.OLD_API;
+  renderPage();
+  listen();
+  await hello();
+  expect(
+    await screen.findByText("Omega Console can't sign you in right now"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(WALL)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(server.callsTo(REFRESH)).toHaveLength(0);
+  expect(localStorage.getItem("accessToken")).toBe("a-live-access-token");
+  expect(logout).not.toHaveBeenCalled();
+});
+
+it("tells a single sign-on session that it can't confirm a command, and asks for nothing", async () => {
+  server.session = SESSION.SAML;
+  const posted = await openConsole();
+  await post({
+    type: "embed.reauth",
+    protocol: "omega-embed/1",
+    doc: DOC,
+    request: "00112233445566778899aabbccddeeff",
+    reason: "commands.run",
+  });
+  expect(
+    await screen.findByText(/Your organization's single sign-on started/),
+  ).toBeInTheDocument();
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(
+      posted.filter(({ type }) => type === "embed.reauthed"),
+    ).toMatchObject([{ state: "cancelled" }]),
+  );
+  expect(server.callsTo(PASSWORD)).toHaveLength(0);
+  expect(pageState()).toBe("connected");
+});
+
 it("still asks for a password or a passkey before the Console runs a command", async () => {
   const posted = await openConsole();
   await post({
