@@ -1831,7 +1831,7 @@ func TestParseImageURLToPart_HTTPUrl_NoExtension(t *testing.T) {
 }
 
 func TestParseImageURLToPart_InvalidDataURI(t *testing.T) {
-	// No semicolon -> parseDataURI returns empty data -> nil.
+	// No semicolon -> no data -> nil.
 	part := parseImageURLToPart("data:image/png")
 	if part != nil {
 		t.Errorf("expected nil for invalid data URI, got %+v", part)
@@ -1850,40 +1850,6 @@ func TestParseImageURLToPart_UnknownScheme(t *testing.T) {
 	part := parseImageURLToPart("ftp://example.com/image.png")
 	if part != nil {
 		t.Errorf("expected nil for ftp URL, got %+v", part)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// parseDataURI tests (Gemini)
-// ---------------------------------------------------------------------------
-
-func TestParseDataURI_Gemini_PNG(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png;base64,iVBORw0KGgo=")
-	if mediaType != "image/png" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/png")
-	}
-	if data != "iVBORw0KGgo=" {
-		t.Errorf("data = %q, want %q", data, "iVBORw0KGgo=")
-	}
-}
-
-func TestParseDataURI_Gemini_JPEG(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/jpeg;base64,/9j/4AAQ")
-	if mediaType != "image/jpeg" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/jpeg")
-	}
-	if data != "/9j/4AAQ" {
-		t.Errorf("data = %q, want %q", data, "/9j/4AAQ")
-	}
-}
-
-func TestParseDataURI_Gemini_NoSemicolon(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png")
-	if mediaType != "" {
-		t.Errorf("mediaType = %q, want empty", mediaType)
-	}
-	if data != "" {
-		t.Errorf("data = %q, want empty", data)
 	}
 }
 

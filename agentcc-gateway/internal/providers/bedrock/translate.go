@@ -563,8 +563,8 @@ func textBlocks(content json.RawMessage) []bedrockContentBlock {
 }
 
 func convertImageToBedrock(imageURL string) *bedrockContentBlock {
-	if strings.HasPrefix(imageURL, "data:") {
-		mediaType, data := parseDataURI(imageURL)
+	if common.IsDataURI(imageURL) {
+		mediaType, data := common.DataURI(imageURL)
 		if data == "" {
 			return nil
 		}
@@ -572,7 +572,7 @@ func convertImageToBedrock(imageURL string) *bedrockContentBlock {
 			Type: "image",
 			Source: &imageSource{
 				Type:      "base64",
-				MediaType: mediaType,
+				MediaType: strings.ToLower(mediaType),
 				Data:      data,
 			},
 		}
@@ -594,20 +594,6 @@ func inferMediaType(url string) string {
 	default:
 		return "image/jpeg"
 	}
-}
-
-func parseDataURI(uri string) (mediaType, data string) {
-	after := strings.TrimPrefix(uri, "data:")
-	semicolonIdx := strings.Index(after, ";")
-	if semicolonIdx < 0 {
-		return "", ""
-	}
-	mediaType = after[:semicolonIdx]
-	rest := after[semicolonIdx+1:]
-	if strings.HasPrefix(rest, "base64,") {
-		data = strings.TrimPrefix(rest, "base64,")
-	}
-	return mediaType, data
 }
 
 // classifyToolChoice reads a tool_choice value and returns its mode ("auto",

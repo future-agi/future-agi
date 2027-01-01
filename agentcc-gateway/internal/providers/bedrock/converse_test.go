@@ -492,3 +492,25 @@ func TestParseConverseEvent_MessageStopToolUseReason(t *testing.T) {
 		t.Errorf("finish_reason = %q, want %q", *chunk.Choices[0].FinishReason, "tool_calls")
 	}
 }
+
+func TestDataURLToConverseImage(t *testing.T) {
+	for _, tc := range []struct{ uri, format, data string }{
+		{"data:image/png;base64,aGVsbG8=", "png", "hello"},
+		{"data:image/jpeg;name=logo.png;base64,aGVsbG8=", "jpeg", "hello"}, // the name says nothing about the type
+		{"data:image/jpg;base64,aGVsbG8=", "jpeg", "hello"},
+		{"DATA:IMAGE/WEBP;BASE64,aGVsbG8=", "webp", "hello"},
+		{"data:image/png;charset=utf-8,notbase64", "", ""},
+		{"data:image/png;name=base64,hello", "", ""},
+		{"data:image/png;base64,", "", ""},
+		{"data:image/png;base64,!!!", "", ""},
+		{"https://example.com/a.png", "", ""},
+	} {
+		var format, data string
+		if img := dataURLToConverseImage(tc.uri); img != nil {
+			format, data = img.Format, string(img.Source.Bytes)
+		}
+		if format != tc.format || data != tc.data {
+			t.Errorf("%s: got %q, %q, want %q, %q", tc.uri, format, data, tc.format, tc.data)
+		}
+	}
+}

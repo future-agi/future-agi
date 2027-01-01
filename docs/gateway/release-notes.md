@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A picture or file whose data address has parameters reaches the model
+
+- A data address can have parameters before `;base64`. jsPDF puts a file name there:
+  `data:application/pdf;filename=generated.pdf;base64,…`. Anthropic, Gemini and Claude on
+  Bedrock got the request without the picture, and Anthropic and Gemini without the file.
+  The answer was still a 200. They now get it.
+- `DATA:` and `;BASE64` in capitals work too.
+- Other Bedrock models take a picture's format from its media type only. A name such as
+  `logo.png` could change it. An address that is not base64 is left out.
+
+**Who notices:** callers of `/v1/chat/completions` who send such an address. The picture or file
+now counts as input tokens. **What to do:** nothing.
+
+Proof: `TestAFileWhoseDataAddressHasParametersReachesTheProvider`, `TestDataURI`,
+`TestDataURLToConverseImage`.
+
 ### A Bedrock stream that is cut at the start of an event is a failed read
 
 - A cut after 1–7 bytes of an event prelude now counts as a failed read. So does a short

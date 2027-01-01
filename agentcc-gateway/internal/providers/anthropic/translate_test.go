@@ -1462,76 +1462,18 @@ func TestConvertImageToAnthropic_HTTPURL(t *testing.T) {
 	}
 }
 
+func TestConvertImageToAnthropic_DataURIInCapitals(t *testing.T) {
+	block := convertImageToAnthropic("DATA:IMAGE/PNG;BASE64,iVBORw0KGgo=")
+	if block == nil || block.Source.Type != "base64" || block.Source.MediaType != "image/png" || block.Source.Data != "iVBORw0KGgo=" {
+		t.Fatalf("got %+v, want an image/png block with the data", block)
+	}
+}
+
 func TestConvertImageToAnthropic_InvalidDataURI(t *testing.T) {
-	// No semicolon in data URI -> parseDataURI returns empty data -> nil block.
+	// No semicolon in data URI -> no data -> nil block.
 	block := convertImageToAnthropic("data:image/png")
 	if block != nil {
 		t.Errorf("expected nil for invalid data URI without semicolon, got %+v", block)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// parseDataURI tests
-// ---------------------------------------------------------------------------
-
-func TestParseDataURI_PNG(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png;base64,iVBORw0KGgo=")
-	if mediaType != "image/png" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/png")
-	}
-	if data != "iVBORw0KGgo=" {
-		t.Errorf("data = %q, want %q", data, "iVBORw0KGgo=")
-	}
-}
-
-func TestParseDataURI_JPEG(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/jpeg;base64,/9j/4AAQ")
-	if mediaType != "image/jpeg" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/jpeg")
-	}
-	if data != "/9j/4AAQ" {
-		t.Errorf("data = %q, want %q", data, "/9j/4AAQ")
-	}
-}
-
-func TestParseDataURI_WebP(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/webp;base64,UklGRl4=")
-	if mediaType != "image/webp" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/webp")
-	}
-	if data != "UklGRl4=" {
-		t.Errorf("data = %q, want %q", data, "UklGRl4=")
-	}
-}
-
-func TestParseDataURI_NoSemicolon(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png")
-	if mediaType != "" {
-		t.Errorf("mediaType = %q, want empty", mediaType)
-	}
-	if data != "" {
-		t.Errorf("data = %q, want empty", data)
-	}
-}
-
-func TestParseDataURI_NoBase64Prefix(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png;charset=utf-8,notbase64")
-	if mediaType != "image/png" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/png")
-	}
-	// No "base64," prefix, so data should be empty.
-	if data != "" {
-		t.Errorf("data = %q, want empty (no base64 prefix)", data)
-	}
-}
-
-func TestParseDataURI_EmptyData(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/gif;base64,")
-	if mediaType != "image/gif" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/gif")
-	}
-	if data != "" {
-		t.Errorf("data = %q, want empty", data)
 	}
 }
 
@@ -2150,12 +2092,22 @@ func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *te
 		t.Fatalf("expected normalized document block, got %+v", blocks)
 	}
 
-	// Unsupported MIME types (e.g. image/svg+xml, image/png;foo=bar) or invalid base64
+	// The parameters of a media type are left out: Anthropic takes none.
+	block := inlineFileBlock("data:image/png;foo=bar;base64,iVBORw0KGgo=", "")
+	if block == nil || block.Type != "image" || block.Source.MediaType != "image/png" || block.Source.Data != "iVBORw0KGgo=" {
+		t.Fatalf("with parameters: %+v, want an image/png block", block)
+	}
+
+	// Unsupported MIME types (e.g. image/svg+xml) or invalid base64
 	// are not emitted as inline base64 blocks.
 	for name, fileData := range map[string]string{
 		"svg":            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
 		"invalid base64": "data:application/pdf;base64,!!!not-base64!!!",
-		"mime params":    "data:image/png;foo=bar;base64,iVBORw0KGgo=",
+		"not base64":     "data:image/png;charset=utf-8,notbase64",
+		"no base64 mark": "data:image/png;foo=bar,iVBORw0KGgo=",
+		"mark not last":  "data:image/png;base64;foo=bar,iVBORw0KGgo=",
+		"no data":        "data:image/png;foo=bar;base64,",
+		"svg with name":  "data:image/svg+xml;name=a.png;base64,PHN2Zz48L3N2Zz4=",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := inlineFileBlock(fileData, ""); got != nil {

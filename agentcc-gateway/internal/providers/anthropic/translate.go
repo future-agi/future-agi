@@ -670,10 +670,10 @@ func isValidBase64Data(data string) bool {
 }
 
 func inlineFileBlock(fileData, format string) *anthropicContentBlock {
-	if len(fileData) < 5 || !strings.EqualFold(fileData[:5], "data:") {
+	if !common.IsDataURI(fileData) {
 		return nil
 	}
-	mediaType, data := parseDataURI(fileData)
+	mediaType, data := common.DataURI(fileData)
 	if !isValidBase64Data(data) {
 		return nil
 	}
@@ -706,8 +706,8 @@ func inlineFileBlock(fileData, format string) *anthropicContentBlock {
 // convertImageToAnthropic converts an image URL (data URI or HTTP URL) to Anthropic image block.
 func convertImageToAnthropic(imageURL string) *anthropicContentBlock {
 	// Handle data URIs: data:image/png;base64,iVBOR...
-	if strings.HasPrefix(imageURL, "data:") {
-		mediaType, data := parseDataURI(imageURL)
+	if common.IsDataURI(imageURL) {
+		mediaType, data := common.DataURI(imageURL)
 		if data == "" {
 			return nil
 		}
@@ -715,7 +715,7 @@ func convertImageToAnthropic(imageURL string) *anthropicContentBlock {
 			Type: "image",
 			Source: &imageSource{
 				Type:      "base64",
-				MediaType: mediaType,
+				MediaType: strings.ToLower(mediaType),
 				Data:      data,
 			},
 		}
@@ -729,26 +729,6 @@ func convertImageToAnthropic(imageURL string) *anthropicContentBlock {
 			URL:  imageURL,
 		},
 	}
-}
-
-// parseDataURI extracts media type and base64 data from a data URI.
-func parseDataURI(uri string) (mediaType, data string) {
-	// data:image/png;base64,iVBOR...
-	if len(uri) < 5 || !strings.EqualFold(uri[:5], "data:") {
-		return "", ""
-	}
-	after := uri[5:]
-	semicolonIdx := strings.Index(after, ";")
-	if semicolonIdx < 0 {
-		return "", ""
-	}
-	mediaType = after[:semicolonIdx]
-
-	rest := after[semicolonIdx+1:]
-	if len(rest) >= 7 && strings.EqualFold(rest[:7], "base64,") {
-		data = rest[7:]
-	}
-	return mediaType, data
 }
 
 func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
