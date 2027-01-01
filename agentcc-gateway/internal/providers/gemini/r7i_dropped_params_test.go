@@ -38,7 +38,7 @@ func TestR7iChatParametersThisAdapterDoesNotSend(t *testing.T) {
 
 func r7iTranslated(t *testing.T, req *models.ChatCompletionRequest) string {
 	t.Helper()
-	gr, _ := translateRequest(req)
+	gr, _, _ := translateRequest(req)
 	b, _ := json.Marshal(gr)
 	return string(b)
 }

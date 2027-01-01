@@ -21,7 +21,7 @@ func TestAnswerSchemaThatResponseSchemaCannotHold(t *testing.T) {
 			`"responseJsonSchema":{"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, _ := translateRequest(&models.ChatCompletionRequest{
+			out, _, _ := translateRequest(&models.ChatCompletionRequest{
 				Model:          "gemini-3.8-flash",
 				Messages:       []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
 				ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"city","strict":true,"schema":` + tc.schema + `}`)},
