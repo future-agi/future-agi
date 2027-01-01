@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
@@ -79,7 +79,11 @@ const view = ({ search = "", ...props } = {}) => (
 );
 const renderView = (props = {}) => render(view(props));
 
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   reads.access = ok({
     locked: true,
     trainerKey: { maskedApiKey: "a1b2****c3d4" },
@@ -103,6 +107,8 @@ beforeEach(() => {
     },
   ]);
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe("RlTrainingView", () => {
   it("renders every held-out state and status the runs send, with no button to start one", () => {
