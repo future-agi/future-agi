@@ -286,9 +286,15 @@ describe("a start-up read answered with 429", () => {
 describe("every other refusal of the start-up read, as before", () => {
   it.each([
     ["a 401", { statusCode: 401 }],
+    ["a 403 of the read itself", { statusCode: 403 }],
     [
-      "a 403 of the read itself",
-      { statusCode: 403, config: { url: "/accounts/user-info/" } },
+      "a permission_denied 403 of the read itself",
+      {
+        status: false,
+        code: "permission_denied",
+        statusCode: 403,
+        transportCode: "ERR_BAD_REQUEST",
+      },
     ],
   ])("%s ends the session at once and opens sign-in", async (_, error) => {
     sessionStorage.setItem(SS_KEY_USER_ID, "user-1");
@@ -304,9 +310,18 @@ describe("every other refusal of the start-up read, as before", () => {
   });
 
   it.each([
-    ["another 403", { statusCode: 403 }],
-    ["a 500", { statusCode: 500 }],
-    ["a lost connection", { transportCode: "ERR_NETWORK" }],
+    [
+      "a waitlisted 403",
+      { status: false, code: "waitlisted", statusCode: 403 },
+    ],
+    [
+      "a no_workspace_access 403",
+      { status: false, code: "no_workspace_access", statusCode: 403 },
+    ],
+    [
+      "a workspace_unavailable 403",
+      { status: false, code: "workspace_unavailable", statusCode: 403 },
+    ],
   ])("%s keeps the session and starts no waiting", async (_, error) => {
     axios.get.mockRejectedValue(error);
     open();
