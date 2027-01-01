@@ -27,6 +27,7 @@ describe("providerDisplayName", () => {
     ["openrouter", "OpenRouter"],
     ["telnyx", "Telnyx"],
     ["greenpt", "GreenPT"],
+    ["morse", "Morse"],
   ])("names the %s preset", (id, label) => {
     expect(providerDisplayName({ name: id })).toBe(label);
   });

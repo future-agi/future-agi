@@ -556,6 +556,13 @@ providers:
   #   #   - glm-5.3
   #   #   - green-embedding
 
+  # Morse (https://trymorse.ai/inference): OpenAI-compatible inference at
+  # https://inference.trymorse.ai/v1.
+  # morse:
+  #   api_key: "${MORSE_API_KEY}"
+  #   type: "morse"                  # auto-sets base_url, api_format, api_path_prefix
+  #   auto_discover: true            # authenticated GET /v1/models
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to
