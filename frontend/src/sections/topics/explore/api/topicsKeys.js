@@ -53,3 +53,17 @@ export function invalidateTopics(queryClient, pid) {
     predicate: (query) => isTopicsKeyOf(query.queryKey, pid),
   });
 }
+
+/**
+ * Refreshes cached Topics/Hub pricing reads across projects (for example
+ * after saving or deleting a provider key that changes BYOK vs managed Ask
+ * pricing).
+ */
+export function invalidateTopicsPricing(queryClient) {
+  return queryClient.invalidateQueries({
+    predicate: (query) =>
+      Array.isArray(query.queryKey) &&
+      query.queryKey[0] === ROOT &&
+      query.queryKey[2] === "pricing",
+  });
+}

@@ -42,6 +42,9 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 // WorstCaseOf is WorstCase for req in place of rc.Request: the chat shape of a
 // request that reaches its provider in another format, whose rc.Request is nil.
 func WorstCaseOf(rc *models.RequestContext, req *models.ChatCompletionRequest, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
+	if req == nil && rc.EndpointType == "decision" && rc.DecisionRequest != nil {
+		return decisionWorstCase(rc, providerID, model, prices, markupBps, defaultMaxOut)
+	}
 	if card := rc.Billing.ReservePrice; card != nil && card.Inclusive != nil {
 		return inclusiveEstimate(rc, req, model, card)
 	}
@@ -112,6 +115,64 @@ func cardEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, 
 // raised reports whether more than the base text prices is in Micros. It spares
 // most calls the second count of their prompt in billing.LongPrompt.
 func (e Estimate) raised() bool { return e.UnansweredMicros != nil && *e.UnansweredMicros < e.Micros }
+
+// decisionInputOverheadTokens adds a conservative framing buffer on top of the
+// raw JSON body byte length so a managed decision hold is never $0 and covers
+// tokenization overhead for small payloads.
+const decisionInputOverheadTokens = 256
+
+func decisionWorstCase(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
+	inTokens := len(rc.DecisionRequest.Body) + decisionInputOverheadTokens
+	outTokens := max(defaultMaxOut, 0)
+	priceCard := func(card models.PriceCard) (int64, bool) {
+		if !card.Billable() {
+			return 0, false
+		}
+		if card.ExplicitFree {
+			return 0, true
+		}
+		usd := 0.0
+		for _, c := range card.Reachable(func() int { return inTokens }) {
+			usd = max(usd, float64(inTokens)*c.Prompt+float64(outTokens)*c.DearestOutput()+c.Request)
+		}
+		micros := billing.WithMarkup(usd, markupBps)
+		if micros <= 0 && (card.Prompt > 0 || card.Completion > 0 || card.Request > 0) {
+			micros = 1
+		}
+		return micros, true
+	}
+	if set := rc.Billing.EndpointSet; len(set) > 0 {
+		var bestCard models.PriceCard
+		var bestMicros int64
+		for i, ref := range set {
+			m, ok := priceCard(ref.Price)
+			if !ok {
+				return Estimate{}
+			}
+			if i == 0 || m > bestMicros {
+				bestCard, bestMicros = ref.Price, m
+			}
+		}
+		return Estimate{Micros: bestMicros, Priced: true, Card: &bestCard}
+	}
+	if card := rc.Billing.ReservePrice; card != nil {
+		m, ok := priceCard(*card)
+		if !ok {
+			return Estimate{}
+		}
+		return Estimate{Micros: m, Priced: true, Card: card}
+	}
+	if prices != nil {
+		if card, ok := prices(providerID, model, rc.Billing.EndpointID); ok && card.Billable() {
+			m, priced := priceCard(card)
+			if !priced {
+				return Estimate{}
+			}
+			return Estimate{Micros: m, Priced: true}
+		}
+	}
+	return Estimate{Unpriced: true}
+}
 
 func inclusiveEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard) Estimate {
 	e := Estimate{Card: card, Inclusive: true}

@@ -37,7 +37,9 @@ class DecisionEvaluator(TypedDecisionEvaluator):
         self.connection = self.spec.connection
         self.model_label = self.spec.label
 
-    def _make_client(self, api_key):
+    def _make_client(self, api_key, *, managed_route=None):
+        if managed_route is not None:
+            raise ValueError("managed_route is only supported for native Jev models")
         return DecisionClient(model=self._model, api_key=api_key)
 
     def _record_cost(self, response):

@@ -1046,13 +1046,31 @@ def prepare_eval_config(
     return config, criteria_override
 
 
-def _get_typesafe_api_key(organization_id, workspace_id=None):
-    """The org's TypeSafe key from Settings -> AI Providers. Jev is bring your
-    own key only, so a missing key fails like any other provider's."""
+@functools.lru_cache(maxsize=1)
+def _custom_base_url_key_error_class() -> type[Exception]:
     from agentic_eval.core_evals.run_prompt.litellm_models import (
-        LiteLLMModelManager,
         MissingProviderKeyError,
     )
+
+    class _CustomBaseUrlProviderKeyError(MissingProviderKeyError):
+        pass
+
+    return _CustomBaseUrlProviderKeyError
+
+
+def _custom_base_url_provider_key_error(provider: str) -> Exception:
+    """Subclass of MissingProviderKeyError for custom-base-URL TypeSafe keys.
+
+    Callers catching MissingProviderKeyError continue to catch it, while
+    managed-route fallback sees that a BYOK key WAS configured and fails closed.
+    """
+    return _custom_base_url_key_error_class()(provider)
+
+
+def _get_typesafe_api_key(organization_id, workspace_id=None):
+    """The org's TypeSafe key from Settings -> AI Providers. Jev uses BYOK
+    first and falls back to Future AGI credits only when no key is saved."""
+    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
     from model_hub.models.choices import LiteLlmModelProvider
 
     provider = LiteLlmModelProvider.TYPESAFE.value
@@ -1061,7 +1079,7 @@ def _get_typesafe_api_key(organization_id, workspace_id=None):
     )
     if not isinstance(credential, str):
         # A key for a custom base URL: Jev only calls TypeSafe's own address.
-        raise MissingProviderKeyError(provider)
+        raise _custom_base_url_provider_key_error(provider)
     return credential
 
 
@@ -1368,9 +1386,14 @@ def create_eval_instance(
                 raise mapping_error(exc) from None
             raise
         if is_jev_model(effective_model):
-            return evaluator_class(
-                **jev_config, api_key=_get_typesafe_api_key(org_id, ws_id)
-            ), None
+            from ee.jev.routing import resolve_jev_route
+
+            route = resolve_jev_route(str(effective_model), org_id, ws_id)
+            if route.is_managed:
+                return evaluator_class(
+                    **jev_config, managed_route=route.managed_route
+                ), None
+            return evaluator_class(**jev_config, api_key=route.api_key), None
         return evaluator_class(
             **jev_config,
             api_key=_get_decision_api_key(effective_model, org_id, ws_id),

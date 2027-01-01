@@ -71,8 +71,8 @@ class TypedDecisionEvaluator(LLM):
                 "JEV_MODEL_UNKNOWN", "model", "Unsupported Jev model."
             )
 
-    def _make_client(self, api_key):
-        return JevSystemOneClient(api_key=api_key)
+    def _make_client(self, api_key, *, managed_route=None):
+        return JevSystemOneClient(api_key=api_key, managed_route=managed_route)
 
     def __init__(
         self,
@@ -97,12 +97,22 @@ class TypedDecisionEvaluator(LLM):
         self._choices = choices or list(choice_scores or {})
         self._pass_threshold = pass_threshold
         self._reverse_output = bool(reverse_output)
-        # The org's own TypeSafe key: kept on the client only, never in config,
-        # which flows into result metadata.
+        # The org's own TypeSafe key or managed route binding: kept on the
+        # client only, never in config, which flows into result metadata.
         api_key = config.pop("api_key", None)
+        managed_route = config.pop("managed_route", None)
+        if api_key is not None and managed_route is not None:
+            raise ValueError("api_key and managed_route are mutually exclusive")
+        if managed_route is not None and not isinstance(self, JevEvaluator):
+            raise ValueError("managed_route is only supported for native Jev models")
         config["model"] = model
         self._jev_config = config
-        self.client = client if client is not None else self._make_client(api_key)
+        if client is not None:
+            self.client = client
+        elif managed_route is not None:
+            self.client = self._make_client(None, managed_route=managed_route)
+        else:
+            self.client = self._make_client(api_key)
         self.mapping = validate_jev_mapping(
             None,
             output=output_type,
@@ -120,7 +130,20 @@ class TypedDecisionEvaluator(LLM):
         """The typed decision client is the only transport for this evaluator."""
 
     def _record_cost(self, response):
-        # Native Jev is charged the flat per-run fee, not provider token cost.
+        if getattr(self.client, "is_managed", False) is True:
+            gateway_cost = getattr(self.client, "last_cost_usd", None)
+            total = float(gateway_cost) if gateway_cost is not None else 0.0
+            self.cost.update(
+                {
+                    "model": response["model"],
+                    "prompt_cost": total,
+                    "completion_cost": 0.0,
+                    "total_cost": total,
+                    "pricing_source": "gateway_managed",
+                }
+            )
+            return
+        # Native Jev on BYOK is charged the flat per-run fee, not provider token cost.
         self.cost.update(
             {
                 "model": response["model"],
@@ -282,10 +305,12 @@ class TypedDecisionEvaluator(LLM):
             value = "Fail" if failure else "Pass"
         reason = self._reason(answer, value, len(levels) if levels else None)
         usage = response["usage"]
+        input_tokens = usage["input_tokens"]
+        output_tokens = usage.get("output_tokens", 0)
         self.token_usage = {
-            "prompt_tokens": usage["input_tokens"],
-            "completion_tokens": usage["output_tokens"],
-            "total_tokens": usage["input_tokens"] + usage["output_tokens"],
+            "prompt_tokens": input_tokens,
+            "completion_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
         }
         self._record_cost(response)
         runtime = int((time.monotonic() - started) * 1000)
@@ -308,8 +333,8 @@ class TypedDecisionEvaluator(LLM):
             "legend": answer.legend,
             "normalized_score": answer.normalized_score,
             "usage": {
-                "input_tokens": usage["input_tokens"],
-                "output_tokens": usage["output_tokens"],
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
             },
             # The call's id in the gateway's logs (None on the direct
             # transport), to trace a disputed answer.
@@ -339,3 +364,9 @@ class TypedDecisionEvaluator(LLM):
 
 class JevEvaluator(TypedDecisionEvaluator):
     """Native TypeSafe evaluator; its class identity preserves Jev billing."""
+
+    def ran_only_on_own_key(self) -> bool:
+        """True only after a completed run that used the org's own TypeSafe key."""
+        if getattr(self.client, "is_managed", False) is True:
+            return False
+        return self.last_jev is not None

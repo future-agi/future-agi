@@ -1,3 +1,5 @@
+import { getModelEligibility } from "src/sections/develop-detail/Common/modelAccess";
+
 // The server owns the catalog. Only legacy native Jev IDs are retained here so
 // saved evaluators remain readable while the catalog is loading or unavailable.
 export const NATIVE_JEV_LABELS = {
@@ -91,7 +93,10 @@ export function chooseDecisionConnection(group, model, preferredId, search) {
     ) ||
     group.connections.find((connection) => connection.model_name === model) ||
     connectionNamedBySearch(group, search) ||
-    group.connections.find((connection) => connection.is_available) ||
+    group.connections.find(
+      (connection) =>
+        getModelEligibility(connection, connection.is_available).selectable,
+    ) ||
     group.connections[0]
   );
 }

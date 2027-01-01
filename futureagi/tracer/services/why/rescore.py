@@ -388,6 +388,12 @@ def _quote(found, taken, *, starting=False):
     rate = instant_run.credits_per_answer_for_org(found.explanation.organization)
     credits = None if rate is None else float(Decimal(str(rate)) * rows * QUESTIONS)
     refused = instant_run.check_credits(found.explanation.organization, credits)
+    if refused is None:
+        from tracer.ee_boundary import check_managed_jev_wallet
+        from tracer.views import instant_eval_scale
+
+        if instant_eval_scale._uses_managed_jev(found.config.project, bindings):
+            refused = check_managed_jev_wallet(found.explanation.organization_id)
     quote = {
         "unit": found.unit,
         "rows": {side: len(taken[side]) for side in SIDES},

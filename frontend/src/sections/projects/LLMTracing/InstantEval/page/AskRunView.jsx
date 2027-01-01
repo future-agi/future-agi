@@ -83,6 +83,7 @@ import {
 import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
+import { CREDENTIAL_MODE } from "src/sections/develop-detail/Common/modelAccess";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
 import { comparable } from "./askChange";
 import { askedFromWords, namedProblem, runBack } from "./askOrigin";
@@ -1886,8 +1887,15 @@ export default function AskRunView({
     questions.length > 1
       ? `these ${questions.length} questions`
       : "this question";
+  const managedMode = jev.mode === CREDENTIAL_MODE.MANAGED;
   const keepBill =
-    run.creditsUsed != null ? " Every answer is billed as one eval run." : "";
+    run.creditsUsed != null
+      ? managedMode
+        ? " Every answer is billed as one eval run plus model usage from your Future AGI credits."
+        : " Every answer is billed as one eval run."
+      : managedMode
+        ? " Model usage is billed to your Future AGI credits."
+        : "";
   // A session is answered once, the next time it has activity.
   const keepWhat =
     unit === "sessions"
@@ -2353,6 +2361,7 @@ export default function AskRunView({
                     navigate={navigate}
                     unit={unit}
                     billed={run.creditsUsed != null}
+                    managed={managedMode}
                     disabled={!canRun}
                   />
                 )}
