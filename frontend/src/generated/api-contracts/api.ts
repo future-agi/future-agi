@@ -247,9 +247,9 @@ import type {
   AgentccConnectorsCatalogListParams,
   AgentccConnectorsOauthClientsListParams,
   AgentccConnectorsServersWebhooksVendorSecretDeleteParams,
-  AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
+  AgentccCustomPropertySchemaListResponseApi,
   AgentccDecisionModelListResponseApi,
   AgentccEmailAlertApi,
   AgentccEmailAlertsList200,
@@ -287,15 +287,15 @@ import type {
   AgentccMcpServiceWorkspacesAgentKeysListParams,
   AgentccMcpVendorConnectionsDeleteParams,
   AgentccMcpVendorConnectionsListParams,
+  AgentccOrgConfigActiveResponseApi,
   AgentccOrgConfigApi,
-  AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
   AgentccOrgConfigsBulkListParams,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
   AgentccProviderCredentialCreateApi,
+  AgentccProviderCredentialListResponseApi,
   AgentccProviderCredentialUpdateApi,
-  AgentccProviderCredentialsList200,
   AgentccProviderCredentialsListParams,
   AgentccRequestLogApi,
   AgentccRequestLogDetailApi,
@@ -321,7 +321,7 @@ import type {
   AgentccSessionsList200,
   AgentccSessionsListParams,
   AgentccShadowExperimentApi,
-  AgentccShadowExperimentsList200,
+  AgentccShadowExperimentListResponseApi,
   AgentccShadowExperimentsListParams,
   AgentccShadowResultApi,
   AgentccShadowResultsList200,
@@ -333,9 +333,9 @@ import type {
   AgentccToolCallListResponseApi,
   AgentccWebhookApi,
   AgentccWebhookEventApi,
-  AgentccWebhookEventsList200,
+  AgentccWebhookEventListResponseApi,
   AgentccWebhookEventsListParams,
-  AgentccWebhooksList200,
+  AgentccWebhookListResponseApi,
   AgentccWebhooksListParams,
   AlertDeletedResponseApi,
   AlertItemResponseApi,
@@ -1669,9 +1669,7 @@ import type {
   ModelHubPerformanceTagDistributionCreate200,
   ModelHubProjectsAutomationRulesList200,
   ModelHubProjectsAutomationRulesListParams,
-  ModelHubPromptBaseTemplatesGetAllCategories200,
   ModelHubPromptBaseTemplatesGetAllCategoriesParams,
-  ModelHubPromptBaseTemplatesList200,
   ModelHubPromptBaseTemplatesListParams,
   ModelHubPromptExecutionsList200,
   ModelHubPromptExecutionsListParams,
@@ -1781,6 +1779,7 @@ import type {
   OAuthClientRotateRequestApi,
   OTLPHealthResponseApi,
   ObservabilityProviderApi,
+  ObservabilityProviderListResponseApi,
   ObservationAttributeListResponseApi,
   ObservationSpanApi,
   ObservationSpanDetailResponseApi,
@@ -1947,6 +1946,8 @@ import type {
   ProjectUsersAggregateGraphDataRequestApi,
   ProjectVersionApi,
   PromptBaseTemplateApi,
+  PromptBaseTemplateCategoriesResponseApi,
+  PromptBaseTemplateListResponseApi,
   PromptCreateDraftRequestApi,
   PromptCreateDraftResponseApi,
   PromptDerivedVariablesResponseApi,
@@ -2317,18 +2318,18 @@ import type {
   ScenarioListResponseApi,
   ScenarioMultiDatasetResponseApi,
   ScenarioPromptsUpdateResponseApi,
+  ScoreAnalyticsEnvelopeApi,
   ScoreAnalyticsOverviewParams,
-  ScoreAnalyticsResponseApi,
   ScoreAnalyticsRetrieveParams,
   ScoreAnalyticsWhereParams,
   ScoreAnalyticsWrittenParams,
   ScoreApi,
   ScoreDeleteResponseApi,
   ScoreForSourceResponseApi,
-  ScoreOverviewResponseApi,
+  ScoreOverviewEnvelopeApi,
   ScoreResponseApi,
-  ScoreWhereApi,
-  ScoreWrittenPageApi,
+  ScoreWhereEnvelopeApi,
+  ScoreWrittenEnvelopeApi,
   ScratchDesignApproveRequestApi,
   ScratchDesignEditRequestApi,
   ScratchDesignEditsApi,
@@ -3002,7 +3003,6 @@ import type {
   TracerInstantEvalRowsListParams,
   TracerInstantEvalRunsListParams,
   TracerInstantEvalSummaryListParams,
-  TracerObservabilityProviderList200,
   TracerObservabilityProviderListParams,
   TracerObservationSpanGetEvalAttributesListParams,
   TracerObservationSpanGetEvaluationDetails200,
@@ -20133,7 +20133,7 @@ export const agentccConsoleRunSignCreate = async (
 };
 
 export type agentccCustomPropertiesListResponse200 = {
-  data: AgentccCustomPropertiesList200;
+  data: AgentccCustomPropertySchemaListResponseApi;
   status: 200;
 };
 
@@ -29497,7 +29497,7 @@ export const agentccOrgConfigsCreate = async (
 };
 
 export type agentccOrgConfigsActiveResponse200 = {
-  data: AgentccOrgConfigsActive200;
+  data: AgentccOrgConfigActiveResponseApi;
   status: 200;
 };
 
@@ -29904,7 +29904,7 @@ export const agentccOrgConfigsDiff = async (
 };
 
 export type agentccProviderCredentialsListResponse200 = {
-  data: AgentccProviderCredentialsList200;
+  data: AgentccProviderCredentialListResponseApi;
   status: 200;
 };
 
@@ -31589,7 +31589,7 @@ export const agentccSessionsRequests = async (
 };
 
 export type agentccShadowExperimentsListResponse200 = {
-  data: AgentccShadowExperimentsList200;
+  data: AgentccShadowExperimentListResponseApi;
   status: 200;
 };
 
@@ -32985,7 +32985,7 @@ export const agentccSpendSummaryList = async (
 };
 
 export type agentccWebhookEventsListResponse200 = {
-  data: AgentccWebhookEventsList200;
+  data: AgentccWebhookEventListResponseApi;
   status: 200;
 };
 
@@ -33273,7 +33273,7 @@ export const agentccWebhookShadowResultsCreate = async (
 };
 
 export type agentccWebhooksListResponse200 = {
-  data: AgentccWebhooksList200;
+  data: AgentccWebhookListResponseApi;
   status: 200;
 };
 
@@ -77921,7 +77921,7 @@ export const modelHubProjectsAutomationRulesEvaluate = async (
 };
 
 export type modelHubPromptBaseTemplatesListResponse200 = {
-  data: ModelHubPromptBaseTemplatesList200;
+  data: PromptBaseTemplateListResponseApi;
   status: 200;
 };
 
@@ -78027,7 +78027,7 @@ export const modelHubPromptBaseTemplatesCreate = async (
 };
 
 export type modelHubPromptBaseTemplatesGetAllCategoriesResponse200 = {
-  data: ModelHubPromptBaseTemplatesGetAllCategories200;
+  data: PromptBaseTemplateCategoriesResponseApi;
   status: 200;
 };
 
@@ -157591,7 +157591,7 @@ export const observeMediaCollectorStore = async (
 };
 
 export type tracerObservabilityProviderListResponse200 = {
-  data: TracerObservabilityProviderList200;
+  data: ObservabilityProviderListResponseApi;
   status: 200;
 };
 
@@ -168525,7 +168525,7 @@ export const tracerSavedViewsDuplicate = async (
 };
 
 export type scoreAnalyticsRetrieveResponse200 = {
-  data: ScoreAnalyticsResponseApi;
+  data: ScoreAnalyticsEnvelopeApi;
   status: 200;
 };
 
@@ -168608,7 +168608,7 @@ export const scoreAnalyticsRetrieve = async (
 };
 
 export type scoreAnalyticsOverviewResponse200 = {
-  data: ScoreOverviewResponseApi;
+  data: ScoreOverviewEnvelopeApi;
   status: 200;
 };
 
@@ -168695,7 +168695,7 @@ export const scoreAnalyticsOverview = async (
 };
 
 export type scoreAnalyticsWhereResponse200 = {
-  data: ScoreWhereApi;
+  data: ScoreWhereEnvelopeApi;
   status: 200;
 };
 
@@ -168782,7 +168782,7 @@ export const scoreAnalyticsWhere = async (
 };
 
 export type scoreAnalyticsWrittenResponse200 = {
-  data: ScoreWrittenPageApi;
+  data: ScoreWrittenEnvelopeApi;
   status: 200;
 };
 
