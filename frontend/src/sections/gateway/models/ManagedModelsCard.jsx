@@ -279,8 +279,7 @@ const ManagedModelsCard = ({
         >
           <Box sx={{ minWidth: 0 }}>
             <Typography typography="s2" fontWeight="fontWeightMedium">
-              Allow unverified data-collection catalogs (e.g., Vercel AI
-              Gateway)
+              Allow unverified data-collection catalogs
             </Typography>
             <Typography typography="s2" color="text.secondary">
               Off by default (zero data collection enforced). Turn on only if
