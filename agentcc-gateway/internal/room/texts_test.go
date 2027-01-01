@@ -330,6 +330,52 @@ func TestEveryTextArrives(t *testing.T) {
 	}
 }
 
+// An ordinary step leaves enough for one more text.
+func TestAnOrdinaryStepLeavesRoomForOneMoreText(t *testing.T) {
+	for seed := range uint64(1000) {
+		synctest.Test(t, func(t *testing.T) {
+			rnd := rand.New(rand.NewPCG(seed, 1))
+			r, work := NewTexts(40*mib, 10*mib), New(80*mib, 0).KeepLast(10*mib)
+			ctx, cancel := context.WithCancel(t.Context())
+			var all sync.WaitGroup
+			for i := range 10 {
+				begin, piece := time.Duration(rnd.IntN(1000)), time.Duration(rnd.IntN(100))
+				all.Go(func() {
+					time.Sleep(begin * time.Millisecond)
+					caller := fmt.Sprint(i % 2)
+					s, share := r.Text(caller, 10*mib), work.Share(caller)
+					defer share.Close()
+					defer s.Close()
+					for range 10 {
+						if _, err := s.Take(ctx, mib); err != nil {
+							return
+						}
+						time.Sleep(piece * time.Millisecond)
+					}
+					s.Arrived(9 * mib)
+					if !share.Grow(45*mib) && share.Wait(ctx, 45*mib) != nil {
+						return
+					}
+					s.Close()
+					share.Keep(18 * mib)
+					<-ctx.Done()
+				})
+			}
+			time.Sleep(time.Minute)
+			more := r.Text("more", 10*mib)
+			begins, end := context.WithTimeout(ctx, time.Second)
+			defer end()
+			if waited, err := more.Take(begins, 64<<10); waited || err != nil {
+				t.Errorf("seed %d: waited %t, %v", seed, waited, err)
+			}
+			more.Close()
+			cancel()
+			all.Wait()
+			emptyTexts(t, r)
+		})
+	}
+}
+
 func TestAWaitForATextEndsWithItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := NewTexts(40*mib, 10*mib)
