@@ -18,9 +18,9 @@ const MINT_FAILURE_COPY = {
     title: "Your Future AGI session has ended",
     body: "Sign in again, then open Omega Console.",
   },
-  [MINT_STATE.REAUTH]: {
-    title: "Confirm it's you to open Omega Console",
-    body: "You're still signed in to Future AGI. Omega Console also needs a recent check that it's you. Confirm here, or sign in again and you'll come back to this page.",
+  [MINT_STATE.SUPPORT]: {
+    title: "A support session can't open Omega Console",
+    body: "Future AGI support started this session. Omega Console opens only for a person who signed in themselves.",
   },
   [MINT_STATE.REFUSED]: {
     title: "Omega Console isn't available for your role",
@@ -46,57 +46,11 @@ const MINT_FAILURE_COPY = {
   },
 };
 
-// The exchange wants a recent check that it's this person. What they can do
-// about it depends on their session (use-console-reauth.jsx): `title` and `body`
-// before the Console opens, `notice` above one that is open. `other` is the
-// second button. A social session's first button names its provider, so its
-// words here have no `action`.
-export const REAUTH_COPY = Object.freeze({
-  prompt: {
-    ...MINT_FAILURE_COPY[MINT_STATE.REAUTH],
-    notice:
-      "Confirm it's you to keep using Omega Console. What you typed stays here.",
-    action: "Confirm it's you",
-    other: "Sign in again",
-  },
-  social: {
-    title: "Sign in again to open Omega Console",
-    body: "You're still signed in to Future AGI. Omega Console also needs a recent sign-in. Sign in again and you'll come back to this page.",
-    notice:
-      "Omega Console needs a recent sign-in. Signing in again leaves this page and brings you back, so copy what you typed first.",
-    other: "Confirm another way",
-  },
-  "add-method": {
-    title: "Sign in again to open Omega Console",
-    body: "You're still signed in to Future AGI. Omega Console also needs a recent sign-in. Sign in again and you'll come back to this page. To confirm without leaving it next time, add a passkey in your profile settings.",
-    notice:
-      "Omega Console needs a recent sign-in. Signing in again leaves this page and brings you back, so copy what you typed first.",
-    action: "Sign in again",
-    other: "Open profile settings",
-  },
-  organization: {
-    title: "Your organization's sign-in can't open Omega Console",
-    body: "You're signed in to Future AGI through your organization. Omega Console opens only after a sign-in with your own Future AGI password or passkey. If you have one, sign in with it and you'll come back here. Without one, Omega Console can't open for you yet.",
-    notice:
-      "Omega Console needs a sign-in with your own Future AGI password or passkey. Signing in leaves this page, so copy what you typed first.",
-    action: "Sign in another way",
-  },
-  support: {
-    title: "A support session can't open Omega Console",
-    body: "Future AGI support started this session. Omega Console opens only for a person who signed in themselves.",
-    notice:
-      "A support session can't use Omega Console. Signing in leaves this page, so copy what you typed first.",
-    action: "Sign in as yourself",
-  },
+// The button under the two refusals that only another sign-in gets past.
+export const SIGN_IN_LABELS = Object.freeze({
+  [MINT_STATE.SIGNED_OUT]: "Sign in",
+  [MINT_STATE.SUPPORT]: "Sign in as yourself",
 });
-
-export const REAUTH_PROMPT = Object.freeze({
-  title: "Confirm it's you to use Omega Console",
-  failed:
-    "We couldn't confirm it's you. Try again. After several tries, wait ten minutes first.",
-});
-
-export const SIGN_IN_LABEL = "Sign in";
 
 // The frame asked for a key and none came, without a known reason.
 const NEEDS_KEY_COPY = {

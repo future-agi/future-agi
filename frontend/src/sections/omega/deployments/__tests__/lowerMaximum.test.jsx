@@ -9,8 +9,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared/omegaStates";
-
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import { SCALE_CONFLICT_COPY } from "../detail/actions/actionCopy";
@@ -399,55 +397,6 @@ describe("a lower maximum number of replicas", () => {
     );
     await screen.findByTestId("scaling-save-error");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await save();
-    await screen.findByText("Scaling settings saved.");
-    expect(sent.map((s) => Boolean(s.body.keepConversations))).toEqual([
-      true,
-      false,
-      false,
-    ]);
-    expect(sent[2].key).toBe(sent[1].key);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("sends the same change again when a sign-in check came between the lost answer and the next press", async () => {
-    let plain = 0;
-    const exchange = { fails: null };
-    const { sent } = open(
-      (body) => {
-        if (body.keepConversations) return held();
-        plain += 1;
-        if (plain === 1) throw new TypeError("Failed to fetch");
-        return saved(body);
-      },
-      undefined,
-      undefined,
-      undefined,
-      exchange,
-    );
-    await lower();
-    await userEvent.click(
-      within(await readQuestion()).getByRole("button", {
-        name: "Lower the maximum",
-      }),
-    );
-    await screen.findByTestId("scaling-save-error");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    exchange.fails = new OmegaError({
-      state: OMEGA_STATE.REAUTH,
-      status: 401,
-      code: "omega_reauthentication_required",
-    });
-    await save();
-    await waitFor(() =>
-      expect(screen.getByTestId("scaling-save-error")).toHaveTextContent(
-        "Future AGI needs a recent check that it's you",
-      ),
-    );
-    expect(sent).toHaveLength(2);
-
-    exchange.fails = null;
     await save();
     await screen.findByText("Scaling settings saved.");
     expect(sent.map((s) => Boolean(s.body.keepConversations))).toEqual([

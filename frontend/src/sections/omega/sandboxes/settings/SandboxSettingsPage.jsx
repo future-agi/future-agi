@@ -23,7 +23,6 @@ import { useLocation, useMatch } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 
 import CodeButton from "../../code/CodeButton";
 import { sandboxSettingsRequests } from "../../code/sandboxRequests";
@@ -556,7 +555,6 @@ function SettingsForm({ view, onCheckAgain }) {
   const [saving, setSaving] = useState(false);
   const locked = !canEdit || saving;
   const [error, setError] = useState(null);
-  const note = useReauthNote(error?.cause, "Press Save to save them.");
   // The cards the admin has changed. A card's own error (what blocks Save)
   // shows once they change that card or anything else; on arrival the
   // banner and the kept note already say what is wrong.
@@ -680,7 +678,6 @@ function SettingsForm({ view, onCheckAgain }) {
       setError({
         message: failure.message || "The settings could not be saved.",
         hidden: [...without, ...refusedHidden(failure, sent)],
-        cause: failure,
       });
     } finally {
       setSaving(false);
@@ -927,8 +924,7 @@ function SettingsForm({ view, onCheckAgain }) {
           severity="error"
           data-testid="sandbox-settings-error"
           action={
-            note?.action ??
-            (error.hidden?.length > 0 && (
+            error.hidden?.length > 0 && (
               <Button
                 size="small"
                 color="inherit"
@@ -938,10 +934,10 @@ function SettingsForm({ view, onCheckAgain }) {
               >
                 Save without {error.hidden.length === 1 ? "it" : "them"}
               </Button>
-            ))
+            )
           }
         >
-          {note?.text ?? error.message}
+          {error.message}
           {error.hidden?.length > 0 && ` ${hiddenText(error.hidden)}`}
         </Alert>
       )}

@@ -3,10 +3,6 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import OmegaReauth from "src/sections/omega/shared/reauth/OmegaReauth";
-import ReauthNotice from "src/sections/omega/shared/reauth/ReauthNotice";
-import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
-
 import { useCanManageDeployments } from "../code/manageRole";
 import DeploymentsFrame from "../deployments/components/DeploymentsFrame";
 import { LoadingRows } from "../deployments/components/SessionGate";
@@ -29,7 +25,7 @@ import {
 
 const FILTER_KEYS = ["owner", "type", "status"];
 
-function AgentsList() {
+export default function AgentsListPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const owner = params.get("owner") || undefined;
@@ -68,9 +64,8 @@ function AgentsList() {
   }, [agents]);
 
   const canManage = useCanManageDeployments();
-  const { needed } = useOmegaReauth();
   const statuses = [
-    hostedStatus(hosted, { canManage, needed }),
+    hostedStatus(hosted, { canManage }),
     localStatus(local),
   ].filter(Boolean);
   const retry = (source) => (source === "hosted" ? hosted : local).refetch();
@@ -167,15 +162,5 @@ function AgentsList() {
         {content}
       </Box>
     </DeploymentsFrame>
-  );
-}
-
-/** This page has no session gate, so it holds the way to confirm itself. */
-export default function AgentsListPage() {
-  return (
-    <OmegaReauth>
-      <ReauthNotice />
-      <AgentsList />
-    </OmegaReauth>
   );
 }

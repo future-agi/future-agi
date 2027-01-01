@@ -8,8 +8,6 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
 import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
-import { errorToShow } from "src/sections/omega/shared/omegaStates";
-import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 
 import { readFile, useFileContent, useSaveFile } from "../api/queries";
 import { LoadingRows } from "../components/SessionGate";
@@ -171,7 +169,6 @@ export default function FileViewer({
       },
     },
   );
-  const note = useReauthNote(save.error, "Press Save to save it.");
   const submit = () => {
     if (save.isPending) return;
     setSaved(null);
@@ -219,7 +216,7 @@ export default function FileViewer({
   };
 
   const data = file.data;
-  const readError = errorToShow(file);
+  const readError = file.error;
   // `bytes` is what was read; of a large file that is only its beginning.
   const wholeSize =
     data?.truncated && typeof size === "number" && size > data.bytes
@@ -413,9 +410,8 @@ export default function FileViewer({
         <Alert
           severity="error"
           data-testid="file-save-error"
-          action={note?.action}
         >
-          {note?.text ?? save.error.message} Your text is still here.
+          {save.error.message} Your text is still here.
         </Alert>
       )}
       {changed && follow === null && (

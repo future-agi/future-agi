@@ -172,8 +172,11 @@ def _settle(row_id, proposed, job, output_tokens, usage_properties):
         calls = [{k: c.get(k) for k in _CALL_FIELDS} for c in job.calls]
         total = _total(calls, allow_estimate=proposed == "stopped")
         outcome = proposed
+        unresolved_done = proposed == "done" and (not calls or total is None)
         if proposed == "stopped" and total is None:
             outcome = "stopped_unresolved"
+        elif unresolved_done:
+            outcome = "failed"
         config.update(outcome=outcome, calls=calls)
         success = outcome == "done" or (outcome == "stopped" and bool(total))
         if outcome == "done":
@@ -194,8 +197,14 @@ def _settle(row_id, proposed, job, output_tokens, usage_properties):
             )
             config["usage_event"] = event.model_dump(mode="json")
             transaction.on_commit(partial(_emit, event), robust=True)
-        elif outcome in ("stopped_unresolved", "done"):
-            transaction.on_commit(partial(_alert, row.log_id, outcome))
+        elif outcome in ("stopped_unresolved", "done") or unresolved_done:
+            transaction.on_commit(
+                partial(
+                    _alert,
+                    row.log_id,
+                    "done_unresolved" if unresolved_done else outcome,
+                )
+            )
         if not success and row.deducted_cost > 0:
             if refund_cost_for_api_call(row) is None:
                 raise RuntimeError("Direct prompt deduction was not refunded")

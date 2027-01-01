@@ -12,7 +12,7 @@ const KEY_FAILED = new Set([
   "session_exchange_throttled",
   "session_exchange_refused",
   "session_ended",
-  "omega_reauthentication_required",
+  "support_session",
 ]);
 
 /** The request never left the browser, so it can't have changed anything. */

@@ -8,10 +8,6 @@ import {
   useOmegaSession,
   useSignInExpiredCheck,
 } from "src/sections/omega/shared";
-import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
-import OmegaReauth from "src/sections/omega/shared/reauth/OmegaReauth";
-import ReauthNotice from "src/sections/omega/shared/reauth/ReauthNotice";
-import { useGateReauth } from "src/sections/omega/shared/reauth/useGateReauth";
 
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import DeploymentErrorState from "./DeploymentErrorState";
@@ -86,9 +82,16 @@ function useRateLimitRecovery({
   return held;
 }
 
-function Gate({ children, fallbackFrame }) {
+/**
+ * Renders the tab only when this browser session can use Omega in the
+ * selected workspace (lane platform's useOmegaSession: a minted customer
+ * assertion plus a live gateway). Every other state is a calm panel.
+ */
+export default function SessionGate({
+  children,
+  fallbackFrame = (node) => node,
+}) {
   const session = useOmegaSession();
-  const reauth = useGateReauth(session);
   const held = useRateLimitRecovery(session);
   const checking = session.state === "checking";
   const refusal = checking
@@ -117,40 +120,11 @@ function Gate({ children, fallbackFrame }) {
             : {}),
         }}
         onRetry={session.recheck}
-        reauth={isReauthNeeded(refusal) ? reauth : null}
       />,
     );
   }
   if (checking) return fallbackFrame(<LoadingRows />);
-  return (
-    <>
-      <ReauthNotice />
-      {children}
-    </>
-  );
-}
-
-Gate.propTypes = {
-  children: PropTypes.node,
-  fallbackFrame: PropTypes.func.isRequired,
-};
-
-/**
- * Renders the tab only when this browser session can use Omega in the
- * selected workspace (lane platform's useOmegaSession: a minted customer
- * assertion plus a live gateway). Every other state is a calm panel. It also
- * holds the page's way to confirm it's them (shared/reauth), for the panel here
- * and for a page that is open already.
- */
-export default function SessionGate({
-  children,
-  fallbackFrame = (node) => node,
-}) {
-  return (
-    <OmegaReauth>
-      <Gate fallbackFrame={fallbackFrame}>{children}</Gate>
-    </OmegaReauth>
-  );
+  return children;
 }
 
 SessionGate.propTypes = {

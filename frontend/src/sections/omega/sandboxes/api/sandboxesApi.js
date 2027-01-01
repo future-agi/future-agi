@@ -452,11 +452,11 @@ async function inspectErrorAnswer(response, retrySafe) {
 }
 
 function sessionFailure(error) {
-  if (error.state === OMEGA_STATE.REAUTH) return failure("reauth-required");
   if (error.state === OMEGA_STATE.SIGNED_OUT) return failure("signed-out");
   switch (error.code) {
     case "session_exchange_refused":
     case "omega_viewer_not_admitted":
+    case "support_session":
       return failure("session-refused");
     case "invalid_session_exchange_response":
       return failure("session-invalid");

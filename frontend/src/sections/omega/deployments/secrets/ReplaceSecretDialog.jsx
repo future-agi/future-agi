@@ -8,7 +8,6 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 
 import { afterFailure, secretValueProblem } from "../lib/secretForm";
 import SecretValueField from "./SecretValueField";
@@ -29,7 +28,6 @@ export default function ReplaceSecretDialog({ secret: open, onClose }) {
   const [value, setValue] = useState("");
   const [tried, setTried] = useState(false);
   const rotate = useRotateSecret();
-  const note = useReauthNote(rotate.error, "Press Replace value to save it.");
   const problem = secretValueProblem(value);
 
   const close = () => {
@@ -57,7 +55,12 @@ export default function ReplaceSecretDialog({ secret: open, onClose }) {
   };
 
   return (
-    <ClosableDialog open={Boolean(open)} onClose={close} maxWidth="xs" fullWidth>
+    <ClosableDialog
+      open={Boolean(open)}
+      onClose={close}
+      maxWidth="xs"
+      fullWidth
+    >
       <form onSubmit={save} noValidate data-testid="replace-secret-form">
         <DialogTitle
           sx={{ typography: "m1", fontWeight: 600, overflowWrap: "anywhere" }}
@@ -86,11 +89,9 @@ export default function ReplaceSecretDialog({ secret: open, onClose }) {
               severity="error"
               variant="outlined"
               data-testid="replace-secret-error"
-              action={note?.action}
             >
-              {note?.text ?? rotate.error.message}{" "}
+              {rotate.error.message}{" "}
               {afterFailure(rotate.error, {
-                resent: rotate.resent,
                 refused: "The current value is still in force.",
                 unknown:
                   "If it did not go through, the current value is still in force. Saving again is safe.",

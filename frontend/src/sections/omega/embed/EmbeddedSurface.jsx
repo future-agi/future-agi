@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
@@ -92,7 +92,6 @@ function SurfaceFrame({
   onStatusChange,
   onTelemetry,
   onBadge,
-  onStepUpOpenChange,
   helloTimeoutMs,
   noKeyTimeoutMs,
   keyCheckTimeoutMs,
@@ -123,12 +122,6 @@ function SurfaceFrame({
   // The Console's step-up request is answered with a top-level dialog here,
   // never inside the frame (requireDoc surfaces only).
   const reauth = useReauthPrompt();
-  const stepUpOpen = Boolean(reauth.dialog);
-  useEffect(() => {
-    if (!stepUpOpen) return undefined;
-    onStepUpOpenChange?.(true);
-    return () => onStepUpOpenChange?.(false);
-  }, [stepUpOpen, onStepUpOpenChange]);
 
   const themeMode = themeOverride || muiTheme.palette.mode;
   const modelsLoader =
@@ -252,8 +245,6 @@ EmbeddedSurface.propTypes = {
   onTelemetry: PropTypes.func,
   /** Receives each embed.badge Inbox count (CP P15). */
   onBadge: PropTypes.func,
-  /** Told when the step-up dialog for the frame's request opens and closes. */
-  onStepUpOpenChange: PropTypes.func,
   helloTimeoutMs: PropTypes.number,
   /** How long the child may take to report its gate when its word decides. */
   noKeyTimeoutMs: PropTypes.number,

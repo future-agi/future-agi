@@ -26,8 +26,6 @@ import {
   SIGN_IN_EXPIRED_DESCRIPTION,
   SIGN_IN_EXPIRED_TITLE,
 } from "src/sections/omega/shared";
-import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
-import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -476,7 +474,6 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       : field === "template"
         ? caps?.templates
         : null;
-  const { needed } = useOmegaReauth();
   const [creating, setCreating] = useState(false);
   const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
@@ -707,9 +704,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     confirmedOff &&
     answer.wire.status === 200 &&
     data?.facts?.marker === "deployment-off";
-  // An open form stays while Omega only waits for a confirmation.
   const usableDrawerList =
-    (list.isSuccess || (creating && isReauthNeeded(list.error))) &&
+    list.isSuccess &&
     (off
       ? hasConfirmedOffCaps && (listKnown || data.sandboxes === undefined)
       : listKnown);
@@ -905,7 +901,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
               >
                 {SIGN_IN_EXPIRED_ACTION}
               </Button>
-            ) : needed && isReauthNeeded(list.error) ? null : (
+            ) : (
               <Button
                 size="small"
                 color="inherit"
