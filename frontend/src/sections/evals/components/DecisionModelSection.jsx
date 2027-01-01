@@ -109,9 +109,7 @@ export default function DecisionModelSection({
         const readyLabel =
           eligibility.mode === CREDENTIAL_MODE.MANAGED
             ? eligibility.payerLabel || PAYER_LABELS[PAYER.FUTURE_AGI_CREDITS]
-            : eligibility.mode === CREDENTIAL_MODE.BYOK
-              ? eligibility.payerLabel || PAYER_LABELS[PAYER.OWN_PROVIDER_KEY]
-              : "Key configured";
+            : "Key configured";
         const statusText =
           disabledReason ||
           (!eligibility.selectable
@@ -238,9 +236,7 @@ export default function DecisionModelSection({
                       ? " · Add key"
                       : routeEligibility.mode === CREDENTIAL_MODE.MANAGED
                         ? ` · ${routeEligibility.payerLabel || PAYER_LABELS[PAYER.FUTURE_AGI_CREDITS]}`
-                        : routeEligibility.mode === CREDENTIAL_MODE.BYOK
-                          ? ` · ${routeEligibility.payerLabel || PAYER_LABELS[PAYER.OWN_PROVIDER_KEY]}`
-                          : " · Key configured";
+                        : " · Key configured";
                     return (
                       <option
                         key={route.model_name}

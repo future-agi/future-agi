@@ -643,7 +643,12 @@ describe("Decision-model picker", () => {
     const lunaRow = screen.getByRole("menuitem", {
       name: /GPT-6 Luna Decisions/,
     });
-    expect(lunaRow).toHaveTextContent("Your provider key");
+    expect(lunaRow).toHaveTextContent("Key configured");
+    expect(
+      screen.getByRole("combobox", {
+        name: "Connection for GPT-6 Luna Decisions",
+      }),
+    ).toHaveTextContent("OpenAI · Key configured");
     await userEvent.click(jevRow);
     expect(onModelChange).toHaveBeenCalledWith("jev-1.14.0");
     expect(screen.queryByText("Configure API keys")).not.toBeInTheDocument();
