@@ -210,9 +210,7 @@ def _transport(answers, calls):
                     message=SimpleNamespace(content=answer), finish_reason="stop"
                 )
             ],
-            usage=SimpleNamespace(
-                prompt_tokens=10, completion_tokens=5, total_tokens=15
-            ),
+            usage=None,
         )
 
     return reply
@@ -372,6 +370,11 @@ def test_a_direct_prompt_recovers_on_an_env_key_and_logs_only_error_types(monkey
     )
     warning = MagicMock()
     monkeypatch.setattr(llm_mod.logger, "warning", warning)
+    monkeypatch.setattr(
+        llm_mod.direct_metering.DirectCall,
+        "observe_usage",
+        lambda call, _response: call.row.update(actual_cost=0.1),
+    )
 
     result, calls = _run_fallback(
         _stub_llm(),
