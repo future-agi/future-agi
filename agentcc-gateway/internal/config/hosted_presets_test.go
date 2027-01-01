@@ -110,6 +110,7 @@ func TestHostedProfileProviderPresetKeepsExplicitInsecureRefusals(t *testing.T) 
 		{"query string", "xai", "    base_url: https://api.x.ai?route=other\n"},
 		{"funded provider", "groq", "    managed: true\n"},
 		{"azure without its resource URL", "azure", ""},
+		{"sglang_dedicated without its explicit URL", "sglang_dedicated", ""},
 		{"unknown type without a URL", "unknown-service", "    api_format: openai\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

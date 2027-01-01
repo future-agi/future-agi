@@ -93,11 +93,32 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 	}
 	var rejected []routing.AutoRejection
 	endpoints := map[string]*catalog.Endpoint{}
+	bundleTier := catalog.BundleTier(rc.Metadata[metaBundleTier])
+	bundlePromo := rc.Metadata[metaBundlePromo] == "true"
+	var bundlePol catalog.BundleTierPolicy
+	hasBundlePol := false
+	if bundleTier != "" && h.bundlePolicies != nil {
+		if pol, err := h.bundlePolicies.Policy(bundleTier, bundlePromo, 0); err == nil {
+			bundlePol = pol
+			hasBundlePol = true
+		}
+	}
 	kept := pool[:0]
 	for i, c := range pool {
 		model := c.Model
 		if upstream, ok := sentAs[i]; ok {
 			model = upstream
+		}
+		if bundleTier != "" {
+			spec, known := catalog.ClassifyBundleModel(model)
+			if !hasBundlePol || !known || !bundlePol.AllowsModel(spec) {
+				rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: "bundle_tier_excluded"})
+				continue
+			}
+			if !bundlePol.AllowsFrontier() && routing.IsProprietaryProvider(c.ProviderID, "") {
+				rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: "bundle_proprietary_excluded"})
+				continue
+			}
 		}
 		if rc.Routing.ComputerUse.Required {
 			h.observeHookAt(hookCheckEligibility, rc, c.ProviderID, model)

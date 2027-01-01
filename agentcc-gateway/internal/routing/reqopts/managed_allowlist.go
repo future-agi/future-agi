@@ -42,6 +42,8 @@ var managedChatAllowlist = map[string]string{
 	"reasoning":             "reasoning tokens are reported and billed as completion tokens",
 	"reasoning_effort":      "reasoning tokens are reported and billed as completion tokens",
 	"metadata":              "caller tags; no upstream charge",
+	"prompt_cache_key":      "prompt-cache routing affinity key only; cached/uncached tokens are billed normally",
+	"safety_identifier":     "abuse-monitoring identifier only; no upstream token surcharge",
 	"n":                     "allowed only as 1: n > 1 multiplies the completion beyond the reserve",
 	"modalities":            "only outputs supported by the admitted inclusive image card: Bound reserves output images and capped text; settlement uses one inclusive total",
 	"usage":                 "allowed only as {include: true}: no price effect, the outbound body always carries the gateway-built usage: {include: true}",

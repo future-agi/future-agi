@@ -31,11 +31,15 @@ func (h *Handlers) promptCacheStore() *affinity.PromptCacheStore {
 }
 
 // extractPromptCacheKey returns the sanitized prompt_cache_key from the body
-// field (if non-empty) or the x-agentcc-prompt-cache-key header.
+// field (if non-empty), the x-agentcc-prompt-cache-key header, or the
+// X-Omega-Session-Id header (for Omega TUI/Eval prefix-cache pinning).
 func extractPromptCacheKey(r *http.Request, bodyKey string) string {
 	key := strings.TrimSpace(bodyKey)
 	if key == "" && r != nil {
 		key = strings.TrimSpace(r.Header.Get(headerPromptCacheKey))
+	}
+	if key == "" && r != nil {
+		key = strings.TrimSpace(r.Header.Get(headerOmegaSessionID))
 	}
 	if len(key) > maxPromptCacheKeyLen {
 		key = key[:maxPromptCacheKeyLen]

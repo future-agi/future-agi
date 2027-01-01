@@ -462,13 +462,18 @@ func (f *LogFlusher) Enqueue(rec TraceRecord) {
 }
 
 // LogStorageDisabled reports whether the record or request context opted into
-// Gateway Log Storage OFF (ZDR passthrough).
+// Gateway Log Storage OFF (ZDR passthrough) or is a ZDR bundle request.
 func LogStorageDisabled(rec TraceRecord, rc *models.RequestContext) bool {
-	if rc != nil && rc.Privacy.LogStorageDisabled() {
+	if rc != nil && (rc.Privacy.LogStorageDisabled() || models.BundleZDR(rc)) {
 		return true
 	}
-	if rec.Metadata != nil && strings.EqualFold(strings.TrimSpace(rec.Metadata["gateway_log_storage_mode"]), models.LogStorageModeOff) {
-		return true
+	if rec.Metadata != nil {
+		if strings.EqualFold(strings.TrimSpace(rec.Metadata["gateway_log_storage_mode"]), models.LogStorageModeOff) {
+			return true
+		}
+		if rec.Metadata[models.MetadataKeyBundleZDR] == "true" || rec.Metadata[models.MetadataKeyBundleFundingSource] != "" {
+			return true
+		}
 	}
 	return false
 }

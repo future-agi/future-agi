@@ -11,6 +11,8 @@
     "/workspace/approvals",
     "/workspace/artifacts",
     "/workspace/audit",
+    "/workspace/auth",
+    "/workspace/billing",
     "/workspace/capabilities",
     "/workspace/cloud-sync",
     "/workspace/computer-use",

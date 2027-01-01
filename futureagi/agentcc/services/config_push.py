@@ -3598,3 +3598,32 @@ def push_only_secret_paths(*, managed_models=None, routing=None, identity=None):
                 for key in _section_present(rollout[managed_key], _UPSTREAM_KEYS_INPUTS)
             ]
     return paths
+
+
+def push_seat_bundle_key_metadata(org_id, user_id=None) -> int:
+    """Record a seat bundle metadata change for observability (no-op push).
+
+    ``agentcc-gateway`` strictly rejects ``bundle_*`` and ``billing_mode`` on
+    both ``POST /-/keys`` (400 ``reserved_metadata``) and ``PUT /-/keys/{id}``
+    (409 ``reserved_metadata``), while ``POST /-/keys/sync`` is additive-only
+    (leaving existing keys untouched). Authoritative per-seat bundle metadata
+    therefore flows exclusively via the gateway's periodic control-plane bulk
+    pull (``GET /agentcc/api-keys/bulk/`` -> ``gateway_key_payload``, bounded
+    to <= 60s via ``BoundKeySyncInterval``), while urgent revocations are
+    pushed immediately via ``POST /-/bundle/revoke``.
+
+    This hook intentionally performs zero ``PUT /-/keys/{id}`` calls so seat
+    transitions never trigger 409 storms or outbox pileups.
+    """
+    from django.apps import apps
+
+    if not org_id or not apps.ready or not apps.is_installed("ee.cloud.control_plane"):
+        return 0
+
+    logger.info(
+        "seat_bundle_key_metadata_deferred_to_bulk_pull",
+        org_id=str(org_id),
+        user_id=str(user_id or ""),
+        max_propagation_seconds=60,
+    )
+    return 0
