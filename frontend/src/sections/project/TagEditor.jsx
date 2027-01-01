@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
@@ -7,8 +7,11 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { fetchObserveKnownTags } from "src/api/project/observe-project-list";
 import {
   fetchProjectDetail,
+  fetchProjectDetailWithTracesAndSeed,
   projectDetailQueryKey,
+  projectDetailWithTracesQueryKey,
 } from "src/api/project/project-detail";
+import { ProjectDetailTracesContext } from "src/api/project/projectDetailTracesContext";
 import TagPicker from "src/components/tag-picker";
 
 // Tags come from the project detail response, read through the shared
@@ -81,8 +84,22 @@ const TagEditor = ({
 }) => {
   const [opened, setOpened] = useState(false);
   const queryClient = useQueryClient();
-
-  const projectQueryKey = projectDetailQueryKey(projectId);
+  const includeTraces = useContext(ProjectDetailTracesContext);
+  const detailKeyFor = (id) =>
+    includeTraces
+      ? projectDetailWithTracesQueryKey(id)
+      : projectDetailQueryKey(id);
+  const siblingKeyFor = (id) =>
+    includeTraces
+      ? projectDetailQueryKey(id)
+      : projectDetailWithTracesQueryKey(id);
+  const patchCachedTags = (key, nextTags) => {
+    if (queryClient.getQueryData(key) !== undefined) {
+      queryClient.setQueryData(key, (current) =>
+        withProjectTags(current, nextTags),
+      );
+    }
+  };
 
   // A grid row passes the tags its list page already returned. Then this row
   // reads nothing itself; without them (the project header) it reads the
@@ -95,8 +112,14 @@ const TagEditor = ({
     isFetching: isDetailFetching,
     refetch: refetchDetail,
   } = useQuery({
-    queryKey: projectQueryKey,
-    queryFn: () => fetchProjectDetail(projectId),
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- both helper keys include projectId and branch on includeTraces; queryClient only seeds cache
+    queryKey: includeTraces
+      ? projectDetailWithTracesQueryKey(projectId)
+      : projectDetailQueryKey(projectId),
+    queryFn: () =>
+      includeTraces
+        ? fetchProjectDetailWithTracesAndSeed(queryClient, projectId)
+        : fetchProjectDetail(projectId),
     select: selectProjectTags,
     enabled: !!projectId && !hasListTags,
     staleTime: 30_000,
@@ -143,19 +166,33 @@ const TagEditor = ({
     mutationFn: ({ projectId: id, tags: newTags }) =>
       updateProjectTags(id, newTags),
     onMutate: async ({ projectId: id, tags: newTags, fromList }) => {
-      const key = projectDetailQueryKey(id);
+      const key = detailKeyFor(id);
+      const siblingKey = siblingKeyFor(id);
       if (fromList) {
         // A list-fed row shows the pending tags from the mutation itself
         // (below). If the project's detail is cached (its header was open),
         // show them there too, so a header edit made meanwhile builds on them.
-        if (queryClient.getQueryData(key) !== undefined) {
+        const hasKey = queryClient.getQueryData(key) !== undefined;
+        const hasSibling = queryClient.getQueryData(siblingKey) !== undefined;
+        if (hasKey) {
           await queryClient.cancelQueries({ queryKey: key, exact: true });
+        }
+        if (hasSibling) {
+          await queryClient.cancelQueries({
+            queryKey: siblingKey,
+            exact: true,
+          });
+        }
+        if (hasKey || hasSibling) {
           if (countSaves(id) <= 1 || !confirmedByProject.has(id)) {
-            confirmedByProject.set(id, queryClient.getQueryData(key));
+            confirmedByProject.set(
+              id,
+              queryClient.getQueryData(key) ??
+                queryClient.getQueryData(siblingKey),
+            );
           }
-          queryClient.setQueryData(key, (current) =>
-            withProjectTags(current, newTags),
-          );
+          patchCachedTags(key, newTags);
+          patchCachedTags(siblingKey, newTags);
         }
         return {};
       }
@@ -163,6 +200,9 @@ const TagEditor = ({
       // below), so there is a cached response to protect from a refetch.
       if (queryClient.getQueryData(key) !== undefined) {
         await queryClient.cancelQueries({ queryKey: key, exact: true });
+      }
+      if (queryClient.getQueryData(siblingKey) !== undefined) {
+        await queryClient.cancelQueries({ queryKey: siblingKey, exact: true });
       }
       const prev = queryClient.getQueryData(key);
       // The first save of a run snapshots what the server last confirmed: no
@@ -175,6 +215,7 @@ const TagEditor = ({
       queryClient.setQueryData(key, (current) =>
         withProjectTags(current, newTags),
       );
+      patchCachedTags(siblingKey, newTags);
       return { prev };
     },
     onSuccess: async (savedTags, { projectId: id, fromList, base }) => {
@@ -206,11 +247,17 @@ const TagEditor = ({
           predicate: (query) => interrupted.includes(query),
         });
       }
-      const detailKey = projectDetailQueryKey(id);
-      const detailReadInFlight =
-        queryClient.getQueryState(detailKey)?.fetchStatus === "fetching";
-      if (detailReadInFlight) {
-        await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      const detailKey = detailKeyFor(id);
+      const siblingKey = siblingKeyFor(id);
+      for (const candidateKey of [detailKey, siblingKey]) {
+        if (
+          queryClient.getQueryState(candidateKey)?.fetchStatus === "fetching"
+        ) {
+          await queryClient.cancelQueries({
+            queryKey: candidateKey,
+            exact: true,
+          });
+        }
       }
       patchListPages(queryClient, id, savedTags);
       if (confirmedByProject.has(id)) {
@@ -223,9 +270,8 @@ const TagEditor = ({
       // unless a header save queued behind this one is on screen: it was
       // built on these tags and its own result follows.
       if (countSaves(id) <= 1) {
-        queryClient.setQueryData(detailKey, (current) =>
-          withProjectTags(current, savedTags),
-        );
+        patchCachedTags(detailKey, savedTags);
+        patchCachedTags(siblingKey, savedTags);
       }
       setSaved({ base, tags: savedTags });
       if (interrupted.length > 0) {
@@ -243,7 +289,12 @@ const TagEditor = ({
         // A grid save only touched the detail if it was cached (onMutate).
         const restore = confirmedByProject.get(id) ?? context?.prev;
         if (!fromList || restore !== undefined) {
-          queryClient.setQueryData(projectDetailQueryKey(id), restore);
+          const detailKey = detailKeyFor(id);
+          const restoredTags = selectProjectTags(restore);
+          if (!fromList || queryClient.getQueryData(detailKey) !== undefined) {
+            queryClient.setQueryData(detailKey, restore);
+          }
+          patchCachedTags(siblingKeyFor(id), restoredTags);
         }
       }
       enqueueSnackbar("Failed to update tags", { variant: "error" });
@@ -255,8 +306,13 @@ const TagEditor = ({
       if (countSaves(id) > 1) return;
       confirmedByProject.delete(id);
       queryClient.invalidateQueries({
-        queryKey: projectDetailQueryKey(id),
+        queryKey: detailKeyFor(id),
         exact: true,
+      });
+      queryClient.invalidateQueries({
+        queryKey: siblingKeyFor(id),
+        exact: true,
+        refetchType: "none",
       });
       queryClient.invalidateQueries({
         queryKey: ["observe-projects"],
