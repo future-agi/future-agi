@@ -86,6 +86,8 @@ class TokenAnswer:
     # message).
     message: str | None = None
 
+    metadata: dict | None = None
+
     def body(self) -> dict:
         """The response body; the only place the token is in clear."""
         if self.access is None:
@@ -102,6 +104,7 @@ class TokenAnswer:
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
             "credential_version": self.version,
+            "metadata": self.metadata or {},
         }
 
 
@@ -630,6 +633,7 @@ def _served(row, outcome, expires, *, access=None) -> TokenAnswer:
         access=access,
         expires_at=expires,
         version=row.version,
+        metadata=dict(row.oauth_metadata or {}),
     )
 
 

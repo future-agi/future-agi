@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, within } from "src/utils/test-utils";
 import ExperimentDetailSection from "./ExperimentDetailSection";
 import SideBySideViewer from "./SideBySideViewer";
@@ -51,7 +51,15 @@ vi.mock("./hooks/useExperiments", () => {
   };
 });
 
-beforeEach(() => vi.clearAllMocks());
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  vi.clearAllMocks();
+});
+
+afterEach(() => vi.useRealTimers());
 
 const timeFor = (root) =>
   [...root.querySelectorAll("time")].find(

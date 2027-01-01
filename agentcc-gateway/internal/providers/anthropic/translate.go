@@ -205,9 +205,20 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
 	var turn *userTurn // the last message as read for joining, nil until that is needed
+	// MessagesFor leaves the files in tool results out of this form.
+	if req.AsBefore {
+		for _, msg := range req.Messages {
+			if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+				return nil, err
+			}
+		}
+	}
 	messages := models.MessagesFor(models.RouteMessages, req)
 	for i, msg := range messages {
 		if msg.Role == "system" || msg.Role == "developer" {
+			if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+				return nil, err
+			}
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
 				joined := joinTextParts(parts)
@@ -422,7 +433,11 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 			ToolUseID:    common.SanitizeToolID(msg.ToolCallID),
 			CacheControl: msg.BlockMark(0).Control(),
 		}
-		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		blocks, err := translateVisionContent(msg.Content)
+		if err != nil {
+			return anthropicMessage{}, err
+		}
+		blocks = slices.DeleteFunc(blocks, func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
 			blocks = textBlocksPreservingCacheControl(extractTextParts(msg.Content))
 		}
@@ -444,6 +459,9 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 	// Handle assistant messages with tool calls.
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+		if err := rejectOpaqueFileIDs(msg.Content); err != nil {
+			return anthropicMessage{}, err
+		}
 		var blocks []anthropicContentBlock
 
 		// Add text content if present.
@@ -477,7 +495,11 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 	// Standard message: check for vision content first (handles both text + images),
 	// then fall back to text-only, then pass-through.
-	if blocks := translateVisionContent(msg.Content); blocks != nil {
+	blocks, err := translateVisionContent(msg.Content)
+	if err != nil {
+		return anthropicMessage{}, err
+	}
+	if blocks != nil {
 		content, _ := json.Marshal(blocks)
 		am.Content = content
 	} else if parts := extractTextParts(msg.Content); len(parts) > 0 {
@@ -509,10 +531,11 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // A file part whose file_data is an inline data: URI for a PDF or an image maps
 // onto an Anthropic base64 document or image block (see inlineFileBlock), and one
 // with an http(s) file_url onto a document block with that address. Any other
-// file part keeps the file_id handling.
-func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
+// file part keeps the file_id handling: an http(s) address is sent as one, and
+// an id of the caller's OpenAI account, which Anthropic cannot read, is refused.
+func translateVisionContent(content json.RawMessage) ([]anthropicContentBlock, error) {
 	if len(content) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var parts []struct {
@@ -535,7 +558,7 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	// Only process if we find multimodal content parts (image_url, input_audio, or file).
@@ -549,7 +572,7 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 		}
 	}
 	if !hasMultimodal {
-		return nil
+		return nil, nil
 	}
 
 	var blocks []anthropicContentBlock
@@ -596,6 +619,9 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			if p.File.FileID == "" {
 				continue
 			}
+			if models.FileLink(p.File.FileID) == "" { // names no provider: MiniMax gets this form, too
+				return nil, models.ErrBadRequest("unsupported_content", "a file part with an OpenAI file_id cannot be forwarded to this provider; send file_data or file_url instead")
+			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
 			// Pass through as a URL-based source block.
 			blocks = append(blocks, anthropicContentBlock{
@@ -608,7 +634,15 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			})
 		}
 	}
-	return blocks
+	return blocks, nil
+}
+
+// rejectOpaqueFileIDs is the refusal of a file part in content that Anthropic cannot be
+// sent, for a message of which only the text is sent: such a part must not go missing
+// without a word.
+func rejectOpaqueFileIDs(content json.RawMessage) error {
+	_, err := translateVisionContent(content)
+	return err
 }
 
 // inlineFileBlock maps a file part's inline file_data onto an Anthropic base64

@@ -49,7 +49,7 @@ func TestResultsGoOutInTheOrderOfTheirCalls(t *testing.T) {
 			}
 			req.Messages = append(req.Messages, msg)
 		}
-		sent, _ := translateRequest(req)
+		sent, _, _ := translateRequest(req)
 		var got []string
 		for _, content := range sent.Contents {
 			for _, part := range content.Parts {

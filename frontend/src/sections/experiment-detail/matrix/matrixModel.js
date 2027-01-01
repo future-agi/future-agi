@@ -26,6 +26,7 @@ import {
 } from "src/sections/common/format/fmt";
 import { evaluatorLabel } from "src/sections/common/format/evaluatorLabel";
 import { choiceLabel } from "src/sections/common/Metrics/metricFormat";
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
 import { runSpokenName } from "src/sections/common/Runs/runLabel";
 import { VOCAB } from "src/sections/common/vocab";
 import { baselineRoleOf } from "./verdictScope";
@@ -949,27 +950,36 @@ export function bootstrapCi(cells, { resamples = 2000, seed = 1 } = {}) {
 
 /** `Claude Code` · `LangGraph support agent` · `Support Agent v3` · `v3.1`. */
 export function agentShortName(run) {
-  const c = run?.config ?? {};
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
+  const t = r?.target ?? {};
   if (c.harness?.name) return c.harness.name;
   if (c.code) {
     // IT-R3 finalize + L7b absent-sweep: a code run is named by its run name
     // (`LangGraph support agent`, `CrewAI support crew`, as the column and the
     // Summary do), so a verdict reads `#2C LangGraph support agent …`, never
     // the kind (`your … agent`). Only an unnamed run falls back to the kind.
-    if (run?.name) return runSpokenName(run);
+    if (r?.name) return runSpokenName(r);
     const fw = String(c.code.framework ?? "").split(" ")[0];
     return fw ? `your ${fw} agent` : "your code";
   }
-  if (c.agent?.name)
+  const agentName = c.agent?.name ?? t.graph_name;
+  if (agentName)
     return [
-      c.agent.name,
-      String(c.agent.version ?? "").replace(/\s*\(.*\)$/, ""),
+      agentName,
+      String(c.agent?.version ?? t.version_name ?? "").replace(
+        /\s*\(.*\)$/,
+        "",
+      ),
     ]
       .filter(Boolean)
       .join(" ");
-  if (c.prompt?.name)
-    return [c.prompt.name, c.prompt.version].filter(Boolean).join(" ");
-  return run?.name ?? run?.label ?? "this run";
+  const promptName = c.prompt?.name ?? t.prompt_name;
+  if (promptName)
+    return [promptName, c.prompt?.version ?? t.prompt_version_name]
+      .filter(Boolean)
+      .join(" ");
+  return r?.name ?? r?.label ?? "this run";
 }
 
 /** The agent version name of an iteration (`v3.1`), else its short name. */

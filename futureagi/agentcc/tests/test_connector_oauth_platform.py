@@ -11,7 +11,6 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from agentcc import mcp_features
 from agentcc.services import connector_k2, connector_oauth_readiness
 from agentcc.services.connector_catalog_filter import (
-    OAUTH_NOT_BUILT,
     OAUTH_NOT_BUILT_REASON,
     _credential_plan,
     classify_oauth_readiness,
@@ -138,10 +137,10 @@ def test_credential_plan_for_rest_preregistered_dcr_and_api_key(monkeypatch):
         "auth": {"kind": "oauth2"},
     }
     plan = _credential_plan(rest_oauth, app_id="quickbooks")
-    assert plan["reason"] == OAUTH_NOT_BUILT
-    assert plan["oauth_readiness"] == "oauth_not_built"
-    assert plan["served"] is False
-    assert plan["api_key_only"] is False
+    assert plan["reason"] is None
+    assert plan["oauth_readiness"] == "ready"
+    assert plan["served"] is True
+    assert plan.get("api_key_only", False) is False
 
     prereg = {
         "id": "remote",
@@ -207,13 +206,22 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
                 readiness = classify_oauth_readiness(prov)
                 if is_rest_provider(prov):
                     rest_oauth_count += 1
-                    assert readiness == "oauth_not_built", (
-                        f"REST OAuth2 provider {app[id]}/{prov.get(id)} must never be {readiness}"
-                    )
+                    if (
+                        connector_k2.DECLARED_PILOTS.get(app["id"])
+                        == prov.get("id")
+                        == connector_k2.PROVIDER_ID
+                    ):
+                        assert readiness == "own_app_required", (
+                            f"declared REST OAuth pilot {app['id']}/{prov.get('id')} must be own_app_required, got {readiness}"
+                        )
+                    else:
+                        assert readiness == "oauth_not_built", (
+                            f"REST OAuth2 provider {app['id']}/{prov.get('id')} must never be {readiness}"
+                        )
                 elif connector_oauth_readiness.requires_preregistered_client(prov):
                     prereg_only_count += 1
                     assert readiness == "own_app_required", (
-                        f"Unregistered preregistered provider {app[id]}/{prov.get(id)} must be own_app_required, got {readiness}"
+                        f"Unregistered preregistered provider {app['id']}/{prov.get('id')} must be own_app_required, got {readiness}"
                     )
 
     assert rest_oauth_count >= 28
@@ -283,14 +291,12 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
             for provider in dcr_disabled["providers"]
         )
 
-    # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
+    # Declared REST OAuth pilots remain usable for BYO org OAuth without a platform client.
     quickbooks = by_id["quickbooks"]
-    assert quickbooks["status"] == "coming_soon"
+    assert quickbooks.get("status") != "coming_soon"
     assert quickbooks["auth_mode"] == "oauth"
-    assert quickbooks["oauth_readiness"] == "oauth_not_built"
-    assert quickbooks["unavailable_reason"] == OAUTH_NOT_BUILT_REASON
-    assert quickbooks.get("api_key_only") is False
-    assert quickbooks.get("auth_label") == "Not available yet"
+    assert quickbooks["oauth_readiness"] == "own_app_required"
+    assert quickbooks.get("api_key_only", False) is False
 
     oauth_filtered = search_and_paginate_catalog(apps, auth_mode="oauth", limit=200)
     assert oauth_filtered["count"] > 0
@@ -454,6 +460,52 @@ def test_the_gateways_own_switches_are_read_from_its_config():
     assert "mcp_features_off" not in probe_gateway_runtime_capabilities(client)
 
 
+def test_lane_k_declared_rest_oauth_pilots_are_byo_ready_and_platform_one_click(
+    monkeypatch,
+):
+    _clear_platform_oauth_env(monkeypatch)
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    apps = ("outreach", "quickbooks", "reddit", "salesloft", "zoho-crm", "zoho-desk")
+    for app_id in apps:
+        app = by_id[app_id]
+        assert app.get("status") != "coming_soon", app_id
+        provider = next(p for p in app["providers"] if p["id"] == "futureagi-rest")
+        assert classify_oauth_readiness(provider) == "own_app_required", app_id
+        assert provider["auth"]["oauth2"]["clientSources"] == ["org", "platform"]
+        if app_id == "zoho-desk":
+            from agentcc.services import connector_k2
+
+            pilot = connector_k2.pilot({}, provider=provider)
+            assert pilot is not None
+            assert (
+                dict(pilot.authorize_params)["scope"]
+                == "Desk.tickets.ALL,Desk.contacts.READ"
+            )
+
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090"
+    )
+    for app_id in apps:
+        monkeypatch.setenv(
+            "AGENTCC_CONNECTOR_CLIENT_" + app_id.upper().replace("-", "_") + "_ID",
+            app_id + "-platform-id",
+        )
+        monkeypatch.setenv(
+            "AGENTCC_CONNECTOR_CLIENT_" + app_id.upper().replace("-", "_") + "_SECRET",
+            app_id + "-platform-secret",
+        )
+    refreshed = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in refreshed["enriched_apps"]}
+    for app_id in apps:
+        app = by_id[app_id]
+        assert app["one_click"] is True, app_id
+        assert app["one_click_mode"] == "oauth_platform", app_id
+        provider = next(p for p in app["providers"] if p["id"] == "futureagi-rest")
+        assert provider["connect"]["one_click_ready"] is True, app_id
+        assert classify_oauth_readiness(provider) == "ready", app_id
+
+
 def test_flagship_platform_oauth_readiness_with_and_without_clients(monkeypatch):
     _clear_platform_oauth_env(monkeypatch)
     bundle = _load_catalog_bundle()
@@ -504,3 +556,40 @@ def test_flagship_pilot_records_keep_platform_admission_and_pkce_contract(monkey
         )
         assert connector_k2.pilot({}, provider=provider).pkce is pkce
         assert connector_k2.gateway_admits(provider)
+
+
+def test_pilot_provider_rejects_non_string_app_values_without_type_error(monkeypatch):
+    declared_providers = set(connector_k2.DECLARED_PILOTS.values())
+    providers = sorted(declared_providers | {connector_k2.PROVIDER_ID})
+    for bad_app in (None, [], {}, 123):
+        for provider_id in (*providers, None):
+            record = {"app": bad_app, "id": provider_id}
+            monkeypatch.setattr(
+                connector_k2.connector_catalog,
+                "provider_record",
+                lambda _entry, r=record: r,
+            )
+            assert connector_k2.pilot_provider({"catalog_ref": "bad/ref"}) is False
+
+
+def test_pilot_provider_accepts_pilot_groups_and_declared_pilots(monkeypatch):
+    cases: list[tuple[str, str | None, bool]] = [
+        ("gmail", connector_k2.PROVIDER_ID, True),
+        ("youtube", connector_k2.PROVIDER_ID, True),
+        ("discord", "oauth", True),
+        ("linkedin", connector_k2.PROVIDER_ID, True),
+        ("spotify", connector_k2.PROVIDER_ID, True),
+        ("discord", connector_k2.PROVIDER_ID, False),
+        ("unknown-app", connector_k2.PROVIDER_ID, False),
+        ("unknown-app", "oauth", False),
+        ("discord", None, False),
+        ("gmail", None, False),
+    ]
+    for app_id, provider_id, expected in cases:
+        record = {"app": app_id, "id": provider_id}
+        monkeypatch.setattr(
+            connector_k2.connector_catalog,
+            "provider_record",
+            lambda _entry, r=record: r,
+        )
+        assert connector_k2.pilot_provider({"catalog_ref": "test/ref"}) is expected

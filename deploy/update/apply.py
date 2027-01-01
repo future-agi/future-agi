@@ -1109,6 +1109,8 @@ class Updater:
             command: Sequence[str] = (
                 "exec",
                 "-T",
+                "--user",
+                "10001",
                 "-w",
                 "/app/backend",
                 "app",
@@ -2865,8 +2867,20 @@ class Updater:
         from .install import DISTRIBUTED_ONLY_SERVICES, STANDALONE_ONLY_SERVICES
         service = (STANDALONE_ONLY_SERVICES[0] if self.installation.mode == "standalone"
                    else DISTRIBUTED_ONLY_SERVICES[0])
-        words = ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator", service,
-                 "python", "manage.py", "harness_versions_backfill", "--auto"]
+        words = ["exec", "-T"]
+        if self.installation.mode == "standalone":
+            words.extend(("--user", "10001"))
+        words.extend((
+            "-e",
+            "SERVICE_TYPE=bootstrap",
+            "-e",
+            "STARTUP_DB_MUTATION_MODE=operator",
+            service,
+            "python",
+            "manage.py",
+            "harness_versions_backfill",
+            "--auto",
+        ))
         compose = self.installation.compose_hint()
         again = f"Run it again with: {compose} {' '.join(words)}"
         try:

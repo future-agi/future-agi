@@ -26,7 +26,9 @@ from agentcc.models.mcp_upstream_oauth import (
 )
 from agentcc.services import gateway_client, mcp_safe_fetch
 from agentcc.services import mcp_upstream_oauth as connect
+from agentcc.services import mcp_upstream_tokens as upstream_tokens
 from agentcc.services.credential_manager import decrypt_token
+from agentcc.services.mcp_shared_oauth import _is_intuit_issuer
 from agentcc.tests.mcp_upstream_oauth_helpers import (
     ADMIN_TOKEN,
     CALLBACK,
@@ -112,6 +114,49 @@ def _connect(client, vendor, browser=None, *, iss=ISSUER):
 
 def _query(url):
     return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+
+
+def test_quickbooks_realm_id_callback_metadata_is_stored(
+    auth_client, vendor, config, user, purges, monkeypatch
+):
+    # Make discovery and the callback use a real Intuit authorization-server host.
+    import agentcc.tests.mcp_upstream_oauth_helpers as helpers
+
+    monkeypatch.setattr(helpers, "ISSUER", "https://appcenter.intuit.com")
+    vendor.issuer = helpers.ISSUER
+    url, name, cookie = _started(auth_client)
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    code, state = vendor.authorize(url)
+    response = _callback(
+        browser,
+        code=code,
+        state=state,
+        iss="https://appcenter.intuit.com",
+        realmId="123456789",
+    )
+    assert response.status_code == 200, response.content
+    credential = _user_rows(config.organization, user).first()
+    assert credential is not None
+    assert credential.oauth_metadata == {"realmId": "123456789"}
+    served = upstream_tokens._served(credential, "ok", credential.token_expires_at)
+    assert served.metadata == {"realmId": "123456789"}
+
+    # A lookalike issuer is rejected before callback metadata can be captured.
+    url, name, cookie = _started(auth_client)
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    code, state = vendor.authorize(url)
+    evil = _callback(
+        browser,
+        code=code,
+        state=state,
+        iss="https://intuit.com.evil.example",
+        realmId="987654321",
+    )
+    assert evil.status_code == 400, evil.content
+    credential.refresh_from_db()
+    assert credential.oauth_metadata == {"realmId": "123456789"}
 
 
 def _user_rows(org, user):
@@ -654,3 +699,62 @@ def test_shared_mode_vendor_server_error_returns_denied(
     assert not AgentccMCPCredential.objects.filter(
         organization=organization, server_id=SERVER_ID, scope="shared"
     ).exists()
+
+
+@pytest.mark.parametrize(
+    ("issuer", "expected"),
+    [
+        ("", False),
+        ("not-a-url", False),
+        ("http://", False),
+        ("https://[invalid", False),
+        ("https://intuit.com", True),
+        ("https://INTUIT.COM", True),
+        ("https://oauth.platform.intuit.com", True),
+        ("https://appcenter.intuit.com/connect", True),
+        ("https://evilintuit.com", False),
+        ("https://intuit.com.evil.example", False),
+    ],
+)
+def test_is_intuit_issuer_handles_missing_and_valid_hosts(issuer, expected):
+    assert _is_intuit_issuer(issuer) is expected
+
+
+def test_token_answer_metadata_defaults_to_none_and_serializes():
+    expires = timezone.now() + timedelta(minutes=10)
+
+    refusal = upstream_tokens.TokenAnswer("needs_reauth", SERVER_ID)
+    assert refusal.metadata is None
+    assert "metadata" not in refusal.body()
+
+    default_ok = upstream_tokens.TokenAnswer(
+        outcome="ok",
+        server_id=SERVER_ID,
+        access=connect.Sealed("tok-default"),
+        expires_at=expires,
+        version=1,
+    )
+    assert default_ok.metadata is None
+    assert default_ok.body()["metadata"] == {}
+
+    explicit_none = upstream_tokens.TokenAnswer(
+        outcome="ok",
+        server_id=SERVER_ID,
+        access=connect.Sealed("tok-none"),
+        expires_at=expires,
+        version=2,
+        metadata=None,
+    )
+    assert explicit_none.metadata is None
+    assert explicit_none.body()["metadata"] == {}
+
+    with_metadata = upstream_tokens.TokenAnswer(
+        outcome="ok",
+        server_id=SERVER_ID,
+        access=connect.Sealed("tok-meta"),
+        expires_at=expires,
+        version=3,
+        metadata={"realmId": "123456789"},
+    )
+    assert with_metadata.metadata == {"realmId": "123456789"}
+    assert with_metadata.body()["metadata"] == {"realmId": "123456789"}

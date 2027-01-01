@@ -180,7 +180,7 @@ export default function AlertsView({ isMainPage = false }) {
     return () => {
       setHasData(true);
     };
-  }, [initializeWithObserveId, observeId, selectedProject, setHasData]);
+  }, [initializeWithObserveId, observeId, setHasData]);
 
   const effectiveMainPage = isMainPage || mainPage;
   const canCreateAlerts = useCanCreateAlerts();

@@ -509,7 +509,10 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore(ctx)
 
-	gr, model := translateRequest(req)
+	gr, model, err := translateRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	fitThinking(gr, model, p.vertexAI)
 	logToolPolicyDrops(req)
 
@@ -708,7 +711,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore(ctx)
 
-		gr, model := translateRequest(req)
+		gr, model, err := translateRequest(req)
+		if err != nil {
+			errs <- err
+			return
+		}
 		fitThinking(gr, model, p.vertexAI)
 		logToolPolicyDrops(req)
 

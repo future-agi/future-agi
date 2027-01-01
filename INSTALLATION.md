@@ -156,7 +156,7 @@ If you skipped the prompt at install time, create the account from the command
 line. The service is `app` in Standalone and `backend` in Distributed:
 
 ```bash
-docker compose exec app python manage.py create_user       # Standalone
+docker compose exec --user 10001 app python manage.py create_user       # Standalone
 docker compose exec backend python manage.py create_user   # Distributed
 ```
 
@@ -166,7 +166,7 @@ instead of putting it on the command line, where every process in the
 container (in Standalone, code evals too) can read it:
 
 ```bash
-printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_user \
+printf '%s\n' "$PASSWORD" | docker compose exec --user 10001 -T app python manage.py create_user \
   --email you@example.com \
   --name "Your Name"
 ```
@@ -183,25 +183,25 @@ and `omega_rollout` (records rollout audit entries) instead (no direct SQL neede
 
 ```bash
 # 1. Create an active superuser approver and a rollout operator account:
-printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
+printf '%s\n' "$APPROVER_PASS" | docker compose exec --user 10001 -T app python manage.py create_user \
   --email approver@example.com --name "Approver" --superuser
-printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
+printf '%s\n' "$OPERATOR_PASS" | docker compose exec --user 10001 -T app python manage.py create_user \
   --email operator@example.com --name "Operator"
 
 # 2. Grant rollout-operator permission (names an approving superuser via --by != --email; recorded as supplied, not independently verified):
-docker compose exec -T app python manage.py omega_rollout grant-operator \
+docker compose exec --user 10001 -T app python manage.py omega_rollout grant-operator \
   --email operator@example.com --by approver@example.com --reason "initial rollout operator"
 
 # 3. Inspect rollout state or change admission:
-docker compose exec -T app python manage.py omega_rollout status
-docker compose exec -T app python manage.py omega_rollout allow all \
+docker compose exec --user 10001 -T app python manage.py omega_rollout status
+docker compose exec --user 10001 -T app python manage.py omega_rollout allow all \
   --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
 ```
 
 If you need a break-glass self-hosted recovery shell under `ENV_TYPE=production` (never allowed on Cloud and never configured on running app/worker services):
 
 ```bash
-docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell
+docker compose exec --user 10001 -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell
 ```
 
 > **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
@@ -215,7 +215,7 @@ Without email, "Forgot password" answers with the command an administrator
 runs to set a new password:
 
 ```bash
-docker compose exec app python manage.py reset_password --email you@example.com       # Standalone
+docker compose exec --user 10001 app python manage.py reset_password --email you@example.com       # Standalone
 docker compose exec backend python manage.py reset_password --email you@example.com   # Distributed
 kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- \
   python manage.py reset_password --email you@example.com                             # Helm
@@ -225,7 +225,7 @@ You are asked for the new password. To supply it non-interactively, pipe it
 in as for `create_user`:
 
 ```bash
-printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py reset_password --email you@example.com
+printf '%s\n' "$PASSWORD" | docker compose exec --user 10001 -T app python manage.py reset_password --email you@example.com
 ```
 
 Any session already signed in as that account is signed out.
@@ -943,7 +943,7 @@ them only after you registered the public half. Until then such a chat answers
    Standalone and `backend` on Distributed:
 
    ```bash
-   docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+   docker compose exec --user 10001 -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
      -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
      --add --deployment selfhost-1 --kid run-key-1 --operator you@example.com \
      --public-key="$(cat key.pub.pem)"
@@ -955,7 +955,7 @@ them only after you registered the public half. Until then such a chat answers
 3. List the keys. This changes nothing and needs no extra settings:
 
    ```bash
-   docker compose exec -T app python manage.py agentcc_console_run_signer_keys
+   docker compose exec --user 10001 -T app python manage.py agentcc_console_run_signer_keys
    ```
 
 4. Set all five settings on Omega EE and restart it. When the key path or the key
@@ -996,7 +996,7 @@ be active for a deployment) and a new key id, switch Omega EE over, then revoke
 the old one. The id of a revoked key cannot be used again:
 
 ```bash
-docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+docker compose exec --user 10001 -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
   -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
   --revoke --kid run-key-1 --operator you@example.com
 ```
@@ -1196,7 +1196,7 @@ To turn it on:
    product (Settings > Security). The compose setups also set
    `ADMIN_REQUIRE_2FA=true`, so the admin asks for a code from that app after
    the password and refuses staff without one.
-   `docker compose exec app python manage.py admin_staff_without_authenticator`
+   `docker compose exec --user 10001 app python manage.py admin_staff_without_authenticator`
    (Distributed: `backend` instead of `app`) lists the staff accounts that
    have none.
 2. Set `ADMIN_ENABLED=true` in `.env` and run `docker compose up -d`.
@@ -1438,11 +1438,11 @@ organization can create a sandbox only when both of these are on:
    for Distributed), and a superuser makes someone an operator first:
 
    ```bash
-   docker compose exec app python manage.py omega_rollout grant-operator \
+   docker compose exec --user 10001 app python manage.py omega_rollout grant-operator \
      --email <operator@example.com> --by <superuser@example.com> --reason "<why>"
-   docker compose exec app python manage.py omega_rollout resolve-org \
+   docker compose exec --user 10001 app python manage.py omega_rollout resolve-org \
      --email <owner@example.com>
-   docker compose exec app python manage.py omega_rollout allow sandboxes \
+   docker compose exec --user 10001 app python manage.py omega_rollout allow sandboxes \
      --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "<why>"
    ```
 
@@ -2456,7 +2456,7 @@ release, encrypt them:
 # Distributed
 docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py encrypt_agent_api_keys
 # Standalone: with the key the app keeps on its data volume when .env sets none
-docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_agent_api_keys'
+docker compose exec --user 10001 -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_agent_api_keys'
 ```
 
 Add `--dry-run` to only count the plaintext keys. The command is safe to run

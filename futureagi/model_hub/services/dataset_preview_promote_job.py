@@ -49,7 +49,10 @@ from model_hub.services.experiment_run_writes import (
     record_run_item_result,
     transition_run,
 )
-from model_hub.utils.composite_execution import execute_composite_children_sync
+from model_hub.utils.composite_execution import (
+    execute_composite_children_sync,
+    incomplete_composite_reason,
+)
 from tfc.routers import force_primary
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.error_codes import get_error_message
@@ -190,6 +193,13 @@ class CompositeRowEvaluator:
                 **self._pair,
                 "status": "error",
                 "explanation": storable_text(message),
+            }, {}
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            return {
+                **self._pair,
+                "status": "error",
+                "explanation": storable_text(incomplete)[:16384],
             }, {}
         ref = {
             **self._pair,

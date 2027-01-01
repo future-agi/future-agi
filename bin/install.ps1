@@ -360,7 +360,7 @@ function Show-TelemetryNotice {
   } else {
     if ($script:TelemetryRenderState -eq 'unknown') {
       Warn "Telemetry: could not read the configuration Docker Compose will use ($cause), so the installer cannot confirm it is off."
-      Say "  Check it once the stack runs: $DcText exec $AppService printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
+      Say "  Check it once the stack runs: $DcText exec ${AppExecUserText}$AppService printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
       Say "  Telemetry is opt-in. If it is on in your configuration:"
     }
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
@@ -648,6 +648,9 @@ if ($IsDistributed) {
     Ok "Mode: Standalone (docker-compose.yml) -- pass -Distributed for one container per service"
   }
 }
+$AppExecUserArgs = @()
+if ($AppService -eq 'app') { $AppExecUserArgs = @('--user', '10001') }
+$AppExecUserText = if ($AppService -eq 'app') { '--user 10001 ' } else { '' }
 if ($shellComposeFile) {
   Ok "Compose uses COMPOSE_FILE=$shellComposeFile from your shell, which selects the same stack"
 }
@@ -944,7 +947,8 @@ function Read-Plain {
 if (-not $SkipUserCreation -and -not $NonInteractive) {
   Step "Create your first account"
   Say "  Press Enter on email to skip and create the user later via:"
-  Say "    $DcText exec $AppService python manage.py create_user"
+  $manageExecUser = if ($AppService -eq 'app') { '--user 10001 ' } else { '' }
+  Say "    $DcText exec ${manageExecUser}$AppService python manage.py create_user"
   Say ""
 
   while ($true) {
@@ -1347,10 +1351,10 @@ function Update-MigrationsTotal {
   # Continue, so the container's stderr is dropped rather than fatal.
   try {
     $script:migrationsTotalJob = Start-Job -ScriptBlock {
-      param($Dir, $Cmd, $CmdArgs, $Service, $Code)
+      param($Dir, $Cmd, $CmdArgs, $Service, $Code, $ExecUserArgs)
       Set-Location -LiteralPath $Dir
-      & $Cmd @CmdArgs exec -T $Service python -c $Code 2>$null | Select-Object -Last 1
-    } -ArgumentList (Get-Location).ProviderPath, $DcCmd, $DcArgs, $AppService, $migrationPlanCode
+      & $Cmd @CmdArgs exec -T @ExecUserArgs $Service python -c $Code 2>$null | Select-Object -Last 1
+    } -ArgumentList (Get-Location).ProviderPath, $DcCmd, $DcArgs, $AppService, $migrationPlanCode, (,$AppExecUserArgs)
   } catch {
     $script:migrationsTotalJob = $null
   }
@@ -1568,7 +1572,7 @@ if ($TelemetryRenderState -ne 'on') {
 # and counts of its last result line are printed. A failure warns and the
 # install goes on: the stack stays up, and the command can be run again.
 Step "Backfilling harness versions"
-$backfillRerun = "$DcText exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto"
+$backfillRerun = "$DcText exec -T ${AppExecUserText}-e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto"
 $backfillOut = @()
 $backfillRc = 0
 $backfillLine = ''
@@ -1580,7 +1584,7 @@ $backfillProcessed = ''
 $savedPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
-  $backfillOut = @(& $DcCmd @DcArgs exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto 2>$null)
+  $backfillOut = @(& $DcCmd @DcArgs exec -T @AppExecUserArgs -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto 2>$null)
   $backfillRc = $LASTEXITCODE
 } finally {
   $ErrorActionPreference = $savedPreference
@@ -1628,7 +1632,7 @@ if ($UserEmail) {
   $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   $ErrorActionPreference = 'Continue'
   try {
-    $cuOut = $UserPass | & $DcCmd @DcArgs exec -T -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=$telemetryTimeout" $AppService python manage.py create_user `
+    $cuOut = $UserPass | & $DcCmd @DcArgs exec -T @AppExecUserArgs -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=$telemetryTimeout" $AppService python manage.py create_user `
       --email $UserEmail --name $UserName 2>&1
     $cuRc = $LASTEXITCODE
   } finally {

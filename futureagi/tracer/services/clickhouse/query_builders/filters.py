@@ -1020,6 +1020,119 @@ def parse_boolean_meta_filter(
         raise _unsupported_filter_shape(str(exc)) from exc
 
 
+TRACE_ERROR_STATUS_PREDICATE = "upperUTF8(toString(ifNull(status, ''))) = 'ERROR'"
+NATIVE_TRACE_STATUS_COL_TYPES = frozenset(
+    {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
+)
+TRACE_ERROR_STATUS_VALUES: tuple[str, ...] = ("ERROR", "Error", "error")
+TRACE_ERROR_STATUS_IN_SQL = "status IN ('ERROR', 'Error', 'error')"
+
+
+def is_native_trace_status_filter(item: Any) -> bool:
+    """Return whether ``item`` targets native trace ``status`` (not an attribute)."""
+    if not isinstance(item, dict):
+        return False
+    column_id = str(item.get("column_id") or item.get("columnId") or "").strip()
+    if column_id != "status":
+        return False
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    if not isinstance(config, dict):
+        return False
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    return col_type in NATIVE_TRACE_STATUS_COL_TYPES
+
+
+def selective_error_status_case_variants(
+    values: list[str] | tuple[str, ...],
+) -> tuple[str, ...]:
+    """Return exact case variants for ``idx_status`` set-index lookups."""
+    variants: set[str] = set()
+    for value in values:
+        normalized = str(value).strip().upper()
+        if normalized:
+            variants.update((normalized, normalized.lower(), normalized.title()))
+    return tuple(sorted(variants))
+
+
+def trace_status_filter_matches_only_error(
+    filter_op: str | None,
+    filter_value: Any,
+) -> bool:
+    """Return whether a trace status filter matches exclusively effective ``ERROR``."""
+    op = normalize_filter_op(filter_op)
+    if op not in ("equals", "in"):
+        return False
+    values = (
+        list(filter_value)
+        if isinstance(filter_value, (list, tuple))
+        else ([] if filter_value is None else [filter_value])
+    )
+    if not values or any(v is None for v in values):
+        return False
+    return all(str(v).strip().upper() == "ERROR" for v in values)
+
+
+def trace_status_filter_matches_error(
+    filter_op: str | None,
+    filter_value: Any,
+) -> bool:
+    """Return whether a trace status filter matches effective status ``ERROR``.
+
+    Effective trace status is ``ERROR`` when any live span in the trace has
+    ``ERROR`` status, and otherwise the canonical root span's status.
+    """
+    op = normalize_filter_op(filter_op)
+    if op is None:
+        return False
+    if op == "is_null":
+        return False
+    if op == "is_not_null":
+        return True
+    if op in ("equals", "not_equals"):
+        if filter_value is None:
+            return False
+        matched = str(filter_value).lower() == "error"
+        return matched if op == "equals" else not matched
+    if op in ("in", "not_in"):
+        values = (
+            list(filter_value)
+            if isinstance(filter_value, (list, tuple))
+            else ([] if filter_value is None else [filter_value])
+        )
+        if not values:
+            return op == "not_in"
+        matched = any(v is not None and str(v).lower() == "error" for v in values)
+        return matched if op == "in" else not matched
+    if op in ("contains", "not_contains"):
+        if filter_value is None:
+            return False
+        matched = str(filter_value).lower() in "error"
+        return matched if op == "contains" else not matched
+    if op == "starts_with":
+        return filter_value is not None and "error".startswith(
+            str(filter_value).lower()
+        )
+    if op == "ends_with":
+        return filter_value is not None and "error".endswith(str(filter_value).lower())
+    if op == "greater_than":
+        return filter_value is not None and "ERROR" > str(filter_value)
+    if op == "greater_than_or_equal":
+        return filter_value is not None and "ERROR" >= str(filter_value)
+    if op == "less_than":
+        return filter_value is not None and "ERROR" < str(filter_value)
+    if op == "less_than_or_equal":
+        return filter_value is not None and "ERROR" <= str(filter_value)
+    if (
+        op in ("between", "not_between")
+        and isinstance(filter_value, (list, tuple))
+        and len(filter_value) == 2
+    ):
+        low, high = str(filter_value[0]), str(filter_value[1])
+        matched = low <= "ERROR" <= high
+        return matched if op == "between" else not matched
+    return False
+
+
 def build_literal_text_predicate(
     expression: str,
     param: str,
@@ -1537,7 +1650,9 @@ class ClickHouseFilterBuilder:
         "latency_ms",
         "avg_latency",
         "name",  # trace name = root span name; restrict to root spans to avoid child-span false positives
-        "status",  # trace status = root span status; restrict to root spans so OK does not match ERROR traces via OK children
+        # Effective trace status: any live ERROR span promotes trace status to
+        # ERROR; otherwise the canonical root span status applies.
+        "status",
     }
 
     # System metric column mappings (frontend name -> ClickHouse column)
@@ -2121,6 +2236,16 @@ class ClickHouseFilterBuilder:
         if not self.span_date_scope:
             return ""
         return " AND created_at >= %(start_date)s - INTERVAL 1 DAY"
+
+    def _live_error_date_filter(self) -> str:
+        """Hour-floored lower bound for live-error span lookups with no end cap.
+
+        Matches the trace-list and trace-graph contract so child ``ERROR`` spans
+        arriving after ``end_date`` are included while flooring to whole hours.
+        """
+        if not self.span_date_scope:
+            return ""
+        return " AND created_at >= toStartOfHour(%(start_date)s - INTERVAL 1 DAY)"
 
     def _score_date_filter(self, alias: str = "s") -> str:
         """Return a lower-bound ``created_at`` filter for ``model_hub_score``.
@@ -4277,6 +4402,14 @@ class ClickHouseFilterBuilder:
             # Guard with isNotNull so ClickHouse nullable NOT IN skips absent attrs.
             inner = f"isNotNull({expr}) AND ({value_predicate})"
         elif col_id in self.SYSTEM_METRIC_MAP:
+            if col_id == "status":
+                normalized_status_op = normalize_filter_op(filter_op)
+                if (
+                    normalized_status_op in ("in", "not_in")
+                    and isinstance(filter_value, (list, tuple))
+                    and not filter_value
+                ):
+                    return "1 = 1" if normalized_status_op == "not_in" else "0 = 1"
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR
                 if col_id == "trace_name" and self.use_display_trace_name
@@ -4317,7 +4450,10 @@ class ClickHouseFilterBuilder:
                 and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
             )
         )
-        if is_root_only and self.root_row_metrics:
+        is_effective_trace_status = col_id == "status"
+        if is_effective_trace_status and inner in ("0 = 1", "1 = 1"):
+            return inner
+        if is_root_only and self.root_row_metrics and not is_effective_trace_status:
             return inner
 
         # TODO: make sure parent_span_id is not empty string in the data and remove the `OR parent_span_id = ''` check
@@ -4335,6 +4471,69 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
+        # Multi-project queries can contain the same trace_id in more than one
+        # project; correlate membership on (project_id, trace_id) so each
+        # project's spans only match traces in that same project.
+        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
+        lhs = f"({identity})" if self._org_scoped else identity
+        if is_effective_trace_status:
+            if self.root_row_metrics:
+                root_condition = inner
+            elif self.span_version_scope:
+                root_condition = self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    inner,
+                    is_root_only=True,
+                )
+            else:
+                root_condition = (
+                    f"{lhs} IN ("
+                    f"SELECT {identity} FROM {self.table} "
+                    f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                    f"{self._span_membership_date_filter()}"
+                    f" {candidate_filter} "
+                    f"{root_clause}"
+                    f"AND {inner})"
+                )
+            matches_error = trace_status_filter_matches_error(filter_op, filter_value)
+            live_error_date_filter = self._live_error_date_filter()
+            if self.span_version_scope:
+                error_condition = self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    TRACE_ERROR_STATUS_PREDICATE,
+                    is_root_only=False,
+                    negate=not matches_error,
+                    candidate_id_status_sql=TRACE_ERROR_STATUS_IN_SQL,
+                    date_filter=live_error_date_filter,
+                )
+            else:
+                membership_op = "IN" if matches_error else "NOT IN"
+                error_condition = (
+                    f"{lhs} {membership_op} ("
+                    f"SELECT DISTINCT {identity} FROM ("
+                    "SELECT project_id, trace_id, id, start_time, "
+                    "argMax(_peerdb_is_deleted, _peerdb_version) "
+                    "AS latest_is_deleted, "
+                    f"argMax(ifNull(toUInt8({TRACE_ERROR_STATUS_PREDICATE}), 0), "
+                    "_peerdb_version) AS latest_error_match "
+                    f"FROM {self.table} "
+                    f"WHERE {project_pred}"
+                    f"{live_error_date_filter}"
+                    f"{candidate_filter} "
+                    "AND id IN ("
+                    f"SELECT id FROM {self.table} "
+                    f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                    f"{live_error_date_filter}"
+                    f"{candidate_filter} "
+                    f"AND {TRACE_ERROR_STATUS_IN_SQL} "
+                    "GROUP BY id) "
+                    "GROUP BY project_id, trace_id, id, start_time"
+                    ") WHERE latest_is_deleted = 0 AND latest_error_match = 1)"
+                )
+            combinator = "OR" if matches_error else "AND"
+            return f"({root_condition} {combinator} {error_condition})"
         if self.span_version_scope:
             return self._version_scoped_latest_span_subquery(
                 project_pred,
@@ -4342,11 +4541,6 @@ class ClickHouseFilterBuilder:
                 inner,
                 is_root_only=is_root_only,
             )
-        # Multi-project queries can contain the same trace_id in more than one
-        # project; correlate membership on (project_id, trace_id) so each
-        # project's spans only match traces in that same project.
-        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
-        lhs = f"({identity})" if self._org_scoped else identity
         return (
             f"{lhs} IN ("
             f"SELECT {identity} FROM {self.table} "
@@ -4364,6 +4558,9 @@ class ClickHouseFilterBuilder:
         inner: str,
         *,
         is_root_only: bool = False,
+        negate: bool = False,
+        candidate_id_status_sql: str = "",
+        date_filter: str | None = None,
     ) -> str:
         """Match traces via each span's latest version in the project version."""
         root_pred = (
@@ -4371,6 +4568,23 @@ class ClickHouseFilterBuilder:
             if is_root_only
             else ""
         )
+        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
+        lhs = f"({identity})" if self._org_scoped else identity
+        membership_op = "NOT IN" if negate else "IN"
+        scoped_date_filter = (
+            self._span_membership_date_filter() if date_filter is None else date_filter
+        )
+        candidate_id_pred = ""
+        if candidate_id_status_sql:
+            candidate_id_pred = (
+                " AND id IN ("
+                f"SELECT id FROM {self.table} "
+                f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                f"{scoped_date_filter}"
+                f"{candidate_filter} "
+                f"AND {candidate_id_status_sql} "
+                "GROUP BY id)"
+            )
         # Replay every complete span identity before filtering tombstones,
         # project_version_id, or the predicate; otherwise a superseded or
         # deleted span version would resurrect a trace match. Wrapping
@@ -4378,8 +4592,8 @@ class ClickHouseFilterBuilder:
         # skipping NULL on a newer version, and ifNull(..., 0) keeps the
         # match flag non-nullable UInt8.
         return (
-            f"trace_id IN ("
-            f"SELECT trace_id FROM ("
+            f"{lhs} {membership_op} ("
+            f"SELECT {identity} FROM ("
             f"SELECT project_id, trace_id, id, start_time, "
             f"argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted, "
             f"argMax(tuple(project_version_id), _peerdb_version).1 "
@@ -4388,8 +4602,8 @@ class ClickHouseFilterBuilder:
             f"AS latest_match "
             f"FROM {self.table} "
             f"WHERE {project_pred}"
-            f"{self._span_membership_date_filter()}"
-            f"{candidate_filter} "
+            f"{scoped_date_filter}"
+            f"{candidate_filter}{candidate_id_pred} "
             f"GROUP BY project_id, trace_id, id, start_time"
             f") WHERE latest_is_deleted = 0 "
             f"AND latest_project_version_id = %(project_version_id)s "

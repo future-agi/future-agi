@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 
-// The Issues grid refreshes its loaded 10-row blocks every 10s. The refresh
+// The Issues grid refreshes its first 10-row block every 10s. The refresh
 // must read rows from `result.logs.results` (the shape the details endpoint
 // returns) and ask for the same page size the grid caches, or the server's
-// default page size slices the wrong rows for each block.
+// default page size slices the wrong rows for the block.
 
 const DETAILS_URL = "/monitors/alert-1/details/";
 
@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => {
   const api = {
     getCacheBlockState: () => ({ 0: {}, 1: {} }),
     getColumnState: () => [],
+    getDisplayedRowCount: () => 1,
+    getRowNode: (id) => (id === "log-1" ? { id } : undefined),
     applyServerSideTransaction: vi.fn(),
     deselectAll: vi.fn(),
   };
@@ -105,7 +107,7 @@ afterEach(() => {
 });
 
 describe("Alert Issues grid auto-refresh", () => {
-  it("updates loaded rows from logs.results and requests 10-row pages", async () => {
+  it("updates loaded rows from logs.results and requests one 10-row page", async () => {
     render(<Issues />);
 
     await act(async () => {
@@ -116,8 +118,8 @@ describe("Alert Issues grid auto-refresh", () => {
       axios.get.mock.calls.filter(([url]) => url === DETAILS_URL);
 
     await vi.waitFor(() => {
-      expect(refreshCalls()).toHaveLength(2);
-      expect(mocks.api.applyServerSideTransaction).toHaveBeenCalledTimes(2);
+      expect(refreshCalls()).toHaveLength(1);
+      expect(mocks.api.applyServerSideTransaction).toHaveBeenCalledTimes(1);
     });
 
     expect(mocks.api.applyServerSideTransaction).toHaveBeenCalledWith({
@@ -125,7 +127,7 @@ describe("Alert Issues grid auto-refresh", () => {
     });
 
     const params = refreshCalls().map(([, config]) => config.params);
-    expect(params.map((p) => p.page_number)).toEqual([0, 1]);
+    expect(params.map((p) => p.page_number)).toEqual([0]);
     params.forEach((p) => expect(p.page_size).toBe(10));
   });
 });

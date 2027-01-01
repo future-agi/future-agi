@@ -1,11 +1,29 @@
 from __future__ import annotations
 
+import threading
+
 import structlog
 from django.db import close_old_connections
 
 from tfc.temporal.drop_in import temporal_activity
 
 logger = structlog.get_logger(__name__)
+_recovery_disabled_lock = threading.Lock()
+_recovery_disabled_state: dict[str, bool] = {"logged": False}
+
+
+def _claim_recovery_disabled_info_log() -> bool:
+    """Return True once per unconfigured streak across concurrent worker ticks."""
+    with _recovery_disabled_lock:
+        if _recovery_disabled_state["logged"]:
+            return False
+        _recovery_disabled_state["logged"] = True
+        return True
+
+
+def _reset_recovery_disabled_log() -> None:
+    with _recovery_disabled_lock:
+        _recovery_disabled_state["logged"] = False
 
 
 @temporal_activity(
@@ -122,10 +140,26 @@ def recover_hosted_harness_conversations() -> dict[str, int]:
 
     try:
         base_url = _public_base_url(None)
-    except HostedHarnessError:
+    except HostedHarnessError as exc:
         # Every hosted callback needs this URL, so a stack without it cannot run chat at all.
-        logger.error("hosted_conversation_recovery_disabled", reason="no_public_url")
+        if exc.code == "public_base_url_missing":
+            if _claim_recovery_disabled_info_log():
+                logger.info(
+                    "hosted_conversation_recovery_disabled",
+                    reason="no_public_url",
+                )
+            else:
+                logger.debug(
+                    "hosted_conversation_recovery_disabled",
+                    reason="no_public_url",
+                )
+        else:
+            logger.error(
+                "hosted_conversation_recovery_disabled",
+                reason=exc.code or "no_public_url",
+            )
         return {}
+    _reset_recovery_disabled_log()
     close_old_connections()
     try:
         counts = recover_stalled_conversations(

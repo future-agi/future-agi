@@ -112,12 +112,16 @@ const VersionCard = ({
   }, [version?.labels]);
 
   useLayoutEffect(() => {
-    if (ref?.current) {
-      if ("ResizeObserver" in window) {
-        new ResizeObserver(adjustVisibility).observe(ref?.current);
-      }
+    const element = ref?.current;
+    if (!element || typeof window.ResizeObserver !== "function") {
+      return undefined;
     }
-  }, [ref, adjustVisibility]);
+    const observer = new window.ResizeObserver(adjustVisibility);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [adjustVisibility]);
 
   // Cleanup timeout on unmount
   useEffect(() => {

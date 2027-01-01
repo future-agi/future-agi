@@ -5,30 +5,112 @@
 // snaps back to 0. The prototype's mock WAV endpoint is one; so are some
 // signed-URL proxies. Lenses and call views need exact seeks (turns, Align
 // on turns, drift correction), so they play a Blob URL of the file instead:
-// one fetch per URL per session, shared by every player that asks.
+// shared by every active player and bounded by an LRU cache that revokes idle
+// Blob URLs once evicted.
 import { useEffect, useMemo, useState } from "react";
+import { blobUrlManager } from "src/utils/memory-management";
 
-const cache = new Map(); // url -> Promise<string>
+export const MAX_SEEKABLE_URL_CACHE_SIZE = 24;
+
+// url -> { promise: Promise<string>, blobUrl: string | null, refs: number, pending: boolean }
+const cache = new Map();
 
 const isLocal = (url) => /^(blob:|data:)/i.test(String(url ?? ""));
 
-/** Resolve a URL to a Blob URL (cached); local URLs pass through. */
+function touchEntry(url, entry) {
+  cache.delete(url);
+  cache.set(url, entry);
+}
+
+function revokeEntry(entry) {
+  if (!entry.blobUrl) return;
+  const blobUrl = entry.blobUrl;
+  entry.blobUrl = null;
+  blobUrlManager.revokeBlobUrl(blobUrl);
+}
+
+function evictIdleEntries(
+  protectedUrl = null,
+  maxEntries = MAX_SEEKABLE_URL_CACHE_SIZE,
+) {
+  if (cache.size <= maxEntries) return;
+  for (const [key, entry] of cache.entries()) {
+    if (cache.size <= maxEntries) break;
+    if (key === protectedUrl || entry.refs > 0 || entry.pending) continue;
+    cache.delete(key);
+    revokeEntry(entry);
+  }
+}
+
+function getOrCreateEntry(url) {
+  const existing = cache.get(url);
+  if (existing) {
+    touchEntry(url, existing);
+    return existing;
+  }
+  const entry = {
+    promise: null,
+    blobUrl: null,
+    refs: 0,
+    pending: true,
+  };
+  entry.promise = fetch(url)
+    .then((res) => {
+      if (!res.ok) throw new Error(`${res.status}`);
+      return res.blob();
+    })
+    .then((blob) => {
+      entry.pending = false;
+      if (cache.get(url) !== entry) {
+        return null;
+      }
+      const blobUrl = blobUrlManager.createBlobUrl(blob);
+      entry.blobUrl = blobUrl;
+      evictIdleEntries(url);
+      return blobUrl;
+    })
+    .catch((err) => {
+      entry.pending = false;
+      if (cache.get(url) === entry) {
+        cache.delete(url);
+      }
+      throw err;
+    });
+  cache.set(url, entry);
+  evictIdleEntries(url);
+  return entry;
+}
+
+function retainSeekableUrl(url) {
+  if (!url || isLocal(url)) {
+    return { promise: Promise.resolve(url ?? null), release: () => {} };
+  }
+  const entry = getOrCreateEntry(url);
+  entry.refs += 1;
+  let released = false;
+  return {
+    promise: entry.promise,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry.refs = Math.max(0, entry.refs - 1);
+      evictIdleEntries();
+    },
+  };
+}
+
+/** Resolve a URL to a Blob URL (LRU-cached); local URLs pass through. */
 export function seekableUrl(url) {
   if (!url || isLocal(url)) return Promise.resolve(url ?? null);
-  if (!cache.has(url)) {
-    const p = fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error(`${res.status}`);
-        return res.blob();
-      })
-      .then((blob) => URL.createObjectURL(blob))
-      .catch((err) => {
-        cache.delete(url);
-        throw err;
-      });
-    cache.set(url, p);
+  return getOrCreateEntry(url).promise;
+}
+
+/** Revoke all settled Blob URLs and clear the cache (for cleanup/tests). */
+export function clearSeekableUrlCache() {
+  for (const entry of cache.values()) {
+    revokeEntry(entry);
   }
-  return cache.get(url);
+  cache.clear();
 }
 
 /**
@@ -43,9 +125,14 @@ export function useSeekableUrls(urls) {
   const [state, setState] = useState({ key: null, urls: [], error: false });
   useEffect(() => {
     let alive = true;
-    Promise.all(list.map((u) => (u ? seekableUrl(u) : null)))
+    const retained = list.map((u) => retainSeekableUrl(u));
+    Promise.all(retained.map((item) => item.promise))
       .then((resolved) => {
-        if (alive) setState({ key, urls: resolved, error: false });
+        if (alive) {
+          setState({ key, urls: resolved, error: false });
+        } else {
+          evictIdleEntries();
+        }
       })
       .catch(() => {
         // Fall back to the original URLs: they still play from the start.
@@ -53,6 +140,7 @@ export function useSeekableUrls(urls) {
       });
     return () => {
       alive = false;
+      retained.forEach((item) => item.release());
     };
   }, [key, list]);
   const ready = state.key === key;

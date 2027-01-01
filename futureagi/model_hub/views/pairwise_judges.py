@@ -136,8 +136,11 @@ class PairwiseJudgeDetailView(APIView):
     )
     @primary_required
     def get(self, request, experiment_id, job_id):
+        from accounts.authentication import is_support_session
+
         job = scoped_job(request, experiment_id, job_id)
-        job = reconcile_job(job.pk)
+        if not is_support_session(request):
+            job = reconcile_job(job.pk)
         data = job_data(job)
         page = request.validated_query_data
         offset, limit = page["offset"], page["limit"]

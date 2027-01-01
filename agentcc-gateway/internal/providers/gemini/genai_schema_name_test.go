@@ -16,7 +16,7 @@ func TestGenAISchemaNameIsNotSentToGemini(t *testing.T) {
 		Messages:       []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
 		ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"response","schema":` + schema + `}`)},
 	}
-	out, _ := translateRequest(req)
+	out, _, _ := translateRequest(req)
 	if out.GenerationConfig == nil || string(out.GenerationConfig.ResponseSchema) != schema {
 		t.Fatalf("responseSchema = %+v, want %s", out.GenerationConfig, schema)
 	}

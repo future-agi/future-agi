@@ -80,7 +80,7 @@ func TestTranslateRequest_Gemini3MessagesSuppressesThoughtSummaries(t *testing.T
 					"reasoning_effort": json.RawMessage(`"low"`),
 				},
 			}
-			gr, _ := translateRequest(req)
+			gr, _, _ := translateRequest(req)
 			if gr.GenerationConfig == nil || gr.GenerationConfig.ThinkingConfig == nil {
 				t.Fatalf("expected thinkingConfig, got nil")
 			}

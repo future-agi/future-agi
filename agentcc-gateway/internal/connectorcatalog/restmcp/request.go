@@ -181,6 +181,9 @@ func (t *Tool) buildRequest(args map[string]json.RawMessage) (*request, error) {
 		}
 		req.body, req.ctype = b, contentTypeJSON
 	}
+	if t.schema.contentType != "" {
+		req.ctype = t.schema.contentType
+	}
 	return req, nil
 }
 
@@ -365,7 +368,11 @@ func (r *request) httpRequest(ctx context.Context, base string, cred *credential
 	if want, perr := url.Parse(base); perr != nil || req.URL.Scheme != want.Scheme || req.URL.Host != want.Host || req.URL.User != nil {
 		return nil, fmt.Errorf("the request could not be built")
 	}
-	req.Header.Set("Accept", "application/json")
+	accept := "application/json"
+	if r.ctype == "application/vnd.api+json" {
+		accept = r.ctype
+	}
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", userAgent)
 	if r.body != nil {
 		ctype := r.ctype
@@ -376,6 +383,9 @@ func (r *request) httpRequest(ctx context.Context, base string, cred *credential
 	}
 	if cred != nil {
 		for k, vs := range cred.header {
+			if http.CanonicalHeaderKey(k) == http.CanonicalHeaderKey("X-Agentcc-QuickBooks-RealmId") {
+				continue
+			}
 			req.Header[k] = append([]string(nil), vs...)
 		}
 	}

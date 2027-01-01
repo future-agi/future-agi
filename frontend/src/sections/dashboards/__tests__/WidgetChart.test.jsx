@@ -3016,4 +3016,54 @@ describe("WidgetChart sub-day local timezone formatting", () => {
     expect(screen.getByText("Dec 15")).toBeInTheDocument();
     expect(screen.queryByText("Dec 14")).not.toBeInTheDocument();
   });
+
+  it("wires beforeMount midnight tick fix on dashboard charts", () => {
+    vi.stubEnv("TZ", "Asia/Calcutta");
+    h.query.data = makeResult("hour", [
+      "2026-12-31T18:00:00Z",
+      "2026-12-31T19:00:00Z",
+    ]);
+
+    const widget = {
+      id: "w-ist-midnight",
+      query_config: {
+        granularity: "hour",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "line" },
+    };
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+    const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.xaxis.labels.datetimeUTC).toBe(false);
+    expect(typeof opts.chart.events.beforeMount).toBe("function");
+
+    const ctx = {};
+    opts.chart.events.beforeMount(ctx);
+    ctx.timeScale = {
+      timeScaleArray: [],
+      generateHourScale() {
+        this.timeScaleArray.push({
+          position: 30,
+          value: 24,
+          unit: "day",
+          day: 1,
+          hour: 0,
+          year: 2026,
+          month: 0,
+        });
+      },
+    };
+    ctx.timeScale.generateHourScale({
+      firstVal: { minHour: 23, minMinute: 30, minSecond: 0 },
+      currentDate: 31,
+      currentMonth: 11,
+      currentYear: 2026,
+    });
+    expect(ctx.timeScale.timeScaleArray[0]).toMatchObject({
+      value: 1,
+      day: 1,
+      month: 0,
+      year: 2027,
+    });
+  });
 });

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from model_hub.utils.code_eval_signature import (
     derive_function_params_schema,
+    inputs_left_unmapped,
     parse_evaluate_signature,
 )
 from model_hub.utils.function_eval_params import normalize_function_params
@@ -138,3 +141,77 @@ def test_javascript_signature_splits_mapping_vars_and_static_params():
         "strict": {"type": "boolean", "default": False},
         "label": {"type": "string", "default": "ok"},
     }
+
+
+STARTER = "def evaluate(input, output, expected, context, **kwargs):\n    return 1"
+
+
+@pytest.mark.parametrize(
+    ("code", "provided", "expected"),
+    [
+        # A named input is required beside context and **kwargs, read or not.
+        ("def evaluate(output, context): ...", set(), ["output"]),
+        ("def evaluate(output, **kwargs): ...", set(), ["output"]),
+        (
+            "def evaluate(output, context):\n    return context['row']",
+            {"reply"},
+            ["output"],
+        ),
+        (
+            "def evaluate(output, **kwargs):\n    return kwargs['reply']",
+            {"reply"},
+            ["output"],
+        ),
+        ("def evaluate(output, context): ...", {"output"}, []),
+        ("def evaluate(output, **kwargs): ...", {"output"}, []),
+        # Each one is required, not just one of them.
+        ("def evaluate(question, output): ...", {"output"}, ["question"]),
+        (STARTER, {"question"}, ["input", "output"]),
+        (STARTER, {"output"}, ["input"]),
+        # The starter code says expected may be None.
+        (STARTER, {"input", "output"}, []),
+        ("def evaluate(expected, context): ...", set(), ["expected"]),
+        # No named input: the code reads only context or **kwargs.
+        ("def evaluate(context): ...", set(), []),
+        ("def evaluate(**kwargs): ...", set(), []),
+        ("def evaluate(max_words=3): ...", set(), []),
+        # A default makes an input optional.
+        ('def evaluate(output="", context=None): ...', set(), []),
+        ("def evaluate(output, tone=None): ...", {"output"}, []),
+        ("def evaluate(output, tone=None): ...", {"tone"}, ["output"]),
+        ("def evaluate(output=None, **kwargs):\n    return kwargs['a']", {"a"}, []),
+        # Nothing is given, every default is empty and nothing else is read.
+        (
+            "def evaluate(output=None, **kwargs):\n    return bool(output)",
+            {"question", "reply"},
+            ["output"],
+        ),
+        ("def evaluate(output=None, tone=None): ...", {"tone"}, []),
+        # No signature to read.
+        ("def evaluate(broken:", set(), []),
+        (None, set(), []),
+    ],
+)
+def test_python_inputs_left_unmapped(code, provided, expected):
+    assert inputs_left_unmapped(code, "python", provided) == expected
+    # Python is the default language.
+    assert inputs_left_unmapped(code, None, provided) == expected
+
+
+@pytest.mark.parametrize(
+    ("params", "provided", "expected"),
+    [
+        ("{ output, context }", set(), ["output"]),
+        ("{ output, ...rest }", {"reply"}, ["output"]),
+        ("{ output, ...rest }", {"output"}, []),
+        ("{ input, output }", {"output"}, ["input"]),
+        ("{ context }", set(), []),
+        ("{ ...rest }", set(), []),
+        ("{ output = '' }", set(), []),
+        ("{ output = null }", {"reply"}, ["output"]),
+    ],
+)
+def test_javascript_inputs_left_unmapped(params, provided, expected):
+    code = f"function evaluate({params}) {{ return true; }}"
+
+    assert inputs_left_unmapped(code, "javascript", provided) == expected

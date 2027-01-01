@@ -183,7 +183,11 @@ func (s sharedSource) Header(ctx context.Context) (http.Header, error) {
 	if err != nil {
 		return nil, err // a Refusal or ErrTokenChannel: neither carries the token
 	}
-	return http.Header{"Authorization": {"Bearer " + tok.AccessToken}}, nil
+	headers := http.Header{"Authorization": {"Bearer " + tok.AccessToken}}
+	if realm := tok.Metadata["realmId"]; realm != "" {
+		headers.Set("X-Agentcc-QuickBooks-RealmId", realm)
+	}
+	return headers, nil
 }
 
 // sharedConnectURL is where an Owner or Admin signs the org's account in on

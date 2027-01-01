@@ -549,7 +549,7 @@ telemetry_notice() {
   else
     if [[ "$TELEMETRY_RENDER_STATE" == unknown ]]; then
       warn "Telemetry: could not read the configuration Docker Compose will use (${COMPOSE_STATE_CAUSE}), so the installer cannot confirm it is off."
-      say "  Check it once the stack runs: $DC exec ${APP_SVC} printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
+      say "  Check it once the stack runs: $DC exec ${APP_EXEC_USER_TEXT}${APP_SVC} printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
       say "  Telemetry is opt-in. If it is on in your configuration:"
     fi
     say "  When the first account is created, this install registers with ${host}:"
@@ -1049,6 +1049,12 @@ else
     ok "Mode: Standalone (docker-compose.yml) — pass --distributed for one container per service"
   fi
 fi
+APP_EXEC_USER=""
+APP_EXEC_USER_TEXT=""
+if [[ "$APP_SVC" == app ]]; then
+  APP_EXEC_USER="--user 10001"
+  APP_EXEC_USER_TEXT="--user 10001 "
+fi
 if [[ -n "${COMPOSE_FILE:-}" ]]; then
   ok "Compose uses COMPOSE_FILE=${COMPOSE_FILE} from your shell, which selects the same stack"
 fi
@@ -1342,7 +1348,9 @@ strip_control_chars() { printf '%s' "${1//[[:cntrl:]]/}"; }
 prompt_user() {
   step "Create your first account"
   say "  ${DIM}You can press Enter on email to skip and create the user later via${RESET}"
-  say "  ${DIM}'$DC exec ${APP_SVC} python manage.py create_user'.${RESET}"
+  manage_exec_user=""
+  [[ "$APP_SVC" == app ]] && manage_exec_user="--user 10001 "
+  say "  ${DIM}'$DC exec ${manage_exec_user}${APP_SVC} python manage.py create_user'.${RESET}"
   say ""
 
   while true; do
@@ -1791,7 +1799,7 @@ refresh_migrations_total() {
   migrations_total_next=$(( now + 30 ))
   [[ -n "$migrations_total_file" ]] || migrations_total_file=$(mktemp)
   : >"$migrations_total_file"
-  ( $DC exec -T "$APP_SVC" python -c 'import django; django.setup()
+  ( $DC exec -T $APP_EXEC_USER "$APP_SVC" python -c 'import django; django.setup()
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 executor = MigrationExecutor(connection)
@@ -2134,7 +2142,7 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
     # App startup / Django settings may log to stdout as well as stderr. Keep
     # stderr out of the DDL stream and extract only the delimited SQL lines
     # emitted by provision_sql_service so ClickHouse never receives log lines.
-    sql_ddl_raw=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
+    sql_ddl_raw=$($DC exec -T $APP_EXEC_USER -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
       "$APP_SVC" python manage.py provision_sql_service \
       --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>/dev/null)
     sql_ddl_rc=$?
@@ -2175,7 +2183,7 @@ fi
 # and counts of its last result line are printed. A failure warns and the
 # install goes on: the stack stays up, and the command can be run again.
 step "Backfilling harness versions"
-backfill_rerun="$DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $APP_SVC python manage.py harness_versions_backfill --auto"
+backfill_rerun="$DC exec -T ${APP_EXEC_USER_TEXT}-e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $APP_SVC python manage.py harness_versions_backfill --auto"
 backfill_out=""
 backfill_line=""
 backfill_state=""
@@ -2185,7 +2193,7 @@ backfill_processed=""
 # is /dev/null, so it never reads input meant for the installer.
 set +eE
 trap - ERR
-if backfill_out=$($DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+if backfill_out=$($DC exec -T $APP_EXEC_USER -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
                     "$APP_SVC" python manage.py harness_versions_backfill --auto </dev/null 2>/dev/null); then
   backfill_rc=0
 else
@@ -2242,7 +2250,7 @@ if [[ -n "$USER_EMAIL" ]]; then
   if [[ "$APP_SVC" == app ]]; then
     as_app_user=(/opt/futureagi/bin/start)
   fi
-  if cu_out=$(printf '%s\n' "$USER_PASS" | $DC exec -T -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=${telemetry_timeout}" \
+  if cu_out=$(printf '%s\n' "$USER_PASS" | $DC exec -T $APP_EXEC_USER -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=${telemetry_timeout}" \
                 "$APP_SVC" ${as_app_user[@]+"${as_app_user[@]}"} python manage.py create_user \
                 --email "$USER_EMAIL" --name "$USER_NAME" 2>&1); then
     cu_rc=0

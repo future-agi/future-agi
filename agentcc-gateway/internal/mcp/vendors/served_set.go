@@ -10,7 +10,17 @@ import (
 // client groups that sign each person in with the OAuth their record declares:
 // app id to provider id. The pair is pinned, so no other record of the app, and
 // no other app, is admitted by declaring the same fields.
-var declaredOAuthPilots = map[string]string{"discord": "oauth", "linkedin": "futureagi-rest", "spotify": "futureagi-rest"}
+var declaredOAuthPilots = map[string]string{
+	"discord":    "oauth",
+	"linkedin":   "futureagi-rest",
+	"outreach":   "futureagi-rest",
+	"quickbooks": "futureagi-rest",
+	"reddit":     "futureagi-rest",
+	"salesloft":  "futureagi-rest",
+	"spotify":    "futureagi-rest",
+	"zoho-crm":   "futureagi-rest",
+	"zoho-desk":  "futureagi-rest",
+}
 
 // declaredOAuthProvider reports whether p is a declaredOAuthPilots record in
 // the shape the runtime serves: FutureAGI's own rest provider, OAuth 2 with

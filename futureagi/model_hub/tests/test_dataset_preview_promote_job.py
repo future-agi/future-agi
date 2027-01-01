@@ -757,6 +757,46 @@ def test_a_composite_is_scored_with_the_children_its_version_saved(
     assert failure.error == {"message": "No key"}
 
 
+def test_a_composite_row_with_a_failed_child_is_an_error_and_not_a_score():
+    evaluator = job.CompositeRowEvaluator(
+        dataset=SimpleNamespace(organization=None, workspace=None),
+        template=None,
+        version=None,
+        metric=SimpleNamespace(model=None),
+        mapping={},
+        pair={"metric_id": "metric"},
+    )
+    parent = SimpleNamespace(aggregation_enabled=True, config={"jury": None})
+    outcome = CompositeRunOutcome(
+        child_results=[
+            CompositeChildResult(child_id="1", child_name="tone", order=0, score=1.0),
+            CompositeChildResult(
+                child_id="2",
+                child_name="facts",
+                order=1,
+                status="failed",
+                error="No key",
+            ),
+        ],
+        aggregate_score=1.0,
+        aggregate_pass=False,
+        summary="one failed",
+        error_localizer_results=None,
+    )
+    with (
+        patch.object(evaluator, "_definition", return_value=(parent, [])),
+        patch.object(job, "execute_composite_children_sync", return_value=outcome),
+    ):
+        ref, score = evaluator.evaluate_item(SimpleNamespace(input={}))
+
+    assert ref == {
+        "metric_id": "metric",
+        "status": "error",
+        "explanation": "1 of 2 child evaluations failed. facts: No key",
+    }
+    assert score == {}
+
+
 def test_progress_is_only_for_a_promoted_run_of_this_dataset(
     auth_client, organization, workspace, user, dataset, template, queue
 ):

@@ -138,6 +138,8 @@ const ExperimentSummaryView = () => {
         datasetId={experiment.dataset_id}
         runIds={runIds}
         runs={comparedRuns}
+        experimentRuns={experiment.runs}
+        snapshotDatasetId={experiment.snapshot_dataset_id ?? null}
         baselineId={baselineId}
         mode="experiment"
         expectedColumnId={expectedColumnId}

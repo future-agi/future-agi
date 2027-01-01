@@ -819,6 +819,12 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             " AND start_time < %(end_date)s + INTERVAL 1 DAY"
         )
 
+    def _live_error_date_filter(self) -> str:
+        """Use CH25's indexed ``start_time`` lower bound with no ``end_date`` cap."""
+        if not self.span_date_scope:
+            return ""
+        return " AND start_time >= toStartOfHour(%(start_date)s - INTERVAL 1 DAY)"
+
     def _scoped_spans_date_filter(self) -> str:
         """Use CH25's indexed event time for Score-to-span resolution."""
 

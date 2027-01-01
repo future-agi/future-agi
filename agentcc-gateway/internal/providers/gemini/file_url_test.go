@@ -23,13 +23,19 @@ func TestFileURLIsFileData(t *testing.T) {
 		{"file_id", `{"file_id":"https://files.test/a.pdf"}`, file("application/octet-stream", "https://files.test/a.pdf")},
 		{"file_id with a format", `{"file_id":"https://files.test/a","format":"video/mp4"}`, file("video/mp4", "https://files.test/a")},
 		{"file_id beside file_data that is none", `{"file_id":"https://files.test/a.pdf","file_data":"JVBERi0x"}`, ""},
+		{"file_id in Cloud Storage beside file_data that is none", `{"file_id":"gs://bucket/a.pdf","file_data":"JVBERi0x"}`, ""},
 	} {
 		const sent = `{"text":"Read this."}`
 		want := `[` + sent + `,` + tc.want + `,` + sent + `]`
 		if tc.want == "" {
 			want = `[` + sent + `,` + sent + `]`
 		}
-		got, err := json.Marshal(translateVisionContent(json.RawMessage(`[` + text + `,{"type":"file","file":` + tc.file + `},` + text + `]`)))
+		parts, err := translateVisionContent(json.RawMessage(`[` + text + `,{"type":"file","file":` + tc.file + `},` + text + `]`))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		got, err := json.Marshal(parts)
 		if err != nil || string(got) != want {
 			t.Errorf("%s: %v\n%s, want\n%s", tc.name, err, got, want)
 		}

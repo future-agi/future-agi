@@ -1466,9 +1466,27 @@ def create_dataset_from_file(
     )
 
     # Start background processing
+    from model_hub.services.file_import_state import (
+        IMPORT_DISPATCH_ERROR_MESSAGE,
+        mark_file_import_failed,
+        record_file_import_workflow_id,
+    )
     from model_hub.views.datasets.create.file_upload import process_dataset_from_file
 
-    process_dataset_from_file.delay(str(dataset.id), file_url, file_name)
+    try:
+        task_result = process_dataset_from_file.delay(
+            str(dataset.id), file_url, file_name
+        )
+    except Exception:
+        mark_file_import_failed(
+            dataset.id,
+            error_message=IMPORT_DISPATCH_ERROR_MESSAGE,
+            expected_attempt_id=None,
+            require_unset_workflow_id=True,
+            only_if_active=True,
+        )
+        raise
+    record_file_import_workflow_id(dataset.id, getattr(task_result, "id", None))
 
     return {
         "dataset_id": str(dataset.id),
