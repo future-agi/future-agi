@@ -18,6 +18,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models.auth_token import (
+    OAUTH_GOOGLE_ORIGIN,
     PASSWORD_RESET_ORIGIN,
     SOS_ORIGIN,
     AuthToken,
@@ -40,6 +41,7 @@ from agentcc.services.console_models_attestation import models_sha256
 from agentcc.services.console_run_signer_keys import add_key
 from agentcc.services.credential_manager import CredentialManager
 from agentcc.services.gateway_client import GatewayClientError
+from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 
 pytestmark = pytest.mark.django_db
@@ -214,21 +216,44 @@ def test_only_a_role_that_may_change_the_workspace(ours, org_level, ws_level, ma
         _refused_both(headers)
 
 
-@pytest.mark.parametrize(
-    "case", ["never", "stale", "future", "support", "password_reset", "saml", "sso"]
-)
-def test_a_session_that_does_not_open_the_console(ours, case):
-    now = timezone.now()
+@pytest.mark.parametrize("case", ["never", "stale", "google", "saml"])
+def test_any_session_of_the_persons_own_may_run_the_models(ours, case):
+    """The Console opens for each of these, so its models have to work there too."""
+    organization, _ = ours
     options = {
         "never": {"checked_at": None},
-        "stale": {"checked_at": now - timedelta(hours=12, minutes=1)},
-        "future": {"checked_at": now + timedelta(minutes=5)},
-        "support": {"auth_origin": SOS_ORIGIN},
-        "password_reset": {"auth_origin": PASSWORD_RESET_ORIGIN},
-        "saml": {"auth_origin": AuthTokenOrigin.SAML.value},
-        "sso": {"scoped_organization": ours[0]},
+        "stale": {"checked_at": timezone.now() - timedelta(hours=13)},
+        "google": {"checked_at": None, "auth_origin": OAUTH_GOOGLE_ORIGIN},
+        "saml": {"checked_at": None, "auth_origin": AuthTokenOrigin.SAML.value},
     }[case]
+    if case == "saml":
+        idp = SAMLMetadataModel.no_workspace_objects.create(
+            organization=organization,
+            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+            relay_state=f"console-relay-{organization.pk}",
+            is_enabled=True,
+            meta="<EntityDescriptor />",
+        )
+        idp.refresh_from_db()
+        options |= {
+            "scoped_organization": organization,
+            "origin_idp": idp,
+            "origin_idp_generation": idp.security_generation,
+        }
     token, _ = browser_token(_person(ours), **options)
+    headers = _headers(ours, token)
+    assert _list(headers).json()["result"]["attestation"]
+    assert _authorize(headers, "ours-model").status_code == 200
+
+
+@pytest.mark.parametrize("case", ["support", "password_reset", "broken_saml"])
+def test_a_session_that_does_not_open_the_console(ours, case):
+    origin = {
+        "support": SOS_ORIGIN,
+        "password_reset": PASSWORD_RESET_ORIGIN,
+        "broken_saml": AuthTokenOrigin.SAML.value,
+    }[case]
+    token, _ = browser_token(_person(ours), auth_origin=origin)
     _refused_both(_headers(ours, token))
 
 
@@ -240,8 +265,9 @@ def test_a_signed_out_session_and_a_refreshed_one(ours):
     ServiceGrant.objects.all().delete()
     AuthToken.objects.filter(pk=row.pk).update(is_active=False)
     _refused_both(headers)
-    # What a refresh gives was not checked with the person, here as for the Console.
-    _refused_both(_headers(ours, issue_tokens(person)["access"]))
+    # What a refresh gives is the person's own session, here as for the Console.
+    refreshed = _headers(ours, issue_tokens(person)["access"])
+    assert _authorize(refreshed, "ours-model").status_code == 200
 
 
 def test_an_api_key_is_not_a_person_at_the_console(ours):

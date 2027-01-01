@@ -5,8 +5,8 @@ The person's own, by the rules of the Console's own sign-in
 
 - the request carries the person's access token, never an API key or a call that a
   connected app makes for them (``is_browser_session``);
-- the person signed in themselves and not too long ago: not support, not an
-  organization's single sign-on (``is_fresh``).
+- the person signed in themselves, in any way and however long ago: not support
+  (``is_own_session``).
 
 What the person may do in the workspace is asked where it is needed, with the app's
 own check (``User.can_write_to_workspace``).
@@ -16,7 +16,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.authentication import decrypt_message, is_browser_session
 from accounts.models.auth_token import AuthToken, AuthTokenType
-from accounts.omega_session_authentication import is_fresh
+from accounts.omega_session_authentication import is_own_session
 from tfc.routers import primary_required
 
 
@@ -29,7 +29,7 @@ def signed_in_for_console(request) -> bool:
         token_id = decrypt_message(request.auth).get("id")
     except AuthenticationFailed:
         return False
-    return is_fresh(
+    return is_own_session(
         AuthToken.no_workspace_objects.filter(
             pk=token_id,
             user_id=request.user.pk,

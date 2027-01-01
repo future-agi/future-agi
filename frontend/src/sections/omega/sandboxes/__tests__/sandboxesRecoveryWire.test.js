@@ -557,11 +557,7 @@ const mintError = (code, status, state = "unavailable", extra = {}) =>
 
 it.each([
   ["signed-out", mintError("session_ended", 401, "signed-out"), null],
-  [
-    "reauth-required",
-    mintError("omega_reauthentication_required", 401, "reauth"),
-    null,
-  ],
+  ["session-refused", mintError("support_session", 401, "refused"), null],
   ["session-unavailable", mintError("session_exchange_unavailable", 503), null],
   ["network", mintError("session_exchange_unavailable", null), null],
   [
@@ -627,9 +623,7 @@ it("BS-RESOLVER-FROZEN discards an earlier real 503 when the next key needs a re
       mintAssertion: vi
         .fn()
         .mockImplementationOnce(mint)
-        .mockRejectedValueOnce(
-          mintError("omega_reauthentication_required", 401, "reauth"),
-        ),
+        .mockRejectedValueOnce(mintError("session_ended", 401, "signed-out")),
     },
   );
   const error = await rejection(api.list());
@@ -637,7 +631,7 @@ it("BS-RESOLVER-FROZEN discards an earlier real 503 when the next key needs a re
   expect(error.sandboxesFacts).toStrictEqual(
     facts("list", null, {
       origin: "session",
-      failure: failure("reauth-required"),
+      failure: failure("signed-out"),
     }),
   );
 });

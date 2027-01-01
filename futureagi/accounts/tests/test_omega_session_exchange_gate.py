@@ -21,6 +21,7 @@ from rest_framework.test import APIClient
 from accounts import omega_admission
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
+    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     OAUTH_GITHUB_ORIGIN,
     OAUTH_GOOGLE_ORIGIN,
     OAUTH_MICROSOFT_ORIGIN,
@@ -31,6 +32,7 @@ from accounts.models.auth_token import (
 )
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace
 from accounts.omega_session import AUDIENCE, HostAssertionSigner
 from accounts.omega_throttles import OmegaApiKeyExchangeThrottle
 from accounts.services.sos_service import start_sos_session
@@ -66,8 +68,6 @@ def no_rollout(monkeypatch):
 
 URL = "/accounts/omega/session-exchange/"
 STEP_UP_STATUS_URL = "/accounts/step-up/status/"
-STEP_UP_PASSWORD_URL = "/accounts/step-up/password/"
-PASSWORD = "testpassword123"
 
 
 @pytest.fixture
@@ -95,6 +95,27 @@ def exchange(client, organization, workspace, body=None, **headers):
         **selection,
         **headers,
     )
+
+
+def saml_session(user):
+    """``(token, row, idp)`` of a session the organization's single sign-on started."""
+    idp = SAMLMetadataModel.no_workspace_objects.create(
+        organization=user.organization,
+        identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+        relay_state=f"omega-relay-{user.organization.pk}",
+        is_enabled=True,
+        meta="<EntityDescriptor />",
+    )
+    idp.refresh_from_db()
+    token, row = browser_token(
+        user,
+        checked_at=None,
+        auth_origin=AuthTokenOrigin.SAML.value,
+        scoped_organization=user.organization,
+        origin_idp=idp,
+        origin_idp_generation=idp.security_generation,
+    )
+    return token, row, idp
 
 
 def code_of(response):
@@ -169,235 +190,236 @@ class TestBrowserSession:
         assert len({claims_of(t)["jti"] for t in tokens}) == 3
 
     @pytest.mark.parametrize(
-        "case",
-        [
-            "never_checked",
-            "stale",
-            "future",
-            "support",
-            "password_reset",
-            "saml",
-            "sso_bound",
-        ],
+        "origin",
+        [None, OAUTH_GOOGLE_ORIGIN, OAUTH_GITHUB_ORIGIN, OAUTH_MICROSOFT_ORIGIN],
     )
-    def test_session_without_a_fresh_interactive_check_is_refused(
+    @pytest.mark.parametrize("age", [timedelta(0), timedelta(hours=13), timedelta(40)])
+    def test_an_active_session_opens_omega_however_old_its_sign_in_is(
+        self, client, user, workspace, signer, rollout, origin, age
+    ):
+        # No password, passkey or second-factor check is on record for any of these.
+        token, row = browser_token(user, checked_at=None, auth_origin=origin)
+        AuthToken.no_workspace_objects.filter(pk=row.pk).update(
+            created_at=timezone.now() - age
+        )
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 200, response.content
+        claims = claims_of(response.json()["accessToken"])
+        assert claims["auth_method"] == "session"
+        assert claims["sid"] == str(row.pk)
+        # Future AGI checked no credential itself, so the assertion does not say it did.
+        assert "auth_time" not in claims
+        assert "amr" not in claims
+        row.refresh_from_db()
+        assert row.interactive_auth_at is None
+
+    @pytest.mark.parametrize("hours", [1, 13, 24 * 20])
+    def test_a_password_session_opens_omega_and_tells_its_real_check_time(
+        self, client, user, workspace, signer, rollout, hours
+    ):
+        checked_at = timezone.now() - timedelta(hours=hours)
+        token, _ = browser_token(user, checked_at=checked_at)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 200, response.content
+        claims = claims_of(response.json()["accessToken"])
+        assert claims["auth_time"] == int(checked_at.timestamp())
+
+    def test_a_check_dated_in_the_future_is_told_as_now(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, _ = browser_token(user, checked_at=timezone.now() + timedelta(minutes=5))
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 200, response.content
+        claims = claims_of(response.json()["accessToken"])
+        assert claims["auth_time"] == claims["iat"]
+
+    def test_the_old_maximum_age_setting_no_longer_closes_omega(
+        self, client, user, workspace, signer, rollout, monkeypatch
+    ):
+        monkeypatch.setenv("OMEGA_SESSION_MAX_AUTH_AGE_SECONDS", "60")
+        token, _ = browser_token(user, checked_at=timezone.now() - timedelta(hours=2))
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 200, response.content
+
+    def test_a_session_from_a_providers_callback_opens_omega(
+        self, client, user, workspace, signer, rollout
+    ):
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        token = _issue_oauth_access_token(user, auth_origin=OAUTH_GOOGLE_ORIGIN)
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        response = exchange(client, user.organization, workspace, **headers)
+        assert response.status_code == 200, response.content
+        # Opening Omega is not a step-up: what needs one still asks for it.
+        assert client.get(STEP_UP_STATUS_URL, **headers).json()["stepped_up"] is False
+
+    def test_a_saml_session_opens_omega(self, client, user, workspace, signer, rollout):
+        token, row, _ = saml_session(user)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 200, response.content
+        claims = claims_of(response.json()["accessToken"])
+        assert claims["sid"] == str(row.pk)
+        assert claims["org_id"] == str(user.organization.pk)
+        assert "auth_time" not in claims
+
+    @pytest.mark.parametrize("case", ["disabled", "rotated", "left", "incomplete"])
+    def test_a_saml_session_its_organization_ended_is_refused(
         self, client, user, workspace, signer, rollout, case
     ):
-        now = timezone.now()
-        options = {
-            "never_checked": {"checked_at": None},
-            "stale": {"checked_at": now - timedelta(hours=12, minutes=1)},
-            "future": {"checked_at": now + timedelta(minutes=5)},
-            "support": {"auth_origin": SOS_ORIGIN},
-            "password_reset": {"auth_origin": PASSWORD_RESET_ORIGIN},
-            "saml": {"auth_origin": AuthTokenOrigin.SAML.value},
-            "sso_bound": {"scoped_organization": user.organization},
-        }[case]
-        token, _ = browser_token(user, **options)
+        token, row, idp = saml_session(user)
+        idps = SAMLMetadataModel.no_workspace_objects.filter(pk=idp.pk)
+        rows = AuthToken.no_workspace_objects.filter(pk=row.pk)
+        if case == "disabled":
+            idps.update(is_enabled=False)
+        elif case == "rotated":
+            rows.update(origin_idp_generation=idp.security_generation + 1)
+        elif case == "left":
+            OrganizationMembership.no_workspace_objects.filter(user=user).update(
+                is_active=False
+            )
+        else:
+            rows.update(origin_idp=None)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 401, response.content
+        assert "accessToken" not in response.json()
+        assert rollout.calls == []
+
+    def test_a_saml_session_stays_in_its_own_organization(
+        self, client, user, workspace, signer, rollout
+    ):
+        other = Organization.objects.create(name="Elsewhere")
+        elsewhere = Workspace.no_workspace_objects.create(
+            name="Elsewhere", organization=other, is_active=True
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=user, organization=other, role="Owner", level=Level.OWNER
+        )
+        token, _, _ = saml_session(user)
+        response = exchange(
+            client, other, elsewhere, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 403, response.content
+        assert code_of(response) == "saml_scope_conflict"
+        assert rollout.calls == []
+
+    def test_an_organization_bound_row_without_its_idp_is_refused(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, _ = browser_token(user, scoped_organization=user.organization)
         response = exchange(
             client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
         )
         assert response.status_code == 401
-        assert code_of(response) == "omega_reauthentication_required"
         assert rollout.calls == []
 
-    def test_a_password_check_renews_an_old_session_in_place(
-        self, client, user, workspace, signer, rollout
-    ):
-        # What the web app does on this refusal: ask how, check, exchange again.
-        token, _ = browser_token(user, checked_at=timezone.now() - timedelta(hours=13))
-        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-        refused = exchange(client, user.organization, workspace, **headers)
-        assert refused.status_code == 401
-        assert code_of(refused) == "omega_reauthentication_required"
-
-        how = client.get(STEP_UP_STATUS_URL, **headers)
-        assert how.status_code == 200, how.content
-        assert how.json()["methods"]["password"] is True
-        checked = client.post(
-            STEP_UP_PASSWORD_URL, {"password": PASSWORD}, format="json", **headers
-        )
-        assert checked.status_code == 200, checked.content
-
-        renewed = exchange(client, user.organization, workspace, **headers)
-        assert renewed.status_code == 200, renewed.content
-
-    def test_a_saml_session_cannot_renew_itself_but_the_members_password_opens_omega(
-        self, client, user, workspace, signer, rollout
-    ):
-        idp = SAMLMetadataModel.no_workspace_objects.create(
-            organization=user.organization,
-            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
-            relay_state=f"omega-relay-{user.organization.pk}",
-            is_enabled=True,
-            meta="<EntityDescriptor />",
-        )
-        idp.refresh_from_db()
-        token, _ = browser_token(
-            user,
-            auth_origin=AuthTokenOrigin.SAML.value,
-            scoped_organization=user.organization,
-            origin_idp=idp,
-            origin_idp_generation=idp.security_generation,
-        )
-        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-        refused = exchange(client, user.organization, workspace, **headers)
-        assert refused.status_code == 401
-        assert code_of(refused) == "omega_reauthentication_required"
-        for answer in (
-            client.get(STEP_UP_STATUS_URL, **headers),
-            client.post(
-                STEP_UP_PASSWORD_URL, {"password": PASSWORD}, format="json", **headers
-            ),
-        ):
-            assert answer.status_code == 403
-            assert code_of(answer) == "saml_scoped_session"
-
-        with patch("accounts.views.user.verify_recaptcha", return_value=True):
-            signed_in = client.post(
-                "/accounts/token/",
-                {"email": user.email, "password": PASSWORD},
-                format="json",
-            )
-        assert signed_in.status_code == 200, signed_in.content
-        response = exchange(
-            client,
-            user.organization,
-            workspace,
-            HTTP_AUTHORIZATION=f"Bearer {signed_in.json()['access']}",
-        )
-        assert response.status_code == 200, response.content
-
-    def test_a_support_session_cannot_renew_itself(
+    def test_a_support_session_is_refused_by_name(
         self, client, user, workspace, signer, rollout
     ):
         access = start_sos_session(user, source="test")["access"]
         headers = {"HTTP_AUTHORIZATION": f"Bearer {access}"}
         refused = exchange(client, user.organization, workspace, **headers)
         assert refused.status_code == 401
-        assert code_of(refused) == "omega_reauthentication_required"
+        assert code_of(refused) == "support_session"
+        assert "accessToken" not in refused.json()
+        assert rollout.calls == []
         how = client.get(STEP_UP_STATUS_URL, **headers)
         assert how.status_code == 403
         assert code_of(how) == "support_session"
 
-    def test_an_organization_bound_session_is_refused_even_after_a_password_check(
+    def test_a_support_session_with_a_recent_check_is_still_refused(
         self, client, user, workspace, signer, rollout
     ):
-        token, _ = browser_token(user, scoped_organization=user.organization)
-        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-        checked = client.post(
-            STEP_UP_PASSWORD_URL, {"password": PASSWORD}, format="json", **headers
+        token, _ = browser_token(user, auth_origin=SOS_ORIGIN)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
         )
-        assert checked.status_code == 200, checked.content
-        response = exchange(client, user.organization, workspace, **headers)
         assert response.status_code == 401
-        assert code_of(response) == "omega_reauthentication_required"
+        assert code_of(response) == "support_session"
 
-    @pytest.mark.parametrize(
-        "origin", [OAUTH_GOOGLE_ORIGIN, OAUTH_GITHUB_ORIGIN, OAUTH_MICROSOFT_ORIGIN]
-    )
-    def test_a_recent_oauth_sign_in_is_accepted_without_a_step_up(
-        self, client, user, workspace, signer, rollout, origin
+    def test_the_row_behind_a_reset_link_is_refused(
+        self, client, user, workspace, signer, rollout
     ):
-        token, row = browser_token(user, checked_at=None, auth_origin=origin)
+        # Even under a payload that leaves the purpose out.
+        token, _ = browser_token(user, auth_origin=PASSWORD_RESET_ORIGIN)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 401
+        assert "accessToken" not in response.json()
+        assert rollout.calls == []
+
+    def test_a_session_unused_for_too_long_is_refused(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, row = browser_token(user)
+        AuthToken.no_workspace_objects.filter(pk=row.pk).update(
+            last_used_at=timezone.now()
+            - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES + 1)
+        )
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 401
+        assert "accessToken" not in response.json()
+        assert rollout.calls == []
+
+    def test_using_omega_keeps_the_session_in_use(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, row = browser_token(user)
+        before = timezone.now() - timedelta(days=1)
+        AuthToken.no_workspace_objects.filter(pk=row.pk).update(last_used_at=before)
         response = exchange(
             client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
         )
         assert response.status_code == 200, response.content
-        assert "auth_time" not in claims_of(response.json()["accessToken"])
         row.refresh_from_db()
-        assert row.interactive_auth_at is None
+        assert row.last_used_at > before + timedelta(hours=23)
 
-    def test_an_old_oauth_sign_in_is_refused(
+    def test_a_malformed_token_is_refused(
         self, client, user, workspace, signer, rollout
     ):
-        token, row = browser_token(
-            user, checked_at=None, auth_origin=OAUTH_GOOGLE_ORIGIN
-        )
-        AuthToken.no_workspace_objects.filter(pk=row.pk).update(
-            created_at=timezone.now() - timedelta(hours=12, minutes=1)
-        )
         response = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+            client, user.organization, workspace, HTTP_AUTHORIZATION="Bearer nonsense"
         )
         assert response.status_code == 401
-        assert code_of(response) == "omega_reauthentication_required"
+        assert rollout.calls == []
 
-    @pytest.mark.parametrize(
-        ("origin", "provider"),
-        [
-            (OAUTH_GOOGLE_ORIGIN, "google"),
-            (OAUTH_GITHUB_ORIGIN, "github"),
-            (OAUTH_MICROSOFT_ORIGIN, "microsoft"),
-        ],
-    )
-    def test_an_old_oauth_sign_in_is_renewed_by_the_same_provider_only_for_the_exchange(
-        self, client, user, workspace, signer, rollout, origin, provider
-    ):
-        # The web app reads the provider here and sends the person back to it.
-        user.set_unusable_password()
-        user.save(update_fields=["password"])
-        token, row = browser_token(user, checked_at=None, auth_origin=origin)
-        AuthToken.no_workspace_objects.filter(pk=row.pk).update(
-            created_at=timezone.now() - timedelta(hours=12, minutes=1)
-        )
-        old = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-        refused = exchange(client, user.organization, workspace, **old)
-        assert refused.status_code == 401
-        assert code_of(refused) == "omega_reauthentication_required"
-        how = client.get(STEP_UP_STATUS_URL, **old)
-        assert how.status_code == 200, how.content
-        assert how.json()["sign_in_provider"] == provider
-        assert how.json()["methods"]["password"] is False
-
-        # What the provider's callback issues once the sign-in is complete.
-        renewed = _issue_oauth_access_token(user, auth_origin=origin)
-        new = {"HTTP_AUTHORIZATION": f"Bearer {renewed}"}
-        accepted = exchange(client, user.organization, workspace, **new)
-        assert accepted.status_code == 200, accepted.content
-        assert "auth_time" not in claims_of(accepted.json()["accessToken"])
-        assert client.get(STEP_UP_STATUS_URL, **new).json()["stepped_up"] is False
-        # The old session stays too old.
-        still = exchange(client, user.organization, workspace, **old)
-        assert code_of(still) == "omega_reauthentication_required"
-
-    def test_max_age_is_configurable(
-        self, client, user, workspace, signer, rollout, monkeypatch
-    ):
-        token, _ = browser_token(user, checked_at=timezone.now() - timedelta(hours=2))
-        monkeypatch.setenv("OMEGA_SESSION_MAX_AUTH_AGE_SECONDS", "3600")
-        refused = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
-        )
-        assert code_of(refused) == "omega_reauthentication_required"
-        # A malformed value never removes the requirement: the 12-hour default applies.
-        monkeypatch.setenv("OMEGA_SESSION_MAX_AUTH_AGE_SECONDS", "0")
-        allowed = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
-        )
-        assert allowed.status_code == 200, allowed.content
-
-    def test_a_refreshed_session_from_issue_tokens_is_refused(
+    def test_a_refresh_token_is_not_an_access_token(
         self, client, user, workspace, signer, rollout
     ):
-        # issue_tokens without interactive=True is what the refresh and SSO paths use.
-        access = issue_tokens(user)["access"]
+        refresh = issue_tokens(user, interactive=True)["refresh"]
         response = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {access}"
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {refresh}"
         )
         assert response.status_code == 401
-        assert code_of(response) == "omega_reauthentication_required"
+        assert "accessToken" not in response.json()
 
-    def test_an_interactive_sign_in_from_issue_tokens_is_accepted(
-        self, client, user, workspace, signer, rollout
+    @pytest.mark.parametrize("interactive", [True, False])
+    def test_a_session_from_issue_tokens_opens_omega(
+        self, client, user, workspace, signer, rollout, interactive
     ):
-        access = issue_tokens(user, interactive=True)["access"]
+        access = issue_tokens(user, interactive=interactive)["access"]
         response = exchange(
             client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {access}"
         )
         assert response.status_code == 200, response.content
+        claims = claims_of(response.json()["accessToken"])
+        assert ("auth_time" in claims) is interactive
 
-    def test_token_from_the_refresh_endpoint_is_refused(
+    def test_token_from_the_refresh_endpoint_opens_omega(
         self, client, user, workspace, signer, rollout
     ):
         refresh = issue_tokens(user, interactive=True)["refresh"]
@@ -412,8 +434,9 @@ class TestBrowserSession:
             workspace,
             HTTP_AUTHORIZATION=f"Bearer {refreshed.data['access']}",
         )
-        assert response.status_code == 401
-        assert code_of(response) == "omega_reauthentication_required"
+        assert response.status_code == 200, response.content
+        # The refresh checked nobody, and the assertion does not claim it did.
+        assert "auth_time" not in claims_of(response.json()["accessToken"])
 
     def test_signed_out_session_is_refused(
         self, client, user, workspace, signer, rollout

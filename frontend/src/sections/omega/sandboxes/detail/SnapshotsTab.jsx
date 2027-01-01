@@ -13,7 +13,6 @@ import { useSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import { errorToShow } from "src/sections/omega/shared/omegaStates";
 
 import {
   isMade,
@@ -296,7 +295,7 @@ export default function SnapshotsTab({ sandbox, caps }) {
         },
       ),
   });
-  const readError = errorToShow(snapshots);
+  const readError = snapshots.error;
   const statement = sandbox.provider?.snapshotStatement;
   // The server refuses one then.
   const noneWhileItRuns =

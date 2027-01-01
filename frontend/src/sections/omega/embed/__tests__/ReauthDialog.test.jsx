@@ -316,38 +316,20 @@ describe("while the account is being read", () => {
   });
 });
 
-describe("while a new sign-in opens", () => {
-  const show = (props) => {
-    const onCancel = vi.fn();
-    render(
-      <ReauthDialog
-        title="Confirm it's you"
-        phase="choose"
-        signInLabel="Sign in again with Google"
-        onPassword={vi.fn()}
-        onPasskey={vi.fn()}
-        onSignIn={vi.fn()}
-        onCancel={onCancel}
-        {...props}
-      />,
-    );
-    return onCancel;
-  };
-
-  it("cannot be cancelled, closed or left with Escape", () => {
-    const onCancel = show({ leaving: true, signInLabel: "Opening Google…" });
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(onCancel).not.toHaveBeenCalled();
-  });
-
-  it("can be before that, in each of these ways", () => {
-    const onCancel = show();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(onCancel).toHaveBeenCalledTimes(3);
-  });
+it("can be cancelled, closed and left with Escape", () => {
+  const onCancel = vi.fn();
+  render(
+    <ReauthDialog
+      title="Run a command in the Console"
+      phase="choose"
+      onPassword={vi.fn()}
+      onPasskey={vi.fn()}
+      onCancel={onCancel}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
 });

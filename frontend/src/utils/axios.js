@@ -211,7 +211,7 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
 const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
 
 const OMEGA_SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange";
-const OMEGA_REAUTHENTICATION_REQUIRED_CODE = "omega_reauthentication_required";
+const SUPPORT_SESSION_CODE = "support_session";
 
 const requestPathname = (config) => {
   try {
@@ -222,11 +222,9 @@ const requestPathname = (config) => {
   }
 };
 
-const isOmegaReauthenticationRequired = (error) => {
+const isOmegaRefusingSupport = (error) => {
   if (error?.response?.status !== RESPONSE_CODES.UNAUTHORIZED) return false;
-  if (error?.response?.data?.code !== OMEGA_REAUTHENTICATION_REQUIRED_CODE) {
-    return false;
-  }
+  if (error?.response?.data?.code !== SUPPORT_SESSION_CODE) return false;
   const path = requestPathname(error?.config).replace(/\/+$/, "");
   return path.endsWith(OMEGA_SESSION_EXCHANGE_PATH);
 };
@@ -465,12 +463,11 @@ axiosInstance.interceptors.response.use(
       return axiosInstance(originalRequest);
     }
 
-    // Omega session exchange refuses non-interactive/stale browser sessions
-    // (SSO, refreshed, or past max interactive age) with 401
-    // omega_reauthentication_required while the host session itself is still
-    // valid. Exempt it so non-remember-me users are not logged out and
-    // remember-me/SSO sessions do not refresh into another refusal.
-    const omegaReauthRequired = isOmegaReauthenticationRequired(error);
+    // Any other 401 of the Omega session exchange means that this session is
+    // over, as everywhere else. A session support started is refused there too
+    // (401 support_session) while it still works on every other page, so that
+    // one neither refreshes nor signs the tab out.
+    const omegaRefusesSupport = isOmegaRefusingSupport(error);
 
     // Handle 401 and try refresh
     if (
@@ -481,7 +478,7 @@ axiosInstance.interceptors.response.use(
       url !== endpoints.auth.logout &&
       !originalRequest?._retry &&
       !signedOutOnSharedLink &&
-      !omegaReauthRequired
+      !omegaRefusesSupport
     ) {
       const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();

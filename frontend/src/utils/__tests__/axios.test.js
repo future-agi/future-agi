@@ -606,9 +606,9 @@ describe("user-info refusals and the tab's selection", () => {
     }
   });
 
-  it("preserves non-remember-me sessions without logout on 401 omega_reauthentication_required from session-exchange", async () => {
+  it("keeps a support session signed in when the Omega session exchange refuses it", async () => {
     mocks.resetPostHogUser.mockClear();
-    localStorage.setItem("accessToken", "synthetic-sso-or-stale-access");
+    localStorage.setItem("accessToken", "synthetic-support-access");
     const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
       data: { access: "synthetic-refreshed-access" },
     });
@@ -619,11 +619,11 @@ describe("user-info refusals and the tab's selection", () => {
     const payload = {
       status: false,
       type: "authentication_error",
-      code: "omega_reauthentication_required",
-      detail: "Sign in again to use Omega.",
-      message: "Sign in again to use Omega.",
-      error: "Sign in again to use Omega.",
-      result: "Sign in again to use Omega.",
+      code: "support_session",
+      detail: "A session started by support cannot use Omega.",
+      message: "A session started by support cannot use Omega.",
+      error: "A session started by support cannot use Omega.",
+      result: "A session started by support cannot use Omega.",
     };
     try {
       await expect(
@@ -632,20 +632,20 @@ describe("user-info refusals and the tab's selection", () => {
           response: { status: 401, data: payload, config },
         }),
       ).rejects.toMatchObject({
-        code: "omega_reauthentication_required",
+        code: "support_session",
         statusCode: 401,
       });
       expect(post).not.toHaveBeenCalled();
       expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
       expect(localStorage.getItem("accessToken")).toBe(
-        "synthetic-sso-or-stale-access",
+        "synthetic-support-access",
       );
     } finally {
       localStorage.clear();
     }
   });
 
-  it("skips token refresh on 401 omega_reauthentication_required from session-exchange even with remember-me", async () => {
+  it("does not refresh for a support session the Omega session exchange refuses, even with remember-me", async () => {
     mocks.resetPostHogUser.mockClear();
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "synthetic-refresh");
@@ -660,11 +660,11 @@ describe("user-info refusals and the tab's selection", () => {
     const payload = {
       status: false,
       type: "authentication_error",
-      code: "omega_reauthentication_required",
-      detail: "Sign in again to use Omega.",
-      message: "Sign in again to use Omega.",
-      error: "Sign in again to use Omega.",
-      result: "Sign in again to use Omega.",
+      code: "support_session",
+      detail: "A session started by support cannot use Omega.",
+      message: "A session started by support cannot use Omega.",
+      error: "A session started by support cannot use Omega.",
+      result: "A session started by support cannot use Omega.",
     };
     try {
       await expect(
@@ -673,7 +673,7 @@ describe("user-info refusals and the tab's selection", () => {
           response: { status: 401, data: payload, config },
         }),
       ).rejects.toMatchObject({
-        code: "omega_reauthentication_required",
+        code: "support_session",
         statusCode: 401,
       });
       expect(post).not.toHaveBeenCalled();
@@ -682,6 +682,34 @@ describe("user-info refusals and the tab's selection", () => {
       expect(localStorage.getItem("accessToken")).toBe(
         "synthetic-refreshed-access",
       );
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("ends a session the Omega session exchange says is over, as any other 401 does", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("accessToken", "synthetic-revoked-access");
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: {
+            status: 401,
+            data: {
+              code: "authentication_failed",
+              detail: "Invalid browser access token",
+            },
+            config,
+          },
+        }),
+      ).rejects.toBeDefined();
+      expect(mocks.resetPostHogUser).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("accessToken")).toBeNull();
     } finally {
       localStorage.clear();
     }

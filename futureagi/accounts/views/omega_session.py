@@ -1,7 +1,7 @@
 """Issue a one-request Omega assertion from current Future AGI membership authority.
 
-``POST /accounts/omega/session-exchange/``: the Omega gateway and Console send a fresh browser
-session or a person's API key, and get one-use, 45-second Omega assertions for the caller's
+``POST /accounts/omega/session-exchange/``: the Omega gateway and Console send a signed-in
+browser session or a person's API key, and get one-use, 45-second Omega assertions for the caller's
 current organization and workspace. Fail closed at every step:
 
 - 503 ``omega_exchange_unconfigured`` until ``OMEGA_SQUAD_DELEGATION_ISSUER``,
@@ -37,7 +37,6 @@ from rest_framework.views import APIView
 from accounts.authentication import workspace_read_only
 from accounts.host_events.config import load_shared_secret
 from accounts.key_cache import touch_revocation_feed_heartbeat
-from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.omega_admission import exchange_claims
@@ -53,8 +52,7 @@ from accounts.omega_session_authentication import (
     API_KEY,
     SESSION,
     OmegaSessionAuthentication,
-    is_fresh,
-    reauthentication_required,
+    read_browser_session,
 )
 from accounts.omega_throttles import (
     OmegaApiKeyOwnerThrottle,
@@ -235,26 +233,15 @@ class OmegaSessionExchangeView(APIView):
             touch_revocation_feed_heartbeat()
         elif auth_method == SESSION:
             # Read again: a sign-out or revocation since authentication mints nothing.
-            token_id = getattr(request, "omega_browser_token_id", None)
-            browser_token = (
-                AuthToken.no_workspace_objects.filter(
-                    pk=token_id,
-                    user=request.user,
-                    user__is_active=True,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    is_active=True,
-                ).first()
-                if token_id is not None
-                else None
+            browser_token, _ = read_browser_session(
+                getattr(request, "omega_browser_token_id", None), request.user.pk
             )
-            if browser_token is None:
-                raise AuthenticationFailed("Invalid browser access token")
+            # When Future AGI itself last checked the person's credential, however long ago.
+            # A social or SAML sign-in and a refreshed token carry no such check, and then
+            # the assertion claims none.
             checked_at = browser_token.interactive_auth_at
-            if not is_fresh(browser_token):
-                raise reauthentication_required()
-            # An OAuth sign-in carries no auth_time: FutureAGI checked no credential itself.
             auth_time = int(checked_at.timestamp()) if checked_at else None
-            amr = browser_token.interactive_amr or None
+            amr = (browser_token.interactive_amr or None) if checked_at else None
         else:
             raise AuthenticationFailed("Invalid credential")
 

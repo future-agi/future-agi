@@ -254,31 +254,20 @@ export default function ReauthDialog({
   title,
   phase,
   explanation = "Confirm it's you to continue.",
-  note,
   password: takesPassword = true,
   passkey,
   settingsNote,
-  signInLabel,
-  leaving = false,
   onPassword,
   onPasskey,
-  onSignIn,
   onOpenSettings,
   onCancel,
 }) {
   const [password, setPassword] = useState("");
-  const working = phase === "working" || leaving;
+  const working = phase === "working";
   const failed = phase === "failed";
   const checking = phase === "checking";
   return (
-    // Once the provider is opening there is nothing left to cancel: closing
-    // this would not stop the sign-out that follows.
-    <ClosableDialog
-      open
-      onClose={leaving ? undefined : onCancel}
-      maxWidth="xs"
-      fullWidth
-    >
+    <ClosableDialog open onClose={onCancel} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         {title}
       </DialogTitle>
@@ -294,11 +283,6 @@ export default function ReauthDialog({
           )}
           {!failed && !checking && (
             <>
-              {note && (
-                <Typography variant="body2" color="error" role="alert">
-                  {note}
-                </Typography>
-              )}
               {takesPassword && (
                 <TextField
                   size="small"
@@ -328,23 +312,6 @@ export default function ReauthDialog({
                   Use a passkey
                 </Button>
               )}
-              {onSignIn && (
-                <Stack spacing={0.5}>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="inherit"
-                    disabled={working}
-                    onClick={() => onSignIn()}
-                  >
-                    {signInLabel}
-                  </Button>
-                  <Typography variant="s2" color="text.secondary">
-                    Signing in again leaves this page and brings you back to it.
-                    Copy what you typed first.
-                  </Typography>
-                </Stack>
-              )}
               {onOpenSettings && (
                 <Stack spacing={0.5}>
                   <Button
@@ -370,7 +337,6 @@ export default function ReauthDialog({
           size="small"
           variant="outlined"
           color="inherit"
-          disabled={leaving}
           onClick={onCancel}
         >
           {failed ? "Close" : "Cancel"}
@@ -397,20 +363,13 @@ ReauthDialog.propTypes = {
     .isRequired,
   /** What this is for, or why this account cannot confirm yet. */
   explanation: PropTypes.string,
-  /** Why the last try did not work, above the fields for the next one. */
-  note: PropTypes.string,
   /** Offer the password field; off for an account that has none. */
   password: PropTypes.bool,
   passkey: PropTypes.bool,
   /** Below the way to the profile settings: what to do there. */
   settingsNote: PropTypes.string,
-  signInLabel: PropTypes.string,
-  /** The new sign-in is opening: nothing else can be started or cancelled. */
-  leaving: PropTypes.bool,
   onPassword: PropTypes.func.isRequired,
   onPasskey: PropTypes.func.isRequired,
-  /** Offer a new sign-in too, named by `signInLabel`; none without it. */
-  onSignIn: PropTypes.func,
   /** Offer the profile settings, where a passkey is added; none without it. */
   onOpenSettings: PropTypes.func,
   onCancel: PropTypes.func.isRequired,

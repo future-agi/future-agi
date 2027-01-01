@@ -8,8 +8,7 @@
 // - No `reason` is sent to the server.
 // - There is no SSO step-up here. It passes only when the provider proves a
 //   sign-in made after it began, which a browser already signed in at Google
-//   does not give. A social session signs in again instead
-//   (src/auth/provider-sign-in.js).
+//   does not give.
 // - Every path ends in {state: "done", token} or {state: "failed"}; a
 //   cancellation is the dialog's, not this module's. No error text, status or
 //   token is logged or returned beyond that.

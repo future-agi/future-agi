@@ -242,7 +242,6 @@ type Failure = {
     | "timeout"
     | "http-504"
     | "signed-out"
-    | "reauth-required" // still signed in; Omega wants a recent check that it's them
     | "session-refused"
     | "sign-in-unconfirmed"
     | "session-unavailable"
@@ -284,7 +283,7 @@ Attachment and legacy compatibility:
 - On a final error from those reads or the existing create call, attach `error.sandboxesFacts: WireFacts` and rethrow the same error. Preserve existing error fields, including legacy `error.sandboxMessage` on its existing 503 path; the new contract never reads that old field or shared display copy. Preserve native abort/cancellation semantics without attaching a C8 failure. No keys/headers, argument encoding, shared retry change, endpoint, additional wire send, record shape change or raw payload in the new facts.
 - Slot defaults are `{ kind: 'absent', family: null }` for an actually absent slot, not a substitute for unreadability. Other nullable fields default null unless applicable. For no observable response, do not set `marker`, diagnostics, terminal record or status; pre-read status may discriminate normalized session failures, but is **not** a Sandboxes HTTP status. A mock/legacy error without a callback is not a wire confirmation.
 
-Use the shared client's existing `onSend` and `onAnswer` (READ ONLY `omegaClient.js:119–232`, `omegaStates.js:101–124`, `omegaReasons.js:342–384,396–408`). Track sent ordinal and candidate answer **per invocation**. On send increment and clear prior candidate; on each answer retain a clone-derived promise under that ordinal; neither callback alters network flow. A send with no answer means transport failure; a mint without a send means session (recognized exchange signal, otherwise unverified). A retry can re-mint **before** the next `onSend`; merely clearing on send or comparing returned and observed statuses is insufficient. Detect a first-answer retry candidate using shared `isStaleAssertion`, `isWaitRetry`, `retryAfterSeconds`, method/idempotency eligibility and the existing 3000 ms bound; that first answer is displaced if no next send occurs. Also treat recognized session exchange failures, `SIGNED_OUT` and `REAUTH` as non-Sandboxes answers, including after retry. Only a terminal final candidate reconciled with the returned error's status and described code can contribute error facts. If provenance is ambiguous, fail closed to unverified, not C1/C3, terminal denial or full-scope POST. For a truly answered but unreadable payload, do not claim its reason is absent; without a real code no typed off marker is proved. Do not use a synthetic retry status or await unrelated earlier clones.
+Use the shared client's existing `onSend` and `onAnswer` (READ ONLY `omegaClient.js:119–232`, `omegaStates.js:101–124`, `omegaReasons.js:342–384,396–408`). Track sent ordinal and candidate answer **per invocation**. On send increment and clear prior candidate; on each answer retain a clone-derived promise under that ordinal; neither callback alters network flow. A send with no answer means transport failure; a mint without a send means session (recognized exchange signal, otherwise unverified). A retry can re-mint **before** the next `onSend`; merely clearing on send or comparing returned and observed statuses is insufficient. Detect a first-answer retry candidate using shared `isStaleAssertion`, `isWaitRetry`, `retryAfterSeconds`, method/idempotency eligibility and the existing 3000 ms bound; that first answer is displaced if no next send occurs. Also treat recognized session exchange failures, `SIGNED_OUT` as non-Sandboxes answers, including after retry. Only a terminal final candidate reconciled with the returned error's status and described code can contribute error facts. If provenance is ambiguous, fail closed to unverified, not C1/C3, terminal denial or full-scope POST. For a truly answered but unreadable payload, do not claim its reason is absent; without a real code no typed off marker is proved. Do not use a synthetic retry status or await unrelated earlier clones.
 
 For coded 409/503 normalize the actual `describeBody` values, inspecting the original parsed JSON slots first so non-string values do not masquerade as absent. Slot order follows `describeBody`: top-level, nested `error`, object `detail.reason` for reason; top-level `message`, string `detail`, nested `error.message` for message. Absent/null is absent, whitespace-only blank; an earlier supported malformed slot (e.g. a reason object) is unreadable, not an invitation to fall through. An object `detail` used as the structured detail bag is not itself a malformed message. Unparseable/non-object bodies cannot prove absent slots. Normalize once (trim edges, case-fold, strip final period); match complete values only against SPEC 594–597, 730 and the eight strings in 734–741. Canonical alias retains only family. `nonstock` is observed unrecognized substantive text, `masked` is that same observation when the shared presentation replaces the message; both suppress stock/absent-only inference. Discard text after computing facts. An exact `Service unavailable.` proxy boilerplate value is **not** C1 stock, but doesn't set `redactedMessage` for a typed 503. Client fallback copy is never a reported message; an actual response slot is classified from the wire even if the client renders the same words.
 
@@ -301,7 +300,7 @@ Confirmed coded off means final HTTP 409/503 and the actual `sandboxes_unavailab
 
 On actual final HTTP record response, answered 404 or typed `route_not_in_manifest`/`path_refused` maps to `record: 'not-found'`; exact `role_forbidden` with reason `not_creator` and `verb: 'view'` maps to `private`. Only the existing typed record-specific envelopes qualify; generic 403, pre-read/mint denial and wire 401 do not. For Settings only, actual HTTP 403 with no code, `role_forbidden` or `forbidden` and no session/scope signal exposes `possible-role-denial`; coordinator still requires current member and a usable confirming list leg. On own Settings scope it stays access failure, not a caps-only joined answer. Keep existing record terminal/error renderers.
 
-Normalize failure from provenance, typed state/code and supported transport signals only. Confirmed HTTP 504 wins over a timeout heuristic; gateway 401 is `sign-in-unconfirmed` unless the pre-read mint actually returned signed-out. A mint that asks for a recent check (`REAUTH`) is `reauth-required`: one text line and no secondary action, because the page's own strip carries the button. Mint refusal is `session-refused`, invalid reply `session-invalid`, throttled `session-throttled`; mint unavailable with an actual **session** HTTP response is `session-unavailable`, without one `network`. Known offline is an explicit browser signal at a real failure, not pause; without that proof use `network` for transport failure. Typed timeout without confirmed 504 is `timeout`. The remaining real required read failures use `other`. Pending/paused/cancelled events never manufacture `Failure`.
+Normalize failure from provenance, typed state/code and supported transport signals only. Confirmed HTTP 504 wins over a timeout heuristic; gateway 401 is `sign-in-unconfirmed` unless the pre-read mint actually returned signed-out. Mint refusal is `session-refused`, invalid reply `session-invalid`, throttled `session-throttled`; mint unavailable with an actual **session** HTTP response is `session-unavailable`, without one `network`. Known offline is an explicit browser signal at a real failure, not pause; without that proof use `network` for transport failure. Typed timeout without confirmed 504 is `timeout`. The remaining real required read failures use `other`. Pending/paused/cancelled events never manufacture `Failure`.
 
 Create-call errors use the same provenance tracking with `operation: 'create'`, but are **not reads**. `create: 'full-scope'` requires a final typed 409/503 plus an explicit canonical deployment-wide reason resolving through the precedence table (a canonical message is sufficient only when permitted by that table); no bare code, stock-host wording, cap, POST `field`, stale error or selected source implies global block. `network-on-only` is the typed network exclusion; `bare-503` is any final non-promotable 503 other than network-on-only (may have ambiguous details, but supplies no global block); all remaining create errors are `local`. Only `full-scope` may produce a promoted answer, with its own wire facts, no read result, no guessed time from an earlier GET. Bare and network-only responses stay local, as do selected source/quota/form/session/machine errors; exclude the classified full-scope, bare 503 and network-only responses from the drawer's separate `maySendAgain` rule (`api/makeOnce.js`) at its migration. Keep shared stale-assertion/short-wait handling and idempotency policy unchanged.
 
@@ -1291,17 +1290,6 @@ const c8SignedOut = {
     secondary: signIn,
   },
 };
-const c8ReauthRequired = {
-  ...c8OverService,
-  check: {
-    ...c8OverService.check,
-    lines: [
-      `Couldn't confirm availability — tried ${t}`,
-      "Future AGI needs a recent check that it's you. Confirm it's you if the page asks, then check again.",
-    ],
-    secondary: null,
-  },
-};
 
 // Each tuple: [evidence, viewer, expected Recovery].
 const examples = [
@@ -1349,16 +1337,6 @@ const examples = [
     }),
     updater,
     c8SignedOut,
-  ],
-  [
-    evidence(null, {
-      held: c3,
-      check: check("list", "failure", c3.identity, {
-        failure: { kind: "reauth-required", retryAfter: null },
-      }),
-    }),
-    updater,
-    c8ReauthRequired,
   ],
 ];
 ```
